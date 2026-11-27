@@ -1,0 +1,26 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { extractBearerToken, revokeSessionToken } from '@/server/auth/session';
+import { getRequestId } from '@/server/observability/logger';
+import { checkRateLimit } from '@/server/security/rateLimit';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+export async function POST(req: NextRequest) {
+  const requestId = getRequestId(req);
+  const baseHeaders = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
+
+  const rl = checkRateLimit(req, 'auth:logout', 30, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: 'Too many requests.' },
+      { status: 429, headers: { ...baseHeaders, 'Retry-After': String(rl.retryAfterSec) } }
+    );
+  }
+
+  const token = extractBearerToken(req);
+  if (token) {
+    revokeSessionToken(token);
+  }
+  return NextResponse.json({ ok: true }, { headers: baseHeaders });
+}

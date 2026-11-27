@@ -1,0 +1,80 @@
+import 'server-only';
+import { Schema, type Connection, type Model } from 'mongoose';
+
+export interface OrderItemDoc {
+  productId: string;
+  sku: string;
+  productName: string;
+  quantity: number;
+  unitPrice: number;
+  lineTotal: number;
+}
+
+export interface OrderDoc {
+  orderCode: string;
+  customerName: string;
+  customerPhone: string;
+  customerEmail: string;
+  channel: 'pos' | 'website' | 'wholesale';
+  items: OrderItemDoc[];
+  subtotal: number;
+  discount: number;
+  total: number;
+  paymentStatus: 'unpaid' | 'paid' | 'refunded';
+  status: 'pending' | 'confirmed' | 'shipping' | 'completed' | 'cancelled';
+  note: string;
+  idempotencyKey?: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const orderItemSchema = new Schema<OrderItemDoc>(
+  {
+    productId: { type: String, default: '' },
+    sku: { type: String, default: '' },
+    productName: { type: String, required: true },
+    quantity: { type: Number, required: true, min: 1 },
+    unitPrice: { type: Number, required: true, min: 0 },
+    lineTotal: { type: Number, required: true, min: 0 },
+  },
+  { _id: false }
+);
+
+const orderSchema = new Schema<OrderDoc>(
+  {
+    orderCode: { type: String, required: true, unique: true, trim: true, uppercase: true },
+    customerName: { type: String, required: true, trim: true },
+    customerPhone: { type: String, default: '', trim: true },
+    customerEmail: { type: String, default: '', trim: true },
+    channel: { type: String, enum: ['pos', 'website', 'wholesale'], default: 'pos' },
+    items: { type: [orderItemSchema], default: [] },
+    subtotal: { type: Number, required: true, min: 0, default: 0 },
+    discount: { type: Number, min: 0, default: 0 },
+    total: { type: Number, required: true, min: 0, default: 0 },
+    paymentStatus: {
+      type: String,
+      enum: ['unpaid', 'paid', 'refunded'],
+      default: 'unpaid',
+      index: true,
+    },
+    status: {
+      type: String,
+      enum: ['pending', 'confirmed', 'shipping', 'completed', 'cancelled'],
+      default: 'pending',
+      index: true,
+    },
+    note: { type: String, default: '' },
+    idempotencyKey: { type: String, trim: true, default: undefined },
+  },
+  {
+    timestamps: true,
+    collection: 'orders',
+  }
+);
+
+orderSchema.index({ status: 1, createdAt: -1 });
+orderSchema.index({ idempotencyKey: 1 }, { unique: true, sparse: true });
+
+export function getOrderModel(conn: Connection): Model<OrderDoc> {
+  return (conn.models.Order as Model<OrderDoc>) || conn.model<OrderDoc>('Order', orderSchema);
+}

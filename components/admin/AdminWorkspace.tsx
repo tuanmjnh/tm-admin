@@ -1,0 +1,3179 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  BarChart3,
+  Bell,
+  BookOpen,
+  Briefcase,
+  Building2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Compass,
+  Download,
+  Edit3,
+  Eye,
+  FileJson,
+  FileText,
+  Filter,
+  FolderTree,
+  Globe,
+  History,
+  Image as ImageIcon,
+  Languages,
+  LayoutDashboard,
+  LogIn,
+  LogOut,
+  Menu,
+  MessageSquare,
+  MoreHorizontal,
+  Package,
+  Plus,
+  RefreshCw,
+  Search,
+  Settings,
+  ShieldCheck,
+  ShoppingBag,
+  SlidersHorizontal,
+  Star,
+  Store,
+  Tag,
+  Trash2,
+  Truck,
+  User,
+  Users,
+  Wallet,
+  Warehouse,
+  X,
+} from 'lucide-react';
+import { cn } from '@/lib/utils';
+import { downloadCsv, downloadJson } from '@/lib/csvExport';
+import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
+import {
+  PRESET_EXTRA_LANGUAGES,
+  resolveLocalized,
+  type LocalizedText,
+} from '@/lib/i18n/messages';
+import {
+  DEFAULT_SYSTEM_CONFIG,
+  formatMoneyWithConfig,
+  mergeSystemConfig,
+  type SystemConfigData,
+} from '@/lib/systemConfig';
+import { AppBackdrop } from '@/components/tm-ui/AppBackdrop';
+import { useAuth } from '@/components/tm-ui/AuthProvider';
+import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
+import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
+import { GridList } from '@/components/tm-ui/GridList';
+import { useI18n } from '@/components/tm-ui/I18nProvider';
+import { mobileActionLayout, useMobileBar } from '@/components/tm-ui/MobileBarContext';
+import { Page } from '@/components/tm-ui/Page';
+import {
+  BottomActionSheet,
+  ConfirmModal,
+  ResponsiveModal,
+} from '@/components/tm-ui/ResponsiveModal';
+import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
+import { RichTextEditor } from '@/components/tm-ui/RichTextEditor';
+import type { EditorEngine, GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
+import {
+  INITIAL_AUDIT_LOGS,
+  INITIAL_CATEGORIES,
+  INITIAL_CUSTOMERS,
+  INITIAL_FINANCE_TXS,
+  INITIAL_INQUIRIES,
+  INITIAL_MEDIA_ASSETS,
+  INITIAL_MENU_ITEMS,
+  INITIAL_NOTIFICATIONS,
+  INITIAL_ORDERS,
+  INITIAL_PRODUCTS,
+  INITIAL_PROMOTIONS,
+  INITIAL_PURCHASE_ORDERS,
+  INITIAL_ROLES,
+  INITIAL_STAFF,
+  INITIAL_STATIC_PAGES,
+  INITIAL_STOCK_MOVEMENTS,
+  INITIAL_SUPPLIERS,
+  INITIAL_WAREHOUSES,
+  type AuditLogItem,
+  type CategoryItem,
+  type CustomerItem,
+  type FinanceTxItem,
+  type InquiryItem,
+  type MediaAssetItem,
+  type MenuNavItem,
+  type NotificationItem,
+  type OrderItem,
+  type ProductItem,
+  type PromotionItem,
+  type PurchaseOrderItem,
+  type RoleItem,
+  type StaffItem,
+  type StaticPageItem,
+  type StockMovementItem,
+  type SupplierItem,
+  type WarehouseItem,
+} from './types';
+import { CommandPalette, type CommandItem } from './CommandPalette';
+import { QuickSettingsSlideover } from './QuickSettingsSlideover';
+import { AuditLogView } from './views/AuditLogView';
+import { CategoriesView } from './views/CategoriesView';
+import { CustomersView } from './views/CustomersView';
+import { FinanceView } from './views/FinanceView';
+import { InquiriesView } from './views/InquiriesView';
+import { InventoryView } from './views/InventoryView';
+import { MediaView } from './views/MediaView';
+import { MenusView } from './views/MenusView';
+import { NotificationsView } from './views/NotificationsView';
+import { OrdersView } from './views/OrdersView';
+import { PagesView } from './views/PagesView';
+import { PosView } from './views/PosView';
+import { ProductsView } from './views/ProductsView';
+import { PromotionsView } from './views/PromotionsView';
+import { PurchasingView } from './views/PurchasingView';
+import { ReportsView } from './views/ReportsView';
+import { RolesView } from './views/RolesView';
+import { SettingsView, type CompanyFormData } from './views/SettingsView';
+import { StaffView } from './views/StaffView';
+
+type NavTab =
+  | 'dashboard'
+  | 'pos'
+  | 'orders'
+  | 'products'
+  | 'inventory'
+  | 'customers'
+  | 'inquiries'
+  | 'promotions'
+  | 'purchasing'
+  | 'finance'
+  | 'staff'
+  | 'reports'
+  | 'categories'
+  | 'content'
+  | 'pages'
+  | 'menus'
+  | 'media'
+  | 'notifications'
+  | 'audit'
+  | 'roles'
+  | 'company-config'
+  | 'languages';
+
+interface ContentPost {
+  id: string;
+  title: LocalizedText;
+  slug: LocalizedText;
+  body: LocalizedText;
+  category: string;
+  status: 'published' | 'draft' | 'scheduled';
+  editorPreference: EditorEngine;
+  views: number;
+  updatedAt: string;
+  author: string;
+}
+
+const INITIAL_POSTS: ContentPost[] = [
+  {
+    id: 'post-1',
+    title: {
+      vi: 'Chương trình ưu đãi mùa cuối năm cho khách hàng doanh nghiệp',
+      en: 'Year-end promotional program for enterprise customers',
+    },
+    slug: {
+      vi: 'chuong-trinh-uu-dai-mua-cuoi-nam',
+      en: 'year-end-enterprise-promotion',
+    },
+    body: {
+      vi: '<h2>Chính sách chiết khấu theo bậc doanh số</h2><p>Áp dụng cho toàn bộ đơn hàng đặt qua hệ thống bán lẻ và đại lý trên toàn quốc từ ngày 01/12.</p><ul><li>Chiết khấu trực tiếp 8% cho đơn từ 50 triệu đồng.</li><li>Hỗ trợ giao hàng nhanh trong ngày tại TP.HCM và Hà Nội.</li></ul>',
+      en: '<h2>Volume-based discount policy</h2><p>Valid across all retail and distributor orders nationwide starting December 1st.</p><ul><li>Direct 8% discount on qualifying orders.</li><li>Same-day express delivery in major metropolitan areas.</li></ul>',
+    },
+    category: 'Khuyến mãi',
+    status: 'published',
+    editorPreference: 'tiptap',
+    views: 4280,
+    updatedAt: '25/11/2026',
+    author: 'Minh Tuấn',
+  },
+  {
+    id: 'post-2',
+    title: {
+      vi: 'Bảng thông số quy cách đóng gói và chính sách bảo hành 2026',
+      en: '2026 packaging specifications and warranty policy table',
+    },
+    slug: {
+      vi: 'bang-thong-so-dong-goi-bao-hanh-2026',
+      en: 'packaging-specs-warranty-2026',
+    },
+    body: {
+      vi: '<h2>Chi tiết bảo hành tiêu chuẩn</h2><p>Dùng trình soạn thảo bảng biểu để cập nhật nhanh thông số cho đội ngũ kinh doanh.</p><table><thead><tr><th>Nhóm sản phẩm</th><th>Thời hạn bảo hành</th><th>Đổi mới</th></tr></thead><tbody><tr><td>Dòng tiêu chuẩn</td><td>12 tháng</td><td>7 ngày đầu</td></tr><tr><td>Dòng cao cấp</td><td>24 tháng</td><td>30 ngày đầu</td></tr></tbody></table>',
+      en: '<h2>Standard warranty coverage</h2><table><thead><tr><th>Product line</th><th>Warranty period</th><th>Replacement</th></tr></thead><tbody><tr><td>Standard series</td><td>12 months</td><td>First 7 days</td></tr><tr><td>Premium series</td><td>24 months</td><td>First 30 days</td></tr></tbody></table>',
+    },
+    category: 'Sản phẩm',
+    status: 'published',
+    editorPreference: 'tinymce',
+    views: 3190,
+    updatedAt: '24/11/2026',
+    author: 'Lan Anh',
+  },
+  {
+    id: 'post-3',
+    title: {
+      vi: 'Khai trương chi nhánh mới tại Quận 3 và ưu đãi trải nghiệm',
+      en: '',
+    },
+    slug: {
+      vi: 'khai-truong-chi-nhanh-moi-quan-3',
+      en: '',
+    },
+    body: {
+      vi: '<p>Chi nhánh mới chính thức đi vào hoạt động với khu vực trải nghiệm sản phẩm và tiếp nhận bảo hành trực tiếp.</p>',
+      en: '',
+    },
+    category: 'Tin tức',
+    status: 'draft',
+    editorPreference: 'tiptap',
+    views: 940,
+    updatedAt: '23/11/2026',
+    author: 'Minh Tuấn',
+  },
+  {
+    id: 'post-4',
+    title: {
+      vi: 'Hướng dẫn đặt hàng số lượng lớn dành cho đối tác đại lý',
+      en: 'Wholesale ordering guide for regional distributors',
+    },
+    slug: {
+      vi: 'huong-dan-dat-hang-so-luong-lon',
+      en: 'wholesale-ordering-guide',
+    },
+    body: {
+      vi: '<p>Quy trình xác nhận công nợ, xuất hóa đơn VAT và theo dõi trạng thái vận chuyển cho đối tác B2B.</p>',
+      en: '<p>Step-by-step billing, VAT invoicing, and shipment tracking guide for B2B partners.</p>',
+    },
+    category: 'Hướng dẫn',
+    status: 'scheduled',
+    editorPreference: 'tinymce',
+    views: 1845,
+    updatedAt: '22/11/2026',
+    author: 'Hoàng Nam',
+  },
+];
+
+const REVENUE_7D = [
+  { labelVi: 'T2', labelEn: 'Mon', value: 64, orders: 42 },
+  { labelVi: 'T3', labelEn: 'Tue', value: 78, orders: 56 },
+  { labelVi: 'T4', labelEn: 'Wed', value: 52, orders: 38 },
+  { labelVi: 'T5', labelEn: 'Thu', value: 91, orders: 69 },
+  { labelVi: 'T6', labelEn: 'Fri', value: 84, orders: 63 },
+  { labelVi: 'T7', labelEn: 'Sat', value: 98, orders: 77 },
+  { labelVi: 'CN', labelEn: 'Sun', value: 72, orders: 51 },
+];
+
+const REVENUE_30D = [
+  { labelVi: 'Tuần 1', labelEn: 'Wk 1', value: 68, orders: 215 },
+  { labelVi: 'Tuần 2', labelEn: 'Wk 2', value: 79, orders: 248 },
+  { labelVi: 'Tuần 3', labelEn: 'Wk 3', value: 86, orders: 274 },
+  { labelVi: 'Tuần 4', labelEn: 'Wk 4', value: 95, orders: 312 },
+];
+
+function slugify(text: string): string {
+  return text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)/g, '');
+}
+
+const STAFF_RESTRICTED_TABS = new Set<NavTab>([
+  'staff',
+  'audit',
+  'roles',
+  'company-config',
+  'languages',
+]);
+
+export function AdminWorkspace() {
+  const router = useRouter();
+  const { user: authUser, authenticated: isAuthSignedIn, logout: authLogout } = useAuth();
+  const {
+    locale,
+    setLocale,
+    t,
+    contentLanguages,
+    enabledLanguages,
+    defaultContentLocale,
+    addContentLanguage,
+    toggleContentLanguage,
+    setDefaultContentLanguage,
+  } = useI18n();
+  const { actions: mobileBarActions } = useMobileBar();
+
+  const isStaffRole = isAuthSignedIn && authUser?.role === 'staff';
+  const [rawActiveTab, setActiveTab] = useState<NavTab>('dashboard');
+  const activeTab: NavTab =
+    isStaffRole && STAFF_RESTRICTED_TABS.has(rawActiveTab) ? 'dashboard' : rawActiveTab;
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+
+  useEffect(() => {
+    if (!isAuthSignedIn || !authUser) return;
+    if (authUser.role === 'customer') {
+      router.replace('/portal');
+    } else if (authUser.role === 'supplier') {
+      router.replace('/supplier');
+    }
+  }, [isAuthSignedIn, authUser, router]);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [mobileOverflowOpen, setMobileOverflowOpen] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  // Dashboard
+  const [chartRange, setChartRange] = useState<'7d' | '30d'>('7d');
+
+  // Domain collections
+  const [posts, setPosts] = useState<ContentPost[]>(INITIAL_POSTS);
+  const [categories, setCategories] = useState<CategoryItem[]>(INITIAL_CATEGORIES);
+  const [products, setProducts] = useState<ProductItem[]>(INITIAL_PRODUCTS);
+  const [orders, setOrders] = useState<OrderItem[]>(INITIAL_ORDERS);
+  const [customers, setCustomers] = useState<CustomerItem[]>(INITIAL_CUSTOMERS);
+  const [suppliers, setSuppliers] = useState<SupplierItem[]>(INITIAL_SUPPLIERS);
+  const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrderItem[]>(
+    INITIAL_PURCHASE_ORDERS
+  );
+  const [financeTxs, setFinanceTxs] = useState<FinanceTxItem[]>(INITIAL_FINANCE_TXS);
+  const [staff, setStaff] = useState<StaffItem[]>(INITIAL_STAFF);
+  const [notifications, setNotifications] = useState<NotificationItem[]>(INITIAL_NOTIFICATIONS);
+  const [mediaAssets, setMediaAssets] = useState<MediaAssetItem[]>(INITIAL_MEDIA_ASSETS);
+  const [menus, setMenus] = useState<MenuNavItem[]>(INITIAL_MENU_ITEMS);
+  const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>(INITIAL_AUDIT_LOGS);
+  const [warehouses, setWarehouses] = useState<WarehouseItem[]>(INITIAL_WAREHOUSES);
+  const [stockMovements, setStockMovements] = useState<StockMovementItem[]>(
+    INITIAL_STOCK_MOVEMENTS
+  );
+  const [staticPages, setStaticPages] = useState<StaticPageItem[]>(INITIAL_STATIC_PAGES);
+  const [promotions, setPromotions] = useState<PromotionItem[]>(INITIAL_PROMOTIONS);
+  const [roles, setRoles] = useState<RoleItem[]>(INITIAL_ROLES);
+  const [inquiries, setInquiries] = useState<InquiryItem[]>(INITIAL_INQUIRIES);
+  const [notiSlideoverOpen, setNotiSlideoverOpen] = useState(false);
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [quickSettingsOpen, setQuickSettingsOpen] = useState(false);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | ContentPost['status']>('all');
+  const [viewMode, setViewMode] = useState<ViewMode>('list');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [sortKey, setSortKey] = useState<string>('updatedAt');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const [isLoadingList, setIsLoadingList] = useState(false);
+
+  // Quick Preview Slideover
+  const [previewPost, setPreviewPost] = useState<ContentPost | null>(null);
+
+  // Full Editor Modal (multi-language)
+  const [editorModalOpen, setEditorModalOpen] = useState(false);
+  const [editingPost, setEditingPost] = useState<ContentPost | null>(null);
+  const [editingLocale, setEditingLocale] = useState<string>('vi');
+  const [draftTitle, setDraftTitle] = useState<LocalizedText>({});
+  const [draftSlug, setDraftSlug] = useState<LocalizedText>({});
+  const [draftBody, setDraftBody] = useState<LocalizedText>({});
+  const [draftCategory, setDraftCategory] = useState('Tin tức');
+  const [draftStatus, setDraftStatus] = useState<ContentPost['status']>('draft');
+  const [draftEngine, setDraftEngine] = useState<EditorEngine>('tiptap');
+  const [deleteTarget, setDeleteTarget] = useState<ContentPost | null>(null);
+
+  // Company & Settings
+  const [companyForm, setCompanyForm] = useState<CompanyFormData>({
+    companyName: {
+      vi: 'Công ty TNHH Giải pháp Sen Tuấn',
+      en: 'Sen Tuan Solutions Co., Ltd.',
+    },
+    brandName: 'Sen Tuấn Commerce',
+    taxCode: '0316928471',
+    email: 'contact@sentuan.vn',
+    phone: '028 7300 8899',
+    address: '214 Nguyễn Thị Minh Khai, Quận 3, TP. Hồ Chí Minh',
+    about: {
+      vi: 'Hệ thống phân phối sản phẩm bán lẻ và giải pháp quản trị thương mại đa kênh.',
+      en: 'Retail distribution and omnichannel commerce management solutions.',
+    },
+  });
+  const [configForm, setConfigForm] = useState<SystemConfigData>(DEFAULT_SYSTEM_CONFIG);
+
+  // Add Language Slideover
+  const [addLangSlideoverOpen, setAddLangSlideoverOpen] = useState(false);
+  const [newLangCode, setNewLangCode] = useState('');
+  const [newLangName, setNewLangName] = useState('');
+  const [dbConnected, setDbConnected] = useState(false);
+
+  const loadFromServer = useCallback(async (withSpinner = false) => {
+    if (withSpinner) setIsLoadingList(true);
+    try {
+      const [
+        postsRes,
+        settingsRes,
+        categoriesRes,
+        productsRes,
+        ordersRes,
+        customersRes,
+        suppliersRes,
+        purchasingRes,
+        financeRes,
+        staffRes,
+        notificationsRes,
+        mediaRes,
+        menusRes,
+        auditRes,
+        warehousesRes,
+        movementsRes,
+        pagesRes,
+        promotionsRes,
+        rolesRes,
+        inquiriesRes,
+      ] = await Promise.all([
+        fetch('/api/posts'),
+        fetch('/api/settings'),
+        fetch('/api/categories'),
+        fetch('/api/products'),
+        fetch('/api/orders'),
+        fetch('/api/customers'),
+        fetch('/api/suppliers'),
+        fetch('/api/purchasing'),
+        fetch('/api/finance'),
+        fetch('/api/staff'),
+        fetch('/api/notifications'),
+        fetch('/api/media'),
+        fetch('/api/menus'),
+        fetch('/api/audit'),
+        fetch('/api/warehouses'),
+        fetch('/api/inventory/movements'),
+        fetch('/api/pages'),
+        fetch('/api/promotions'),
+        fetch('/api/roles'),
+        fetch('/api/inquiries'),
+      ]);
+      if (postsRes.ok) {
+        const postsData = await postsRes.json();
+        if (postsData.connected) {
+          setDbConnected(true);
+          if (Array.isArray(postsData.items)) {
+            setPosts(postsData.items);
+          }
+        }
+      }
+      if (settingsRes.ok) {
+        const settingsData = await settingsRes.json();
+        if (settingsData.connected) {
+          setDbConnected(true);
+          if (settingsData.company) setCompanyForm(settingsData.company);
+          if (settingsData.config) setConfigForm(mergeSystemConfig(settingsData.config));
+        }
+      }
+      if (categoriesRes.ok) {
+        const categoriesData = await categoriesRes.json();
+        if (categoriesData.connected && Array.isArray(categoriesData.items)) {
+          setDbConnected(true);
+          setCategories(categoriesData.items);
+        }
+      }
+      if (productsRes.ok) {
+        const productsData = await productsRes.json();
+        if (productsData.connected && Array.isArray(productsData.items)) {
+          setDbConnected(true);
+          setProducts(productsData.items);
+        }
+      }
+      if (ordersRes.ok) {
+        const ordersData = await ordersRes.json();
+        if (ordersData.connected && Array.isArray(ordersData.items)) {
+          setDbConnected(true);
+          setOrders(ordersData.items);
+        }
+      }
+      if (customersRes.ok) {
+        const customersData = await customersRes.json();
+        if (customersData.connected && Array.isArray(customersData.items)) {
+          setDbConnected(true);
+          setCustomers(customersData.items);
+        }
+      }
+      if (suppliersRes.ok) {
+        const suppliersData = await suppliersRes.json();
+        if (suppliersData.connected && Array.isArray(suppliersData.items)) {
+          setDbConnected(true);
+          setSuppliers(suppliersData.items);
+        }
+      }
+      if (purchasingRes.ok) {
+        const purchasingData = await purchasingRes.json();
+        if (purchasingData.connected && Array.isArray(purchasingData.items)) {
+          setDbConnected(true);
+          setPurchaseOrders(purchasingData.items);
+        }
+      }
+      if (financeRes.ok) {
+        const financeData = await financeRes.json();
+        if (financeData.connected && Array.isArray(financeData.items)) {
+          setDbConnected(true);
+          setFinanceTxs(financeData.items);
+        }
+      }
+      if (staffRes.ok) {
+        const staffData = await staffRes.json();
+        if (staffData.connected && Array.isArray(staffData.items)) {
+          setDbConnected(true);
+          setStaff(staffData.items);
+        }
+      }
+      if (notificationsRes.ok) {
+        const notificationsData = await notificationsRes.json();
+        if (notificationsData.connected && Array.isArray(notificationsData.items)) {
+          setDbConnected(true);
+          setNotifications(notificationsData.items);
+        }
+      }
+      if (mediaRes.ok) {
+        const mediaData = await mediaRes.json();
+        if (mediaData.connected && Array.isArray(mediaData.items)) {
+          setDbConnected(true);
+          setMediaAssets(mediaData.items);
+        }
+      }
+      if (menusRes.ok) {
+        const menusData = await menusRes.json();
+        if (menusData.connected && Array.isArray(menusData.items)) {
+          setDbConnected(true);
+          setMenus(menusData.items);
+        }
+      }
+      if (auditRes.ok) {
+        const auditData = await auditRes.json();
+        if (auditData.connected && Array.isArray(auditData.items)) {
+          setDbConnected(true);
+          setAuditLogs(auditData.items);
+        }
+      }
+      if (warehousesRes.ok) {
+        const whData = await warehousesRes.json();
+        if (whData.connected && Array.isArray(whData.items) && whData.items.length > 0) {
+          setDbConnected(true);
+          setWarehouses(whData.items);
+        }
+      }
+      if (movementsRes.ok) {
+        const mvData = await movementsRes.json();
+        if (mvData.connected && Array.isArray(mvData.items)) {
+          setDbConnected(true);
+          setStockMovements(mvData.items);
+        }
+      }
+      if (pagesRes.ok) {
+        const pagesData = await pagesRes.json();
+        if (pagesData.connected && Array.isArray(pagesData.items)) {
+          setDbConnected(true);
+          setStaticPages(pagesData.items);
+        }
+      }
+      if (promotionsRes.ok) {
+        const promoData = await promotionsRes.json();
+        if (promoData.connected && Array.isArray(promoData.items)) {
+          setDbConnected(true);
+          setPromotions(promoData.items);
+        }
+      }
+      if (rolesRes.ok) {
+        const rolesData = await rolesRes.json();
+        if (rolesData.connected && Array.isArray(rolesData.items) && rolesData.items.length > 0) {
+          setDbConnected(true);
+          setRoles(rolesData.items);
+        }
+      }
+      if (inquiriesRes.ok) {
+        const inqData = await inquiriesRes.json();
+        if (inqData.connected && Array.isArray(inqData.items)) {
+          setDbConnected(true);
+          setInquiries(inqData.items);
+        }
+      }
+    } catch {
+      // Fall back softly if server API is unavailable
+    } finally {
+      if (withSpinner) setIsLoadingList(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCmdOpen((open) => !open);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([
+      fetch('/api/posts'),
+      fetch('/api/settings'),
+      fetch('/api/categories'),
+      fetch('/api/products'),
+      fetch('/api/orders'),
+      fetch('/api/customers'),
+      fetch('/api/suppliers'),
+      fetch('/api/purchasing'),
+      fetch('/api/finance'),
+      fetch('/api/staff'),
+      fetch('/api/notifications'),
+      fetch('/api/media'),
+      fetch('/api/menus'),
+      fetch('/api/audit'),
+      fetch('/api/warehouses'),
+      fetch('/api/inventory/movements'),
+      fetch('/api/pages'),
+      fetch('/api/promotions'),
+      fetch('/api/roles'),
+      fetch('/api/inquiries'),
+    ])
+      .then(
+        async ([
+          postsRes,
+          settingsRes,
+          categoriesRes,
+          productsRes,
+          ordersRes,
+          customersRes,
+          suppliersRes,
+          purchasingRes,
+          financeRes,
+          staffRes,
+          notificationsRes,
+          mediaRes,
+          menusRes,
+          auditRes,
+          warehousesRes,
+          movementsRes,
+          pagesRes,
+          promotionsRes,
+          rolesRes,
+          inquiriesRes,
+        ]) => {
+          if (cancelled) return;
+          if (postsRes.ok) {
+            const postsData = await postsRes.json();
+            if (!cancelled && postsData.connected) {
+              setDbConnected(true);
+              if (Array.isArray(postsData.items)) setPosts(postsData.items);
+            }
+          }
+          if (settingsRes.ok) {
+            const settingsData = await settingsRes.json();
+            if (!cancelled && settingsData.connected) {
+              setDbConnected(true);
+              if (settingsData.company) setCompanyForm(settingsData.company);
+              if (settingsData.config) setConfigForm(mergeSystemConfig(settingsData.config));
+            }
+          }
+          if (categoriesRes.ok) {
+            const categoriesData = await categoriesRes.json();
+            if (!cancelled && categoriesData.connected && Array.isArray(categoriesData.items)) {
+              setDbConnected(true);
+              setCategories(categoriesData.items);
+            }
+          }
+          if (productsRes.ok) {
+            const productsData = await productsRes.json();
+            if (!cancelled && productsData.connected && Array.isArray(productsData.items)) {
+              setDbConnected(true);
+              setProducts(productsData.items);
+            }
+          }
+          if (ordersRes.ok) {
+            const ordersData = await ordersRes.json();
+            if (!cancelled && ordersData.connected && Array.isArray(ordersData.items)) {
+              setDbConnected(true);
+              setOrders(ordersData.items);
+            }
+          }
+          if (customersRes.ok) {
+            const customersData = await customersRes.json();
+            if (!cancelled && customersData.connected && Array.isArray(customersData.items)) {
+              setDbConnected(true);
+              setCustomers(customersData.items);
+            }
+          }
+          if (suppliersRes.ok) {
+            const suppliersData = await suppliersRes.json();
+            if (!cancelled && suppliersData.connected && Array.isArray(suppliersData.items)) {
+              setDbConnected(true);
+              setSuppliers(suppliersData.items);
+            }
+          }
+          if (purchasingRes.ok) {
+            const purchasingData = await purchasingRes.json();
+            if (!cancelled && purchasingData.connected && Array.isArray(purchasingData.items)) {
+              setDbConnected(true);
+              setPurchaseOrders(purchasingData.items);
+            }
+          }
+          if (financeRes.ok) {
+            const financeData = await financeRes.json();
+            if (!cancelled && financeData.connected && Array.isArray(financeData.items)) {
+              setDbConnected(true);
+              setFinanceTxs(financeData.items);
+            }
+          }
+          if (staffRes.ok) {
+            const staffData = await staffRes.json();
+            if (!cancelled && staffData.connected && Array.isArray(staffData.items)) {
+              setDbConnected(true);
+              setStaff(staffData.items);
+            }
+          }
+          if (notificationsRes.ok) {
+            const notificationsData = await notificationsRes.json();
+            if (!cancelled && notificationsData.connected && Array.isArray(notificationsData.items)) {
+              setDbConnected(true);
+              setNotifications(notificationsData.items);
+            }
+          }
+          if (mediaRes.ok) {
+            const mediaData = await mediaRes.json();
+            if (!cancelled && mediaData.connected && Array.isArray(mediaData.items)) {
+              setDbConnected(true);
+              setMediaAssets(mediaData.items);
+            }
+          }
+          if (menusRes.ok) {
+            const menusData = await menusRes.json();
+            if (!cancelled && menusData.connected && Array.isArray(menusData.items)) {
+              setDbConnected(true);
+              setMenus(menusData.items);
+            }
+          }
+          if (auditRes.ok) {
+            const auditData = await auditRes.json();
+            if (!cancelled && auditData.connected && Array.isArray(auditData.items)) {
+              setDbConnected(true);
+              setAuditLogs(auditData.items);
+            }
+          }
+          if (warehousesRes.ok) {
+            const whData = await warehousesRes.json();
+            if (!cancelled && whData.connected && Array.isArray(whData.items) && whData.items.length > 0) {
+              setDbConnected(true);
+              setWarehouses(whData.items);
+            }
+          }
+          if (movementsRes.ok) {
+            const mvData = await movementsRes.json();
+            if (!cancelled && mvData.connected && Array.isArray(mvData.items)) {
+              setDbConnected(true);
+              setStockMovements(mvData.items);
+            }
+          }
+          if (pagesRes.ok) {
+            const pagesData = await pagesRes.json();
+            if (!cancelled && pagesData.connected && Array.isArray(pagesData.items)) {
+              setDbConnected(true);
+              setStaticPages(pagesData.items);
+            }
+          }
+          if (promotionsRes.ok) {
+            const promoData = await promotionsRes.json();
+            if (!cancelled && promoData.connected && Array.isArray(promoData.items)) {
+              setDbConnected(true);
+              setPromotions(promoData.items);
+            }
+          }
+          if (rolesRes.ok) {
+            const rolesData = await rolesRes.json();
+            if (!cancelled && rolesData.connected && Array.isArray(rolesData.items) && rolesData.items.length > 0) {
+              setDbConnected(true);
+              setRoles(rolesData.items);
+            }
+          }
+          if (inquiriesRes.ok) {
+            const inqData = await inquiriesRes.json();
+            if (!cancelled && inqData.connected && Array.isArray(inqData.items)) {
+              setDbConnected(true);
+              setInquiries(inqData.items);
+            }
+          }
+        }
+      )
+      .catch(() => {
+        // Ignore initial fetch errors
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    window.setTimeout(() => {
+      setToastMessage((curr) => (curr === msg ? null : curr));
+    }, 2800);
+  };
+
+  const recordAudit = useCallback(
+    (
+      module: AuditLogItem['module'],
+      action: string,
+      summary: string,
+      targetCode = '',
+      severity: AuditLogItem['severity'] = 'info'
+    ) => {
+      const now = new Date();
+      const pad = (n: number) => String(n).padStart(2, '0');
+      const stamp = `${pad(now.getDate())}/${pad(now.getMonth() + 1)}/${now.getFullYear()} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+      const localEntry: AuditLogItem = {
+        id: `aud-${Date.now()}`,
+        module,
+        action,
+        summary,
+        actor: 'Minh Tuấn',
+        targetCode,
+        severity,
+        createdAt: stamp,
+      };
+      setAuditLogs((prev) => [localEntry, ...prev]);
+      if (dbConnected) {
+        void fetch('/api/audit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            module,
+            action,
+            summary,
+            actor: 'Minh Tuấn',
+            targetCode,
+            severity,
+          }),
+        }).catch(() => {
+          // Ignore audit log network errors
+        });
+      }
+    },
+    [dbConnected]
+  );
+
+  const rawNavGroups: {
+    id: string;
+    label: string;
+    items: {
+      id: NavTab;
+      label: string;
+      icon: React.ComponentType<{ className?: string }>;
+    }[];
+  }[] = [
+    {
+      id: 'business',
+      label: t('navGroupBusiness'),
+      items: [
+        { id: 'dashboard', label: t('navOverview'), icon: LayoutDashboard },
+        { id: 'pos', label: t('navPos'), icon: Store },
+        { id: 'orders', label: t('navOrders'), icon: ShoppingBag },
+        { id: 'products', label: t('navProducts'), icon: Package },
+        { id: 'inventory', label: t('navInventory'), icon: Warehouse },
+        { id: 'customers', label: t('navCustomers'), icon: Users },
+        { id: 'inquiries', label: t('navInquiries'), icon: MessageSquare },
+        { id: 'promotions', label: t('navPromotions'), icon: Tag },
+        { id: 'purchasing', label: t('navPurchasing'), icon: Truck },
+        { id: 'finance', label: t('navFinance'), icon: Wallet },
+        { id: 'staff', label: t('navStaff'), icon: Briefcase },
+        { id: 'reports', label: t('navReports'), icon: BarChart3 },
+      ],
+    },
+    {
+      id: 'content',
+      label: t('navGroupContent'),
+      items: [
+        { id: 'content', label: t('navContent'), icon: FileText },
+        { id: 'pages', label: t('navPages'), icon: BookOpen },
+        { id: 'categories', label: t('navCategories'), icon: FolderTree },
+        { id: 'menus', label: t('navMenus'), icon: Compass },
+        { id: 'media', label: t('navMedia'), icon: ImageIcon },
+      ],
+    },
+    {
+      id: 'system',
+      label: t('navGroupSystem'),
+      items: [
+        { id: 'notifications', label: t('navNotifications'), icon: Bell },
+        { id: 'audit', label: t('navAudit'), icon: History },
+        { id: 'roles', label: t('navRoles'), icon: ShieldCheck },
+        { id: 'company-config', label: t('navCompanyConfig'), icon: Building2 },
+        { id: 'languages', label: t('navLanguages'), icon: Languages },
+      ],
+    },
+  ];
+
+  const navGroups = rawNavGroups
+    .map((group) => ({
+      ...group,
+      items: isStaffRole
+        ? group.items.filter((item) => !STAFF_RESTRICTED_TABS.has(item.id))
+        : group.items,
+    }))
+    .filter((group) => group.items.length > 0);
+
+  const navItems = navGroups.flatMap((g) => g.items);
+
+  const statusMeta: Record<ContentPost['status'], { text: string; color: string }> = {
+    published: { text: t('statusPublished'), color: 'text-emerald-600 dark:text-emerald-400' },
+    draft: { text: t('statusDraft'), color: 'text-slate-500 dark:text-slate-400' },
+    scheduled: { text: t('statusScheduled'), color: 'text-amber-600 dark:text-amber-400' },
+  };
+
+  const openCreatePost = () => {
+    setEditingPost(null);
+    setEditingLocale(defaultContentLocale);
+    setDraftTitle({ [defaultContentLocale]: '' });
+    setDraftSlug({ [defaultContentLocale]: '' });
+    setDraftBody({ [defaultContentLocale]: '' });
+    setDraftCategory('Tin tức');
+    setDraftStatus('draft');
+    setDraftEngine(configForm.defaultEditor);
+    setEditorModalOpen(true);
+  };
+
+  const openEditPost = (post: ContentPost, initialLocale?: string) => {
+    setPreviewPost(null);
+    setEditingPost(post);
+    setEditingLocale(initialLocale ?? (enabledLanguages.some((l) => l.code === locale) ? locale : defaultContentLocale));
+    setDraftTitle({ ...post.title });
+    setDraftSlug({ ...post.slug });
+    setDraftBody({ ...post.body });
+    setDraftCategory(post.category);
+    setDraftStatus(post.status);
+    setDraftEngine(post.editorPreference);
+    setEditorModalOpen(true);
+  };
+
+  const handleSavePost = async () => {
+    const nextTitle: LocalizedText = { ...draftTitle };
+    const nextSlug: LocalizedText = { ...draftSlug };
+    const nextBody: LocalizedText = { ...draftBody };
+
+    if (!Object.values(nextTitle).some((v) => v.trim())) {
+      nextTitle[defaultContentLocale] =
+        locale === 'vi' ? 'Bài viết chưa đặt tiêu đề' : 'Untitled article';
+    }
+
+    for (const lang of enabledLanguages) {
+      const ttl = nextTitle[lang.code]?.trim();
+      if (ttl && !nextSlug[lang.code]?.trim()) {
+        nextSlug[lang.code] = slugify(ttl);
+      }
+    }
+
+    const payload = {
+      title: nextTitle,
+      slug: nextSlug,
+      body: nextBody,
+      category: draftCategory,
+      status: draftStatus,
+      editorPreference: draftEngine,
+    };
+
+    const resolvedTitle = resolveLocalized(nextTitle, locale, defaultContentLocale);
+
+    if (editingPost) {
+      if (dbConnected) {
+        try {
+          const res = await fetch(`/api/posts/${encodeURIComponent(editingPost.id)}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (data?.item) {
+              setPosts((prev) => prev.map((p) => (p.id === editingPost.id ? data.item : p)));
+              recordAudit('content', t('editPost'), resolvedTitle, nextSlug[defaultContentLocale] ?? '');
+              showToast(t('toastSavedPost'));
+              setEditorModalOpen(false);
+              return;
+            }
+          }
+        } catch {
+          // Fall through to local update
+        }
+      }
+      setPosts((prev) =>
+        prev.map((p) =>
+          p.id === editingPost.id
+            ? { ...p, ...payload, updatedAt: '25/11/2026' }
+            : p
+        )
+      );
+      recordAudit('content', t('editPost'), resolvedTitle, nextSlug[defaultContentLocale] ?? '');
+      showToast(t('toastSavedPost'));
+    } else {
+      if (dbConnected) {
+        try {
+          const res = await fetch('/api/posts', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ...payload, author: 'Minh Tuấn' }),
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (data?.item) {
+              setPosts((prev) => [data.item, ...prev]);
+              recordAudit('content', t('createPost'), resolvedTitle, nextSlug[defaultContentLocale] ?? '');
+              showToast(t('toastCreatedPost'));
+              setEditorModalOpen(false);
+              return;
+            }
+          }
+        } catch {
+          // Fall through to local create
+        }
+      }
+      const created: ContentPost = {
+        id: `post-${Date.now()}`,
+        ...payload,
+        views: 0,
+        updatedAt: '25/11/2026',
+        author: 'Minh Tuấn',
+      };
+      setPosts((prev) => [created, ...prev]);
+      recordAudit('content', t('createPost'), resolvedTitle, nextSlug[defaultContentLocale] ?? '');
+      showToast(t('toastCreatedPost'));
+    }
+    setEditorModalOpen(false);
+  };
+
+  const filteredPosts = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = posts.filter((p) => {
+      if (statusFilter !== 'all' && p.status !== statusFilter) return false;
+      if (!q) return true;
+      const inTitles = Object.values(p.title).some((v) => v.toLowerCase().includes(q));
+      const inSlugs = Object.values(p.slug).some((v) => v.toLowerCase().includes(q));
+      return inTitles || inSlugs || p.category.toLowerCase().includes(q);
+    });
+
+    return [...list].sort((a, b) => {
+      const dir = sortDir === 'asc' ? 1 : -1;
+      if (sortKey === 'views') return (a.views - b.views) * dir;
+      if (sortKey === 'title') {
+        const ta = resolveLocalized(a.title, locale, defaultContentLocale);
+        const tb = resolveLocalized(b.title, locale, defaultContentLocale);
+        return ta.localeCompare(tb) * dir;
+      }
+      return a.updatedAt.localeCompare(b.updatedAt) * dir;
+    });
+  }, [posts, search, statusFilter, sortKey, sortDir, locale, defaultContentLocale]);
+
+  const missingTranslationsCount = useMemo(() => {
+    return posts.filter((p) =>
+      enabledLanguages.some((l) => !p.title[l.code]?.trim())
+    ).length;
+  }, [posts, enabledLanguages]);
+
+  const translationCoveragePct = useMemo(() => {
+    const totalSlots = posts.length * enabledLanguages.length;
+    if (totalSlots === 0) return 100;
+    let filled = 0;
+    for (const p of posts) {
+      for (const l of enabledLanguages) {
+        if (p.title[l.code]?.trim()) filled++;
+      }
+    }
+    return Math.round((filled / totalSlots) * 100);
+  }, [posts, enabledLanguages]);
+
+  const totalRevenue = useMemo(
+    () =>
+      orders
+        .filter((o) => o.status !== 'cancelled')
+        .reduce((sum, o) => sum + o.total, 0),
+    [orders]
+  );
+
+  const completedOrdersCount = useMemo(
+    () => orders.filter((o) => o.status === 'completed').length,
+    [orders]
+  );
+
+  const pendingOrdersCount = useMemo(
+    () => orders.filter((o) => o.status === 'pending').length,
+    [orders]
+  );
+
+  const lowStockCount = useMemo(
+    () => products.filter((p) => p.stock <= p.lowStockThreshold).length,
+    [products]
+  );
+
+  const unreadNotificationsCount = useMemo(
+    () => notifications.filter((n) => !n.read).length,
+    [notifications]
+  );
+
+  const handleMarkAllNotificationsRead = async () => {
+    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    if (dbConnected) {
+      try {
+        await fetch('/api/notifications', { method: 'PATCH' });
+      } catch {
+        // Ignore network error
+      }
+    }
+    showToast(t('toastMarkedAllRead'));
+  };
+
+  const handleToggleNotificationRead = async (item: NotificationItem) => {
+    const nextRead = !item.read;
+    setNotifications((prev) =>
+      prev.map((n) => (n.id === item.id ? { ...n, read: nextRead } : n))
+    );
+    if (dbConnected) {
+      try {
+        await fetch(`/api/notifications/${encodeURIComponent(item.id)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ read: nextRead }),
+        });
+      } catch {
+        // Ignore network error
+      }
+    }
+  };
+
+  const postCategoryNames = useMemo(() => {
+    const names = categories
+      .filter((c) => c.type === 'post')
+      .map((c) => resolveLocalized(c.name, defaultContentLocale, defaultContentLocale))
+      .filter(Boolean);
+    const fallback = ['Khuyến mãi', 'Sản phẩm', 'Tin tức', 'Hướng dẫn'];
+    const merged = names.length > 0 ? names : fallback;
+    if (draftCategory && !merged.includes(draftCategory)) {
+      return [...merged, draftCategory];
+    }
+    return merged;
+  }, [categories, defaultContentLocale, draftCategory]);
+
+  const handleSort = (key: string) => {
+    if (sortKey === key) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortKey(key);
+      setSortDir('asc');
+    }
+  };
+
+  const triggerSkeletonPreview = () => {
+    if (dbConnected) {
+      void loadFromServer(true);
+      return;
+    }
+    setIsLoadingList(true);
+    window.setTimeout(() => setIsLoadingList(false), 650);
+  };
+
+  const handleAddCustomLanguage = async (preset?: {
+    code: string;
+    name: string;
+    nativeName: string;
+  }) => {
+    const payload = preset ?? {
+      code: newLangCode,
+      name: newLangName || newLangCode.toUpperCase(),
+      nativeName: newLangName || newLangCode.toUpperCase(),
+    };
+    const ok = await addContentLanguage(payload);
+    if (ok) {
+      showToast(t('toastAddedLanguage'));
+      setNewLangCode('');
+      setNewLangName('');
+      setAddLangSlideoverOpen(false);
+    } else {
+      showToast(t('langAlreadyExists'));
+    }
+  };
+
+  const handleSaveSettings = useCallback(
+    async (scope: 'company' | 'config') => {
+      if (dbConnected) {
+        try {
+          await fetch('/api/settings', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(
+              scope === 'company' ? { company: companyForm } : { config: configForm }
+            ),
+          });
+        } catch {
+          // Ignore network error
+        }
+      }
+      recordAudit(
+        'settings',
+        scope === 'company' ? t('toastSavedCompany') : t('toastSavedConfig'),
+        scope === 'company'
+          ? companyForm.brandName
+          : `${configForm.finance.baseCurrency} · ${configForm.dateTime.timezone}`,
+        scope
+      );
+      showToast(scope === 'company' ? t('toastSavedCompany') : t('toastSavedConfig'));
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [dbConnected, companyForm, configForm, locale, recordAudit]
+  );
+
+  // Page Actions per active tab
+  const dashboardActions: PageAction[] = useMemo(
+    () => [
+      {
+        id: 'new-post',
+        label: t('actionNewPost'),
+        icon: Plus,
+        primary: true,
+        onSelect: () => {
+          setActiveTab('content');
+          openCreatePost();
+        },
+      },
+      {
+        id: 'go-config',
+        label: t('actionSettings'),
+        icon: Settings,
+        primary: true,
+        tone: 'neutral',
+        onSelect: () => setActiveTab('company-config'),
+      },
+      {
+        id: 'export-summary',
+        label: t('actionExportCsv'),
+        icon: Download,
+        onSelect: () => {
+          downloadCsv(
+            'tm-admin-orders-summary.csv',
+            [
+              t('colOrderCode'),
+              t('colCustomer'),
+              t('colTotal'),
+              t('colPayment'),
+              t('colStatus'),
+              t('colUpdated'),
+            ],
+            orders.map((o) => [
+              o.orderCode,
+              o.customerName,
+              o.total,
+              o.paymentStatus,
+              o.status,
+              o.createdAt,
+            ])
+          );
+          showToast(t('toastCsvDownloaded'));
+        },
+      },
+      {
+        id: 'export-summary-json',
+        label: t('actionExportJson'),
+        icon: FileJson,
+        onSelect: () => {
+          downloadJson('tm-admin-orders-summary.json', {
+            exportedAt: new Date().toISOString(),
+            totalOrders: orders.length,
+            totalRevenue,
+            items: orders,
+          });
+          showToast(t('toastJsonDownloaded'));
+        },
+      },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [locale, configForm.defaultEditor, defaultContentLocale, orders]
+  );
+
+  const contentActions: PageAction[] = useMemo(
+    () => [
+      {
+        id: 'create-post',
+        label: t('actionCreatePost'),
+        icon: Plus,
+        primary: true,
+        onSelect: openCreatePost,
+      },
+      {
+        id: 'refresh-posts',
+        label: t('actionRefresh'),
+        icon: RefreshCw,
+        primary: true,
+        tone: 'neutral',
+        onSelect: triggerSkeletonPreview,
+      },
+      {
+        id: 'bulk-clear',
+        label: `${t('actionClearSelection')} (${selectedIds.length})`,
+        icon: X,
+        disabled: selectedIds.length === 0,
+        onSelect: () => setSelectedIds([]),
+      },
+      {
+        id: 'export-posts',
+        label: t('actionExportList'),
+        icon: Download,
+        onSelect: () => {
+          downloadCsv(
+            'tm-admin-articles.csv',
+            [
+              t('colTitle'),
+              t('fieldSlug'),
+              t('colCategory'),
+              t('colStatus'),
+              t('colEditor'),
+              t('colViews'),
+              t('colUpdated'),
+            ],
+            filteredPosts.map((p) => [
+              resolveLocalized(p.title, locale, defaultContentLocale),
+              resolveLocalized(p.slug, locale, defaultContentLocale),
+              p.category,
+              statusMeta[p.status].text,
+              p.editorPreference,
+              p.views,
+              p.updatedAt,
+            ])
+          );
+          showToast(t('toastCsvDownloaded'));
+        },
+      },
+      {
+        id: 'export-posts-json',
+        label: t('actionExportJson'),
+        icon: FileJson,
+        onSelect: () => {
+          downloadJson('tm-admin-articles.json', {
+            exportedAt: new Date().toISOString(),
+            total: filteredPosts.length,
+            items: filteredPosts,
+          });
+          showToast(t('toastJsonDownloaded'));
+        },
+      },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [locale, selectedIds.length, configForm.defaultEditor, defaultContentLocale, filteredPosts]
+  );
+
+  const languageActions: PageAction[] = useMemo(
+    () => [
+      {
+        id: 'add-language',
+        label: t('actionAddLanguage'),
+        icon: Plus,
+        primary: true,
+        onSelect: () => setAddLangSlideoverOpen(true),
+      },
+      {
+        id: 'export-languages-csv',
+        label: t('actionExportCsv'),
+        icon: Download,
+        onSelect: () => {
+          downloadCsv(
+            'tm-admin-languages.csv',
+            [t('langColCode'), t('langColName'), t('langColRole'), t('langColState')],
+            contentLanguages.map((l) => [
+              l.code,
+              `${l.nativeName} (${l.name})`,
+              l.isDefault ? t('langRoleDefault') : t('langRoleSecondary'),
+              l.enabled ? t('langStateActive') : t('langStateDisabled'),
+            ])
+          );
+          showToast(t('toastCsvDownloaded'));
+        },
+      },
+      {
+        id: 'export-languages-json',
+        label: t('actionExportJson'),
+        icon: FileJson,
+        onSelect: () => {
+          downloadJson('tm-admin-languages.json', {
+            exportedAt: new Date().toISOString(),
+            total: contentLanguages.length,
+            items: contentLanguages,
+          });
+          showToast(t('toastJsonDownloaded'));
+        },
+      },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [locale, contentLanguages]
+  );
+
+  const statusFilterActions: PageAction[] = useMemo(
+    () => [
+      { id: 'all', label: t('filterAll'), onSelect: () => setStatusFilter('all') },
+      { id: 'published', label: t('filterPublished'), onSelect: () => setStatusFilter('published') },
+      { id: 'draft', label: t('filterDraft'), onSelect: () => setStatusFilter('draft') },
+      { id: 'scheduled', label: t('filterScheduled'), onSelect: () => setStatusFilter('scheduled') },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [locale]
+  );
+
+  const activeFilterLabel =
+    statusFilter === 'all'
+      ? t('filterAll')
+      : statusFilter === 'published'
+        ? t('filterPublished')
+        : statusFilter === 'draft'
+          ? t('filterDraft')
+          : t('filterScheduled');
+
+  const columns: GridColumn<ContentPost>[] = [
+    {
+      key: 'title',
+      label: t('colTitle'),
+      sortable: true,
+      render: (item) => {
+        const displayTitle = resolveLocalized(item.title, locale, defaultContentLocale);
+        const displaySlug = resolveLocalized(item.slug, locale, defaultContentLocale);
+        return (
+          <div className="min-w-0">
+            <div className="truncate font-medium text-slate-900 dark:text-slate-100">
+              {displayTitle}
+            </div>
+            {displaySlug && (
+              <div className="mt-0.5 truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                /{displaySlug}
+              </div>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      key: 'category',
+      label: t('colCategory'),
+      widthClass: 'w-32',
+      render: (item) => (
+        <span className="text-xs text-slate-600 dark:text-slate-300">{item.category}</span>
+      ),
+    },
+    {
+      key: 'languages',
+      label: t('colLanguages'),
+      widthClass: 'w-32',
+      render: (item) => {
+        const filled = enabledLanguages.filter((l) => item.title[l.code]?.trim());
+        return (
+          <div className="flex items-center gap-1.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+            <span>{filled.map((l) => l.code.toUpperCase()).join(' · ')}</span>
+            {filled.length < enabledLanguages.length && (
+              <span className="text-amber-600 dark:text-amber-400">
+                ({filled.length}/{enabledLanguages.length})
+              </span>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      key: 'status',
+      label: t('colStatus'),
+      widthClass: 'w-32',
+      render: (item) => (
+        <span className={cn('text-xs font-medium', statusMeta[item.status].color)}>
+          {statusMeta[item.status].text}
+        </span>
+      ),
+    },
+    {
+      key: 'editor',
+      label: t('colEditor'),
+      widthClass: 'w-24',
+      render: (item) => (
+        <span className="text-xs text-slate-500 dark:text-slate-400">
+          {item.editorPreference === 'tiptap' ? 'TipTap' : 'TinyMCE'}
+        </span>
+      ),
+    },
+    {
+      key: 'views',
+      label: t('colViews'),
+      align: 'right',
+      sortable: true,
+      widthClass: 'w-24',
+      render: (item) => (
+        <span className="text-xs text-slate-700 dark:text-slate-200">
+          {item.views.toLocaleString(locale === 'vi' ? 'vi-VN' : 'en-US')}
+        </span>
+      ),
+    },
+    {
+      key: 'updatedAt',
+      label: t('colUpdated'),
+      align: 'right',
+      sortable: true,
+      widthClass: 'w-28',
+      render: (item) => (
+        <span className="text-xs text-slate-500 dark:text-slate-400">{item.updatedAt}</span>
+      ),
+    },
+  ];
+
+  const { inline: mobileInlineActions, overflow: mobileOverflowActions } = useMemo(
+    () => mobileActionLayout(mobileBarActions, 3),
+    [mobileBarActions]
+  );
+
+  const activeNavLabel = navItems.find((n) => n.id === activeTab)?.label ?? t('navOverview');
+  const chartData = chartRange === '7d' ? REVENUE_7D : REVENUE_30D;
+
+  return (
+    <div className="relative flex min-h-screen w-full text-slate-900 dark:text-slate-100">
+      <AppBackdrop grid />
+
+      {/* Desktop Left Sidebar */}
+      <aside
+        className={cn(
+          'relative z-20 hidden shrink-0 flex-col border-r border-slate-200/80 bg-white/75 backdrop-blur-md transition-[width] duration-200 dark:border-white/[0.07] dark:bg-[#0e1117]/80 lg:flex',
+          sidebarCollapsed ? 'w-[68px]' : 'w-[244px]'
+        )}
+      >
+        <div className="flex h-14 items-center justify-between border-b border-slate-200/70 px-3.5 dark:border-white/[0.07]">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-600 font-display text-xs font-bold text-white">
+              TM
+            </div>
+            {!sidebarCollapsed && (
+              <span className="font-display truncate text-[15px] font-semibold tracking-tight text-slate-900 dark:text-white">
+                {t('brand')}
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed((c) => !c)}
+            aria-label={sidebarCollapsed ? t('expandSidebar') : t('collapseSidebar')}
+            className="flex h-7 w-7 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/8 dark:hover:text-white"
+          >
+            {sidebarCollapsed ? (
+              <ChevronRight className="h-4 w-4" />
+            ) : (
+              <ChevronLeft className="h-4 w-4" />
+            )}
+          </button>
+        </div>
+
+        <nav className="flex flex-1 flex-col gap-3 overflow-y-auto p-2.5" aria-label={t('brand')}>
+          {navGroups.map((group, groupIdx) => (
+            <div key={group.id} className="flex flex-col gap-1">
+              {!sidebarCollapsed ? (
+                <div className="px-2.5 pb-0.5 text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                  {group.label}
+                </div>
+              ) : (
+                groupIdx > 0 && (
+                  <div className="mx-2 my-1 border-t border-slate-200/70 dark:border-white/[0.07]" />
+                )
+              )}
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setActiveTab(item.id)}
+                    title={sidebarCollapsed ? item.label : undefined}
+                    className={cn(
+                      'flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] font-medium transition-colors whitespace-nowrap',
+                      active
+                        ? 'bg-indigo-600/12 text-indigo-700 dark:bg-indigo-500/18 dark:text-indigo-200'
+                        : 'text-slate-600 hover:bg-slate-200/60 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.06] dark:hover:text-slate-100',
+                      sidebarCollapsed && 'justify-center px-0'
+                    )}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </nav>
+      </aside>
+
+      {/* Mobile Navigation Drawer */}
+      <AnimatePresence>
+        {mobileMenuOpen && (
+          <div className="fixed inset-0 z-50 flex lg:hidden">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              onClick={() => setMobileMenuOpen(false)}
+              className="fixed inset-0 bg-slate-950/55 backdrop-blur-xs"
+            />
+            <motion.aside
+              initial={{ x: '-100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '-100%' }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+              className="relative z-10 flex h-full w-72 flex-col border-r border-slate-200 bg-white dark:border-white/10 dark:bg-[#10131a]"
+            >
+              <div className="flex h-14 items-center justify-between border-b border-slate-200/80 px-4 dark:border-white/10">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 font-display text-xs font-bold text-white">
+                    TM
+                  </div>
+                  <span className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+                    {t('brand')}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMobileMenuOpen(false)}
+                  aria-label={t('closeMenu')}
+                  className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-white/8"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+              <nav className="flex flex-1 flex-col gap-4 overflow-y-auto p-3">
+                {navGroups.map((group) => (
+                  <div key={group.id} className="flex flex-col gap-1">
+                    <div className="px-3 pb-1 text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                      {group.label}
+                    </div>
+                    {group.items.map((item) => {
+                      const Icon = item.icon;
+                      const active = activeTab === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            setActiveTab(item.id);
+                            setMobileMenuOpen(false);
+                          }}
+                          className={cn(
+                            'flex min-h-[44px] items-center gap-3 rounded-lg px-3 text-left text-sm font-medium transition-colors',
+                            active
+                              ? 'bg-indigo-600/12 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200'
+                              : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/[0.06]'
+                          )}
+                        >
+                          <Icon className="h-4 w-4 shrink-0" />
+                          <span>{item.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ))}
+              </nav>
+            </motion.aside>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Main Column */}
+      <div className="relative z-10 flex min-w-0 flex-1 flex-col">
+        {/* Top Glass Bar */}
+        <header className="tm-chrome-glass sticky top-0 z-30 flex h-13 shrink-0 items-center justify-between gap-4 border-b border-slate-200/80 px-3 dark:border-white/[0.07] sm:h-14 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label={t('openMenu')}
+              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-slate-600 hover:bg-slate-200/60 dark:text-slate-300 dark:hover:bg-white/8 lg:hidden"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <div className="flex min-w-0 items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+              <span className="hidden font-medium text-slate-700 dark:text-slate-200 sm:inline">
+                {companyForm.brandName}
+              </span>
+              <span className="hidden sm:inline" aria-hidden="true">
+                /
+              </span>
+              <span className="truncate text-sm font-medium text-slate-900 dark:text-slate-100 sm:text-xs">
+                {activeNavLabel}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            {/* Global Command Palette Trigger (Ctrl/Cmd + K) */}
+            <button
+              type="button"
+              onClick={() => setCmdOpen(true)}
+              aria-label={t('cmdTitle')}
+              className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center gap-2 rounded-lg border border-slate-200/80 bg-white/70 px-2.5 text-xs text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-slate-100 sm:h-8 sm:min-h-0 sm:min-w-0"
+            >
+              <Search className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden md:inline">{t('cmdTriggerLabel')}</span>
+              <kbd className="hidden rounded border border-slate-200/90 bg-slate-100/80 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 dark:border-white/10 dark:bg-white/[0.06] dark:text-slate-400 md:inline">
+                ⌘K
+              </kbd>
+            </button>
+
+            {/* Notification Bell Slideover Trigger */}
+            <button
+              type="button"
+              onClick={() => setNotiSlideoverOpen(true)}
+              aria-label={t('navNotifications')}
+              className="relative inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-200/80 bg-white/70 text-slate-600 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-300 dark:hover:bg-white/10 sm:h-8 sm:min-h-0 sm:w-8 sm:min-w-0"
+            >
+              <Bell className="h-4 w-4" />
+              {unreadNotificationsCount > 0 && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-2 right-2 h-2 w-2 rounded-full bg-indigo-600 ring-2 ring-white dark:bg-indigo-400 dark:ring-[#0e1117] sm:top-1.5 sm:right-1.5"
+                />
+              )}
+            </button>
+
+            {/* Quick Settings & Appearance Slideover Trigger (Icon-Only) */}
+            <button
+              type="button"
+              onClick={() => setQuickSettingsOpen(true)}
+              title={t('quickSettingsBtn')}
+              aria-label={t('quickSettingsTitle')}
+              className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-200/80 bg-white/70 text-slate-600 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-300 dark:hover:bg-white/10 sm:h-8 sm:min-h-0 sm:w-8 sm:min-w-0"
+            >
+              <SlidersHorizontal className="h-4 w-4" />
+            </button>
+
+            {/* Account & Role-Based Sign-In Trigger (Icon-Only) */}
+            <DropdownMenu
+              actions={
+                isAuthSignedIn && authUser
+                  ? [
+                      {
+                        id: 'account-switch',
+                        label: `${authUser.displayName} (${authUser.email})`,
+                        icon: User,
+                        onSelect: () => router.push('/login'),
+                      },
+                      {
+                        id: 'account-logout',
+                        label: t('accountSignOutAction'),
+                        icon: LogOut,
+                        tone: 'danger',
+                        onSelect: () => {
+                          void authLogout().then(() => showToast(t('toastSignedOut')));
+                        },
+                      },
+                    ]
+                  : [
+                      {
+                        id: 'account-login',
+                        label: t('accountSignInAction'),
+                        icon: LogIn,
+                        onSelect: () => router.push('/login'),
+                      },
+                    ]
+              }
+              sheetTitle={t('accountMenuLabel')}
+              widthClass="w-56"
+              trigger={({ toggle }) => (
+                <button
+                  type="button"
+                  onClick={toggle}
+                  title={isAuthSignedIn && authUser ? authUser.displayName : t('accountMenuLabel')}
+                  aria-label={t('accountMenuLabel')}
+                  className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-200/80 bg-white/70 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 sm:h-8 sm:min-h-0 sm:w-8 sm:min-w-0"
+                >
+                  {isAuthSignedIn && authUser ? (
+                    <span className="font-display text-[11px] text-indigo-600 dark:text-indigo-400">
+                      {authUser.displayName.slice(0, 2).toUpperCase()}
+                    </span>
+                  ) : (
+                    <User className="h-4 w-4" />
+                  )}
+                </button>
+              )}
+            />
+          </div>
+        </header>
+
+        {/* TAB 1: OVERVIEW */}
+        {activeTab === 'dashboard' && (
+          <Page
+            title={t('overviewTitle')}
+            subtitle={t('overviewSubtitle')}
+            actions={dashboardActions}
+          >
+            <BentoGrid>
+              <BentoCard span={3} spanSm={3} blur>
+                <div className="pt-3.5">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">{t('kpiRevenue')}</p>
+                  <p className="mt-1.5 font-display text-2xl font-semibold tracking-tight tabular-nums text-slate-900 dark:text-white">
+                    {formatMoneyWithConfig(totalRevenue, configForm)}
+                  </p>
+                  <p className="mt-1 text-xs text-emerald-600 dark:text-emerald-400">
+                    {t('kpiRevenueDelta')}
+                  </p>
+                </div>
+              </BentoCard>
+
+              <BentoCard span={3} spanSm={3} blur>
+                <div className="pt-3.5">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">{t('kpiOrders')}</p>
+                  <p className="mt-1.5 font-display text-2xl font-semibold tracking-tight tabular-nums text-slate-900 dark:text-white">
+                    {completedOrdersCount} / {orders.length}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    {t('kpiOrdersDelta')}
+                  </p>
+                </div>
+              </BentoCard>
+
+              <BentoCard span={3} spanSm={3} blur>
+                <div className="pt-3.5">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">{t('kpiPosts')}</p>
+                  <p className="mt-1.5 font-display text-2xl font-semibold tracking-tight tabular-nums text-slate-900 dark:text-white">
+                    {posts.filter((p) => p.status === 'published').length} / {posts.length}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    {t('kpiPostsSub')}
+                  </p>
+                </div>
+              </BentoCard>
+
+              <BentoCard span={3} spanSm={3} blur>
+                <div className="pt-3.5">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">{t('kpiLanguages')}</p>
+                  <p className="mt-1.5 font-display text-2xl font-semibold tracking-tight tabular-nums text-slate-900 dark:text-white">
+                    {enabledLanguages.length}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    {t('kpiLanguagesSub')}: {translationCoveragePct}%
+                  </p>
+                </div>
+              </BentoCard>
+
+              <BentoCard
+                span={8}
+                spanSm={6}
+                title={t('chartTitle')}
+                subtitle={t('chartSubtitle')}
+                action={
+                  <div className="inline-flex items-center rounded-lg border border-slate-200/80 bg-slate-100/80 p-0.5 dark:border-white/10 dark:bg-white/[0.04]">
+                    <button
+                      type="button"
+                      onClick={() => setChartRange('7d')}
+                      className={cn(
+                        'h-6 rounded-md px-2 text-[11px] font-medium transition-colors',
+                        chartRange === '7d'
+                          ? 'bg-white text-slate-900 shadow-xs dark:bg-white/12 dark:text-white'
+                          : 'text-slate-500 dark:text-slate-400'
+                      )}
+                    >
+                      {t('range7d')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setChartRange('30d')}
+                      className={cn(
+                        'h-6 rounded-md px-2 text-[11px] font-medium transition-colors',
+                        chartRange === '30d'
+                          ? 'bg-white text-slate-900 shadow-xs dark:bg-white/12 dark:text-white'
+                          : 'text-slate-500 dark:text-slate-400'
+                      )}
+                    >
+                      {t('range30d')}
+                    </button>
+                  </div>
+                }
+              >
+                <div className="mt-3 flex h-44 items-end gap-2.5 sm:gap-4">
+                  {chartData.map((bar) => (
+                    <div
+                      key={bar.labelEn}
+                      className="flex flex-1 flex-col items-center gap-2"
+                    >
+                      <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                        {bar.orders}
+                      </span>
+                      <div className="flex h-32 w-full items-end rounded-md bg-slate-200/60 p-1 dark:bg-white/[0.04]">
+                        <div
+                          style={{ height: `${bar.value}%` }}
+                          className="w-full rounded-sm bg-indigo-600/85 transition-all duration-200 dark:bg-indigo-500/80"
+                        />
+                      </div>
+                      <span className="text-xs text-slate-600 dark:text-slate-400">
+                        {locale === 'vi' ? bar.labelVi : bar.labelEn}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </BentoCard>
+
+              <BentoCard
+                span={4}
+                spanSm={6}
+                title={t('opsTitle')}
+                subtitle={t('opsSubtitle')}
+              >
+                <div className="divide-y divide-slate-200/70 text-xs dark:divide-white/[0.06]">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('orders')}
+                    className="flex w-full items-center justify-between py-2.5 text-left transition-colors hover:text-indigo-600 dark:hover:text-indigo-400"
+                  >
+                    <span className="text-slate-600 dark:text-slate-300">
+                      {t('opsPendingOrders')}
+                    </span>
+                    <span className="font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
+                      {pendingOrdersCount}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('products')}
+                    className="flex w-full items-center justify-between py-2.5 text-left transition-colors hover:text-indigo-600 dark:hover:text-indigo-400"
+                  >
+                    <span className="text-slate-600 dark:text-slate-300">{t('opsLowStock')}</span>
+                    <span className="font-mono font-medium tabular-nums text-amber-600 dark:text-amber-400">
+                      {lowStockCount}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('content')}
+                    className="flex w-full items-center justify-between py-2.5 text-left transition-colors hover:text-indigo-600 dark:hover:text-indigo-400"
+                  >
+                    <span className="text-slate-600 dark:text-slate-300">
+                      {t('opsScheduledPosts')}
+                    </span>
+                    <span className="font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
+                      {posts.filter((p) => p.status === 'scheduled').length}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('content')}
+                    className="flex w-full items-center justify-between py-2.5 text-left transition-colors hover:text-indigo-600 dark:hover:text-indigo-400"
+                  >
+                    <span className="text-slate-600 dark:text-slate-300">
+                      {t('opsMissingTranslations')}
+                    </span>
+                    <span className="font-mono font-medium tabular-nums text-indigo-600 dark:text-indigo-400">
+                      {missingTranslationsCount}
+                    </span>
+                  </button>
+                </div>
+              </BentoCard>
+
+              <BentoCard
+                span={12}
+                spanSm={6}
+                solid
+                title={t('recentPostsTitle')}
+                subtitle={t('recentPostsSubtitle')}
+                action={
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('content')}
+                    className="text-xs font-medium text-indigo-600 hover:text-indigo-500 dark:text-indigo-400"
+                  >
+                    {t('viewAll')}
+                  </button>
+                }
+                flush
+              >
+                <div className="divide-y divide-slate-200/70 dark:divide-white/[0.06]">
+                  {posts.slice(0, 4).map((post) => (
+                    <button
+                      key={post.id}
+                      type="button"
+                      onClick={() => setPreviewPost(post)}
+                      className="flex min-h-[54px] w-full items-center justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-slate-50/90 dark:hover:bg-white/[0.025]"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-[13px] font-medium text-slate-900 dark:text-slate-100">
+                          {resolveLocalized(post.title, locale, defaultContentLocale)}
+                        </p>
+                        <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+                          <span>{post.category}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className={statusMeta[post.status].color}>
+                            {statusMeta[post.status].text}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono text-[11px]">
+                            {enabledLanguages
+                              .filter((l) => post.title[l.code]?.trim())
+                              .map((l) => l.code.toUpperCase())
+                              .join(' / ')}
+                          </span>
+                        </p>
+                      </div>
+                      <span className="shrink-0 font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">
+                        {post.updatedAt}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </BentoCard>
+            </BentoGrid>
+          </Page>
+        )}
+
+        {/* TAB: POS COUNTER SALES */}
+        {activeTab === 'pos' && (
+          <PosView
+            products={products}
+            setProducts={setProducts}
+            categories={categories}
+            customers={customers}
+            setOrders={setOrders}
+            setFinanceTxs={setFinanceTxs}
+            companyBrandName={companyForm.brandName}
+            companyAddress={companyForm.address}
+            companyPhone={companyForm.phone}
+            configForm={configForm}
+            promotions={promotions}
+            onRedeemPromotion={(promo) => {
+              const nextUsed = promo.usedCount + 1;
+              setPromotions((prev) =>
+                prev.map((p) => (p.id === promo.id ? { ...p, usedCount: nextUsed } : p))
+              );
+              if (dbConnected) {
+                void fetch(`/api/promotions/${encodeURIComponent(promo.id)}`, {
+                  method: 'PATCH',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ usedCount: nextUsed }),
+                });
+              }
+            }}
+            dbConnected={dbConnected}
+            showToast={showToast}
+          />
+        )}
+
+        {/* TAB: ORDERS */}
+        {activeTab === 'orders' && (
+          <OrdersView
+            orders={orders}
+            setOrders={setOrders}
+            products={products}
+            setProducts={setProducts}
+            dbConnected={dbConnected}
+            showToast={showToast}
+          />
+        )}
+
+        {/* TAB: PRODUCTS & INVENTORY */}
+        {activeTab === 'products' && (
+          <ProductsView
+            products={products}
+            setProducts={setProducts}
+            categories={categories}
+            defaultEditor={configForm.defaultEditor}
+            allowEditorSwitch={configForm.allowEditorSwitch}
+            dbConnected={dbConnected}
+            showToast={showToast}
+          />
+        )}
+
+        {/* TAB: WAREHOUSES & STOCK LEDGER */}
+        {activeTab === 'inventory' && (
+          <InventoryView
+            warehouses={warehouses}
+            setWarehouses={setWarehouses}
+            movements={stockMovements}
+            setMovements={setStockMovements}
+            products={products}
+            setProducts={setProducts}
+            dbConnected={dbConnected}
+            showToast={showToast}
+            onRecordAudit={(action, summary, targetCode, severity) =>
+              recordAudit('products', action, summary, targetCode, severity)
+            }
+          />
+        )}
+
+        {/* TAB: CUSTOMERS */}
+        {activeTab === 'customers' && (
+          <CustomersView
+            customers={customers}
+            setCustomers={setCustomers}
+            orders={orders}
+            dbConnected={dbConnected}
+            showToast={showToast}
+          />
+        )}
+
+        {/* TAB: CUSTOMER & WHOLESALE INQUIRIES */}
+        {activeTab === 'inquiries' && (
+          <InquiriesView
+            inquiries={inquiries}
+            setInquiries={setInquiries}
+            staff={staff}
+            dbConnected={dbConnected}
+            showToast={showToast}
+            onRecordAudit={(action, summary, targetCode, severity) =>
+              recordAudit('orders', action, summary, targetCode, severity)
+            }
+          />
+        )}
+
+        {/* TAB: PROMOTIONS & VOUCHERS */}
+        {activeTab === 'promotions' && (
+          <PromotionsView
+            promotions={promotions}
+            setPromotions={setPromotions}
+            configForm={configForm}
+            dbConnected={dbConnected}
+            showToast={showToast}
+            onRecordAudit={(action, summary, targetCode, severity) =>
+              recordAudit('orders', action, summary, targetCode, severity)
+            }
+          />
+        )}
+
+        {/* TAB: PURCHASING & SUPPLIERS */}
+        {activeTab === 'purchasing' && (
+          <PurchasingView
+            purchaseOrders={purchaseOrders}
+            setPurchaseOrders={setPurchaseOrders}
+            suppliers={suppliers}
+            setSuppliers={setSuppliers}
+            products={products}
+            setProducts={setProducts}
+            dbConnected={dbConnected}
+            showToast={showToast}
+          />
+        )}
+
+        {/* TAB: FINANCE & CASHFLOW */}
+        {activeTab === 'finance' && (
+          <FinanceView
+            transactions={financeTxs}
+            setTransactions={setFinanceTxs}
+            dbConnected={dbConnected}
+            showToast={showToast}
+          />
+        )}
+
+        {/* TAB: STAFF (HR) */}
+        {activeTab === 'staff' && (
+          <StaffView
+            staff={staff}
+            setStaff={setStaff}
+            dbConnected={dbConnected}
+            showToast={showToast}
+          />
+        )}
+
+        {/* TAB: REPORTS & ANALYTICS */}
+        {activeTab === 'reports' && (
+          <ReportsView
+            orders={orders}
+            products={products}
+            financeTxs={financeTxs}
+            customers={customers}
+            staff={staff}
+            stockMovements={stockMovements}
+            configForm={configForm}
+            showToast={showToast}
+          />
+        )}
+
+        {/* TAB: NOTIFICATIONS & ACTIVITY */}
+        {activeTab === 'notifications' && (
+          <NotificationsView
+            notifications={notifications}
+            setNotifications={setNotifications}
+            dbConnected={dbConnected}
+            showToast={showToast}
+          />
+        )}
+
+        {/* TAB: ACTIVITY & AUDIT LOG */}
+        {activeTab === 'audit' && (
+          <AuditLogView logs={auditLogs} showToast={showToast} />
+        )}
+
+        {/* TAB: ROLES & PERMISSIONS */}
+        {activeTab === 'roles' && (
+          <RolesView
+            roles={roles}
+            setRoles={setRoles}
+            dbConnected={dbConnected}
+            showToast={showToast}
+            onRecordAudit={(action, summary, targetCode, severity) =>
+              recordAudit('settings', action, summary, targetCode, severity)
+            }
+          />
+        )}
+
+        {/* TAB: CATEGORIES */}
+        {activeTab === 'categories' && (
+          <CategoriesView
+            categories={categories}
+            setCategories={setCategories}
+            dbConnected={dbConnected}
+            showToast={showToast}
+          />
+        )}
+
+        {/* TAB: NAVIGATION MENUS */}
+        {activeTab === 'menus' && (
+          <MenusView
+            menus={menus}
+            setMenus={setMenus}
+            dbConnected={dbConnected}
+            showToast={showToast}
+            onRecordAudit={(action, summary, targetCode) =>
+              recordAudit('menus', action, summary, targetCode)
+            }
+          />
+        )}
+
+        {/* TAB: STATIC PAGES & SEO */}
+        {activeTab === 'pages' && (
+          <PagesView
+            pages={staticPages}
+            setPages={setStaticPages}
+            defaultEditor={configForm.defaultEditor}
+            allowEditorSwitch={configForm.allowEditorSwitch}
+            dbConnected={dbConnected}
+            showToast={showToast}
+            onRecordAudit={(action, summary, targetCode, severity) =>
+              recordAudit('content', action, summary, targetCode, severity)
+            }
+          />
+        )}
+
+        {/* TAB: MEDIA LIBRARY */}
+        {activeTab === 'media' && (
+          <MediaView
+            assets={mediaAssets}
+            setAssets={setMediaAssets}
+            dbConnected={dbConnected}
+            showToast={showToast}
+          />
+        )}
+
+        {/* TAB: CONTENT & MULTI-LANGUAGE DUAL EDITOR */}
+        {activeTab === 'content' && (
+          <Page
+            title={t('contentTitle')}
+            subtitle={t('contentSubtitle')}
+            actions={contentActions}
+            search={search}
+            onSearchChange={setSearch}
+            searchPlaceholder={t('contentSearchPlaceholder')}
+            viewMode={viewMode}
+            onViewModeChange={setViewMode}
+            filters={
+              <DropdownMenu
+                actions={statusFilterActions}
+                align="left"
+                sheetTitle={t('colStatus')}
+                widthClass="w-44"
+                trigger={({ toggle }) => (
+                  <button
+                    type="button"
+                    onClick={toggle}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200/90 bg-white/85 px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 sm:h-8 whitespace-nowrap shrink-0"
+                  >
+                    <Filter className="h-3.5 w-3.5 text-slate-400" />
+                    <span>
+                      {t('colStatus')}: {activeFilterLabel}
+                    </span>
+                    <ChevronDown className="h-3 w-3 opacity-60" />
+                  </button>
+                )}
+              />
+            }
+            footerLeft={
+              <span className="font-mono tabular-nums">
+                {filteredPosts.length} / {posts.length} {t('recordsCount')}
+                {selectedIds.length > 0 ? ` · ${t('selectedCount')} ${selectedIds.length}` : ''}
+              </span>
+            }
+            footerRight={
+              <span>
+                {t('kpiLanguages')}: {enabledLanguages.map((l) => l.code.toUpperCase()).join(' · ')}
+              </span>
+            }
+          >
+            <GridList
+              items={filteredPosts}
+              columns={columns}
+              viewMode={viewMode}
+              loading={isLoadingList}
+              selectable
+              selectedIds={selectedIds}
+              onSelectionChange={setSelectedIds}
+              sortKey={sortKey}
+              sortDir={sortDir}
+              onSort={handleSort}
+              onRowClick={(item) => setPreviewPost(item)}
+              rowActions={(item) => [
+                {
+                  id: 'preview',
+                  label: locale === 'vi' ? 'Xem nhanh (Slideover)' : 'Quick view',
+                  icon: Eye,
+                  onSelect: () => setPreviewPost(item),
+                },
+                {
+                  id: 'edit',
+                  label: t('actionEdit'),
+                  icon: Edit3,
+                  onSelect: () => openEditPost(item),
+                },
+                {
+                  id: 'toggle-publish',
+                  label:
+                    item.status === 'published' ? t('actionMoveToDraft') : t('actionPublishNow'),
+                  icon: Globe,
+                  onSelect: () => {
+                    const nextStatus = item.status === 'published' ? 'draft' : 'published';
+                    setPosts((prev) =>
+                      prev.map((p) => (p.id === item.id ? { ...p, status: nextStatus } : p))
+                    );
+                    if (dbConnected) {
+                      void fetch(`/api/posts/${encodeURIComponent(item.id)}`, {
+                        method: 'PATCH',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ status: nextStatus }),
+                      });
+                    }
+                    showToast(t('toastUpdatedStatus'));
+                  },
+                },
+                {
+                  id: 'delete',
+                  label: t('actionDelete'),
+                  icon: Trash2,
+                  tone: 'danger',
+                  onSelect: () => setDeleteTarget(item),
+                },
+              ]}
+              renderCard={(item, actionsMenu) => {
+                const displayTitle = resolveLocalized(item.title, locale, defaultContentLocale);
+                const displaySlug = resolveLocalized(item.slug, locale, defaultContentLocale);
+                const filled = enabledLanguages.filter((l) => item.title[l.code]?.trim());
+                return (
+                  <article className="glass-panel flex h-full flex-col justify-between p-4 transition-colors hover:border-indigo-500/35">
+                    <div className="flex items-start justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setPreviewPost(item)}
+                        className="min-w-0 flex-1 text-left"
+                      >
+                        <h3 className="font-display line-clamp-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                          {displayTitle}
+                        </h3>
+                        {displaySlug && (
+                          <p className="mt-1 truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                            /{displaySlug}
+                          </p>
+                        )}
+                      </button>
+                      <div className="shrink-0">{actionsMenu}</div>
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-2.5 text-xs text-slate-500 dark:border-white/[0.06] dark:text-slate-400">
+                      <div className="flex items-center gap-1.5">
+                        <span className={cn('font-medium', statusMeta[item.status].color)}>
+                          {statusMeta[item.status].text}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono text-[11px]">
+                          {filled.map((l) => l.code.toUpperCase()).join('/')}
+                        </span>
+                      </div>
+                      <span className="font-mono tabular-nums">
+                        {item.views.toLocaleString(locale === 'vi' ? 'vi-VN' : 'en-US')}{' '}
+                        {t('viewsUnit')} · {item.updatedAt}
+                      </span>
+                    </div>
+                  </article>
+                );
+              }}
+              emptyAction={
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch('');
+                    setStatusFilter('all');
+                  }}
+                  className="rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-indigo-500"
+                >
+                  {t('resetFilters')}
+                </button>
+              }
+            />
+          </Page>
+        )}
+
+        {/* TAB 3: COMPANY & SYSTEM SETTINGS */}
+        {activeTab === 'company-config' && (
+          <SettingsView
+            companyForm={companyForm}
+            setCompanyForm={setCompanyForm}
+            configForm={configForm}
+            setConfigForm={setConfigForm}
+            onSave={handleSaveSettings}
+            onOpenLanguagesTab={() => setActiveTab('languages')}
+            showToast={showToast}
+          />
+        )}
+
+        {/* TAB 4: DYNAMIC MULTI-LANGUAGE MANAGEMENT */}
+        {activeTab === 'languages' && (
+          <Page
+            title={t('languagesTitle')}
+            subtitle={t('languagesSubtitle')}
+            actions={languageActions}
+          >
+            <BentoGrid>
+              <BentoCard
+                span={12}
+                spanSm={6}
+                solid
+                title={t('langListTitle')}
+                subtitle={t('langListSubtitle')}
+                flush
+              >
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse text-left text-[13px]">
+                    <thead>
+                      <tr className="border-b border-slate-200/80 bg-slate-50/70 text-xs font-medium text-slate-500 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-slate-400">
+                        <th className="px-4 py-2.5 font-medium">{t('langColName')}</th>
+                        <th className="px-4 py-2.5 font-medium">{t('langColCode')}</th>
+                        <th className="px-4 py-2.5 font-medium">{t('langColCoverage')}</th>
+                        <th className="px-4 py-2.5 font-medium">{t('langColRole')}</th>
+                        <th className="px-4 py-2.5 font-medium">{t('langColState')}</th>
+                        <th className="w-12 px-4 py-2.5 text-right" />
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200/70 dark:divide-white/[0.06]">
+                      {contentLanguages.map((lang) => {
+                        const translatedCount = posts.filter((p) =>
+                          p.title[lang.code]?.trim()
+                        ).length;
+                        const pct =
+                          posts.length > 0 ? Math.round((translatedCount / posts.length) * 100) : 0;
+
+                        const langRowActions: PageAction[] = [
+                          {
+                            id: 'set-default',
+                            label: t('langSetDefault'),
+                            icon: Star,
+                            disabled: lang.isDefault,
+                            onSelect: () => {
+                              setDefaultContentLanguage(lang.code);
+                              showToast(t('toastUpdatedDefaultLang'));
+                            },
+                          },
+                          {
+                            id: 'toggle-enabled',
+                            label: lang.enabled ? t('langDisable') : t('langEnable'),
+                            icon: Globe,
+                            disabled: lang.isDefault,
+                            onSelect: () => {
+                              toggleContentLanguage(lang.code);
+                              showToast(t('toastToggledLang'));
+                            },
+                          },
+                        ];
+
+                        return (
+                          <tr
+                            key={lang.code}
+                            className="h-12 transition-colors hover:bg-slate-50/80 dark:hover:bg-white/[0.025]"
+                          >
+                            <td className="px-4 py-2.5 font-medium text-slate-900 dark:text-slate-100">
+                              <span>{lang.nativeName}</span>
+                              <span className="ml-2 text-xs font-normal text-slate-400">
+                                {lang.name}
+                              </span>
+                            </td>
+                            <td className="px-4 py-2.5 font-mono text-xs text-slate-600 dark:text-slate-300">
+                              {lang.code}
+                            </td>
+                            <td className="px-4 py-2.5 font-mono text-xs tabular-nums text-slate-600 dark:text-slate-300">
+                              {translatedCount}/{posts.length} ({pct}%)
+                            </td>
+                            <td className="px-4 py-2.5 text-xs text-slate-600 dark:text-slate-300">
+                              {lang.isDefault ? t('langRoleDefault') : t('langRoleSecondary')}
+                            </td>
+                            <td className="px-4 py-2.5 text-xs font-medium">
+                              <span
+                                className={
+                                  lang.enabled
+                                    ? 'text-emerald-600 dark:text-emerald-400'
+                                    : 'text-slate-400'
+                                }
+                              >
+                                {lang.enabled ? t('langStateActive') : t('langStateDisabled')}
+                              </span>
+                            </td>
+                            <td className="px-4 py-2.5 text-right">
+                              <DropdownMenu
+                                actions={langRowActions}
+                                sheetTitle={lang.nativeName}
+                                trigger={({ toggle }) => (
+                                  <button
+                                    type="button"
+                                    onClick={toggle}
+                                    aria-label={t('rowActionsLabel')}
+                                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-white/8 dark:hover:text-white"
+                                  >
+                                    <MoreHorizontal className="h-4 w-4" />
+                                  </button>
+                                )}
+                              />
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </BentoCard>
+            </BentoGrid>
+          </Page>
+        )}
+      </div>
+
+      {/* Mobile Bottom Action Bar */}
+      <nav
+        aria-label={t('pageActions')}
+        className="tm-chrome-glass fixed inset-x-0 bottom-0 z-30 flex h-14 items-center justify-between gap-2 border-t border-slate-200/80 px-3 pb-safe dark:border-white/[0.08] lg:hidden"
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          {mobileInlineActions.map((act) => {
+            const Icon = act.icon;
+            return (
+              <button
+                key={act.id}
+                type="button"
+                disabled={act.disabled}
+                onClick={act.onSelect}
+                className={cn(
+                  'inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors disabled:opacity-45 whitespace-nowrap',
+                  act.tone === 'neutral'
+                    ? 'border border-slate-200 bg-white/90 text-slate-800 dark:border-white/12 dark:bg-white/[0.06] dark:text-slate-100'
+                    : 'bg-indigo-600 text-white active:bg-indigo-700'
+                )}
+              >
+                {Icon && <Icon className="h-4 w-4 shrink-0" />}
+                <span className="truncate">{act.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {mobileOverflowActions.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setMobileOverflowOpen(true)}
+            aria-label={t('moreActions')}
+            className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg border border-slate-200/90 bg-white/90 text-slate-700 dark:border-white/12 dark:bg-white/[0.06] dark:text-slate-200"
+          >
+            <MoreHorizontal className="h-5 w-5" />
+          </button>
+        )}
+      </nav>
+
+      <BottomActionSheet
+        open={mobileOverflowOpen}
+        onClose={() => setMobileOverflowOpen(false)}
+        title={t('pageActions')}
+        actions={mobileOverflowActions}
+      />
+
+      {/* QUICK PREVIEW SLIDEOVER (keeps underlying list visible) */}
+      <ResponsiveSlideover
+        open={Boolean(previewPost)}
+        onClose={() => setPreviewPost(null)}
+        title={
+          previewPost
+            ? resolveLocalized(previewPost.title, locale, defaultContentLocale)
+            : ''
+        }
+        description={
+          previewPost
+            ? `${previewPost.category} · ${statusMeta[previewPost.status].text} · ${previewPost.updatedAt}`
+            : undefined
+        }
+        size="md"
+        footer={
+          previewPost && (
+            <>
+              <button
+                type="button"
+                onClick={() => setPreviewPost(null)}
+                className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
+              >
+                {t('close')}
+              </button>
+              <button
+                type="button"
+                onClick={() => openEditPost(previewPost)}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white hover:bg-indigo-500"
+              >
+                <Edit3 className="h-3.5 w-3.5" />
+                <span>{t('actionEdit')}</span>
+              </button>
+            </>
+          )
+        }
+      >
+        {previewPost && (
+          <div className="space-y-5">
+            <div>
+              <h4 className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                {t('colLanguages')}
+              </h4>
+              <div className="mt-2 divide-y divide-slate-200/70 rounded-xl border border-slate-200/80 dark:divide-white/[0.06] dark:border-white/10">
+                {enabledLanguages.map((lang) => {
+                  const titleVal = previewPost.title[lang.code]?.trim();
+                  const slugVal = previewPost.slug[lang.code]?.trim();
+                  return (
+                    <div
+                      key={lang.code}
+                      className="flex items-center justify-between gap-3 px-3.5 py-2.5"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-medium text-slate-900 dark:text-slate-100">
+                          {lang.nativeName}{' '}
+                          <span className="font-mono text-[11px] font-normal text-slate-400">
+                            ({lang.code})
+                          </span>
+                        </p>
+                        <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
+                          {titleVal || t('missingTranslationHint')}
+                        </p>
+                        {slugVal && (
+                          <p className="truncate font-mono text-[11px] text-slate-400">
+                            /{slugVal}
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => openEditPost(previewPost, lang.code)}
+                        className="shrink-0 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-200 dark:hover:bg-white/8"
+                      >
+                        {t('actionEdit')}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <h4 className="mb-2 text-xs font-medium text-slate-500 dark:text-slate-400">
+                {t('fieldContent')} ({locale.toUpperCase()})
+              </h4>
+              <div
+                className="tm-editor-prose rounded-xl border border-slate-200/80 bg-slate-50/50 p-4 text-sm text-slate-700 dark:border-white/10 dark:bg-white/[0.02] dark:text-slate-200"
+                dangerouslySetInnerHTML={{
+                  __html: sanitizeRichHtml(
+                    resolveLocalized(
+                      previewPost.body,
+                      locale,
+                      defaultContentLocale,
+                      `<p>${t('missingTranslationHint')}</p>`
+                    )
+                  ),
+                }}
+              />
+            </div>
+          </div>
+        )}
+      </ResponsiveSlideover>
+
+      {/* ADD LANGUAGE SLIDEOVER */}
+      <ResponsiveSlideover
+        open={addLangSlideoverOpen}
+        onClose={() => setAddLangSlideoverOpen(false)}
+        title={t('langQuickAddTitle')}
+        description={t('langQuickAddSubtitle')}
+        size="sm"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setAddLangSlideoverOpen(false)}
+              className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
+            >
+              {t('cancel')}
+            </button>
+            <button
+              type="button"
+              disabled={!newLangCode.trim()}
+              onClick={() => handleAddCustomLanguage()}
+              className="min-h-[40px] rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-45"
+            >
+              {t('langAddBtn')}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-5">
+          <div className="grid grid-cols-1 gap-2">
+            {PRESET_EXTRA_LANGUAGES.map((preset) => {
+              const exists = contentLanguages.some((l) => l.code === preset.code);
+              return (
+                <button
+                  key={preset.code}
+                  type="button"
+                  disabled={exists}
+                  onClick={() => handleAddCustomLanguage(preset)}
+                  className="flex min-h-[46px] items-center justify-between rounded-xl border border-slate-200/90 px-3.5 py-2 text-left text-sm transition-colors hover:bg-slate-50 disabled:opacity-45 dark:border-white/10 dark:hover:bg-white/[0.04]"
+                >
+                  <div>
+                    <span className="font-medium text-slate-900 dark:text-slate-100">
+                      {preset.nativeName}
+                    </span>
+                    <span className="ml-2 text-xs text-slate-500 dark:text-slate-400">
+                      {preset.name}
+                    </span>
+                  </div>
+                  <span className="font-mono text-xs text-indigo-600 dark:text-indigo-400">
+                    {exists ? '✓' : `+ ${preset.code}`}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="space-y-3 border-t border-slate-200/80 pt-4 dark:border-white/10">
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {t('langCustomCode')}
+              </span>
+              <input
+                type="text"
+                value={newLangCode}
+                onChange={(e) => setNewLangCode(e.target.value)}
+                placeholder="th, id, es..."
+                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+              />
+            </label>
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {t('langCustomName')}
+              </span>
+              <input
+                type="text"
+                value={newLangName}
+                onChange={(e) => setNewLangName(e.target.value)}
+                placeholder="Tiếng Thái / Español..."
+                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+              />
+            </label>
+          </div>
+        </div>
+      </ResponsiveSlideover>
+
+      {/* MULTI-LANGUAGE CONTENT EDITOR MODAL */}
+      <ResponsiveModal
+        open={editorModalOpen}
+        onClose={() => setEditorModalOpen(false)}
+        title={editingPost ? t('editPost') : t('createPost')}
+        description={t('editorModalDesc')}
+        size="xl"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setEditorModalOpen(false)}
+              className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
+            >
+              {t('close')}
+            </button>
+            <button
+              type="button"
+              onClick={handleSavePost}
+              className="min-h-[40px] rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white hover:bg-indigo-500"
+            >
+              {t('savePost')}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          {/* Dynamic Multi-Language Selector Strip */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2 dark:border-white/10 dark:bg-white/[0.025]">
+            <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+              {t('editingLocaleHint')}
+            </span>
+            <div className="flex flex-wrap items-center gap-1">
+              {enabledLanguages.map((lang) => {
+                const hasValue = Boolean(draftTitle[lang.code]?.trim());
+                const active = editingLocale === lang.code;
+                return (
+                  <button
+                    key={lang.code}
+                    type="button"
+                    onClick={() => setEditingLocale(lang.code)}
+                    className={cn(
+                      'inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors',
+                      active
+                        ? 'bg-indigo-600 text-white'
+                        : 'bg-white text-slate-700 hover:bg-slate-100 dark:bg-white/[0.06] dark:text-slate-300 dark:hover:bg-white/12'
+                    )}
+                  >
+                    <span>{lang.nativeName}</span>
+                    <span className="font-mono text-[10px] opacity-80">
+                      {hasValue ? '✓' : '—'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+            <label className="block sm:col-span-2">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {t('fieldTitle')} ({editingLocale.toUpperCase()})
+              </span>
+              <input
+                type="text"
+                value={draftTitle[editingLocale] ?? ''}
+                onChange={(e) =>
+                  setDraftTitle((prev) => ({ ...prev, [editingLocale]: e.target.value }))
+                }
+                placeholder={t('fieldTitlePlaceholder')}
+                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+              />
+            </label>
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {t('fieldSlug')} ({editingLocale.toUpperCase()})
+              </span>
+              <input
+                type="text"
+                value={draftSlug[editingLocale] ?? ''}
+                onChange={(e) =>
+                  setDraftSlug((prev) => ({ ...prev, [editingLocale]: e.target.value }))
+                }
+                placeholder={t('fieldSlugPlaceholder')}
+                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-2.5">
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  {t('fieldCategory')}
+                </span>
+                <select
+                  value={draftCategory}
+                  onChange={(e) => setDraftCategory(e.target.value)}
+                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+                >
+                  {postCategoryNames.map((catName) => (
+                    <option key={catName} value={catName}>
+                      {catName}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  {t('fieldStatus')}
+                </span>
+                <select
+                  value={draftStatus}
+                  onChange={(e) => setDraftStatus(e.target.value as ContentPost['status'])}
+                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+                >
+                  <option value="draft">{t('statusDraft')}</option>
+                  <option value="published">{t('statusPublished')}</option>
+                  <option value="scheduled">{t('statusScheduled')}</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <RichTextEditor
+            key={editingLocale}
+            value={draftBody[editingLocale] ?? ''}
+            onChange={(html) =>
+              setDraftBody((prev) => ({ ...prev, [editingLocale]: html }))
+            }
+            engine={draftEngine}
+            onEngineChange={setDraftEngine}
+            allowEngineSwitch={configForm.allowEditorSwitch}
+          />
+        </div>
+      </ResponsiveModal>
+
+      {/* Delete Confirm Modal */}
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          if (!deleteTarget) return;
+          const targetId = deleteTarget.id;
+          const deletedTitle = resolveLocalized(deleteTarget.title, locale, defaultContentLocale);
+          setPosts((prev) => prev.filter((p) => p.id !== targetId));
+          setSelectedIds((prev) => prev.filter((id) => id !== targetId));
+          if (dbConnected) {
+            void fetch(`/api/posts/${encodeURIComponent(targetId)}`, {
+              method: 'DELETE',
+            });
+          }
+          recordAudit('content', t('actionDelete'), deletedTitle, targetId, 'warning');
+          showToast(t('toastDeletedPost'));
+          setDeleteTarget(null);
+        }}
+        title={t('deleteConfirmTitle')}
+        message={
+          deleteTarget
+            ? `${resolveLocalized(deleteTarget.title, locale, defaultContentLocale)}`
+            : ''
+        }
+        confirmLabel={t('deleteConfirmBtn')}
+        danger
+      />
+
+      {/* QUICK NOTIFICATIONS BELL SLIDEOVER */}
+      <ResponsiveSlideover
+        open={notiSlideoverOpen}
+        onClose={() => setNotiSlideoverOpen(false)}
+        title={t('notificationsTitle')}
+        description={
+          unreadNotificationsCount > 0
+            ? `${unreadNotificationsCount} ${t('notiUnreadOnly').toLowerCase()}`
+            : t('notificationsSubtitle')
+        }
+        size="sm"
+        footer={
+          <>
+            {unreadNotificationsCount > 0 && (
+              <button
+                type="button"
+                onClick={() => void handleMarkAllNotificationsRead()}
+                className="min-h-[40px] rounded-lg border border-slate-200 px-3.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
+              >
+                {t('actionMarkAllRead')}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setNotiSlideoverOpen(false);
+                setActiveTab('notifications');
+              }}
+              className="min-h-[40px] rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white hover:bg-indigo-500"
+            >
+              {t('viewAll')}
+            </button>
+          </>
+        }
+      >
+        {notifications.length === 0 ? (
+          <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+            {t('notiEmpty')}
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-200/70 dark:divide-white/[0.06]">
+            {notifications.slice(0, 8).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => void handleToggleNotificationRead(item)}
+                className="flex w-full items-start gap-3 py-3 text-left transition-colors hover:bg-slate-50/70 dark:hover:bg-white/[0.02]"
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'mt-1.5 h-2 w-2 shrink-0 rounded-full',
+                    item.read
+                      ? 'bg-slate-300 dark:bg-slate-700'
+                      : item.severity === 'warning'
+                        ? 'bg-amber-500'
+                        : item.severity === 'success'
+                          ? 'bg-emerald-500'
+                          : 'bg-indigo-500'
+                  )}
+                />
+                <div className="min-w-0 flex-1">
+                  <p
+                    className={cn(
+                      'text-xs font-medium',
+                      item.read
+                        ? 'text-slate-600 dark:text-slate-400'
+                        : 'text-slate-900 dark:text-slate-100'
+                    )}
+                  >
+                    {item.title}
+                  </p>
+                  <p className="mt-0.5 line-clamp-2 text-xs text-slate-500 dark:text-slate-400">
+                    {item.message}
+                  </p>
+                  <p className="mt-1 font-mono text-[11px] tabular-nums text-slate-400 dark:text-slate-500">
+                    {item.actor} · {item.createdAt}
+                  </p>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+      </ResponsiveSlideover>
+
+      {/* QUICK SETTINGS & APPEARANCE SLIDEOVER */}
+      <QuickSettingsSlideover
+        open={quickSettingsOpen}
+        onClose={() => setQuickSettingsOpen(false)}
+        sidebarCollapsed={sidebarCollapsed}
+        onToggleSidebar={setSidebarCollapsed}
+        onOpenLanguages={() => setActiveTab('languages')}
+        onReloadData={() => loadFromServer(true)}
+        showToast={showToast}
+      />
+
+      {/* GLOBAL COMMAND PALETTE (Ctrl/Cmd + K) */}
+      <CommandPalette
+        open={cmdOpen}
+        onClose={() => setCmdOpen(false)}
+        items={
+          [
+            {
+              id: 'quick-pos',
+              group: 'quick',
+              label: t('navPos'),
+              subtitle: t('posSubtitle'),
+              icon: Store,
+              keywords: 'pos ban hang tai quay thanh toan',
+              onSelect: () => setActiveTab('pos'),
+            },
+            {
+              id: 'quick-new-post',
+              group: 'quick',
+              label: t('actionCreatePost'),
+              subtitle: t('navContent'),
+              icon: Plus,
+              keywords: 'article post viet bai moi',
+              onSelect: () => {
+                setActiveTab('content');
+                openCreatePost();
+              },
+            },
+            {
+              id: 'quick-appearance',
+              group: 'quick',
+              label: t('quickSettingsTitle'),
+              subtitle: t('quickSettingsDesc'),
+              icon: SlidersHorizontal,
+              keywords: 'dark light theme appearance accent cache cai dat nhanh giao dien sang toi xoa cache',
+              onSelect: () => setQuickSettingsOpen(true),
+            },
+            {
+              id: 'quick-lang',
+              group: 'quick',
+              label: locale === 'vi' ? 'Switch to English (EN)' : 'Chuyển sang Tiếng Việt (VI)',
+              icon: Globe,
+              keywords: 'language ngon ngu vi en',
+              onSelect: () => setLocale(locale === 'vi' ? 'en' : 'vi'),
+            },
+            ...navItems.map(
+              (nav): CommandItem => ({
+                id: `nav-${nav.id}`,
+                group: 'nav',
+                label: nav.label,
+                icon: nav.icon,
+                keywords: nav.id,
+                onSelect: () => setActiveTab(nav.id),
+              })
+            ),
+            ...orders.slice(0, 6).map(
+              (o): CommandItem => ({
+                id: `ord-${o.id}`,
+                group: 'record',
+                label: `${o.orderCode} · ${o.customerName}`,
+                subtitle: formatMoneyWithConfig(o.total, configForm),
+                icon: ShoppingBag,
+                keywords: `${o.orderCode} ${o.customerName} ${o.customerPhone}`,
+                onSelect: () => setActiveTab('orders'),
+              })
+            ),
+            ...products.slice(0, 8).map(
+              (p): CommandItem => ({
+                id: `prod-${p.id}`,
+                group: 'record',
+                label: resolveLocalized(p.name, locale, defaultContentLocale),
+                subtitle: `${p.sku} · ${formatMoneyWithConfig(p.price, configForm)}`,
+                icon: Package,
+                keywords: `${p.sku} ${p.categoryName}`,
+                onSelect: () => setActiveTab('products'),
+              })
+            ),
+            ...customers.slice(0, 6).map(
+              (c): CommandItem => ({
+                id: `cust-${c.id}`,
+                group: 'record',
+                label: c.name,
+                subtitle: `${c.customerCode} · ${c.phone}`,
+                icon: Users,
+                keywords: `${c.customerCode} ${c.phone} ${c.email}`,
+                onSelect: () => setActiveTab('customers'),
+              })
+            ),
+            ...posts.slice(0, 6).map(
+              (p): CommandItem => ({
+                id: `post-${p.id}`,
+                group: 'record',
+                label: resolveLocalized(p.title, locale, defaultContentLocale),
+                subtitle: p.category,
+                icon: FileText,
+                keywords: `${p.category} ${p.author}`,
+                onSelect: () => {
+                  setActiveTab('content');
+                  setPreviewPost(p);
+                },
+              })
+            ),
+            ...staff.slice(0, 6).map(
+              (s): CommandItem => ({
+                id: `stf-${s.id}`,
+                group: 'record',
+                label: s.fullName,
+                subtitle: `${s.staffCode} · ${s.department}`,
+                icon: Briefcase,
+                keywords: `${s.staffCode} ${s.department} ${s.position}`,
+                onSelect: () => setActiveTab('staff'),
+              })
+            ),
+          ] satisfies CommandItem[]
+        }
+      />
+
+      {/* Feedback Toast */}
+      <AnimatePresence>
+        {toastMessage && (
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 8 }}
+            transition={{ duration: 0.16 }}
+            className="fixed right-4 bottom-20 z-50 flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-900 px-3.5 py-2.5 text-xs font-medium text-white shadow-lg dark:border-white/15 dark:bg-white dark:text-slate-950 lg:bottom-6"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <span>{toastMessage}</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}

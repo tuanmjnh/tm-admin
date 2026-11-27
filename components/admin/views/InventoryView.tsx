@@ -1,0 +1,1335 @@
+'use client';
+
+import React, { useMemo, useState } from 'react';
+import {
+  ArrowLeftRight,
+  Building2,
+  ChevronDown,
+  Download,
+  Edit3,
+  Eye,
+  FileJson,
+  Filter,
+  MoreHorizontal,
+  Plus,
+  Star,
+  Trash2,
+  Warehouse,
+} from 'lucide-react';
+import { cn } from '@/lib/utils';
+import { downloadCsv, downloadJson } from '@/lib/csvExport';
+import { resolveLocalized } from '@/lib/i18n/messages';
+import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
+import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
+import { GridList } from '@/components/tm-ui/GridList';
+import { useI18n } from '@/components/tm-ui/I18nProvider';
+import { Page } from '@/components/tm-ui/Page';
+import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
+import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
+import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
+import type { ProductItem, StockMovementItem, WarehouseItem } from '../types';
+
+interface InventoryViewProps {
+  warehouses: WarehouseItem[];
+  setWarehouses: React.Dispatch<React.SetStateAction<WarehouseItem[]>>;
+  movements: StockMovementItem[];
+  setMovements: React.Dispatch<React.SetStateAction<StockMovementItem[]>>;
+  products: ProductItem[];
+  setProducts: React.Dispatch<React.SetStateAction<ProductItem[]>>;
+  dbConnected: boolean;
+  showToast: (msg: string) => void;
+  onRecordAudit?: (
+    action: string,
+    summary: string,
+    targetCode?: string,
+    severity?: 'info' | 'warning' | 'critical'
+  ) => void;
+}
+
+export function InventoryView({
+  warehouses,
+  setWarehouses,
+  movements,
+  setMovements,
+  products,
+  setProducts,
+  dbConnected,
+  showToast,
+  onRecordAudit,
+}: InventoryViewProps) {
+  const { locale, t, defaultContentLocale } = useI18n();
+  const [activeSubTab, setActiveSubTab] = useState<'ledger' | 'warehouses'>('ledger');
+  const [search, setSearch] = useState('');
+  const [typeFilter, setTypeFilter] = useState<'all' | StockMovementItem['type']>('all');
+  const [viewMode, setViewMode] = useState<ViewMode>('list');
+  const [detailMovement, setDetailMovement] = useState<StockMovementItem | null>(null);
+
+  // New Stock Movement Slideover
+  const [movementOpen, setMovementOpen] = useState(false);
+  const [mvType, setMvType] = useState<StockMovementItem['type']>('import');
+  const [mvProductId, setMvProductId] = useState<string>(products[0]?.id ?? '');
+  const [mvWarehouseId, setMvWarehouseId] = useState<string>(warehouses[0]?.id ?? '');
+  const [mvToWarehouseId, setMvToWarehouseId] = useState<string>(warehouses[1]?.id ?? '');
+  const [mvQuantity, setMvQuantity] = useState<number>(5);
+  const [mvDirection, setMvDirection] = useState<'in' | 'out'>('in');
+  const [mvRef, setMvRef] = useState('');
+  const [mvNote, setMvNote] = useState('');
+  const [mvError, setMvError] = useState<string | null>(null);
+
+  // Warehouse Create/Edit Slideover
+  const [whOpen, setWhOpen] = useState(false);
+  const [editingWh, setEditingWh] = useState<WarehouseItem | null>(null);
+  const [whCode, setWhCode] = useState('');
+  const [whName, setWhName] = useState('');
+  const [whType, setWhType] = useState<WarehouseItem['branchType']>('branch');
+  const [whManager, setWhManager] = useState('');
+  const [whPhone, setWhPhone] = useState('');
+  const [whAddress, setWhAddress] = useState('');
+  const [whActive, setWhActive] = useState(true);
+  const [whDefault, setWhDefault] = useState(false);
+  const [deleteWhTarget, setDeleteWhTarget] = useState<WarehouseItem | null>(null);
+
+  const typeMeta: Record<StockMovementItem['type'], { text: string; color: string }> = {
+    import: { text: t('invTypeImport'), color: 'text-emerald-600 dark:text-emerald-400' },
+    export: { text: t('invTypeExport'), color: 'text-rose-600 dark:text-rose-400' },
+    transfer: { text: t('invTypeTransfer'), color: 'text-indigo-600 dark:text-indigo-400' },
+    adjust: { text: t('invTypeAdjust'), color: 'text-amber-600 dark:text-amber-400' },
+  };
+
+  const branchTypeLabel: Record<WarehouseItem['branchType'], string> = {
+    main: t('invBranchMain'),
+    branch: t('invBranchBranch'),
+    retail: t('invBranchRetail'),
+  };
+
+  const totalUnits = useMemo(
+    () => products.reduce((sum, p) => sum + p.stock, 0),
+    [products]
+  );
+
+  const lowStockCount = useMemo(
+    () => products.filter((p) => p.stock <= p.lowStockThreshold).length,
+    [products]
+  );
+
+  const activeWarehousesCount = useMemo(
+    () => warehouses.filter((w) => w.active).length,
+    [warehouses]
+  );
+
+  const filteredMovements = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return movements.filter((m) => {
+      if (typeFilter !== 'all' && m.type !== typeFilter) return false;
+      if (!q) return true;
+      return (
+        m.movementCode.toLowerCase().includes(q) ||
+        m.productSku.toLowerCase().includes(q) ||
+        m.productName.toLowerCase().includes(q) ||
+        m.warehouseName.toLowerCase().includes(q) ||
+        m.referenceCode.toLowerCase().includes(q)
+      );
+    });
+  }, [movements, search, typeFilter]);
+
+  const selectedProduct = useMemo(
+    () => products.find((p) => p.id === mvProductId) ?? products[0],
+    [products, mvProductId]
+  );
+
+  const openNewMovement = () => {
+    setMvType('import');
+    setMvProductId(products[0]?.id ?? '');
+    setMvWarehouseId(warehouses.find((w) => w.isDefault)?.id ?? warehouses[0]?.id ?? '');
+    const secondWh = warehouses.find((w) => !w.isDefault) ?? warehouses[1] ?? warehouses[0];
+    setMvToWarehouseId(secondWh?.id ?? '');
+    setMvQuantity(5);
+    setMvDirection('in');
+    setMvRef('');
+    setMvNote('');
+    setMvError(null);
+    setMovementOpen(true);
+  };
+
+  const handleSaveMovement = async () => {
+    const product = products.find((p) => p.id === mvProductId);
+    const sourceWh = warehouses.find((w) => w.id === mvWarehouseId);
+    const destWh = warehouses.find((w) => w.id === mvToWarehouseId);
+    if (!product || !sourceWh || mvQuantity <= 0) return;
+
+    if (mvType === 'transfer' && (!destWh || destWh.id === sourceWh.id)) {
+      setMvError(t('invErrorSameWarehouse'));
+      return;
+    }
+
+    const delta =
+      mvType === 'import'
+        ? mvQuantity
+        : mvType === 'export'
+          ? -mvQuantity
+          : mvType === 'adjust'
+            ? mvDirection === 'out'
+              ? -mvQuantity
+              : mvQuantity
+            : mvQuantity;
+
+    const stockChange = mvType === 'transfer' ? 0 : delta;
+    if (product.stock + stockChange < 0) {
+      setMvError(t('invErrorNegativeStock'));
+      return;
+    }
+
+    setMvError(null);
+    const productName = resolveLocalized(product.name, locale, defaultContentLocale);
+    const nextBalance = product.stock + stockChange;
+    const prefix =
+      mvType === 'import'
+        ? 'NK'
+        : mvType === 'export'
+          ? 'XK'
+          : mvType === 'transfer'
+            ? 'CK'
+            : 'KK';
+
+    if (dbConnected) {
+      try {
+        const res = await fetch('/api/inventory/movements', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            type: mvType,
+            productId: product.id,
+            productSku: product.sku,
+            productName,
+            warehouseId: sourceWh.id,
+            warehouseName: sourceWh.name,
+            toWarehouseId: mvType === 'transfer' ? destWh?.id ?? '' : '',
+            toWarehouseName: mvType === 'transfer' ? destWh?.name ?? '' : '',
+            quantity: mvQuantity,
+            direction: mvDirection,
+            referenceCode: mvRef.trim(),
+            note: mvNote.trim(),
+            actor: 'Minh Tuấn',
+          }),
+        });
+        if (res.status === 409) {
+          setMvError(t('invErrorNegativeStock'));
+          return;
+        }
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.item) {
+            setMovements((prev) => [data.item, ...prev]);
+            if (stockChange !== 0) {
+              setProducts((prev) =>
+                prev.map((p) =>
+                  p.id === product.id
+                    ? {
+                        ...p,
+                        stock: nextBalance,
+                        status:
+                          nextBalance === 0
+                            ? 'out_of_stock'
+                            : p.status === 'out_of_stock'
+                              ? 'active'
+                              : p.status,
+                      }
+                    : p
+                )
+              );
+            }
+            onRecordAudit?.(
+              typeMeta[mvType].text,
+              `${productName} (${delta > 0 && mvType !== 'transfer' ? `+${delta}` : delta}) · ${sourceWh.name}`,
+              data.item.movementCode,
+              mvType === 'adjust' ? 'warning' : 'info'
+            );
+            showToast(t('toastSavedMovement'));
+            setMovementOpen(false);
+            return;
+          }
+        }
+      } catch {
+        // Fall through to local update
+      }
+    }
+
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const code = `${prefix}-2611-${String(Date.now()).slice(-4)}`;
+    const localItem: StockMovementItem = {
+      id: `mov-${Date.now()}`,
+      movementCode: code,
+      type: mvType,
+      productId: product.id,
+      productSku: product.sku,
+      productName,
+      warehouseId: sourceWh.id,
+      warehouseName: sourceWh.name,
+      toWarehouseId: mvType === 'transfer' ? destWh?.id ?? '' : '',
+      toWarehouseName: mvType === 'transfer' ? destWh?.name ?? '' : '',
+      quantityDelta: delta,
+      balanceAfter: nextBalance,
+      referenceCode: mvRef.trim(),
+      note: mvNote.trim(),
+      actor: 'Minh Tuấn',
+      createdAt: `${pad(now.getDate())}/${pad(now.getMonth() + 1)}/${now.getFullYear()} · ${pad(now.getHours())}:${pad(now.getMinutes())}`,
+    };
+
+    setMovements((prev) => [localItem, ...prev]);
+    if (stockChange !== 0) {
+      setProducts((prev) =>
+        prev.map((p) =>
+          p.id === product.id
+            ? {
+                ...p,
+                stock: nextBalance,
+                status:
+                  nextBalance === 0
+                    ? 'out_of_stock'
+                    : p.status === 'out_of_stock'
+                      ? 'active'
+                      : p.status,
+              }
+            : p
+        )
+      );
+    }
+    onRecordAudit?.(
+      typeMeta[mvType].text,
+      `${productName} (${delta > 0 && mvType !== 'transfer' ? `+${delta}` : delta}) · ${sourceWh.name}`,
+      code,
+      mvType === 'adjust' ? 'warning' : 'info'
+    );
+    showToast(t('toastSavedMovement'));
+    setMovementOpen(false);
+  };
+
+  const openCreateWh = () => {
+    setEditingWh(null);
+    setWhCode('');
+    setWhName('');
+    setWhType('branch');
+    setWhManager('');
+    setWhPhone('');
+    setWhAddress('');
+    setWhActive(true);
+    setWhDefault(false);
+    setWhOpen(true);
+  };
+
+  const openEditWh = (wh: WarehouseItem) => {
+    setEditingWh(wh);
+    setWhCode(wh.code);
+    setWhName(wh.name);
+    setWhType(wh.branchType);
+    setWhManager(wh.manager);
+    setWhPhone(wh.phone);
+    setWhAddress(wh.address);
+    setWhActive(wh.active);
+    setWhDefault(wh.isDefault);
+    setWhOpen(true);
+  };
+
+  const handleSaveWarehouse = async () => {
+    const code = whCode.trim().toUpperCase();
+    const name = whName.trim();
+    if (!code || !name) return;
+
+    const payload = {
+      code,
+      name,
+      branchType: whType,
+      manager: whManager.trim(),
+      phone: whPhone.trim(),
+      address: whAddress.trim(),
+      active: whActive,
+      isDefault: whDefault,
+    };
+
+    if (editingWh) {
+      if (dbConnected) {
+        try {
+          const res = await fetch(`/api/warehouses/${encodeURIComponent(editingWh.id)}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (data?.item) {
+              setWarehouses((prev) =>
+                prev.map((w) => {
+                  if (w.id === editingWh.id) return data.item;
+                  return payload.isDefault ? { ...w, isDefault: false } : w;
+                })
+              );
+              onRecordAudit?.(t('invWarehouseEditTitle'), `${code} · ${name}`, code);
+              showToast(t('toastSavedWarehouse'));
+              setWhOpen(false);
+              return;
+            }
+          }
+        } catch {
+          // Fall through
+        }
+      }
+      setWarehouses((prev) =>
+        prev.map((w) => {
+          if (w.id === editingWh.id) return { ...w, ...payload };
+          return payload.isDefault ? { ...w, isDefault: false } : w;
+        })
+      );
+      onRecordAudit?.(t('invWarehouseEditTitle'), `${code} · ${name}`, code);
+      showToast(t('toastSavedWarehouse'));
+    } else {
+      if (dbConnected) {
+        try {
+          const res = await fetch('/api/warehouses', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (data?.item) {
+              setWarehouses((prev) => [
+                ...(payload.isDefault ? prev.map((w) => ({ ...w, isDefault: false })) : prev),
+                data.item,
+              ]);
+              onRecordAudit?.(t('invWarehouseCreateTitle'), `${code} · ${name}`, code);
+              showToast(t('toastSavedWarehouse'));
+              setWhOpen(false);
+              return;
+            }
+          }
+        } catch {
+          // Fall through
+        }
+      }
+      const created: WarehouseItem = {
+        id: `wh-${Date.now()}`,
+        ...payload,
+      };
+      setWarehouses((prev) => [
+        ...(payload.isDefault ? prev.map((w) => ({ ...w, isDefault: false })) : prev),
+        created,
+      ]);
+      onRecordAudit?.(t('invWarehouseCreateTitle'), `${code} · ${name}`, code);
+      showToast(t('toastSavedWarehouse'));
+    }
+    setWhOpen(false);
+  };
+
+  const handleSetDefaultWh = async (wh: WarehouseItem) => {
+    setWarehouses((prev) => prev.map((w) => ({ ...w, isDefault: w.id === wh.id })));
+    if (dbConnected) {
+      try {
+        await fetch(`/api/warehouses/${encodeURIComponent(wh.id)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ isDefault: true }),
+        });
+      } catch {
+        // Ignore network error
+      }
+    }
+    showToast(t('toastSavedWarehouse'));
+  };
+
+  const handleExportCsv = () => {
+    downloadCsv(
+      'tm-admin-stock-ledger.csv',
+      [
+        t('invColCode'),
+        t('invColType'),
+        t('invColProduct'),
+        'SKU',
+        t('invColWarehouse'),
+        t('invColDelta'),
+        t('invColBalance'),
+        t('invFieldRef'),
+        t('invColTime'),
+      ],
+      filteredMovements.map((m) => [
+        m.movementCode,
+        typeMeta[m.type].text,
+        m.productName,
+        m.productSku,
+        m.toWarehouseName ? `${m.warehouseName} → ${m.toWarehouseName}` : m.warehouseName,
+        m.type === 'transfer' ? m.quantityDelta : m.quantityDelta > 0 ? `+${m.quantityDelta}` : m.quantityDelta,
+        m.balanceAfter,
+        m.referenceCode,
+        m.createdAt,
+      ])
+    );
+    showToast(t('toastCsvDownloaded'));
+  };
+
+  const handleExportJson = () => {
+    downloadJson('tm-admin-inventory.json', {
+      exportedAt: new Date().toISOString(),
+      warehouses,
+      movementsCount: filteredMovements.length,
+      movements: filteredMovements,
+    });
+    showToast(t('toastJsonDownloaded'));
+  };
+
+  const pageActions: PageAction[] = useMemo(
+    () => [
+      {
+        id: 'new-movement',
+        label: t('invActionNewMovement'),
+        icon: ArrowLeftRight,
+        primary: true,
+        onSelect: openNewMovement,
+      },
+      {
+        id: 'add-warehouse',
+        label: t('invActionAddWarehouse'),
+        icon: Plus,
+        primary: true,
+        tone: 'neutral',
+        onSelect: openCreateWh,
+      },
+      {
+        id: 'export-ledger',
+        label: t('actionExportCsv'),
+        icon: Download,
+        onSelect: handleExportCsv,
+      },
+      {
+        id: 'export-ledger-json',
+        label: t('actionExportJson'),
+        icon: FileJson,
+        onSelect: handleExportJson,
+      },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [locale, products, warehouses, filteredMovements]
+  );
+
+  const typeFilterActions: PageAction[] = useMemo(
+    () => [
+      { id: 'all', label: t('invTypeAll'), onSelect: () => setTypeFilter('all') },
+      { id: 'import', label: t('invTypeImport'), onSelect: () => setTypeFilter('import') },
+      { id: 'export', label: t('invTypeExport'), onSelect: () => setTypeFilter('export') },
+      { id: 'transfer', label: t('invTypeTransfer'), onSelect: () => setTypeFilter('transfer') },
+      { id: 'adjust', label: t('invTypeAdjust'), onSelect: () => setTypeFilter('adjust') },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [locale]
+  );
+
+  const columns: GridColumn<StockMovementItem>[] = [
+    {
+      key: 'code',
+      label: t('invColCode'),
+      widthClass: 'w-32',
+      render: (item) => (
+        <span className="font-mono text-xs font-medium text-slate-900 dark:text-slate-100">
+          {item.movementCode}
+        </span>
+      ),
+    },
+    {
+      key: 'type',
+      label: t('invColType'),
+      widthClass: 'w-32',
+      render: (item) => (
+        <span className={cn('text-xs font-medium', typeMeta[item.type].color)}>
+          {typeMeta[item.type].text}
+        </span>
+      ),
+    },
+    {
+      key: 'product',
+      label: t('invColProduct'),
+      render: (item) => (
+        <div className="min-w-0">
+          <div className="truncate font-medium text-slate-900 dark:text-slate-100">
+            {item.productName}
+          </div>
+          {item.productSku && (
+            <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+              {item.productSku}
+            </div>
+          )}
+        </div>
+      ),
+    },
+    {
+      key: 'warehouse',
+      label: t('invColWarehouse'),
+      render: (item) => (
+        <div className="min-w-0 text-xs text-slate-600 dark:text-slate-300">
+          <div className="truncate">{item.warehouseName}</div>
+          {item.toWarehouseName && (
+            <div className="truncate text-[11px] text-indigo-600 dark:text-indigo-400">
+              → {item.toWarehouseName}
+            </div>
+          )}
+        </div>
+      ),
+    },
+    {
+      key: 'delta',
+      label: t('invColDelta'),
+      align: 'right',
+      widthClass: 'w-24',
+      render: (item) => (
+        <span
+          className={cn(
+            'font-mono text-xs font-semibold tabular-nums',
+            item.type === 'transfer'
+              ? 'text-indigo-600 dark:text-indigo-400'
+              : item.quantityDelta >= 0
+                ? 'text-emerald-600 dark:text-emerald-400'
+                : 'text-rose-600 dark:text-rose-400'
+          )}
+        >
+          {item.type === 'transfer'
+            ? item.quantityDelta
+            : item.quantityDelta > 0
+              ? `+${item.quantityDelta}`
+              : item.quantityDelta}
+        </span>
+      ),
+    },
+    {
+      key: 'balance',
+      label: t('invColBalance'),
+      align: 'right',
+      widthClass: 'w-24',
+      render: (item) => (
+        <span className="font-mono text-xs tabular-nums text-slate-700 dark:text-slate-200">
+          {item.balanceAfter}
+        </span>
+      ),
+    },
+    {
+      key: 'time',
+      label: t('invColTime'),
+      align: 'right',
+      widthClass: 'w-36',
+      render: (item) => (
+        <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">
+          {item.createdAt}
+        </span>
+      ),
+    },
+  ];
+
+  const activeTypeLabel =
+    typeFilter === 'all' ? t('invTypeAll') : typeMeta[typeFilter].text;
+
+  return (
+    <Page
+      title={t('invTitle')}
+      subtitle={t('invSubtitle')}
+      actions={pageActions}
+      search={activeSubTab === 'ledger' ? search : undefined}
+      onSearchChange={activeSubTab === 'ledger' ? setSearch : undefined}
+      searchPlaceholder={t('invSearchPlaceholder')}
+      viewMode={activeSubTab === 'ledger' ? viewMode : undefined}
+      onViewModeChange={activeSubTab === 'ledger' ? setViewMode : undefined}
+      filters={
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-lg border border-slate-200/90 bg-white/80 p-0.5 dark:border-white/10 dark:bg-white/[0.04]">
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('ledger')}
+              className={cn(
+                'h-8 rounded-md px-3 text-xs font-medium transition-colors whitespace-nowrap',
+                activeSubTab === 'ledger'
+                  ? 'bg-indigo-600 text-white'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+              )}
+            >
+              {t('invTabLedger')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('warehouses')}
+              className={cn(
+                'h-8 rounded-md px-3 text-xs font-medium transition-colors whitespace-nowrap',
+                activeSubTab === 'warehouses'
+                  ? 'bg-indigo-600 text-white'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+              )}
+            >
+              {t('invTabWarehouses')} ({warehouses.length})
+            </button>
+          </div>
+
+          {activeSubTab === 'ledger' && (
+            <DropdownMenu
+              actions={typeFilterActions}
+              align="left"
+              sheetTitle={t('invColType')}
+              widthClass="w-48"
+              trigger={({ toggle }) => (
+                <button
+                  type="button"
+                  onClick={toggle}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200/90 bg-white/85 px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 sm:h-8 whitespace-nowrap shrink-0"
+                >
+                  <Filter className="h-3.5 w-3.5 text-slate-400" />
+                  <span>{activeTypeLabel}</span>
+                  <ChevronDown className="h-3 w-3 opacity-60" />
+                </button>
+              )}
+            />
+          )}
+        </div>
+      }
+      footerLeft={
+        <span className="font-mono tabular-nums">
+          {activeSubTab === 'ledger'
+            ? `${filteredMovements.length} / ${movements.length} ${t('recordsCount')}`
+            : `${warehouses.length} ${t('invTabWarehouses').toLowerCase()}`}
+        </span>
+      }
+    >
+      <div className="space-y-4">
+        {/* Bento KPI Summary */}
+        <BentoGrid>
+          <BentoCard span={3} spanSm={3}>
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              {t('invKpiWarehouses')}
+            </p>
+            <p className="font-display mt-2 text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">
+              {activeWarehousesCount}
+            </p>
+          </BentoCard>
+          <BentoCard span={3} spanSm={3}>
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              {t('invKpiTotalUnits')}
+            </p>
+            <p className="font-display mt-2 text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">
+              {totalUnits.toLocaleString(locale === 'vi' ? 'vi-VN' : 'en-US')}
+            </p>
+          </BentoCard>
+          <BentoCard span={3} spanSm={3}>
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              {t('invKpiMovements')}
+            </p>
+            <p className="font-display mt-2 text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">
+              {movements.length}
+            </p>
+          </BentoCard>
+          <BentoCard span={3} spanSm={3}>
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              {t('invKpiLowStock')}
+            </p>
+            <p
+              className={cn(
+                'font-display mt-2 text-2xl font-semibold tabular-nums',
+                lowStockCount > 0
+                  ? 'text-amber-600 dark:text-amber-400'
+                  : 'text-emerald-600 dark:text-emerald-400'
+              )}
+            >
+              {lowStockCount}
+            </p>
+          </BentoCard>
+        </BentoGrid>
+
+        {/* Sub-tab 1: Stock Ledger */}
+        {activeSubTab === 'ledger' && (
+          <GridList
+            items={filteredMovements}
+            columns={columns}
+            viewMode={viewMode}
+            onRowClick={(item) => setDetailMovement(item)}
+            rowActions={(item) => [
+              {
+                id: 'view',
+                label: locale === 'vi' ? 'Xem chi tiết' : 'View details',
+                icon: Eye,
+                onSelect: () => setDetailMovement(item),
+              },
+            ]}
+            renderCard={(item, actionsMenu) => (
+              <article className="glass-panel flex h-full flex-col justify-between p-4 transition-colors hover:border-indigo-500/35">
+                <div className="flex items-start justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setDetailMovement(item)}
+                    className="min-w-0 flex-1 text-left"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">
+                        {item.movementCode}
+                      </span>
+                      <span className={cn('text-xs font-medium', typeMeta[item.type].color)}>
+                        {typeMeta[item.type].text}
+                      </span>
+                    </div>
+                    <h3 className="mt-1 line-clamp-1 text-sm font-medium text-slate-900 dark:text-slate-100">
+                      {item.productName}
+                    </h3>
+                    <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
+                      {item.warehouseName}
+                      {item.toWarehouseName ? ` → ${item.toWarehouseName}` : ''}
+                    </p>
+                  </button>
+                  <div className="shrink-0">{actionsMenu}</div>
+                </div>
+                <div className="mt-3 flex items-center justify-between border-t border-slate-200/70 pt-2.5 text-xs dark:border-white/[0.06]">
+                  <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                    {item.createdAt}
+                  </span>
+                  <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                    {item.type === 'transfer'
+                      ? `${item.quantityDelta}`
+                      : item.quantityDelta > 0
+                        ? `+${item.quantityDelta}`
+                        : item.quantityDelta}{' '}
+                    · {t('invColBalance')}: {item.balanceAfter}
+                  </span>
+                </div>
+              </article>
+            )}
+          />
+        )}
+
+        {/* Sub-tab 2: Warehouses Directory */}
+        {activeSubTab === 'warehouses' && (
+          <BentoGrid>
+            {warehouses.map((wh) => {
+              const whActions: PageAction[] = [
+                {
+                  id: 'edit',
+                  label: t('actionEdit'),
+                  icon: Edit3,
+                  onSelect: () => openEditWh(wh),
+                },
+                {
+                  id: 'default',
+                  label: t('invWarehouseDefault'),
+                  icon: Star,
+                  disabled: wh.isDefault,
+                  onSelect: () => void handleSetDefaultWh(wh),
+                },
+                {
+                  id: 'delete',
+                  label: t('actionDelete'),
+                  icon: Trash2,
+                  tone: 'danger',
+                  disabled: wh.isDefault,
+                  onSelect: () => setDeleteWhTarget(wh),
+                },
+              ];
+
+              return (
+                <BentoCard key={wh.id} span={4} spanSm={3} solid>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-500/10 text-indigo-600 dark:text-indigo-400">
+                        {wh.branchType === 'retail' ? (
+                          <Building2 className="h-4 w-4" />
+                        ) : (
+                          <Warehouse className="h-4 w-4" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono text-xs font-semibold text-indigo-600 dark:text-indigo-400">
+                            {wh.code}
+                          </span>
+                          {wh.isDefault && (
+                            <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                              · {t('invWarehouseDefault')}
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="font-display mt-0.5 truncate text-sm font-semibold text-slate-900 dark:text-white">
+                          {wh.name}
+                        </h3>
+                      </div>
+                    </div>
+                    <DropdownMenu
+                      actions={whActions}
+                      sheetTitle={wh.name}
+                      trigger={({ toggle }) => (
+                        <button
+                          type="button"
+                          onClick={toggle}
+                          aria-label={t('recordActions')}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-white/8 dark:hover:text-white"
+                        >
+                          <MoreHorizontal className="h-4 w-4" />
+                        </button>
+                      )}
+                    />
+                  </div>
+
+                  <div className="mt-3 space-y-1.5 border-t border-slate-200/70 pt-3 text-xs text-slate-600 dark:border-white/[0.06] dark:text-slate-300">
+                    <p className="flex items-center justify-between gap-2">
+                      <span className="text-slate-400">{t('invFieldWhType')}</span>
+                      <span className="font-medium">{branchTypeLabel[wh.branchType]}</span>
+                    </p>
+                    <p className="flex items-center justify-between gap-2">
+                      <span className="text-slate-400">{t('invFieldWhManager')}</span>
+                      <span>{wh.manager || '—'}</span>
+                    </p>
+                    <p className="flex items-center justify-between gap-2">
+                      <span className="text-slate-400">{t('invFieldWhPhone')}</span>
+                      <span className="font-mono tabular-nums">{wh.phone || '—'}</span>
+                    </p>
+                    <p className="pt-1 text-slate-500 dark:text-slate-400">{wh.address || '—'}</p>
+                  </div>
+
+                  <div className="mt-3 flex items-center justify-between border-t border-slate-200/70 pt-2.5 text-xs dark:border-white/[0.06]">
+                    <span
+                      className={
+                        wh.active
+                          ? 'font-medium text-emerald-600 dark:text-emerald-400'
+                          : 'text-slate-400'
+                      }
+                    >
+                      {wh.active ? t('invWarehouseActive') : t('invWarehousePaused')}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => openEditWh(wh)}
+                      className="text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+                    >
+                      {t('actionEdit')}
+                    </button>
+                  </div>
+                </BentoCard>
+              );
+            })}
+          </BentoGrid>
+        )}
+      </div>
+
+      {/* MOVEMENT DETAIL SLIDEOVER */}
+      <ResponsiveSlideover
+        open={Boolean(detailMovement)}
+        onClose={() => setDetailMovement(null)}
+        title={detailMovement?.movementCode ?? ''}
+        description={
+          detailMovement
+            ? `${typeMeta[detailMovement.type].text} · ${detailMovement.createdAt}`
+            : undefined
+        }
+        size="sm"
+        footer={
+          <button
+            type="button"
+            onClick={() => setDetailMovement(null)}
+            className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
+          >
+            {t('close')}
+          </button>
+        }
+      >
+        {detailMovement && (
+          <dl className="space-y-3 text-xs">
+            <div className="flex justify-between gap-4 border-b border-slate-200/70 pb-2.5 dark:border-white/[0.06]">
+              <dt className="text-slate-500 dark:text-slate-400">{t('invColProduct')}</dt>
+              <dd className="text-right font-medium text-slate-900 dark:text-slate-100">
+                {detailMovement.productName}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-4 border-b border-slate-200/70 pb-2.5 dark:border-white/[0.06]">
+              <dt className="text-slate-500 dark:text-slate-400">SKU</dt>
+              <dd className="font-mono text-slate-700 dark:text-slate-300">
+                {detailMovement.productSku || '—'}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-4 border-b border-slate-200/70 pb-2.5 dark:border-white/[0.06]">
+              <dt className="text-slate-500 dark:text-slate-400">{t('invColWarehouse')}</dt>
+              <dd className="text-right text-slate-800 dark:text-slate-200">
+                {detailMovement.warehouseName}
+                {detailMovement.toWarehouseName ? ` → ${detailMovement.toWarehouseName}` : ''}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-4 border-b border-slate-200/70 pb-2.5 dark:border-white/[0.06]">
+              <dt className="text-slate-500 dark:text-slate-400">{t('invColDelta')}</dt>
+              <dd className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                {detailMovement.type === 'transfer'
+                  ? detailMovement.quantityDelta
+                  : detailMovement.quantityDelta > 0
+                    ? `+${detailMovement.quantityDelta}`
+                    : detailMovement.quantityDelta}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-4 border-b border-slate-200/70 pb-2.5 dark:border-white/[0.06]">
+              <dt className="text-slate-500 dark:text-slate-400">{t('invColBalance')}</dt>
+              <dd className="font-mono tabular-nums text-slate-800 dark:text-slate-200">
+                {detailMovement.balanceAfter}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-4 border-b border-slate-200/70 pb-2.5 dark:border-white/[0.06]">
+              <dt className="text-slate-500 dark:text-slate-400">{t('invFieldRef')}</dt>
+              <dd className="font-mono text-slate-700 dark:text-slate-300">
+                {detailMovement.referenceCode || '—'}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-4 border-b border-slate-200/70 pb-2.5 dark:border-white/[0.06]">
+              <dt className="text-slate-500 dark:text-slate-400">{t('auditColActor')}</dt>
+              <dd className="text-slate-800 dark:text-slate-200">{detailMovement.actor}</dd>
+            </div>
+            <div>
+              <dt className="text-slate-500 dark:text-slate-400">{t('invFieldNote')}</dt>
+              <dd className="mt-1 rounded-lg border border-slate-200/80 bg-slate-50/70 p-3 text-slate-700 dark:border-white/10 dark:bg-white/[0.02] dark:text-slate-300">
+                {detailMovement.note || '—'}
+              </dd>
+            </div>
+          </dl>
+        )}
+      </ResponsiveSlideover>
+
+      {/* CREATE STOCK MOVEMENT SLIDEOVER */}
+      <ResponsiveSlideover
+        open={movementOpen}
+        onClose={() => setMovementOpen(false)}
+        title={t('invMovementSlideoverTitle')}
+        description={t('invMovementSlideoverDesc')}
+        size="md"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setMovementOpen(false)}
+              className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
+            >
+              {t('cancel')}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSaveMovement()}
+              className="min-h-[40px] rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white hover:bg-indigo-500"
+            >
+              {t('confirm')}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {(['import', 'export', 'transfer', 'adjust'] as const).map((tp) => (
+              <button
+                key={tp}
+                type="button"
+                onClick={() => {
+                  setMvType(tp);
+                  setMvError(null);
+                }}
+                className={cn(
+                  'min-h-[38px] rounded-lg border px-2.5 text-xs font-medium transition-colors',
+                  mvType === tp
+                    ? 'border-indigo-500 bg-indigo-600 text-white'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-white/10 dark:bg-white/[0.03] dark:text-slate-300'
+                )}
+              >
+                {typeMeta[tp].text}
+              </button>
+            ))}
+          </div>
+
+          <label className="block">
+            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              {t('invFieldProduct')}
+            </span>
+            <select
+              value={mvProductId}
+              onChange={(e) => {
+                setMvProductId(e.target.value);
+                setMvError(null);
+              }}
+              className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+            >
+              {products.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.sku} · {resolveLocalized(p.name, locale, defaultContentLocale)} (Tồn: {p.stock})
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {selectedProduct && (
+            <div className="flex items-center justify-between rounded-lg border border-slate-200/80 bg-slate-50/70 px-3 py-2 text-xs dark:border-white/10 dark:bg-white/[0.025]">
+              <span className="text-slate-500 dark:text-slate-400">
+                {resolveLocalized(selectedProduct.name, locale, defaultContentLocale)}
+              </span>
+              <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                {selectedProduct.stock}
+              </span>
+            </div>
+          )}
+
+          <label className="block">
+            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              {t('invFieldWarehouse')}
+            </span>
+            <select
+              value={mvWarehouseId}
+              onChange={(e) => {
+                setMvWarehouseId(e.target.value);
+                setMvError(null);
+              }}
+              className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+            >
+              {warehouses.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.code} · {w.name}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {mvType === 'transfer' && (
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {t('invFieldToWarehouse')}
+              </span>
+              <select
+                value={mvToWarehouseId}
+                onChange={(e) => {
+                  setMvToWarehouseId(e.target.value);
+                  setMvError(null);
+                }}
+                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+              >
+                {warehouses.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.code} · {w.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {t('invFieldQuantity')}
+              </span>
+              <input
+                type="number"
+                min={1}
+                value={mvQuantity}
+                onChange={(e) => {
+                  setMvQuantity(Math.max(1, Number(e.target.value) || 1));
+                  setMvError(null);
+                }}
+                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-sm tabular-nums text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+              />
+            </label>
+
+            {mvType === 'adjust' ? (
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  {t('invFieldAdjustDirection')}
+                </span>
+                <select
+                  value={mvDirection}
+                  onChange={(e) => {
+                    setMvDirection(e.target.value as 'in' | 'out');
+                    setMvError(null);
+                  }}
+                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+                >
+                  <option value="in">{t('invDirIncrease')}</option>
+                  <option value="out">{t('invDirDecrease')}</option>
+                </select>
+              </label>
+            ) : (
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  {t('invFieldRef')}
+                </span>
+                <input
+                  type="text"
+                  value={mvRef}
+                  onChange={(e) => setMvRef(e.target.value)}
+                  placeholder="PN-2611-001"
+                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+                />
+              </label>
+            )}
+          </div>
+
+          <label className="block">
+            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              {t('invFieldNote')}
+            </span>
+            <textarea
+              rows={3}
+              value={mvNote}
+              onChange={(e) => setMvNote(e.target.value)}
+              className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white p-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+            />
+          </label>
+
+          {mvError && (
+            <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-600 dark:text-rose-400">
+              {mvError}
+            </p>
+          )}
+        </div>
+      </ResponsiveSlideover>
+
+      {/* CREATE / EDIT WAREHOUSE SLIDEOVER */}
+      <ResponsiveSlideover
+        open={whOpen}
+        onClose={() => setWhOpen(false)}
+        title={editingWh ? t('invWarehouseEditTitle') : t('invWarehouseCreateTitle')}
+        size="sm"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setWhOpen(false)}
+              className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
+            >
+              {t('cancel')}
+            </button>
+            <button
+              type="button"
+              disabled={!whCode.trim() || !whName.trim()}
+              onClick={() => void handleSaveWarehouse()}
+              className="min-h-[40px] rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-45"
+            >
+              {t('save')}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3.5">
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {t('invFieldWhCode')}
+              </span>
+              <input
+                type="text"
+                value={whCode}
+                onChange={(e) => setWhCode(e.target.value)}
+                placeholder="KHO-DN"
+                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs uppercase text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+              />
+            </label>
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {t('invFieldWhType')}
+              </span>
+              <select
+                value={whType}
+                onChange={(e) => setWhType(e.target.value as WarehouseItem['branchType'])}
+                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+              >
+                <option value="main">{t('invBranchMain')}</option>
+                <option value="branch">{t('invBranchBranch')}</option>
+                <option value="retail">{t('invBranchRetail')}</option>
+              </select>
+            </label>
+          </div>
+
+          <label className="block">
+            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              {t('invFieldWhName')}
+            </span>
+            <input
+              type="text"
+              value={whName}
+              onChange={(e) => setWhName(e.target.value)}
+              className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+            />
+          </label>
+
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {t('invFieldWhManager')}
+              </span>
+              <input
+                type="text"
+                value={whManager}
+                onChange={(e) => setWhManager(e.target.value)}
+                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+              />
+            </label>
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {t('invFieldWhPhone')}
+              </span>
+              <input
+                type="text"
+                value={whPhone}
+                onChange={(e) => setWhPhone(e.target.value)}
+                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+              />
+            </label>
+          </div>
+
+          <label className="block">
+            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              {t('invFieldWhAddress')}
+            </span>
+            <input
+              type="text"
+              value={whAddress}
+              onChange={(e) => setWhAddress(e.target.value)}
+              className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+            />
+          </label>
+
+          <div className="space-y-2 border-t border-slate-200/70 pt-3 dark:border-white/[0.06]">
+            <label className="flex items-center justify-between gap-3 text-xs text-slate-700 dark:text-slate-300">
+              <span>{t('invWarehouseActive')}</span>
+              <input
+                type="checkbox"
+                checked={whActive}
+                onChange={(e) => setWhActive(e.target.checked)}
+                className="h-4 w-4 rounded accent-indigo-600"
+              />
+            </label>
+            <label className="flex items-center justify-between gap-3 text-xs text-slate-700 dark:text-slate-300">
+              <span>{t('invWarehouseDefault')}</span>
+              <input
+                type="checkbox"
+                checked={whDefault}
+                onChange={(e) => setWhDefault(e.target.checked)}
+                className="h-4 w-4 rounded accent-indigo-600"
+              />
+            </label>
+          </div>
+        </div>
+      </ResponsiveSlideover>
+
+      <ConfirmModal
+        open={Boolean(deleteWhTarget)}
+        onClose={() => setDeleteWhTarget(null)}
+        onConfirm={() => {
+          if (!deleteWhTarget) return;
+          const targetId = deleteWhTarget.id;
+          setWarehouses((prev) => prev.filter((w) => w.id !== targetId));
+          if (dbConnected) {
+            void fetch(`/api/warehouses/${encodeURIComponent(targetId)}`, {
+              method: 'DELETE',
+            });
+          }
+          onRecordAudit?.(
+            t('actionDelete'),
+            `${deleteWhTarget.code} · ${deleteWhTarget.name}`,
+            deleteWhTarget.code,
+            'warning'
+          );
+          showToast(t('toastDeletedWarehouse'));
+          setDeleteWhTarget(null);
+        }}
+        title={t('actionDelete')}
+        message={deleteWhTarget ? `${deleteWhTarget.code} · ${deleteWhTarget.name}` : ''}
+        confirmLabel={t('deleteConfirmBtn')}
+        danger
+      />
+    </Page>
+  );
+}

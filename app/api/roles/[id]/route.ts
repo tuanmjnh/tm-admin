@@ -1,0 +1,189 @@
+import { NextRequest, NextResponse } from 'next/server';
+import mongoose from 'mongoose';
+import { getMongoConnection } from '@/server/db/mongodb';
+import { getAuditLogModel } from '@/server/models/AuditLog';
+import { getRoleModel, serializeRole, type RoleDoc } from '@/server/models/Role';
+import { getRequestId, logServerEvent } from '@/server/observability/logger';
+import { updateRoleSchema } from '@/server/validation/schemas';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+export async function PATCH(
+  req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  const requestId = getRequestId(req);
+  const { id } = await context.params;
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    return NextResponse.json(
+      { error: 'Invalid role identifier' },
+      { status: 400, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+
+  const conn = await getMongoConnection();
+  if (!conn) {
+    return NextResponse.json(
+      { connected: false, error: 'Database not configured' },
+      { status: 503, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json(
+      { error: 'Invalid JSON payload' },
+      { status: 400, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+
+  const parsed = updateRoleSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: 'Validation failed', details: parsed.error.flatten().fieldErrors },
+      { status: 400, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+
+  try {
+    const Role = getRoleModel(conn);
+    const existing = await Role.findById(id).lean();
+    if (!existing) {
+      return NextResponse.json(
+        { error: 'Role not found' },
+        { status: 404, headers: { 'X-Request-Id': requestId } }
+      );
+    }
+
+    if (existing.isSystem) {
+      if (parsed.data.isSystem === false) {
+        return NextResponse.json(
+          { error: 'Cannot downgrade a system role' },
+          { status: 403, headers: { 'X-Request-Id': requestId } }
+        );
+      }
+      if (parsed.data.code && parsed.data.code.toLowerCase() !== existing.code.toLowerCase()) {
+        return NextResponse.json(
+          { error: 'Cannot rename the code of a system role' },
+          { status: 403, headers: { 'X-Request-Id': requestId } }
+        );
+      }
+    }
+
+    const updated = await Role.findByIdAndUpdate(
+      id,
+      { $set: parsed.data },
+      { new: true, runValidators: true }
+    ).lean();
+    if (!updated) {
+      return NextResponse.json(
+        { error: 'Role not found' },
+        { status: 404, headers: { 'X-Request-Id': requestId } }
+      );
+    }
+
+    await getAuditLogModel(conn)
+      .create({
+        module: 'settings',
+        action: 'role_updated',
+        summary: `Cập nhật phân quyền vai trò ${updated.name} (${updated.code})`,
+        actor: 'Hệ thống',
+        targetCode: updated.code,
+        severity: 'info',
+      })
+      .catch(() => {});
+
+    return NextResponse.json(
+      {
+        connected: true,
+        item: serializeRole(
+          updated as unknown as RoleDoc & { _id: { toString: () => string } }
+        ),
+      },
+      { headers: { 'X-Request-Id': requestId } }
+    );
+  } catch (err: unknown) {
+    const mongoErr = err as { code?: number };
+    if (mongoErr?.code === 11000) {
+      return NextResponse.json(
+        { error: 'Role code already exists' },
+        { status: 409, headers: { 'X-Request-Id': requestId } }
+      );
+    }
+    logServerEvent('error', 'roles.update_failed', requestId, {
+      roleId: id,
+      reason: err instanceof Error ? err.message : 'unknown',
+    });
+    return NextResponse.json(
+      { error: 'Unable to update role' },
+      { status: 500, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+}
+
+export async function DELETE(
+  req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  const requestId = getRequestId(req);
+  const { id } = await context.params;
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    return NextResponse.json(
+      { error: 'Invalid role identifier' },
+      { status: 400, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+
+  const conn = await getMongoConnection();
+  if (!conn) {
+    return NextResponse.json(
+      { connected: false, error: 'Database not configured' },
+      { status: 503, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+
+  try {
+    const Role = getRoleModel(conn);
+    const existing = await Role.findById(id).lean();
+    if (!existing) {
+      return NextResponse.json(
+        { error: 'Role not found' },
+        { status: 404, headers: { 'X-Request-Id': requestId } }
+      );
+    }
+    if (existing.isSystem) {
+      return NextResponse.json(
+        { error: 'Cannot delete system role' },
+        { status: 403, headers: { 'X-Request-Id': requestId } }
+      );
+    }
+    await Role.findByIdAndDelete(id);
+    await getAuditLogModel(conn)
+      .create({
+        module: 'settings',
+        action: 'role_deleted',
+        summary: `Xóa vai trò tùy chỉnh ${existing.name} (${existing.code})`,
+        actor: 'Hệ thống',
+        targetCode: existing.code,
+        severity: 'warning',
+      })
+      .catch(() => {});
+
+    return NextResponse.json(
+      { connected: true, deleted: true },
+      { headers: { 'X-Request-Id': requestId } }
+    );
+  } catch (err) {
+    logServerEvent('error', 'roles.delete_failed', requestId, {
+      roleId: id,
+      reason: err instanceof Error ? err.message : 'unknown',
+    });
+    return NextResponse.json(
+      { error: 'Unable to delete role' },
+      { status: 500, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+}

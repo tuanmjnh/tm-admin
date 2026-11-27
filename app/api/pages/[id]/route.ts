@@ -1,0 +1,157 @@
+import { NextRequest, NextResponse } from 'next/server';
+import mongoose from 'mongoose';
+import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
+import { getMongoConnection } from '@/server/db/mongodb';
+import {
+  buildSlugIndex,
+  getStaticPageModel,
+  serializeStaticPage,
+  type StaticPageDoc,
+} from '@/server/models/StaticPage';
+import { getRequestId, logServerEvent } from '@/server/observability/logger';
+import { updateStaticPageSchema } from '@/server/validation/schemas';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+function sanitizeLocalizedHtmlMap(input: Record<string, string>): Record<string, string> {
+  const clean: Record<string, string> = {};
+  for (const [k, v] of Object.entries(input)) {
+    clean[k] = sanitizeRichHtml(v);
+  }
+  return clean;
+}
+
+export async function PATCH(
+  req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  const requestId = getRequestId(req);
+  const { id } = await context.params;
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    return NextResponse.json(
+      { error: 'Invalid page identifier' },
+      { status: 400, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+
+  const conn = await getMongoConnection();
+  if (!conn) {
+    return NextResponse.json(
+      { connected: false, error: 'Database not configured' },
+      { status: 503, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json(
+      { error: 'Invalid JSON payload' },
+      { status: 400, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+
+  const parsed = updateStaticPageSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: 'Validation failed', details: parsed.error.flatten().fieldErrors },
+      { status: 400, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+
+  try {
+    const StaticPage = getStaticPageModel(conn);
+    const updatePayload: Record<string, unknown> = { ...parsed.data };
+    if (parsed.data.slug) {
+      updatePayload.slugIndex = buildSlugIndex(parsed.data.slug);
+    }
+    if (parsed.data.body !== undefined) {
+      updatePayload.body = sanitizeLocalizedHtmlMap(parsed.data.body);
+    }
+
+    const updated = await StaticPage.findByIdAndUpdate(
+      id,
+      { $set: updatePayload },
+      { new: true, runValidators: true }
+    ).lean();
+    if (!updated) {
+      return NextResponse.json(
+        { error: 'Page not found' },
+        { status: 404, headers: { 'X-Request-Id': requestId } }
+      );
+    }
+    return NextResponse.json(
+      {
+        connected: true,
+        item: serializeStaticPage(
+          updated as unknown as StaticPageDoc & { _id: { toString: () => string } }
+        ),
+      },
+      { headers: { 'X-Request-Id': requestId } }
+    );
+  } catch (err: unknown) {
+    const mongoErr = err as { code?: number };
+    if (mongoErr?.code === 11000) {
+      return NextResponse.json(
+        { error: 'Duplicate URL slug for this language' },
+        { status: 409, headers: { 'X-Request-Id': requestId } }
+      );
+    }
+    logServerEvent('error', 'pages.update_failed', requestId, {
+      pageId: id,
+      reason: err instanceof Error ? err.message : 'unknown',
+    });
+    return NextResponse.json(
+      { error: 'Unable to update page' },
+      { status: 500, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+}
+
+export async function DELETE(
+  req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  const requestId = getRequestId(req);
+  const { id } = await context.params;
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    return NextResponse.json(
+      { error: 'Invalid page identifier' },
+      { status: 400, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+
+  const conn = await getMongoConnection();
+  if (!conn) {
+    return NextResponse.json(
+      { connected: false, error: 'Database not configured' },
+      { status: 503, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+
+  try {
+    const StaticPage = getStaticPageModel(conn);
+    const deleted = await StaticPage.findByIdAndDelete(id).lean();
+    if (!deleted) {
+      return NextResponse.json(
+        { error: 'Page not found' },
+        { status: 404, headers: { 'X-Request-Id': requestId } }
+      );
+    }
+    return NextResponse.json(
+      { connected: true, deleted: true },
+      { headers: { 'X-Request-Id': requestId } }
+    );
+  } catch (err) {
+    logServerEvent('error', 'pages.delete_failed', requestId, {
+      pageId: id,
+      reason: err instanceof Error ? err.message : 'unknown',
+    });
+    return NextResponse.json(
+      { error: 'Unable to delete page' },
+      { status: 500, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+}

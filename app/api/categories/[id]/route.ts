@@ -1,0 +1,166 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { Types } from 'mongoose';
+import { getMongoConnection } from '@/server/db/mongodb';
+import { getCategoryModel, type CategoryDoc } from '@/server/models/Category';
+import { buildSlugIndex, mapToRecord } from '@/server/models/Post';
+import { getRequestId, logServerEvent } from '@/server/observability/logger';
+import { updateCategorySchema } from '@/server/validation/schemas';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+export async function PATCH(
+  req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  const requestId = getRequestId(req);
+  const { id } = await context.params;
+  if (!Types.ObjectId.isValid(id)) {
+    return NextResponse.json(
+      { error: 'Invalid category identifier' },
+      { status: 400, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json(
+      { error: 'Invalid JSON payload' },
+      { status: 400, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+
+  const parsed = updateCategorySchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: 'Invalid category update payload' },
+      { status: 400, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+
+  if (parsed.data.parentId && parsed.data.parentId === id) {
+    return NextResponse.json(
+      { error: 'Category cannot reference itself as parent' },
+      { status: 400, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+
+  const conn = await getMongoConnection();
+  if (!conn) {
+    return NextResponse.json(
+      { connected: false, error: 'Database not configured' },
+      { status: 503, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+
+  try {
+    const Category = getCategoryModel(conn);
+    const updateDoc: Record<string, unknown> = {};
+    if (parsed.data.name !== undefined) updateDoc.name = parsed.data.name;
+    if (parsed.data.slug !== undefined) {
+      updateDoc.slug = parsed.data.slug;
+      updateDoc.slugIndex = buildSlugIndex(parsed.data.slug);
+    }
+    if (parsed.data.type !== undefined) updateDoc.type = parsed.data.type;
+    if (parsed.data.parentId !== undefined) updateDoc.parentId = parsed.data.parentId;
+    if (parsed.data.sortOrder !== undefined) updateDoc.sortOrder = parsed.data.sortOrder;
+    if (parsed.data.active !== undefined) updateDoc.active = parsed.data.active;
+
+    const updated = await Category.findByIdAndUpdate(
+      id,
+      { $set: updateDoc },
+      { new: true, runValidators: true }
+    ).lean();
+
+    if (!updated) {
+      return NextResponse.json(
+        { error: 'Category not found' },
+        { status: 404, headers: { 'X-Request-Id': requestId } }
+      );
+    }
+
+    const doc = updated as unknown as CategoryDoc & { _id: { toString: () => string } };
+    return NextResponse.json(
+      {
+        connected: true,
+        item: {
+          id: doc._id.toString(),
+          name: mapToRecord(doc.name),
+          slug: mapToRecord(doc.slug),
+          type: doc.type,
+          parentId: doc.parentId ?? null,
+          sortOrder: doc.sortOrder ?? 0,
+          active: doc.active ?? true,
+        },
+      },
+      { headers: { 'X-Request-Id': requestId } }
+    );
+  } catch (err: unknown) {
+    const mongoErr = err as { code?: number };
+    if (mongoErr?.code === 11000) {
+      return NextResponse.json(
+        { error: 'Duplicate category slug' },
+        { status: 409, headers: { 'X-Request-Id': requestId } }
+      );
+    }
+    logServerEvent('error', 'categories.update_failed', requestId, {
+      categoryId: id,
+      reason: err instanceof Error ? err.message : 'unknown',
+    });
+    return NextResponse.json(
+      { error: 'Unable to update category' },
+      { status: 500, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+}
+
+export async function DELETE(
+  req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  const requestId = getRequestId(req);
+  const { id } = await context.params;
+  if (!Types.ObjectId.isValid(id)) {
+    return NextResponse.json(
+      { error: 'Invalid category identifier' },
+      { status: 400, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+
+  const conn = await getMongoConnection();
+  if (!conn) {
+    return NextResponse.json(
+      { connected: false, error: 'Database not configured' },
+      { status: 503, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+
+  try {
+    const Category = getCategoryModel(conn);
+    const deleted = await Category.findByIdAndDelete(id).lean();
+    if (!deleted) {
+      return NextResponse.json(
+        { error: 'Category not found' },
+        { status: 404, headers: { 'X-Request-Id': requestId } }
+      );
+    }
+    // Promote any direct subcategories to top-level to prevent dangling parent references
+    await Category.updateMany({ parentId: id }, { $set: { parentId: null } }).catch(() => {});
+
+    return NextResponse.json(
+      { connected: true, deletedId: id },
+      { headers: { 'X-Request-Id': requestId } }
+    );
+  } catch (err) {
+    logServerEvent('error', 'categories.delete_failed', requestId, {
+      categoryId: id,
+      reason: err instanceof Error ? err.message : 'unknown',
+    });
+    return NextResponse.json(
+      { error: 'Unable to delete category' },
+      { status: 500, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+}

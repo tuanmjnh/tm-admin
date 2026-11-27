@@ -1,0 +1,147 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { getMongoConnection } from '@/server/db/mongodb';
+import {
+  getNotificationModel,
+  type NotificationDoc,
+} from '@/server/models/Notification';
+import { getRequestId, logServerEvent } from '@/server/observability/logger';
+import { createNotificationSchema } from '@/server/validation/schemas';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+function formatDateTime(d: Date | string | undefined): string {
+  const date = d ? new Date(d) : new Date();
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mi = String(date.getMinutes()).padStart(2, '0');
+  const dd = String(date.getDate()).padStart(2, '0');
+  const mm = String(date.getMonth() + 1).padStart(2, '0');
+  return `${hh}:${mi} · ${dd}/${mm}`;
+}
+
+function serializeNotification(doc: NotificationDoc & { _id: { toString: () => string } }) {
+  return {
+    id: doc._id.toString(),
+    title: doc.title,
+    message: doc.message ?? '',
+    category: doc.category,
+    severity: doc.severity,
+    read: doc.read ?? false,
+    actor: doc.actor ?? 'Hệ thống',
+    createdAt: formatDateTime(doc.createdAt),
+  };
+}
+
+export async function GET(req: NextRequest) {
+  const requestId = getRequestId(req);
+  const baseHeaders = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
+
+  const conn = await getMongoConnection();
+  if (!conn) {
+    return NextResponse.json({ connected: false, items: [] }, { status: 200, headers: baseHeaders });
+  }
+
+  try {
+    const Notification = getNotificationModel(conn);
+    const docs = await Notification.find().sort({ createdAt: -1 }).limit(150).lean();
+    return NextResponse.json(
+      {
+        connected: true,
+        items: docs.map((d) =>
+          serializeNotification(
+            d as unknown as NotificationDoc & { _id: { toString: () => string } }
+          )
+        ),
+      },
+      { headers: baseHeaders }
+    );
+  } catch (err) {
+    logServerEvent('error', 'notifications.get_failed', requestId, {
+      error: err instanceof Error ? err.message : 'unknown',
+    });
+    return NextResponse.json(
+      { error: 'Unable to load notifications' },
+      { status: 500, headers: baseHeaders }
+    );
+  }
+}
+
+export async function POST(req: NextRequest) {
+  const requestId = getRequestId(req);
+  const baseHeaders = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
+
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON payload' }, { status: 400, headers: baseHeaders });
+  }
+
+  const parsed = createNotificationSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: 'Invalid notification payload' },
+      { status: 400, headers: baseHeaders }
+    );
+  }
+
+  const conn = await getMongoConnection();
+  if (!conn) {
+    return NextResponse.json(
+      { connected: false, error: 'Database not configured' },
+      { status: 503, headers: baseHeaders }
+    );
+  }
+
+  try {
+    const Notification = getNotificationModel(conn);
+    const created = await Notification.create({
+      ...parsed.data,
+      read: false,
+    });
+    return NextResponse.json(
+      {
+        connected: true,
+        item: serializeNotification(
+          created.toObject() as unknown as NotificationDoc & { _id: { toString: () => string } }
+        ),
+      },
+      { status: 201, headers: baseHeaders }
+    );
+  } catch (err) {
+    logServerEvent('error', 'notifications.post_failed', requestId, {
+      error: err instanceof Error ? err.message : 'unknown',
+    });
+    return NextResponse.json(
+      { error: 'Unable to create notification' },
+      { status: 500, headers: baseHeaders }
+    );
+  }
+}
+
+export async function PATCH(req: NextRequest) {
+  const requestId = getRequestId(req);
+  const baseHeaders = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
+
+  const conn = await getMongoConnection();
+  if (!conn) {
+    return NextResponse.json(
+      { connected: false, error: 'Database not configured' },
+      { status: 503, headers: baseHeaders }
+    );
+  }
+
+  try {
+    const Notification = getNotificationModel(conn);
+    await Notification.updateMany({ read: false }, { $set: { read: true } });
+    return NextResponse.json({ connected: true, markedAllRead: true }, { headers: baseHeaders });
+  } catch (err) {
+    logServerEvent('error', 'notifications.patch_failed', requestId, {
+      error: err instanceof Error ? err.message : 'unknown',
+    });
+    return NextResponse.json(
+      { error: 'Unable to mark notifications read' },
+      { status: 500, headers: baseHeaders }
+    );
+  }
+}

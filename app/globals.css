@@ -1,0 +1,372 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ==========================================================================
+   TM-Admin Design Tokens — Linear Flat Glassmorphism & Bento UI
+   Adapted from @tuanmjnh/tm-ui base.css for Next.js / Tailwind CSS v4
+   ========================================================================== */
+
+:root {
+  --tm-canvas: #f4f5f7;
+  --tm-surface: rgba(255, 255, 255, 0.78);
+  --tm-surface-solid: #ffffff;
+  --tm-surface-subtle: #eef0f4;
+  --tm-chrome-glass: rgba(255, 255, 255, 0.84);
+  --tm-chrome-overlay: rgba(248, 249, 251, 0.94);
+  --tm-hairline: rgba(15, 23, 42, 0.085);
+  --tm-hairline-strong: rgba(15, 23, 42, 0.14);
+  --tm-inset-highlight: rgba(255, 255, 255, 0.85);
+  --tm-surface-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.65) 0%, rgba(255, 255, 255, 0) 48%);
+  --tm-panel-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --tm-radius-panel: 0.75rem;
+  --tm-orb-1: rgba(79, 70, 229, 0.11);
+  --tm-orb-2: rgba(14, 165, 233, 0.09);
+  --tm-orb-specular: rgba(255, 255, 255, 0.5);
+  --tm-grid-line: rgba(15, 23, 42, 0.045);
+  --tm-accent: #4f46e5;
+  --tm-accent-hover: #4338ca;
+  --tm-accent-soft: rgba(79, 70, 229, 0.1);
+}
+
+.dark {
+  --tm-canvas: #0b0d11;
+  --tm-surface: rgba(20, 23, 30, 0.72);
+  --tm-surface-solid: #13161d;
+  --tm-surface-subtle: #181c25;
+  --tm-chrome-glass: rgba(13, 16, 22, 0.82);
+  --tm-chrome-overlay: rgba(13, 16, 22, 0.95);
+  --tm-hairline: rgba(255, 255, 255, 0.075);
+  --tm-hairline-strong: rgba(255, 255, 255, 0.14);
+  --tm-inset-highlight: rgba(255, 255, 255, 0.06);
+  --tm-surface-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.035) 0%, rgba(255, 255, 255, 0) 42%);
+  --tm-panel-shadow: 0 1px 0 rgba(0, 0, 0, 0.35);
+  --tm-radius-panel: 0.75rem;
+  --tm-orb-1: rgba(94, 106, 210, 0.2);
+  --tm-orb-2: rgba(14, 165, 233, 0.12);
+  --tm-orb-specular: rgba(255, 255, 255, 0.16);
+  --tm-grid-line: rgba(255, 255, 255, 0.04);
+  --tm-accent: #6366f1;
+  --tm-accent-hover: #818cf8;
+  --tm-accent-soft: rgba(99, 102, 241, 0.16);
+}
+
+/* Dynamic Accent Color Palettes (overrides Tailwind indigo tokens cleanly) */
+:root[data-accent='blue'] {
+  --tm-accent: #2563eb;
+  --tm-accent-hover: #1d4ed8;
+  --tm-accent-soft: rgba(37, 99, 235, 0.12);
+  --tm-orb-1: rgba(37, 99, 235, 0.14);
+  --tm-orb-2: rgba(14, 165, 233, 0.11);
+  --color-indigo-50: #eff6ff;
+  --color-indigo-100: #dbeafe;
+  --color-indigo-200: #bfdbfe;
+  --color-indigo-300: #93c5fd;
+  --color-indigo-400: #60a5fa;
+  --color-indigo-500: #3b82f6;
+  --color-indigo-600: #2563eb;
+  --color-indigo-700: #1d4ed8;
+}
+
+:root[data-accent='emerald'] {
+  --tm-accent: #059669;
+  --tm-accent-hover: #047857;
+  --tm-accent-soft: rgba(5, 150, 105, 0.12);
+  --tm-orb-1: rgba(16, 185, 129, 0.14);
+  --tm-orb-2: rgba(20, 184, 166, 0.1);
+  --color-indigo-50: #ecfdf5;
+  --color-indigo-100: #d1fae5;
+  --color-indigo-200: #a7f3d0;
+  --color-indigo-300: #6ee7b7;
+  --color-indigo-400: #34d399;
+  --color-indigo-500: #10b981;
+  --color-indigo-600: #059669;
+  --color-indigo-700: #047857;
+}
+
+:root[data-accent='violet'] {
+  --tm-accent: #7c3aed;
+  --tm-accent-hover: #6d28d9;
+  --tm-accent-soft: rgba(124, 58, 237, 0.12);
+  --tm-orb-1: rgba(139, 92, 246, 0.16);
+  --tm-orb-2: rgba(192, 132, 252, 0.1);
+  --color-indigo-50: #f5f3ff;
+  --color-indigo-100: #ede9fe;
+  --color-indigo-200: #ddd6fe;
+  --color-indigo-300: #c4b5fd;
+  --color-indigo-400: #a78bfa;
+  --color-indigo-500: #8b5cf6;
+  --color-indigo-600: #7c3aed;
+  --color-indigo-700: #6d28d9;
+}
+
+:root[data-accent='amber'] {
+  --tm-accent: #d97706;
+  --tm-accent-hover: #b45309;
+  --tm-accent-soft: rgba(217, 119, 6, 0.12);
+  --tm-orb-1: rgba(245, 158, 11, 0.14);
+  --tm-orb-2: rgba(251, 146, 60, 0.1);
+  --color-indigo-50: #fffbeb;
+  --color-indigo-100: #fef3c7;
+  --color-indigo-200: #fde68a;
+  --color-indigo-300: #fcd34d;
+  --color-indigo-400: #fbbf24;
+  --color-indigo-500: #f59e0b;
+  --color-indigo-600: #d97706;
+  --color-indigo-700: #b45309;
+}
+
+:root[data-accent='rose'] {
+  --tm-accent: #e11d48;
+  --tm-accent-hover: #be123c;
+  --tm-accent-soft: rgba(225, 29, 72, 0.12);
+  --tm-orb-1: rgba(244, 63, 94, 0.15);
+  --tm-orb-2: rgba(251, 113, 133, 0.1);
+  --color-indigo-50: #fff1f2;
+  --color-indigo-100: #ffe4e6;
+  --color-indigo-200: #fecdd3;
+  --color-indigo-300: #fda4af;
+  --color-indigo-400: #fb7185;
+  --color-indigo-500: #f43f5e;
+  --color-indigo-600: #e11d48;
+  --color-indigo-700: #be123c;
+}
+
+/* Font Scale */
+html[data-font-scale='sm'] {
+  font-size: 14.75px;
+}
+html[data-font-scale='md'] {
+  font-size: 16px;
+}
+html[data-font-scale='lg'] {
+  font-size: 17.25px;
+}
+
+/* Panel Corner Radius */
+:root[data-radius='sharp'] {
+  --tm-radius-panel: 0.375rem;
+}
+:root[data-radius='default'] {
+  --tm-radius-panel: 0.75rem;
+}
+:root[data-radius='rounded'] {
+  --tm-radius-panel: 1rem;
+}
+
+/* Density adjustments */
+html[data-density='compact'] td,
+html[data-density='compact'] th {
+  padding-top: 0.35rem;
+  padding-bottom: 0.35rem;
+}
+html[data-density='spacious'] td,
+html[data-density='spacious'] th {
+  padding-top: 0.85rem;
+  padding-bottom: 0.85rem;
+}
+
+/* Glass & Ambient Backdrop Toggle */
+html[data-glass='off'] .tm-backdrop {
+  display: none;
+}
+html[data-glass='off'] .glass-panel {
+  background-color: var(--tm-surface-solid);
+  background-image: none;
+}
+html[data-glass='off'] .tm-chrome-glass {
+  background-color: var(--tm-surface-solid);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* Reduced Motion Preference */
+html[data-reduce-motion='true'] *,
+html[data-reduce-motion='true'] *::before,
+html[data-reduce-motion='true'] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+@theme inline {
+  --font-sans: var(--font-body), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-display), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-mono), ui-monospace, SFMono-Regular, monospace;
+}
+
+html,
+body {
+  background-color: var(--tm-canvas);
+  color: #0f172a;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.dark body {
+  color: #f1f5f9;
+  letter-spacing: 0.005em;
+}
+
+/* Frosted sticky header & bottom bar */
+.tm-chrome-glass {
+  background-color: var(--tm-chrome-glass);
+  -webkit-backdrop-filter: blur(16px) saturate(150%);
+  backdrop-filter: blur(16px) saturate(150%);
+  box-shadow: inset 0 1px 0 var(--tm-inset-highlight);
+}
+
+@supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  .tm-chrome-glass {
+    background-color: var(--tm-chrome-overlay);
+  }
+}
+
+/* Flat Linear Glassmorphism Panel */
+.glass-panel {
+  position: relative;
+  border-radius: var(--tm-radius-panel);
+  border: 1px solid var(--tm-hairline);
+  background-color: var(--tm-surface);
+  background-image: var(--tm-surface-sheen);
+  box-shadow:
+    inset 0 1px 0 var(--tm-inset-highlight),
+    var(--tm-panel-shadow);
+}
+
+.glass-panel.surface-solid {
+  background-color: var(--tm-surface-solid);
+  background-image: none;
+}
+
+.glass-blur {
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: blur(14px) saturate(140%);
+}
+
+/* Ambient AppBackdrop (matching @tuanmjnh/tm-ui) */
+.tm-backdrop {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.tm-orb {
+  position: absolute;
+  pointer-events: none;
+}
+
+.tm-orb-1 {
+  top: -22vmin;
+  right: -14vmin;
+  width: min(50rem, 72vw);
+  aspect-ratio: 1;
+  background-image:
+    radial-gradient(circle at 34% 28%, var(--tm-orb-specular) 0%, transparent 32%),
+    radial-gradient(circle at 48% 46%, var(--tm-orb-1) 0%, transparent 66%);
+}
+
+.tm-orb-2 {
+  bottom: -26vmin;
+  left: -18vmin;
+  width: min(44rem, 64vw);
+  aspect-ratio: 1;
+  background-image:
+    radial-gradient(circle at 38% 30%, var(--tm-orb-specular) 0%, transparent 34%),
+    radial-gradient(circle at 50% 50%, var(--tm-orb-2) 0%, transparent 68%);
+}
+
+.tm-iso-grid {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 400px;
+  pointer-events: none;
+  background-image:
+    repeating-linear-gradient(
+      to right,
+      var(--tm-grid-line) 0 1px,
+      transparent 1px 48px
+    ),
+    repeating-linear-gradient(
+      to bottom,
+      var(--tm-grid-line) 0 1px,
+      transparent 1px 48px
+    );
+  transform: perspective(700px) rotateX(58deg) scale(1.4);
+  transform-origin: top center;
+  -webkit-mask-image: linear-gradient(to bottom, black 0%, transparent 64%);
+  mask-image: linear-gradient(to bottom, black 0%, transparent 64%);
+}
+
+/* Rich text editor canvas typography */
+.tm-editor-prose h1 {
+  font-size: 1.5rem;
+  font-weight: 600;
+  line-height: 1.3;
+  margin-bottom: 0.75rem;
+  font-family: var(--font-display);
+}
+.tm-editor-prose h2 {
+  font-size: 1.2rem;
+  font-weight: 600;
+  line-height: 1.35;
+  margin-top: 1.1rem;
+  margin-bottom: 0.5rem;
+  font-family: var(--font-display);
+}
+.tm-editor-prose p {
+  margin-bottom: 0.65rem;
+  line-height: 1.65;
+}
+.tm-editor-prose ul {
+  list-style-type: disc;
+  padding-left: 1.4rem;
+  margin-bottom: 0.75rem;
+}
+.tm-editor-prose ol {
+  list-style-type: decimal;
+  padding-left: 1.4rem;
+  margin-bottom: 0.75rem;
+}
+.tm-editor-prose blockquote {
+  padding: 0.5rem 0.85rem;
+  margin: 0.75rem 0;
+  border-radius: 0.5rem;
+  background-color: var(--tm-surface-subtle);
+  font-style: italic;
+}
+.tm-editor-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.75rem 0;
+  font-size: 0.875rem;
+}
+.tm-editor-prose th,
+.tm-editor-prose td {
+  border: 1px solid var(--tm-hairline-strong);
+  padding: 0.45rem 0.65rem;
+  text-align: left;
+}
+.tm-editor-prose th {
+  background-color: var(--tm-surface-subtle);
+  font-weight: 600;
+}
+.tm-editor-prose a {
+  color: var(--tm-accent);
+  text-decoration: underline;
+}
+.tm-editor-prose code {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  padding: 0.1rem 0.35rem;
+  border-radius: 0.3rem;
+  background-color: var(--tm-surface-subtle);
+}
+
+/* Safe-area bottom padding for mobile PWA */
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}

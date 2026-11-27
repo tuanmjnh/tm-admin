@@ -1,0 +1,200 @@
+import { NextRequest, NextResponse } from 'next/server';
+import mongoose from 'mongoose';
+import { getMongoConnection } from '@/server/db/mongodb';
+import { getProductModel } from '@/server/models/Product';
+import {
+  getStockMovementModel,
+  serializeStockMovement,
+  type StockMovementDoc,
+} from '@/server/models/StockMovement';
+import { getRequestId, logServerEvent } from '@/server/observability/logger';
+import { createStockMovementSchema } from '@/server/validation/schemas';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+function buildMovementCode(type: 'import' | 'export' | 'transfer' | 'adjust'): string {
+  const prefix =
+    type === 'import'
+      ? 'NK'
+      : type === 'export'
+        ? 'XK'
+        : type === 'transfer'
+          ? 'CK'
+          : 'KK';
+  const suffix = String(Date.now()).slice(-4);
+  return `${prefix}-2611-${suffix}`;
+}
+
+export async function GET(req: NextRequest) {
+  const requestId = getRequestId(req);
+  const conn = await getMongoConnection();
+  if (!conn) {
+    return NextResponse.json(
+      { connected: false, items: [] },
+      { headers: { 'X-Request-Id': requestId } }
+    );
+  }
+
+  try {
+    const StockMovement = getStockMovementModel(conn);
+    const docs = await StockMovement.find().sort({ createdAt: -1 }).limit(200).lean();
+    return NextResponse.json(
+      {
+        connected: true,
+        items: docs.map((d) =>
+          serializeStockMovement(
+            d as unknown as StockMovementDoc & { _id: { toString: () => string } }
+          )
+        ),
+      },
+      { headers: { 'X-Request-Id': requestId } }
+    );
+  } catch (err) {
+    logServerEvent('error', 'inventory.movements.list_failed', requestId, {
+      reason: err instanceof Error ? err.message : 'unknown',
+    });
+    return NextResponse.json(
+      { error: 'Unable to load stock movements' },
+      { status: 500, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+}
+
+export async function POST(req: NextRequest) {
+  const requestId = getRequestId(req);
+  const conn = await getMongoConnection();
+  if (!conn) {
+    return NextResponse.json(
+      { connected: false, error: 'Database not configured' },
+      { status: 503, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json(
+      { error: 'Invalid JSON payload' },
+      { status: 400, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+
+  const parsed = createStockMovementSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: 'Validation failed', details: parsed.error.flatten().fieldErrors },
+      { status: 400, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+
+  const data = parsed.data;
+  if (data.type === 'transfer' && (!data.toWarehouseId || data.toWarehouseId === data.warehouseId)) {
+    return NextResponse.json(
+      { error: 'Destination warehouse must differ from source' },
+      { status: 400, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+
+  const Product = getProductModel(conn);
+  const StockMovement = getStockMovementModel(conn);
+
+  const quantityDelta =
+    data.type === 'import'
+      ? data.quantity
+      : data.type === 'export'
+        ? -data.quantity
+        : data.type === 'adjust'
+          ? data.direction === 'out'
+            ? -data.quantity
+            : data.quantity
+          : data.quantity; // transfer keeps total system stock unchanged
+
+  const stockChange = data.type === 'transfer' ? 0 : quantityDelta;
+  let appliedProductId: string | null = null;
+
+  try {
+    let balanceAfter = Math.max(0, quantityDelta);
+    if (mongoose.Types.ObjectId.isValid(data.productId)) {
+      if (stockChange === 0) {
+        const existingProduct = await Product.findById(data.productId).lean();
+        if (existingProduct) {
+          balanceAfter = Math.max(0, existingProduct.stock ?? 0);
+        }
+      } else {
+        // Atomic conditional update prevents negative stock under concurrent requests
+        const filter: Record<string, unknown> = { _id: data.productId };
+        if (stockChange < 0) {
+          filter.stock = { $gte: Math.abs(stockChange) };
+        }
+        const updatedProduct = await Product.findOneAndUpdate(
+          filter,
+          { $inc: { stock: stockChange } },
+          { new: true }
+        );
+        if (!updatedProduct) {
+          const exists = await Product.exists({ _id: data.productId });
+          if (exists) {
+            return NextResponse.json(
+              { error: 'Insufficient stock available for this deduction' },
+              { status: 409, headers: { 'X-Request-Id': requestId } }
+            );
+          }
+        } else {
+          appliedProductId = data.productId;
+          balanceAfter = Math.max(0, updatedProduct.stock ?? 0);
+          if (balanceAfter === 0 && updatedProduct.status === 'active') {
+            updatedProduct.status = 'out_of_stock';
+            await updatedProduct.save();
+          } else if (balanceAfter > 0 && updatedProduct.status === 'out_of_stock') {
+            updatedProduct.status = 'active';
+            await updatedProduct.save();
+          }
+        }
+      }
+    }
+
+    const created = await StockMovement.create({
+      movementCode: buildMovementCode(data.type),
+      type: data.type,
+      productId: data.productId,
+      productSku: data.productSku,
+      productName: data.productName,
+      warehouseId: data.warehouseId,
+      warehouseName: data.warehouseName,
+      toWarehouseId: data.type === 'transfer' ? data.toWarehouseId : '',
+      toWarehouseName: data.type === 'transfer' ? data.toWarehouseName : '',
+      quantityDelta,
+      balanceAfter,
+      referenceCode: data.referenceCode,
+      note: data.note,
+      actor: data.actor,
+    });
+
+    return NextResponse.json(
+      {
+        connected: true,
+        item: serializeStockMovement(
+          created as unknown as StockMovementDoc & { _id: { toString: () => string } }
+        ),
+        balanceAfter,
+      },
+      { status: 201, headers: { 'X-Request-Id': requestId } }
+    );
+  } catch (err) {
+    // Roll back atomic stock change if ledger creation fails
+    if (appliedProductId && stockChange !== 0) {
+      await Product.findByIdAndUpdate(appliedProductId, { $inc: { stock: -stockChange } }).catch(
+        () => {}
+      );
+    }
+    logServerEvent('error', 'inventory.movements.create_failed', requestId, {
+      reason: err instanceof Error ? err.message : 'unknown',
+    });
+    return NextResponse.json(
+      { error: 'Unable to record stock movement' },
+      { status: 500, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+}

@@ -1,0 +1,66 @@
+import 'server-only';
+import { Schema, type Connection, type Model } from 'mongoose';
+
+export type PurchaseOrderStatus = 'draft' | 'ordered' | 'received' | 'cancelled';
+
+export interface PurchaseOrderLine {
+  productId: string;
+  sku: string;
+  productName: string;
+  quantity: number;
+  unitCost: number;
+  lineTotal: number;
+}
+
+export interface PurchaseOrderDoc {
+  _id: string;
+  poCode: string;
+  supplierId: string;
+  supplierName: string;
+  items: PurchaseOrderLine[];
+  total: number;
+  status: PurchaseOrderStatus;
+  receivedAt: Date | null;
+  note: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const poLineSchema = new Schema<PurchaseOrderLine>(
+  {
+    productId: { type: String, default: '' },
+    sku: { type: String, default: '' },
+    productName: { type: String, required: true },
+    quantity: { type: Number, required: true, min: 1 },
+    unitCost: { type: Number, required: true, min: 0 },
+    lineTotal: { type: Number, required: true, min: 0 },
+  },
+  { _id: false }
+);
+
+const purchaseOrderSchema = new Schema<PurchaseOrderDoc>(
+  {
+    poCode: { type: String, required: true, unique: true, trim: true, uppercase: true },
+    supplierId: { type: String, default: '' },
+    supplierName: { type: String, required: true, trim: true },
+    items: { type: [poLineSchema], default: [] },
+    total: { type: Number, required: true, min: 0 },
+    status: {
+      type: String,
+      enum: ['draft', 'ordered', 'received', 'cancelled'],
+      default: 'ordered',
+    },
+    receivedAt: { type: Date, default: null },
+    note: { type: String, default: '' },
+  },
+  { timestamps: true, collection: 'purchase_orders' }
+);
+
+purchaseOrderSchema.index({ status: 1, createdAt: -1 });
+
+export function getPurchaseOrderModel(conn: Connection): Model<PurchaseOrderDoc> {
+  return (
+    (conn.models.PurchaseOrder as Model<PurchaseOrderDoc> | undefined) ??
+    conn.model<PurchaseOrderDoc>('PurchaseOrder', purchaseOrderSchema)
+  );
+}

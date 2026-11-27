@@ -1,0 +1,118 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { getMongoConnection } from '@/server/db/mongodb';
+import { mapToRecord } from '@/server/models/Post';
+import { getProductModel, type ProductDoc } from '@/server/models/Product';
+import { requireAdminOrServiceKey } from '@/server/auth/guard';
+import { getRequestId, logServerEvent } from '@/server/observability/logger';
+import { checkRateLimit } from '@/server/security/rateLimit';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+const ALLOWED_STATUSES = new Set(['active', 'draft', 'out_of_stock']);
+const ALLOWED_SORTS: Record<string, Record<string, 1 | -1>> = {
+  updated_desc: { updatedAt: -1 },
+  price_asc: { price: 1 },
+  price_desc: { price: -1 },
+  stock_asc: { stock: 1 },
+  sku_asc: { sku: 1 },
+};
+
+/**
+ * Authenticated Service API v1: Full Catalog Feed for TM-Site SSR & ERP Sync.
+ * Supports pagination, status allowlist, and sort allowlist.
+ */
+export async function GET(req: NextRequest) {
+  const requestId = getRequestId(req);
+  const rl = checkRateLimit(req, 'service:catalog', 60, 60 * 1000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: 'Rate limit exceeded' },
+      {
+        status: 429,
+        headers: {
+          'Retry-After': String(rl.retryAfterSec),
+          'Cache-Control': 'no-store',
+          'X-Request-Id': requestId,
+        },
+      }
+    );
+  }
+
+  const auth = requireAdminOrServiceKey(req);
+  if (!auth.ok) {
+    auth.response.headers.set('X-Request-Id', requestId);
+    return auth.response;
+  }
+
+  const conn = await getMongoConnection();
+  if (!conn) {
+    return NextResponse.json(
+      { connected: false, error: 'Database unavailable' },
+      { status: 503, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
+    );
+  }
+
+  const params = req.nextUrl.searchParams;
+  const page = Math.max(1, Number.parseInt(params.get('page') ?? '1', 10) || 1);
+  const limit = Math.min(100, Math.max(1, Number.parseInt(params.get('limit') ?? '50', 10) || 50));
+  const rawStatus = (params.get('status') ?? '').trim();
+  const rawSort = (params.get('sort') ?? 'updated_desc').trim();
+
+  const query: Record<string, unknown> = {};
+  if (rawStatus && ALLOWED_STATUSES.has(rawStatus)) {
+    query.status = rawStatus;
+  }
+  const sortSpec = ALLOWED_SORTS[rawSort] ?? ALLOWED_SORTS.updated_desc;
+
+  try {
+    const Product = getProductModel(conn);
+    const [docs, total] = await Promise.all([
+      Product.find(query)
+        .sort(sortSpec)
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean(),
+      Product.countDocuments(query),
+    ]);
+
+    return NextResponse.json(
+      {
+        version: 'v1',
+        page,
+        limit,
+        total,
+        items: docs.map((d) => {
+          const doc = d as unknown as ProductDoc & {
+            _id: { toString: () => string };
+            updatedAt?: Date;
+          };
+          return {
+            id: doc._id.toString(),
+            sku: doc.sku,
+            name: mapToRecord(doc.name),
+            slug: mapToRecord(doc.slug),
+            description: mapToRecord(doc.description),
+            categoryId: doc.categoryId,
+            categoryName: doc.categoryName,
+            price: doc.price,
+            compareAtPrice: doc.compareAtPrice,
+            stock: doc.stock,
+            lowStockThreshold: doc.lowStockThreshold,
+            status: doc.status,
+            updatedAt: doc.updatedAt ? new Date(doc.updatedAt).toISOString() : null,
+          };
+        }),
+      },
+      { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
+    );
+  } catch (err) {
+    logServerEvent('error', 'service.catalog_failed', requestId, {
+      reason: err instanceof Error ? err.message : 'unknown',
+    });
+    return NextResponse.json(
+      { error: 'Unable to load catalog feed' },
+      { status: 500, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
+    );
+  }
+}

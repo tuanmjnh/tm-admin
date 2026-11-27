@@ -1,0 +1,468 @@
+'use client';
+
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
+  Bold,
+  Code,
+  Code2,
+  Heading1,
+  Heading2,
+  Italic,
+  Link2,
+  List,
+  ListOrdered,
+  Plus,
+  Quote,
+  Redo2,
+  RemoveFormatting,
+  Table,
+  Underline,
+  Undo2,
+} from 'lucide-react';
+import { cn } from '@/lib/utils';
+import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
+import { useI18n } from './I18nProvider';
+import type { EditorEngine } from './types';
+
+interface RichTextEditorProps {
+  value: string;
+  onChange: (html: string) => void;
+  engine?: EditorEngine;
+  onEngineChange?: (engine: EditorEngine) => void;
+  defaultEngine?: EditorEngine;
+  allowEngineSwitch?: boolean;
+  storageKey?: string;
+  placeholder?: string;
+  minHeightClass?: string;
+}
+
+function stripTags(html: string): string {
+  return html
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function sanitizeEditorHtml(raw: string): string {
+  return sanitizeRichHtml(raw);
+}
+
+function ToolbarBtn({
+  onClick,
+  title,
+  active = false,
+  children,
+}: {
+  onClick: () => void;
+  title: string;
+  active?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      title={title}
+      aria-label={title}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={onClick}
+      className={cn(
+        'inline-flex h-8 min-w-[32px] items-center justify-center rounded-md px-1.5 text-slate-600 transition-colors hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-white/10 dark:hover:text-white',
+        active && 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300'
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+export function RichTextEditor({
+  value,
+  onChange,
+  engine: controlledEngine,
+  onEngineChange,
+  defaultEngine = 'tiptap',
+  allowEngineSwitch = true,
+  storageKey = 'tm-admin-editor-engine',
+  placeholder,
+  minHeightClass = 'min-h-[240px]',
+}: RichTextEditorProps) {
+  const { t } = useI18n();
+  const [internalEngine, setInternalEngine] = useState<EditorEngine>(defaultEngine);
+  const [sourceMode, setSourceMode] = useState(false);
+  const [slashMenuOpen, setSlashMenuOpen] = useState(false);
+  const [linkPromptOpen, setLinkPromptOpen] = useState(false);
+  const [linkUrl, setLinkUrl] = useState('https://');
+  const editableRef = useRef<HTMLDivElement | null>(null);
+  const lastExternalValue = useRef<string>(value);
+
+  const activeEngine = controlledEngine ?? internalEngine;
+
+  useEffect(() => {
+    if (sourceMode) return;
+    const el = editableRef.current;
+    if (!el) return;
+    if (el.innerHTML !== value) {
+      el.innerHTML = value;
+      lastExternalValue.current = value;
+    }
+  }, [value, activeEngine, sourceMode]);
+
+  const switchEngine = (next: EditorEngine) => {
+    if (next === activeEngine) return;
+    setSourceMode(false);
+    setSlashMenuOpen(false);
+    if (!controlledEngine) {
+      setInternalEngine(next);
+      try {
+        window.localStorage.setItem(storageKey, next);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    onEngineChange?.(next);
+  };
+
+  const exec = (command: string, commandValue?: string) => {
+    if (sourceMode) return;
+    editableRef.current?.focus();
+    document.execCommand(command, false, commandValue);
+    if (editableRef.current) {
+      const nextHtml = editableRef.current.innerHTML;
+      lastExternalValue.current = nextHtml;
+      onChange(nextHtml);
+    }
+  };
+
+  const insertTable = () => {
+    const html =
+      '<table><thead><tr><th>Hạng mục</th><th>Giá trị</th><th>Ghi chú</th></tr></thead><tbody><tr><td>Mẫu thông số</td><td>100%</td><td>Đang áp dụng</td></tr></tbody></table><p></p>';
+    exec('insertHTML', html);
+    setSlashMenuOpen(false);
+  };
+
+  const insertCallout = () => {
+    const html =
+      '<blockquote>Lưu ý: Kiểm tra bản dịch cho tất cả ngôn ngữ đang bật trước khi xuất bản.</blockquote><p></p>';
+    exec('insertHTML', html);
+    setSlashMenuOpen(false);
+  };
+
+  const applyLink = () => {
+    const trimmed = linkUrl.trim();
+    if (trimmed && /^https?:\/\//i.test(trimmed)) {
+      exec('createLink', trimmed);
+    }
+    setLinkPromptOpen(false);
+    setLinkUrl('https://');
+  };
+
+  const stats = useMemo(() => {
+    const plain = stripTags(value);
+    const words = plain ? plain.split(/\s+/).length : 0;
+    return { words, chars: plain.length };
+  }, [value]);
+
+  return (
+    <div className="overflow-hidden rounded-xl border border-slate-200/90 bg-white dark:border-white/10 dark:bg-[#11141b]">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-50/80 px-3 py-2 dark:border-white/[0.07] dark:bg-white/[0.025]">
+        <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+          <span className="font-medium text-slate-700 dark:text-slate-200">{t('editorLabel')}</span>
+          <span aria-hidden="true">·</span>
+          <span>{activeEngine === 'tiptap' ? t('editorModeModern') : t('editorModeClassic')}</span>
+        </div>
+
+        {allowEngineSwitch && (
+          <div
+            className="inline-flex items-center rounded-lg border border-slate-200/80 bg-slate-100/80 p-0.5 dark:border-white/10 dark:bg-white/[0.04]"
+            role="group"
+            aria-label={t('editorLabel')}
+          >
+            <button
+              type="button"
+              onClick={() => switchEngine('tiptap')}
+              className={cn(
+                'h-7 rounded-md px-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0',
+                activeEngine === 'tiptap'
+                  ? 'bg-white text-slate-900 shadow-xs dark:bg-indigo-500/25 dark:text-indigo-200'
+                  : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+              )}
+            >
+              TipTap
+            </button>
+            <button
+              type="button"
+              onClick={() => switchEngine('tinymce')}
+              className={cn(
+                'h-7 rounded-md px-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0',
+                activeEngine === 'tinymce'
+                  ? 'bg-white text-slate-900 shadow-xs dark:bg-indigo-500/25 dark:text-indigo-200'
+                  : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+              )}
+            >
+              TinyMCE
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Engine-specific Toolbar */}
+      {activeEngine === 'tiptap' ? (
+        <div className="relative flex items-center gap-0.5 overflow-x-auto border-b border-slate-200/70 px-2.5 py-1.5 dark:border-white/[0.07]">
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => setSlashMenuOpen((o) => !o)}
+            className="mr-1 inline-flex h-8 items-center gap-1 rounded-md border border-slate-200/90 bg-slate-50 px-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 whitespace-nowrap shrink-0"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>{t('editorInsertBlock')}</span>
+          </button>
+
+          <ToolbarBtn title="H1" onClick={() => exec('formatBlock', 'H1')}>
+            <Heading1 className="h-4 w-4" />
+          </ToolbarBtn>
+          <ToolbarBtn title="H2" onClick={() => exec('formatBlock', 'H2')}>
+            <Heading2 className="h-4 w-4" />
+          </ToolbarBtn>
+
+          <div className="mx-1 h-4 w-px bg-slate-200 dark:bg-white/10" />
+
+          <ToolbarBtn title="Bold" onClick={() => exec('bold')}>
+            <Bold className="h-3.5 w-3.5" />
+          </ToolbarBtn>
+          <ToolbarBtn title="Italic" onClick={() => exec('italic')}>
+            <Italic className="h-3.5 w-3.5" />
+          </ToolbarBtn>
+          <ToolbarBtn title="Underline" onClick={() => exec('underline')}>
+            <Underline className="h-3.5 w-3.5" />
+          </ToolbarBtn>
+          <ToolbarBtn title="Quote" onClick={() => exec('formatBlock', 'BLOCKQUOTE')}>
+            <Quote className="h-3.5 w-3.5" />
+          </ToolbarBtn>
+
+          <div className="mx-1 h-4 w-px bg-slate-200 dark:bg-white/10" />
+
+          <ToolbarBtn title="List" onClick={() => exec('insertUnorderedList')}>
+            <List className="h-3.5 w-3.5" />
+          </ToolbarBtn>
+          <ToolbarBtn title="Ordered list" onClick={() => exec('insertOrderedList')}>
+            <ListOrdered className="h-3.5 w-3.5" />
+          </ToolbarBtn>
+          <ToolbarBtn title={t('editorInsertLink')} onClick={() => setLinkPromptOpen((v) => !v)}>
+            <Link2 className="h-3.5 w-3.5" />
+          </ToolbarBtn>
+
+          <div className="ml-auto flex items-center gap-0.5 pl-2">
+            <ToolbarBtn title="Undo" onClick={() => exec('undo')}>
+              <Undo2 className="h-3.5 w-3.5" />
+            </ToolbarBtn>
+            <ToolbarBtn title="Redo" onClick={() => exec('redo')}>
+              <Redo2 className="h-3.5 w-3.5" />
+            </ToolbarBtn>
+          </div>
+        </div>
+      ) : (
+        <div className="border-b border-slate-200/70 dark:border-white/[0.07]">
+          <div className="flex items-center gap-3 overflow-x-auto border-b border-slate-200/60 bg-slate-50/50 px-3 py-1 text-[11px] font-medium text-slate-600 dark:border-white/[0.05] dark:bg-white/[0.015] dark:text-slate-400">
+            <button
+              type="button"
+              onClick={() => exec('formatBlock', 'P')}
+              className="hover:text-slate-900 dark:hover:text-white whitespace-nowrap"
+            >
+              {t('editorMenuParagraph')}
+            </button>
+            <button
+              type="button"
+              onClick={insertTable}
+              className="hover:text-slate-900 dark:hover:text-white whitespace-nowrap"
+            >
+              {t('editorMenuInsertTable')}
+            </button>
+            <button
+              type="button"
+              onClick={insertCallout}
+              className="hover:text-slate-900 dark:hover:text-white whitespace-nowrap"
+            >
+              {t('editorMenuInsertQuote')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSourceMode((m) => !m)}
+              className={cn(
+                'ml-auto inline-flex items-center gap-1 whitespace-nowrap',
+                sourceMode
+                  ? 'text-indigo-600 dark:text-indigo-300'
+                  : 'hover:text-slate-900 dark:hover:text-white'
+              )}
+            >
+              <Code2 className="h-3.5 w-3.5" />
+              <span>{sourceMode ? t('editorMenuVisual') : t('editorMenuHtml')}</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-0.5 overflow-x-auto px-2.5 py-1.5">
+            <ToolbarBtn title="Undo" onClick={() => exec('undo')}>
+              <Undo2 className="h-3.5 w-3.5" />
+            </ToolbarBtn>
+            <ToolbarBtn title="Redo" onClick={() => exec('redo')}>
+              <Redo2 className="h-3.5 w-3.5" />
+            </ToolbarBtn>
+
+            <div className="mx-1 h-4 w-px bg-slate-200 dark:bg-white/10" />
+
+            <ToolbarBtn title="H1" onClick={() => exec('formatBlock', 'H1')}>
+              <Heading1 className="h-4 w-4" />
+            </ToolbarBtn>
+            <ToolbarBtn title="H2" onClick={() => exec('formatBlock', 'H2')}>
+              <Heading2 className="h-4 w-4" />
+            </ToolbarBtn>
+            <ToolbarBtn title="Bold" onClick={() => exec('bold')}>
+              <Bold className="h-3.5 w-3.5" />
+            </ToolbarBtn>
+            <ToolbarBtn title="Italic" onClick={() => exec('italic')}>
+              <Italic className="h-3.5 w-3.5" />
+            </ToolbarBtn>
+            <ToolbarBtn title="Underline" onClick={() => exec('underline')}>
+              <Underline className="h-3.5 w-3.5" />
+            </ToolbarBtn>
+
+            <div className="mx-1 h-4 w-px bg-slate-200 dark:bg-white/10" />
+
+            <ToolbarBtn title="Align left" onClick={() => exec('justifyLeft')}>
+              <AlignLeft className="h-3.5 w-3.5" />
+            </ToolbarBtn>
+            <ToolbarBtn title="Align center" onClick={() => exec('justifyCenter')}>
+              <AlignCenter className="h-3.5 w-3.5" />
+            </ToolbarBtn>
+            <ToolbarBtn title="Align right" onClick={() => exec('justifyRight')}>
+              <AlignRight className="h-3.5 w-3.5" />
+            </ToolbarBtn>
+
+            <div className="mx-1 h-4 w-px bg-slate-200 dark:bg-white/10" />
+
+            <ToolbarBtn title="List" onClick={() => exec('insertUnorderedList')}>
+              <List className="h-3.5 w-3.5" />
+            </ToolbarBtn>
+            <ToolbarBtn title="Ordered list" onClick={() => exec('insertOrderedList')}>
+              <ListOrdered className="h-3.5 w-3.5" />
+            </ToolbarBtn>
+            <ToolbarBtn title={t('editorMenuInsertTable')} onClick={insertTable}>
+              <Table className="h-3.5 w-3.5" />
+            </ToolbarBtn>
+            <ToolbarBtn title={t('editorInsertLink')} onClick={() => setLinkPromptOpen((v) => !v)}>
+              <Link2 className="h-3.5 w-3.5" />
+            </ToolbarBtn>
+            <ToolbarBtn title="Clear formatting" onClick={() => exec('removeFormat')}>
+              <RemoveFormatting className="h-3.5 w-3.5" />
+            </ToolbarBtn>
+            <ToolbarBtn
+              title={t('editorMenuHtml')}
+              active={sourceMode}
+              onClick={() => setSourceMode((m) => !m)}
+            >
+              <Code className="h-3.5 w-3.5" />
+            </ToolbarBtn>
+          </div>
+        </div>
+      )}
+
+      {activeEngine === 'tiptap' && slashMenuOpen && (
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-200/70 bg-indigo-50/40 px-3 py-2 text-xs dark:border-white/[0.07] dark:bg-indigo-500/[0.07]">
+          <span className="mr-1 text-slate-500 dark:text-slate-400">{t('editorQuickInsert')}</span>
+          <button
+            type="button"
+            onClick={() => {
+              exec('formatBlock', 'H2');
+              setSlashMenuOpen(false);
+            }}
+            className="rounded-md border border-slate-200/80 bg-white px-2.5 py-1 text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/8 dark:text-slate-200"
+          >
+            {t('editorBlockHeading')}
+          </button>
+          <button
+            type="button"
+            onClick={insertTable}
+            className="rounded-md border border-slate-200/80 bg-white px-2.5 py-1 text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/8 dark:text-slate-200"
+          >
+            {t('editorBlockTable')}
+          </button>
+          <button
+            type="button"
+            onClick={insertCallout}
+            className="rounded-md border border-slate-200/80 bg-white px-2.5 py-1 text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/8 dark:text-slate-200"
+          >
+            {t('editorBlockQuote')}
+          </button>
+        </div>
+      )}
+
+      {linkPromptOpen && (
+        <div className="flex items-center gap-2 border-b border-slate-200/70 bg-slate-50 px-3 py-2 dark:border-white/[0.07] dark:bg-white/[0.03]">
+          <input
+            type="url"
+            value={linkUrl}
+            onChange={(e) => setLinkUrl(e.target.value)}
+            placeholder="https://example.com"
+            className="h-8 flex-1 rounded-md border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+          />
+          <button
+            type="button"
+            onClick={applyLink}
+            className="h-8 rounded-md bg-indigo-600 px-3 text-xs font-medium text-white hover:bg-indigo-500"
+          >
+            {t('editorInsertLink')}
+          </button>
+          <button
+            type="button"
+            onClick={() => setLinkPromptOpen(false)}
+            className="h-8 rounded-md px-2 text-xs text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+          >
+            {t('cancel')}
+          </button>
+        </div>
+      )}
+
+      {sourceMode ? (
+        <textarea
+          value={value}
+          onChange={(e) => onChange(sanitizeEditorHtml(e.target.value))}
+          spellCheck={false}
+          className={cn(
+            'w-full resize-y bg-slate-950 p-4 font-mono text-xs leading-relaxed text-emerald-300 focus:outline-none',
+            minHeightClass
+          )}
+        />
+      ) : (
+        <div
+          ref={editableRef}
+          contentEditable
+          suppressContentEditableWarning
+          data-placeholder={placeholder ?? t('editorPlaceholder')}
+          onInput={(e) => {
+            const nextHtml = (e.currentTarget as HTMLDivElement).innerHTML;
+            lastExternalValue.current = nextHtml;
+            onChange(nextHtml);
+          }}
+          className={cn(
+            'tm-editor-prose w-full overflow-y-auto px-4 py-3.5 text-sm text-slate-800 focus:outline-none dark:text-slate-100',
+            minHeightClass
+          )}
+        />
+      )}
+
+      <div className="flex items-center justify-between border-t border-slate-200/70 bg-slate-50/70 px-3 py-1.5 text-[11px] text-slate-500 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-slate-400">
+        <span>
+          {activeEngine === 'tiptap' ? t('editorFooterTipTap') : t('editorFooterTinyMCE')}
+        </span>
+        <span className="font-mono tabular-nums">
+          {stats.words} {t('editorWords')} · {stats.chars} {t('editorChars')}
+        </span>
+      </div>
+    </div>
+  );
+}

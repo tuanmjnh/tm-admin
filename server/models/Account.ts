@@ -1,0 +1,43 @@
+import 'server-only';
+import { type Connection, type Model, Schema } from 'mongoose';
+import type { AccountRole } from '@/server/policies/permissions';
+
+export interface AccountDoc {
+  email: string;
+  displayName: string;
+  passwordHash: string;
+  role: AccountRole;
+  linkedEntityCode: string;
+  active: boolean;
+  lastLoginAt?: Date;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const AccountSchema = new Schema<AccountDoc>(
+  {
+    email: {
+      type: String,
+      required: true,
+      unique: true,
+      lowercase: true,
+      trim: true,
+    },
+    displayName: { type: String, required: true, trim: true },
+    passwordHash: { type: String, required: true },
+    role: {
+      type: String,
+      enum: ['admin', 'staff', 'customer', 'supplier'],
+      default: 'admin',
+      required: true,
+    },
+    linkedEntityCode: { type: String, default: '', trim: true },
+    active: { type: Boolean, default: true },
+    lastLoginAt: { type: Date },
+  },
+  { timestamps: true }
+);
+
+export function getAccountModel(conn: Connection): Model<AccountDoc> {
+  return (conn.models.Account as Model<AccountDoc>) || conn.model<AccountDoc>('Account', AccountSchema);
+}

@@ -1,0 +1,538 @@
+'use client';
+
+import React, { useMemo, useState } from 'react';
+import { ChevronDown, Download, Edit3, FileJson, Filter, Globe, Plus, Trash2 } from 'lucide-react';
+import { cn } from '@/lib/utils';
+import { downloadCsv, downloadJson } from '@/lib/csvExport';
+import { resolveLocalized, type LocalizedText } from '@/lib/i18n/messages';
+import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
+import { GridList } from '@/components/tm-ui/GridList';
+import { useI18n } from '@/components/tm-ui/I18nProvider';
+import { Page } from '@/components/tm-ui/Page';
+import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
+import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
+import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
+import { slugifyText, type CategoryItem } from '../types';
+
+interface CategoriesViewProps {
+  categories: CategoryItem[];
+  setCategories: React.Dispatch<React.SetStateAction<CategoryItem[]>>;
+  dbConnected: boolean;
+  showToast: (msg: string) => void;
+}
+
+export function CategoriesView({
+  categories,
+  setCategories,
+  dbConnected,
+  showToast,
+}: CategoriesViewProps) {
+  const { locale, t, enabledLanguages, defaultContentLocale } = useI18n();
+  const [search, setSearch] = useState('');
+  const [typeFilter, setTypeFilter] = useState<'all' | 'product' | 'post'>('all');
+  const [viewMode, setViewMode] = useState<ViewMode>('list');
+
+  // Slideover state
+  const [slideoverOpen, setSlideoverOpen] = useState(false);
+  const [editing, setEditing] = useState<CategoryItem | null>(null);
+  const [editLocale, setEditLocale] = useState<string>(defaultContentLocale);
+  const [draftName, setDraftName] = useState<LocalizedText>({});
+  const [draftSlug, setDraftSlug] = useState<LocalizedText>({});
+  const [draftType, setDraftType] = useState<'product' | 'post'>('product');
+  const [draftSortOrder, setDraftSortOrder] = useState<number>(1);
+  const [draftActive, setDraftActive] = useState<boolean>(true);
+  const [deleteTarget, setDeleteTarget] = useState<CategoryItem | null>(null);
+
+  const openCreate = () => {
+    setEditing(null);
+    setEditLocale(defaultContentLocale);
+    setDraftName({ [defaultContentLocale]: '' });
+    setDraftSlug({ [defaultContentLocale]: '' });
+    setDraftType(typeFilter === 'post' ? 'post' : 'product');
+    setDraftSortOrder(categories.length + 1);
+    setDraftActive(true);
+    setSlideoverOpen(true);
+  };
+
+  const openEdit = (item: CategoryItem) => {
+    setEditing(item);
+    setEditLocale(
+      enabledLanguages.some((l) => l.code === locale) ? locale : defaultContentLocale
+    );
+    setDraftName({ ...item.name });
+    setDraftSlug({ ...item.slug });
+    setDraftType(item.type);
+    setDraftSortOrder(item.sortOrder);
+    setDraftActive(item.active);
+    setSlideoverOpen(true);
+  };
+
+  const handleSave = async () => {
+    const nextName: LocalizedText = { ...draftName };
+    const nextSlug: LocalizedText = { ...draftSlug };
+    if (!Object.values(nextName).some((v) => v.trim())) {
+      nextName[defaultContentLocale] = locale === 'vi' ? 'Danh mục mới' : 'New category';
+    }
+    for (const lang of enabledLanguages) {
+      const n = nextName[lang.code]?.trim();
+      if (n && !nextSlug[lang.code]?.trim()) {
+        nextSlug[lang.code] = slugifyText(n);
+      }
+    }
+
+    const payload = {
+      name: nextName,
+      slug: nextSlug,
+      type: draftType,
+      parentId: null,
+      sortOrder: draftSortOrder,
+      active: draftActive,
+    };
+
+    if (editing) {
+      if (dbConnected) {
+        try {
+          const res = await fetch(`/api/categories/${encodeURIComponent(editing.id)}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (data?.item) {
+              setCategories((prev) => prev.map((c) => (c.id === editing.id ? data.item : c)));
+              showToast(t('toastSavedCategory'));
+              setSlideoverOpen(false);
+              return;
+            }
+          }
+        } catch {
+          // Fall back locally
+        }
+      }
+      setCategories((prev) =>
+        prev.map((c) => (c.id === editing.id ? { ...c, ...payload } : c))
+      );
+    } else {
+      if (dbConnected) {
+        try {
+          const res = await fetch('/api/categories', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (data?.item) {
+              setCategories((prev) => [...prev, data.item]);
+              showToast(t('toastSavedCategory'));
+              setSlideoverOpen(false);
+              return;
+            }
+          }
+        } catch {
+          // Fall back locally
+        }
+      }
+      setCategories((prev) => [...prev, { id: `cat-${Date.now()}`, ...payload }]);
+    }
+
+    showToast(t('toastSavedCategory'));
+    setSlideoverOpen(false);
+  };
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return categories
+      .filter((c) => {
+        if (typeFilter !== 'all' && c.type !== typeFilter) return false;
+        if (!q) return true;
+        return (
+          Object.values(c.name).some((v) => v.toLowerCase().includes(q)) ||
+          Object.values(c.slug).some((v) => v.toLowerCase().includes(q))
+        );
+      })
+      .sort((a, b) => a.sortOrder - b.sortOrder);
+  }, [categories, search, typeFilter]);
+
+  const pageActions: PageAction[] = useMemo(
+    () => [
+      {
+        id: 'create-cat',
+        label: t('actionCreateCategory'),
+        icon: Plus,
+        primary: true,
+        onSelect: openCreate,
+      },
+      {
+        id: 'export-categories-csv',
+        label: t('actionExportCsv'),
+        icon: Download,
+        onSelect: () => {
+          downloadCsv(
+            'tm-admin-categories.csv',
+            [t('colCategoryName'), t('fieldSlug'), t('colCategoryType'), t('colSortOrder'), t('colStatus')],
+            filtered.map((c) => [
+              resolveLocalized(c.name, locale, defaultContentLocale),
+              resolveLocalized(c.slug, locale, defaultContentLocale),
+              c.type === 'product' ? t('categoryTypeProduct') : t('categoryTypePost'),
+              c.sortOrder,
+              c.active ? t('langStateActive') : t('langStateDisabled'),
+            ])
+          );
+          showToast(t('toastCsvDownloaded'));
+        },
+      },
+      {
+        id: 'export-categories-json',
+        label: t('actionExportJson'),
+        icon: FileJson,
+        onSelect: () => {
+          downloadJson('tm-admin-categories.json', {
+            exportedAt: new Date().toISOString(),
+            total: filtered.length,
+            items: filtered,
+          });
+          showToast(t('toastJsonDownloaded'));
+        },
+      },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [locale, typeFilter, categories.length, filtered, defaultContentLocale]
+  );
+
+  const filterActions: PageAction[] = useMemo(
+    () => [
+      { id: 'all', label: t('categoryTypeAll'), onSelect: () => setTypeFilter('all') },
+      { id: 'product', label: t('categoryTypeProduct'), onSelect: () => setTypeFilter('product') },
+      { id: 'post', label: t('categoryTypePost'), onSelect: () => setTypeFilter('post') },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [locale]
+  );
+
+  const columns: GridColumn<CategoryItem>[] = [
+    {
+      key: 'name',
+      label: t('colCategoryName'),
+      render: (item) => (
+        <div className="min-w-0">
+          <div className="truncate font-medium text-slate-900 dark:text-slate-100">
+            {resolveLocalized(item.name, locale, defaultContentLocale)}
+          </div>
+          <div className="mt-0.5 truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
+            /{resolveLocalized(item.slug, locale, defaultContentLocale)}
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'type',
+      label: t('colCategoryType'),
+      widthClass: 'w-32',
+      render: (item) => (
+        <span className="text-xs text-slate-600 dark:text-slate-300">
+          {item.type === 'product' ? t('categoryTypeProduct') : t('categoryTypePost')}
+        </span>
+      ),
+    },
+    {
+      key: 'languages',
+      label: t('colLanguages'),
+      widthClass: 'w-32',
+      render: (item) => (
+        <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+          {enabledLanguages
+            .filter((l) => item.name[l.code]?.trim())
+            .map((l) => l.code.toUpperCase())
+            .join(' · ')}
+        </span>
+      ),
+    },
+    {
+      key: 'sortOrder',
+      label: t('colSortOrder'),
+      align: 'right',
+      widthClass: 'w-24',
+      render: (item) => (
+        <span className="text-xs text-slate-600 dark:text-slate-300">{item.sortOrder}</span>
+      ),
+    },
+    {
+      key: 'active',
+      label: t('colStatus'),
+      widthClass: 'w-28',
+      render: (item) => (
+        <span
+          className={cn(
+            'text-xs font-medium',
+            item.active ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'
+          )}
+        >
+          {item.active ? t('langStateActive') : t('langStateDisabled')}
+        </span>
+      ),
+    },
+  ];
+
+  const activeTypeLabel =
+    typeFilter === 'all'
+      ? t('categoryTypeAll')
+      : typeFilter === 'product'
+        ? t('categoryTypeProduct')
+        : t('categoryTypePost');
+
+  return (
+    <Page
+      title={t('categoriesTitle')}
+      subtitle={t('categoriesSubtitle')}
+      actions={pageActions}
+      search={search}
+      onSearchChange={setSearch}
+      viewMode={viewMode}
+      onViewModeChange={setViewMode}
+      filters={
+        <DropdownMenu
+          actions={filterActions}
+          align="left"
+          sheetTitle={t('colCategoryType')}
+          widthClass="w-44"
+          trigger={({ toggle }) => (
+            <button
+              type="button"
+              onClick={toggle}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200/90 bg-white/85 px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 sm:h-8 whitespace-nowrap shrink-0"
+            >
+              <Filter className="h-3.5 w-3.5 text-slate-400" />
+              <span>{activeTypeLabel}</span>
+              <ChevronDown className="h-3 w-3 opacity-60" />
+            </button>
+          )}
+        />
+      }
+      footerLeft={
+        <span className="font-mono tabular-nums">
+          {filtered.length} / {categories.length} {t('recordsCount')}
+        </span>
+      }
+    >
+      <GridList
+        items={filtered}
+        columns={columns}
+        viewMode={viewMode}
+        onRowClick={openEdit}
+        rowActions={(item) => [
+          {
+            id: 'edit',
+            label: t('actionEdit'),
+            icon: Edit3,
+            onSelect: () => openEdit(item),
+          },
+          {
+            id: 'toggle',
+            label: item.active ? t('langDisable') : t('langEnable'),
+            icon: Globe,
+            onSelect: () => {
+              const nextActive = !item.active;
+              setCategories((prev) =>
+                prev.map((c) => (c.id === item.id ? { ...c, active: nextActive } : c))
+              );
+              if (dbConnected) {
+                void fetch(`/api/categories/${encodeURIComponent(item.id)}`, {
+                  method: 'PATCH',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ active: nextActive }),
+                });
+              }
+              showToast(t('toastSavedCategory'));
+            },
+          },
+          {
+            id: 'delete',
+            label: t('deleteConfirmBtn'),
+            icon: Trash2,
+            tone: 'danger',
+            onSelect: () => setDeleteTarget(item),
+          },
+        ]}
+        renderCard={(item, actionsMenu) => (
+          <article className="glass-panel flex h-full flex-col justify-between p-4">
+            <div className="flex items-start justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => openEdit(item)}
+                className="min-w-0 flex-1 text-left"
+              >
+                <h3 className="font-display truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  {resolveLocalized(item.name, locale, defaultContentLocale)}
+                </h3>
+                <p className="mt-1 truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                  /{resolveLocalized(item.slug, locale, defaultContentLocale)}
+                </p>
+              </button>
+              <div className="shrink-0">{actionsMenu}</div>
+            </div>
+            <div className="mt-3 flex items-center justify-between border-t border-slate-200/70 pt-2.5 text-xs text-slate-500 dark:border-white/[0.06] dark:text-slate-400">
+              <span>
+                {item.type === 'product' ? t('categoryTypeProduct') : t('categoryTypePost')}
+              </span>
+              <span
+                className={
+                  item.active ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'
+                }
+              >
+                {item.active ? t('langStateActive') : t('langStateDisabled')}
+              </span>
+            </div>
+          </article>
+        )}
+      />
+
+      <ResponsiveSlideover
+        open={slideoverOpen}
+        onClose={() => setSlideoverOpen(false)}
+        title={editing ? t('editCategory') : t('createCategory')}
+        size="sm"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setSlideoverOpen(false)}
+              className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
+            >
+              {t('cancel')}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSave()}
+              className="min-h-[40px] rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white hover:bg-indigo-500"
+            >
+              {t('save')}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200/80 bg-slate-50/70 p-1.5 dark:border-white/10 dark:bg-white/[0.025]">
+            {enabledLanguages.map((lang) => (
+              <button
+                key={lang.code}
+                type="button"
+                onClick={() => setEditLocale(lang.code)}
+                className={cn(
+                  'h-7 rounded-md px-2.5 text-xs font-medium transition-colors',
+                  editLocale === lang.code
+                    ? 'bg-indigo-600 text-white'
+                    : 'text-slate-600 hover:bg-white dark:text-slate-300 dark:hover:bg-white/10'
+                )}
+              >
+                {lang.nativeName}
+              </button>
+            ))}
+          </div>
+
+          <label className="block">
+            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              {t('fieldCategoryName')} ({editLocale.toUpperCase()})
+            </span>
+            <input
+              type="text"
+              value={draftName[editLocale] ?? ''}
+              onChange={(e) =>
+                setDraftName((prev) => ({ ...prev, [editLocale]: e.target.value }))
+              }
+              className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+            />
+          </label>
+
+          <label className="block">
+            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              {t('fieldSlug')} ({editLocale.toUpperCase()})
+            </span>
+            <input
+              type="text"
+              value={draftSlug[editLocale] ?? ''}
+              onChange={(e) =>
+                setDraftSlug((prev) => ({ ...prev, [editLocale]: e.target.value }))
+              }
+              placeholder={t('fieldSlugPlaceholder')}
+              className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+            />
+          </label>
+
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {t('fieldCategoryType')}
+              </span>
+              <select
+                value={draftType}
+                onChange={(e) => setDraftType(e.target.value as 'product' | 'post')}
+                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+              >
+                <option value="product">{t('categoryTypeProduct')}</option>
+                <option value="post">{t('categoryTypePost')}</option>
+              </select>
+            </label>
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {t('fieldSortOrder')}
+              </span>
+              <input
+                type="number"
+                min={0}
+                value={draftSortOrder}
+                onChange={(e) => setDraftSortOrder(Number(e.target.value) || 0)}
+                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-sm tabular-nums text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+              />
+            </label>
+          </div>
+
+          <div className="flex items-center justify-between border-t border-slate-200/70 pt-3.5 dark:border-white/[0.06]">
+            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              {t('fieldActiveState')}
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={draftActive}
+              onClick={() => setDraftActive((v) => !v)}
+              className={cn(
+                'relative inline-flex h-6 w-11 items-center rounded-full transition-colors',
+                draftActive ? 'bg-indigo-600' : 'bg-slate-300 dark:bg-white/15'
+              )}
+            >
+              <span
+                className={cn(
+                  'inline-block h-4 w-4 rounded-full bg-white transition-transform',
+                  draftActive ? 'translate-x-6' : 'translate-x-1'
+                )}
+              />
+            </button>
+          </div>
+        </div>
+      </ResponsiveSlideover>
+
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          if (!deleteTarget) return;
+          const id = deleteTarget.id;
+          setCategories((prev) => prev.filter((c) => c.id !== id));
+          if (dbConnected) {
+            void fetch(`/api/categories/${encodeURIComponent(id)}`, { method: 'DELETE' });
+          }
+          showToast(t('toastDeletedCategory'));
+          setDeleteTarget(null);
+        }}
+        title={t('deleteCategoryConfirmTitle')}
+        message={
+          deleteTarget ? resolveLocalized(deleteTarget.name, locale, defaultContentLocale) : ''
+        }
+        confirmLabel={t('deleteConfirmBtn')}
+        danger
+      />
+    </Page>
+  );
+}

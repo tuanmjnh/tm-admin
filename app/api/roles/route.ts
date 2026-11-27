@@ -1,0 +1,111 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { getMongoConnection } from '@/server/db/mongodb';
+import { getRoleModel, serializeRole, type RoleDoc } from '@/server/models/Role';
+import { getRequestId, logServerEvent } from '@/server/observability/logger';
+import { createRoleSchema } from '@/server/validation/schemas';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+export async function GET(req: NextRequest) {
+  const requestId = getRequestId(req);
+  const baseHeaders = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
+
+  const conn = await getMongoConnection();
+  if (!conn) {
+    return NextResponse.json({ connected: false, items: [] }, { headers: baseHeaders });
+  }
+
+  try {
+    const Role = getRoleModel(conn);
+    const docs = await Role.find().sort({ isSystem: -1, createdAt: 1 }).lean();
+    return NextResponse.json(
+      {
+        connected: true,
+        items: docs.map((d) =>
+          serializeRole(d as unknown as RoleDoc & { _id: { toString: () => string } })
+        ),
+      },
+      { headers: baseHeaders }
+    );
+  } catch (err) {
+    logServerEvent('error', 'roles.get_failed', requestId, {
+      error: err instanceof Error ? err.message : 'unknown',
+    });
+    return NextResponse.json(
+      { error: 'Unable to load roles' },
+      { status: 500, headers: baseHeaders }
+    );
+  }
+}
+
+export async function POST(req: NextRequest) {
+  const requestId = getRequestId(req);
+  const baseHeaders = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
+
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON payload' }, { status: 400, headers: baseHeaders });
+  }
+
+  const parsed = createRoleSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: 'Validation failed', details: parsed.error.flatten().fieldErrors },
+      { status: 400, headers: baseHeaders }
+    );
+  }
+
+  const normalizedCode = parsed.data.code
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  if (normalizedCode.length < 2) {
+    return NextResponse.json(
+      { error: 'Role code must contain at least 2 alphanumeric characters' },
+      { status: 400, headers: baseHeaders }
+    );
+  }
+
+  const conn = await getMongoConnection();
+  if (!conn) {
+    return NextResponse.json(
+      { connected: false, error: 'Database not configured' },
+      { status: 503, headers: baseHeaders }
+    );
+  }
+
+  try {
+    const Role = getRoleModel(conn);
+    const created = await Role.create({
+      ...parsed.data,
+      code: normalizedCode,
+      isSystem: false,
+    });
+    return NextResponse.json(
+      {
+        connected: true,
+        item: serializeRole(
+          created as unknown as RoleDoc & { _id: { toString: () => string } }
+        ),
+      },
+      { status: 201, headers: baseHeaders }
+    );
+  } catch (err) {
+    if ((err as { code?: number })?.code === 11000) {
+      return NextResponse.json(
+        { error: 'Role code already exists' },
+        { status: 409, headers: baseHeaders }
+      );
+    }
+    logServerEvent('error', 'roles.post_failed', requestId, {
+      error: err instanceof Error ? err.message : 'unknown',
+    });
+    return NextResponse.json(
+      { error: 'Unable to create role' },
+      { status: 500, headers: baseHeaders }
+    );
+  }
+}

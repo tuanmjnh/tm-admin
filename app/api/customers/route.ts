@@ -1,0 +1,125 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { getMongoConnection } from '@/server/db/mongodb';
+import { getCustomerModel, type CustomerDoc } from '@/server/models/Customer';
+import { getRequestId, logServerEvent } from '@/server/observability/logger';
+import { createCustomerSchema } from '@/server/validation/schemas';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+function formatDate(d: Date | string | undefined): string {
+  const date = d ? new Date(d) : new Date();
+  const dd = String(date.getDate()).padStart(2, '0');
+  const mm = String(date.getMonth() + 1).padStart(2, '0');
+  const yyyy = date.getFullYear();
+  return `${dd}/${mm}/${yyyy}`;
+}
+
+function serializeCustomer(doc: CustomerDoc & { _id: { toString: () => string } }) {
+  return {
+    id: doc._id.toString(),
+    customerCode: doc.customerCode,
+    name: doc.name,
+    phone: doc.phone ?? '',
+    email: doc.email ?? '',
+    segment: doc.segment,
+    address: doc.address ?? '',
+    totalOrders: doc.totalOrders ?? 0,
+    totalSpent: doc.totalSpent ?? 0,
+    note: doc.note ?? '',
+    active: doc.active ?? true,
+    createdAt: formatDate(doc.createdAt),
+  };
+}
+
+export async function GET(req: NextRequest) {
+  const requestId = getRequestId(req);
+  const baseHeaders = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
+
+  const conn = await getMongoConnection();
+  if (!conn) {
+    return NextResponse.json({ connected: false, items: [] }, { status: 200, headers: baseHeaders });
+  }
+
+  try {
+    const Customer = getCustomerModel(conn);
+    const docs = await Customer.find().sort({ createdAt: -1 }).limit(300).lean();
+    return NextResponse.json(
+      {
+        connected: true,
+        items: docs.map((d) =>
+          serializeCustomer(d as unknown as CustomerDoc & { _id: { toString: () => string } })
+        ),
+      },
+      { headers: baseHeaders }
+    );
+  } catch (err) {
+    logServerEvent('error', 'customers.get_failed', requestId, {
+      error: err instanceof Error ? err.message : 'unknown',
+    });
+    return NextResponse.json(
+      { error: 'Unable to load customers' },
+      { status: 500, headers: baseHeaders }
+    );
+  }
+}
+
+export async function POST(req: NextRequest) {
+  const requestId = getRequestId(req);
+  const baseHeaders = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
+
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON payload' }, { status: 400, headers: baseHeaders });
+  }
+
+  const parsed = createCustomerSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: 'Invalid customer payload' },
+      { status: 400, headers: baseHeaders }
+    );
+  }
+
+  const conn = await getMongoConnection();
+  if (!conn) {
+    return NextResponse.json(
+      { connected: false, error: 'Database not configured' },
+      { status: 503, headers: baseHeaders }
+    );
+  }
+
+  try {
+    const Customer = getCustomerModel(conn);
+    const customerCode = `KH-${String(Math.floor(1000 + Math.random() * 9000))}`;
+    const created = await Customer.create({
+      customerCode,
+      ...parsed.data,
+    });
+    return NextResponse.json(
+      {
+        connected: true,
+        item: serializeCustomer(
+          created.toObject() as unknown as CustomerDoc & { _id: { toString: () => string } }
+        ),
+      },
+      { status: 201, headers: baseHeaders }
+    );
+  } catch (err) {
+    if ((err as { code?: number })?.code === 11000) {
+      return NextResponse.json(
+        { error: 'Duplicate customer code' },
+        { status: 409, headers: baseHeaders }
+      );
+    }
+    logServerEvent('error', 'customers.post_failed', requestId, {
+      error: err instanceof Error ? err.message : 'unknown',
+    });
+    return NextResponse.json(
+      { error: 'Unable to create customer' },
+      { status: 500, headers: baseHeaders }
+    );
+  }
+}

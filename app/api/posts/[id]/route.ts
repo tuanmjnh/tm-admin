@@ -1,0 +1,179 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { Types } from 'mongoose';
+import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
+import { getMongoConnection } from '@/server/db/mongodb';
+import { buildSlugIndex, getPostModel, mapToRecord, type PostDoc } from '@/server/models/Post';
+import { getRequestId, logServerEvent } from '@/server/observability/logger';
+import { updatePostSchema } from '@/server/validation/schemas';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+function sanitizeLocalizedHtmlMap(input: Record<string, string>): Record<string, string> {
+  const clean: Record<string, string> = {};
+  for (const [k, v] of Object.entries(input)) {
+    clean[k] = sanitizeRichHtml(v);
+  }
+  return clean;
+}
+
+function formatDate(d: Date | string | undefined): string {
+  const date = d ? new Date(d) : new Date();
+  const dd = String(date.getDate()).padStart(2, '0');
+  const mm = String(date.getMonth() + 1).padStart(2, '0');
+  const yyyy = date.getFullYear();
+  return `${dd}/${mm}/${yyyy}`;
+}
+
+export async function PATCH(
+  req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  const requestId = getRequestId(req);
+  const { id } = await context.params;
+  if (!Types.ObjectId.isValid(id)) {
+    return NextResponse.json(
+      { error: 'Invalid article identifier' },
+      { status: 400, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+
+  const conn = await getMongoConnection();
+  if (!conn) {
+    return NextResponse.json(
+      { connected: false, error: 'Database not configured' },
+      { status: 503, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json(
+      { error: 'Invalid JSON payload' },
+      { status: 400, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+
+  const parsed = updatePostSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: 'Invalid update payload' },
+      { status: 400, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+
+  try {
+    const Post = getPostModel(conn);
+    const updateDoc: Record<string, unknown> = {};
+    if (parsed.data.title !== undefined) updateDoc.title = parsed.data.title;
+    if (parsed.data.slug !== undefined) {
+      updateDoc.slug = parsed.data.slug;
+      updateDoc.slugIndex = buildSlugIndex(parsed.data.slug);
+    }
+    if (parsed.data.body !== undefined) {
+      updateDoc.body = sanitizeLocalizedHtmlMap(parsed.data.body);
+    }
+    if (parsed.data.category !== undefined) updateDoc.category = parsed.data.category;
+    if (parsed.data.status !== undefined) updateDoc.status = parsed.data.status;
+    if (parsed.data.editorPreference !== undefined) {
+      updateDoc.editorPreference = parsed.data.editorPreference;
+    }
+
+    const updated = await Post.findByIdAndUpdate(
+      id,
+      { $set: updateDoc },
+      { new: true, runValidators: true }
+    ).lean();
+
+    if (!updated) {
+      return NextResponse.json(
+        { error: 'Article not found' },
+        { status: 404, headers: { 'X-Request-Id': requestId } }
+      );
+    }
+
+    const doc = updated as unknown as PostDoc & { _id: { toString: () => string } };
+    return NextResponse.json(
+      {
+        connected: true,
+        item: {
+          id: doc._id.toString(),
+          title: mapToRecord(doc.title),
+          slug: mapToRecord(doc.slug),
+          body: mapToRecord(doc.body),
+          category: doc.category,
+          status: doc.status,
+          editorPreference: doc.editorPreference,
+          views: doc.views ?? 0,
+          author: doc.author ?? 'Minh Tuấn',
+          updatedAt: formatDate(doc.updatedAt),
+        },
+      },
+      { headers: { 'X-Request-Id': requestId } }
+    );
+  } catch (err: unknown) {
+    const mongoErr = err as { code?: number };
+    if (mongoErr?.code === 11000) {
+      return NextResponse.json(
+        { error: 'Duplicate URL slug for this language' },
+        { status: 409, headers: { 'X-Request-Id': requestId } }
+      );
+    }
+    logServerEvent('error', 'posts.update_failed', requestId, {
+      postId: id,
+      reason: err instanceof Error ? err.message : 'unknown',
+    });
+    return NextResponse.json(
+      { error: 'Unable to update article' },
+      { status: 500, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+}
+
+export async function DELETE(
+  req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  const requestId = getRequestId(req);
+  const { id } = await context.params;
+  if (!Types.ObjectId.isValid(id)) {
+    return NextResponse.json(
+      { error: 'Invalid article identifier' },
+      { status: 400, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+
+  const conn = await getMongoConnection();
+  if (!conn) {
+    return NextResponse.json(
+      { connected: false, error: 'Database not configured' },
+      { status: 503, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+
+  try {
+    const Post = getPostModel(conn);
+    const deleted = await Post.findByIdAndDelete(id).lean();
+    if (!deleted) {
+      return NextResponse.json(
+        { error: 'Article not found' },
+        { status: 404, headers: { 'X-Request-Id': requestId } }
+      );
+    }
+    return NextResponse.json(
+      { connected: true, deletedId: id },
+      { headers: { 'X-Request-Id': requestId } }
+    );
+  } catch (err) {
+    logServerEvent('error', 'posts.delete_failed', requestId, {
+      postId: id,
+      reason: err instanceof Error ? err.message : 'unknown',
+    });
+    return NextResponse.json(
+      { error: 'Unable to delete article' },
+      { status: 500, headers: { 'X-Request-Id': requestId } }
+    );
+  }
+}

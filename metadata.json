@@ -1,0 +1,6 @@
+{
+  "name": "TM-Admin",
+  "description": "Hệ thống quản trị doanh nghiệp, nội dung đa ngôn ngữ và cấu hình thương hiệu tập trung.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
