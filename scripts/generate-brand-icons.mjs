@@ -31,6 +31,29 @@ function hexToRgb(hex, fallback) {
   ];
 }
 
+function clamp(v, min = 0, max = 1) {
+  return v < min ? min : v > max ? max : v;
+}
+
+function mixRgb(a, b, t) {
+  const k = clamp(t);
+  return [
+    a[0] + (b[0] - a[0]) * k,
+    a[1] + (b[1] - a[1]) * k,
+    a[2] + (b[2] - a[2]) * k,
+  ];
+}
+
+// Distance from point (px, py) to segment (ax, ay)-(bx, by)
+function distToSegment(px, py, ax, ay, bx, by) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq === 0) return Math.hypot(px - ax, py - ay);
+  const t = clamp(((px - ax) * dx + (py - ay) * dy) / lenSq, 0, 1);
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
 // Standard CRC32 table for PNG chunks
 const CRC_TABLE = new Uint32Array(256);
 for (let n = 0; n < 256; n++) {
@@ -60,22 +83,19 @@ function pngChunk(type, data) {
 }
 
 /**
- * Renders a crisp geometric brand icon into an RGBA PNG buffer.
- * Supports custom tenant gradient colors and maskable safe-zone padding.
+ * Renders a crisp, anti-aliased precision Command-Hub geometric emblem into an RGBA PNG buffer.
  */
 function renderBrandPng(
   size,
-  { maskable = false, fromRgb = [30, 27, 75], toRgb = [79, 70, 229], accentRgb = [6, 182, 212] } = {}
+  { maskable = false, fromRgb = [15, 23, 42], toRgb = [49, 46, 129], accentRgb = [56, 189, 248] } = {}
 ) {
   const raw = Buffer.alloc((size * 4 + 1) * size);
-  const radius = maskable ? 0 : Math.round(size * 0.22);
-  const pad = maskable ? 0.24 : 0.16;
+  const radius = maskable ? 0 : size * 0.22;
+  const scale = maskable ? 0.68 : 0.84;
+  const aa = 1.5 / size;
 
-  const minX = size * pad;
-  const maxX = size * (1 - pad);
-  const minY = size * pad;
-  const maxY = size * (1 - pad);
-  const span = maxX - minX;
+  // 8-ray precision control-plane spoke angles
+  const rayAngles = [0, 45, 90, 135, 180, 225, 270, 315].map((deg) => (deg * Math.PI) / 180);
 
   for (let y = 0; y < size; y++) {
     const rowStart = y * (size * 4 + 1);
@@ -84,16 +104,16 @@ function renderBrandPng(
     for (let x = 0; x < size; x++) {
       const idx = rowStart + 1 + x * 4;
 
-      let inside = true;
+      // Smooth rounded-rect alpha
+      let alpha = 1;
       if (radius > 0) {
-        const dx = x < radius ? radius - x : x >= size - radius ? x - (size - radius - 1) : 0;
-        const dy = y < radius ? radius - y : y >= size - radius ? y - (size - radius - 1) : 0;
-        if (dx > 0 && dy > 0 && dx * dx + dy * dy > radius * radius) {
-          inside = false;
-        }
+        const cx = Math.abs(x + 0.5 - size / 2) - (size / 2 - radius);
+        const cy = Math.abs(y + 0.5 - size / 2) - (size / 2 - radius);
+        const sdf = Math.hypot(Math.max(cx, 0), Math.max(cy, 0)) + Math.min(Math.max(cx, cy), 0) - radius;
+        alpha = clamp(0.5 - sdf);
       }
 
-      if (!inside) {
+      if (alpha <= 0.002) {
         raw[idx] = 0;
         raw[idx + 1] = 0;
         raw[idx + 2] = 0;
@@ -101,63 +121,71 @@ function renderBrandPng(
         continue;
       }
 
-      const t = (x + y) / (2 * size);
-      let r = Math.round(fromRgb[0] + t * (toRgb[0] - fromRgb[0]));
-      let g = Math.round(fromRgb[1] + t * (toRgb[1] - fromRgb[1]));
-      let b = Math.round(fromRgb[2] + t * (toRgb[2] - fromRgb[2]));
+      // Normalized [-1..1] coordinates
+      const nx = ((x + 0.5) / size - 0.5) * 2;
+      const ny = ((y + 0.5) / size - 0.5) * 2;
+      const distCenter = Math.hypot(nx, ny);
 
-      // Subtle inner border ring for non-maskable icons
+      // Deep slate-indigo gradient + soft radial core glow
+      const gradT = ((x + y) / (2 * size));
+      let rgb = mixRgb(fromRgb, toRgb, gradT);
+      const radialGlow = Math.exp(-distCenter * distCenter * 2.6) * 0.42;
+      rgb = mixRgb(rgb, accentRgb, radialGlow * 0.45);
+      rgb = mixRgb(rgb, [99, 102, 241], radialGlow * 0.55);
+
+      // Subtle hairline inner rim for non-maskable icons
       if (!maskable) {
-        const edgeDist = Math.min(x, y, size - 1 - x, size - 1 - y);
-        if (edgeDist >= Math.round(size * 0.025) && edgeDist <= Math.round(size * 0.038)) {
-          r = Math.min(255, r + 22);
-          g = Math.min(255, g + 22);
-          b = Math.min(255, b + 28);
-        }
+        const rimDist = Math.abs(Math.max(Math.abs(nx), Math.abs(ny)) - 0.93);
+        const rimMask = clamp(1 - rimDist / 0.025) * 0.14;
+        rgb = mixRgb(rgb, [255, 255, 255], rimMask);
       }
 
-      const u = (x - minX) / span;
-      const v = (y - minY) / span;
+      // Emblem coordinates scaled to safe zone
+      const ux = nx / scale;
+      const uy = ny / scale;
+      const uDist = Math.hypot(ux, uy);
 
-      let isEmblem = false;
-      let isAccent = false;
+      // Outer precision orbital ring
+      const ringDist = Math.abs(uDist - 0.52);
+      const ringAlpha = clamp(1 - (ringDist - 0.022) / (aa * 2.4)) * 0.35;
+      rgb = mixRgb(rgb, [224, 231, 255], ringAlpha);
 
-      if (u >= 0 && u <= 1 && v >= 0 && v <= 1) {
-        // Geometric "T" (left half)
-        const inTBar = u >= 0.04 && u <= 0.45 && v >= 0.17 && v <= 0.31;
-        const inTStem = u >= 0.175 && u <= 0.315 && v >= 0.17 && v <= 0.83;
-
-        // Geometric "M" (right half)
-        const inMLeft = u >= 0.51 && u <= 0.625 && v >= 0.17 && v <= 0.83;
-        const inMRight = u >= 0.845 && u <= 0.96 && v >= 0.17 && v <= 0.83;
-        const diagLeftY = 0.17 + ((u - 0.57) / 0.165) * 0.40;
-        const diagRightY = 0.17 + ((0.90 - u) / 0.165) * 0.40;
-        const inMDiagL = u >= 0.57 && u <= 0.735 && Math.abs(v - diagLeftY) <= 0.065;
-        const inMDiagR = u >= 0.735 && u <= 0.90 && Math.abs(v - diagRightY) <= 0.065;
-
-        // Subtle accent dot at top-right of T-stem / center bridge
-        const dotDist = Math.hypot(u - 0.45, v - 0.76);
-        if (dotDist <= 0.055) {
-          isAccent = true;
-        } else if (inTBar || inTStem || inMLeft || inMRight || inMDiagL || inMDiagR) {
-          isEmblem = true;
-        }
+      // 8 geometric radial spokes (major cardinal + minor diagonal)
+      let spokeMask = 0;
+      for (let i = 0; i < rayAngles.length; i++) {
+        const ang = rayAngles[i];
+        const isMajor = i % 2 === 0;
+        const rInner = isMajor ? 0.21 : 0.25;
+        const rOuter = isMajor ? 0.64 : 0.46;
+        const thickness = isMajor ? 0.036 : 0.024;
+        const d = distToSegment(
+          ux,
+          uy,
+          Math.cos(ang) * rInner,
+          Math.sin(ang) * rInner,
+          Math.cos(ang) * rOuter,
+          Math.sin(ang) * rOuter
+        );
+        const m = clamp(1 - (d - thickness) / (aa * 2.6));
+        if (m > spokeMask) spokeMask = m;
       }
+      rgb = mixRgb(rgb, [255, 255, 255], spokeMask * 0.92);
 
-      if (isAccent) {
-        r = accentRgb[0];
-        g = accentRgb[1];
-        b = accentRgb[2];
-      } else if (isEmblem) {
-        r = 255;
-        g = 255;
-        b = 255;
-      }
+      // Inner precision ring around core
+      const coreRingDist = Math.abs(uDist - 0.19);
+      const coreRingAlpha = clamp(1 - (coreRingDist - 0.02) / (aa * 2.2));
+      rgb = mixRgb(rgb, [255, 255, 255], coreRingAlpha * 0.85);
 
-      raw[idx] = r;
-      raw[idx + 1] = g;
-      raw[idx + 2] = b;
-      raw[idx + 3] = 255;
+      // Glowing cyan/white center core node
+      const coreDotAlpha = clamp(1 - (uDist - 0.095) / (aa * 2.2));
+      rgb = mixRgb(rgb, accentRgb, coreDotAlpha * 0.85);
+      const coreSpecAlpha = clamp(1 - (uDist - 0.045) / (aa * 2.0));
+      rgb = mixRgb(rgb, [255, 255, 255], coreSpecAlpha);
+
+      raw[idx] = Math.round(clamp(rgb[0], 0, 255));
+      raw[idx + 1] = Math.round(clamp(rgb[1], 0, 255));
+      raw[idx + 2] = Math.round(clamp(rgb[2], 0, 255));
+      raw[idx + 3] = Math.round(alpha * 255);
     }
   }
 
@@ -182,29 +210,38 @@ function renderBrandPng(
 }
 
 function buildBrandSvg({
-  gradientFrom = '#1e1b4b',
-  gradientTo = '#4f46e5',
-  accentColor = '#06b6d4',
-  monogram = 'TM',
+  gradientFrom = '#0f172a',
+  gradientTo = '#312e81',
+  accentColor = '#38bdf8',
 }) {
-  const useMonogramText = monogram !== 'TM';
-  const glyph = useMonogramText
-    ? `<text x="256" y="308" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="190" font-weight="800" letter-spacing="-8" fill="#ffffff">${monogram
-        .slice(0, 3)
-        .replace(/[<>&"']/g, '')}</text>`
-    : `<path d="M98 148h144v48h-48v168h-48V196H98v-48zm168 0h42l48 116 48-116h42v216h-42V226l-34 84h-28l-34-84v138h-42V148z" fill="#ffffff"/>
-  <circle cx="242" cy="342" r="20" fill="${accentColor}"/>`;
-
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="${gradientFrom}"/>
       <stop offset="100%" stop-color="${gradientTo}"/>
     </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#6366f1" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#6366f1" stop-opacity="0"/>
+    </radialGradient>
   </defs>
-  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
-  <rect x="14" y="14" width="484" height="484" rx="98" stroke="#ffffff" stroke-opacity="0.14" stroke-width="4"/>
-  ${glyph}
+  <rect width="512" height="512" rx="116" fill="url(#bg)"/>
+  <rect width="512" height="512" rx="116" fill="url(#glow)"/>
+  <rect x="10" y="10" width="492" height="492" rx="106" stroke="#ffffff" stroke-opacity="0.12" stroke-width="2"/>
+  <circle cx="256" cy="256" r="112" stroke="#e0e7ff" stroke-opacity="0.32" stroke-width="10"/>
+  <g stroke="#ffffff" stroke-linecap="round">
+    <line x1="256" y1="118" x2="256" y2="210" stroke-width="16"/>
+    <line x1="256" y1="302" x2="256" y2="394" stroke-width="16"/>
+    <line x1="118" y1="256" x2="210" y2="256" stroke-width="16"/>
+    <line x1="302" y1="256" x2="394" y2="256" stroke-width="16"/>
+    <line x1="186" y1="186" x2="220" y2="220" stroke-width="11" stroke-opacity="0.88"/>
+    <line x1="292" y1="292" x2="326" y2="326" stroke-width="11" stroke-opacity="0.88"/>
+    <line x1="326" y1="186" x2="292" y2="220" stroke-width="11" stroke-opacity="0.88"/>
+    <line x1="220" y1="292" x2="186" y2="326" stroke-width="11" stroke-opacity="0.88"/>
+  </g>
+  <circle cx="256" cy="256" r="42" stroke="#ffffff" stroke-opacity="0.88" stroke-width="10"/>
+  <circle cx="256" cy="256" r="20" fill="${accentColor}"/>
+  <circle cx="256" cy="256" r="9" fill="#ffffff"/>
 </svg>
 `;
 }
@@ -219,17 +256,17 @@ const brandMeta = {
     args.description ||
     'Hệ thống quản trị doanh nghiệp, bán hàng POS, kho vận và nội dung đa ngôn ngữ tập trung.',
   primaryColor: args.to || '#4f46e5',
-  accentColor: args.accent || '#06b6d4',
-  backgroundColor: args.bg || '#0f172a',
-  themeColor: args.bg || '#0f172a',
-  gradientFrom: args.from || '#1e1b4b',
-  gradientTo: args.to || '#4f46e5',
+  accentColor: args.accent || '#38bdf8',
+  backgroundColor: args.bg || '#0b101d',
+  themeColor: args.bg || '#0b101d',
+  gradientFrom: args.from || '#0f172a',
+  gradientTo: args.to || '#312e81',
   monogram: (args.monogram || 'TM').toUpperCase().slice(0, 3),
 };
 
-const fromRgb = hexToRgb(brandMeta.gradientFrom, [30, 27, 75]);
-const toRgb = hexToRgb(brandMeta.gradientTo, [79, 70, 229]);
-const accentRgb = hexToRgb(brandMeta.accentColor, [6, 182, 212]);
+const fromRgb = hexToRgb(brandMeta.gradientFrom, [15, 23, 42]);
+const toRgb = hexToRgb(brandMeta.gradientTo, [49, 46, 129]);
+const accentRgb = hexToRgb(brandMeta.accentColor, [56, 189, 248]);
 
 const tenantDir = path.join(PUBLIC_DIR, 'tenants', tenantCode);
 fs.mkdirSync(tenantDir, { recursive: true });
@@ -251,14 +288,4 @@ fs.writeFileSync(path.join(tenantDir, 'pwa-512.png'), pwa512);
 fs.writeFileSync(path.join(tenantDir, 'pwa-maskable-192.png'), maskable192);
 fs.writeFileSync(path.join(tenantDir, 'pwa-maskable-512.png'), maskable512);
 
-if (tenantCode === 'default') {
-  fs.writeFileSync(path.join(PUBLIC_DIR, 'icon.svg'), svg, 'utf8');
-  fs.writeFileSync(path.join(PUBLIC_DIR, 'apple-touch-icon.png'), apple180);
-  fs.writeFileSync(path.join(PUBLIC_DIR, 'pwa-192x192.png'), pwa192);
-  fs.writeFileSync(path.join(PUBLIC_DIR, 'pwa-384x384.png'), pwa384);
-  fs.writeFileSync(path.join(PUBLIC_DIR, 'pwa-512x512.png'), pwa512);
-  fs.writeFileSync(path.join(PUBLIC_DIR, 'pwa-maskable-192x192.png'), maskable192);
-  fs.writeFileSync(path.join(PUBLIC_DIR, 'pwa-maskable-512x512.png'), maskable512);
-}
-
-console.log(`Generated PWA & tenant brand kit for "${tenantCode}" successfully.`);
+console.log(`Generated precision PWA & tenant brand kit for "${tenantCode}" successfully.`);

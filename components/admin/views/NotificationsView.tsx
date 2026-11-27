@@ -25,6 +25,9 @@ import { Page } from '@/components/tm-ui/Page';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import type { PageAction } from '@/components/tm-ui/types';
 import type { NotificationItem } from '../types';
+import { AppSelect } from '@/components/ui/select';
+import { AppInput } from '@/components/ui/input';
+import { AppTextarea } from '@/components/ui/textarea';
 
 const NOTI_PREFS_STORAGE_KEY = 'tm-admin-noti-prefs';
 
@@ -167,7 +170,7 @@ export function NotificationsView({
         locale === 'vi'
           ? 'Thông báo thử nghiệm đã kết nối thành công.'
           : 'Test browser notification is working properly.',
-      icon: '/pwa-192x192.png',
+      icon: '/tenants/default/pwa-192.png',
     });
     showToast(
       locale === 'vi' ? 'Đã gửi thông báo thử nghiệm' : 'Test notification sent'
@@ -402,7 +405,7 @@ export function NotificationsView({
               'inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors sm:h-8 whitespace-nowrap',
               unreadOnly
                 ? 'border-indigo-500 bg-indigo-500/12 text-indigo-700 dark:text-indigo-200'
-                : 'border-slate-200/90 bg-white/85 text-slate-600 hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-300'
+                : 'border-slate-200/90 bg-white/85 text-slate-600 hover:bg-slate-100/80 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-300 dark:hover:bg-white/[0.08]'
             )}
           >
             <span>
@@ -532,7 +535,7 @@ export function NotificationsView({
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('fieldNoticeTitle')}
             </span>
-            <input
+            <AppInput
               type="text"
               value={draftTitle}
               onChange={(e) => setDraftTitle(e.target.value)}
@@ -544,7 +547,7 @@ export function NotificationsView({
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldNoticeCategory')}
               </span>
-              <select
+              <AppSelect
                 value={draftCategory}
                 onChange={(e) =>
                   setDraftCategory(e.target.value as NotificationItem['category'])
@@ -555,13 +558,13 @@ export function NotificationsView({
                 <option value="order">{t('notiCatOrder')}</option>
                 <option value="inventory">{t('notiCatInventory')}</option>
                 <option value="finance">{t('notiCatFinance')}</option>
-              </select>
+              </AppSelect>
             </label>
             <label className="block">
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldNoticeSeverity')}
               </span>
-              <select
+              <AppSelect
                 value={draftSeverity}
                 onChange={(e) =>
                   setDraftSeverity(e.target.value as NotificationItem['severity'])
@@ -571,14 +574,14 @@ export function NotificationsView({
                 <option value="info">{t('severityInfo')}</option>
                 <option value="success">{t('severitySuccess')}</option>
                 <option value="warning">{t('severityWarning')}</option>
-              </select>
+              </AppSelect>
             </label>
           </div>
           <label className="block">
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('fieldNoticeMessage')}
             </span>
-            <textarea
+            <AppTextarea
               rows={4}
               value={draftMessage}
               onChange={(e) => setDraftMessage(e.target.value)}
@@ -624,7 +627,7 @@ export function NotificationsView({
                     <span className="font-medium text-slate-700 dark:text-slate-200">
                       {categoryLabel[cat]}
                     </span>
-                    <input
+                    <AppInput
                       type="checkbox"
                       checked={enabled}
                       onChange={() => toggleCategoryPref(cat)}

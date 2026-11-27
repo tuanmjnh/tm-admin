@@ -27,6 +27,9 @@ import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import type { AuditLogItem, InquiryItem, StaffItem } from '../types';
+import { AppSelect } from '@/components/ui/select';
+import { AppInput } from '@/components/ui/input';
+import { AppTextarea } from '@/components/ui/textarea';
 
 interface InquiriesViewProps {
   inquiries: InquiryItem[];
@@ -734,7 +737,7 @@ export function InquiriesView({
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('colStatus')}
                 </span>
-                <select
+                <AppSelect
                   value={editStatus}
                   onChange={(e) => setEditStatus(e.target.value as InquiryItem['status'])}
                   className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
@@ -743,14 +746,14 @@ export function InquiriesView({
                   <option value="in_progress">{t('inqStatusProgress')}</option>
                   <option value="resolved">{t('inqStatusResolved')}</option>
                   <option value="archived">{t('inqStatusArchived')}</option>
-                </select>
+                </AppSelect>
               </label>
 
               <label className="block">
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('inqColPriority')}
                 </span>
-                <select
+                <AppSelect
                   value={editPriority}
                   onChange={(e) => setEditPriority(e.target.value as InquiryItem['priority'])}
                   className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
@@ -758,14 +761,14 @@ export function InquiriesView({
                   <option value="normal">{t('inqPrioNormal')}</option>
                   <option value="high">{t('inqPrioHigh')}</option>
                   <option value="urgent">{t('inqPrioUrgent')}</option>
-                </select>
+                </AppSelect>
               </label>
 
               <label className="block sm:col-span-2">
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('inqFieldAssignee')}
                 </span>
-                <input
+                <AppInput
                   type="text"
                   list="tm-inquiry-staff-list"
                   value={editAssignee}
@@ -783,7 +786,7 @@ export function InquiriesView({
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('inqFieldInternalNote')}
                 </span>
-                <textarea
+                <AppTextarea
                   rows={4}
                   value={editNote}
                   onChange={(e) => setEditNote(e.target.value)}
@@ -826,7 +829,7 @@ export function InquiriesView({
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('inqColType')}
             </span>
-            <select
+            <AppSelect
               value={draftType}
               onChange={(e) => setDraftType(e.target.value as InquiryItem['type'])}
               className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
@@ -835,14 +838,14 @@ export function InquiriesView({
               <option value="warranty">{t('inqTypeWarranty')}</option>
               <option value="contact">{t('inqTypeContact')}</option>
               <option value="support">{t('inqTypeSupport')}</option>
-            </select>
+            </AppSelect>
           </label>
 
           <label className="block">
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('inqColPriority')}
             </span>
-            <select
+            <AppSelect
               value={draftPriority}
               onChange={(e) => setDraftPriority(e.target.value as InquiryItem['priority'])}
               className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
@@ -850,14 +853,14 @@ export function InquiriesView({
               <option value="normal">{t('inqPrioNormal')}</option>
               <option value="high">{t('inqPrioHigh')}</option>
               <option value="urgent">{t('inqPrioUrgent')}</option>
-            </select>
+            </AppSelect>
           </label>
 
           <label className="block">
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('fieldCustomerName')} *
             </span>
-            <input
+            <AppInput
               type="text"
               value={draftCustomerName}
               onChange={(e) => setDraftCustomerName(e.target.value)}
@@ -869,7 +872,7 @@ export function InquiriesView({
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('inqFieldCompany')}
             </span>
-            <input
+            <AppInput
               type="text"
               value={draftCompany}
               onChange={(e) => setDraftCompany(e.target.value)}
@@ -881,7 +884,7 @@ export function InquiriesView({
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('fieldPhone')}
             </span>
-            <input
+            <AppInput
               type="text"
               value={draftPhone}
               onChange={(e) => setDraftPhone(e.target.value)}
@@ -893,7 +896,7 @@ export function InquiriesView({
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('fieldEmail')}
             </span>
-            <input
+            <AppInput
               type="email"
               value={draftEmail}
               onChange={(e) => setDraftEmail(e.target.value)}
@@ -905,7 +908,7 @@ export function InquiriesView({
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('colChannel')}
             </span>
-            <select
+            <AppSelect
               value={draftSource}
               onChange={(e) => setDraftSource(e.target.value as InquiryItem['source'])}
               className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
@@ -913,14 +916,14 @@ export function InquiriesView({
               <option value="hotline">{t('inqSourceHotline')}</option>
               <option value="website">{t('inqSourceWebsite')}</option>
               <option value="portal">{t('inqSourcePortal')}</option>
-            </select>
+            </AppSelect>
           </label>
 
           <label className="block">
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('inqFieldAssignee')}
             </span>
-            <input
+            <AppInput
               type="text"
               list="tm-inquiry-staff-create"
               value={draftAssignee}
@@ -938,7 +941,7 @@ export function InquiriesView({
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('inqFieldSubject')} *
             </span>
-            <input
+            <AppInput
               type="text"
               value={draftSubject}
               onChange={(e) => setDraftSubject(e.target.value)}
@@ -950,7 +953,7 @@ export function InquiriesView({
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('inqFieldMessage')}
             </span>
-            <textarea
+            <AppTextarea
               rows={4}
               value={draftMessage}
               onChange={(e) => setDraftMessage(e.target.value)}

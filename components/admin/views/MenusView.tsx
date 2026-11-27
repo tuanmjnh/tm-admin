@@ -25,6 +25,8 @@ import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import type { PageAction } from '@/components/tm-ui/types';
 import type { MenuNavItem } from '../types';
+import { AppSelect } from '@/components/ui/select';
+import { AppInput } from '@/components/ui/input';
 
 interface MenusViewProps {
   menus: MenuNavItem[];
@@ -501,7 +503,7 @@ export function MenusView({
                     'h-7 rounded-md px-2.5 font-mono text-xs uppercase transition-colors',
                     editLocale === lang.code
                       ? 'bg-indigo-600 text-white'
-                      : 'bg-white text-slate-700 hover:bg-slate-100 dark:bg-white/[0.06] dark:text-slate-300'
+                      : 'bg-white text-slate-700 hover:bg-slate-100/80 dark:bg-white/[0.06] dark:text-slate-300 dark:hover:bg-white/[0.1]'
                   )}
                 >
                   {lang.code}
@@ -514,7 +516,7 @@ export function MenusView({
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('menuFieldLabel')} ({editLocale.toUpperCase()})
             </span>
-            <input
+            <AppInput
               type="text"
               value={draftLabel[editLocale] ?? ''}
               onChange={(e) =>
@@ -528,7 +530,7 @@ export function MenusView({
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('menuFieldHref')} ({editLocale.toUpperCase()})
             </span>
-            <input
+            <AppInput
               type="text"
               value={draftHref[editLocale] ?? ''}
               onChange={(e) =>
@@ -544,7 +546,7 @@ export function MenusView({
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('menuFieldLocation')}
               </span>
-              <select
+              <AppSelect
                 value={draftLocation}
                 onChange={(e) =>
                   setDraftLocation(e.target.value as MenuNavItem['location'])
@@ -554,14 +556,14 @@ export function MenusView({
                 <option value="header">{t('menuLocHeader')}</option>
                 <option value="footer">{t('menuLocFooter')}</option>
                 <option value="quick">{t('menuLocQuick')}</option>
-              </select>
+              </AppSelect>
             </label>
 
             <label className="block">
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('menuFieldLinkType')}
               </span>
-              <select
+              <AppSelect
                 value={draftLinkType}
                 onChange={(e) =>
                   setDraftLinkType(e.target.value as MenuNavItem['linkType'])
@@ -571,14 +573,14 @@ export function MenusView({
                 <option value="internal">{t('menuTypeInternal')}</option>
                 <option value="category">{t('menuTypeCategory')}</option>
                 <option value="external">{t('menuTypeExternal')}</option>
-              </select>
+              </AppSelect>
             </label>
 
             <label className="block">
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('menuFieldParent')}
               </span>
-              <select
+              <AppSelect
                 value={draftParentId}
                 onChange={(e) => setDraftParentId(e.target.value)}
                 className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
@@ -589,14 +591,14 @@ export function MenusView({
                     {resolveLocalized(opt.label, locale, defaultContentLocale)}
                   </option>
                 ))}
-              </select>
+              </AppSelect>
             </label>
 
             <label className="block">
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldSortOrder')}
               </span>
-              <input
+              <AppInput
                 type="number"
                 min={0}
                 value={draftSortOrder}
@@ -609,7 +611,7 @@ export function MenusView({
           <div className="space-y-3 border-t border-slate-200/70 pt-3 dark:border-white/[0.06]">
             <label className="flex items-center justify-between text-xs font-medium text-slate-700 dark:text-slate-200">
               <span>{t('menuFieldNewTab')}</span>
-              <input
+              <AppInput
                 type="checkbox"
                 checked={draftNewTab}
                 onChange={(e) => setDraftNewTab(e.target.checked)}
@@ -618,7 +620,7 @@ export function MenusView({
             </label>
             <label className="flex items-center justify-between text-xs font-medium text-slate-700 dark:text-slate-200">
               <span>{t('fieldActiveState')}</span>
-              <input
+              <AppInput
                 type="checkbox"
                 checked={draftActive}
                 onChange={(e) => setDraftActive(e.target.checked)}

@@ -148,10 +148,9 @@ export async function requireWorkspacePermission(
     ? { ...NO_STORE_HEADERS, 'X-Request-Id': requestId }
     : NO_STORE_HEADERS;
 
-  const hasAuthHeader = Boolean(req.headers.get('authorization')?.trim());
-  if (hasAuthHeader) {
-    const token = extractBearerToken(req);
-    const user = token ? getAuthenticatedUser(req) : null;
+  const token = extractBearerToken(req);
+  if (token) {
+    const user = getAuthenticatedUser(req);
     if (!user) {
       return {
         ok: false,

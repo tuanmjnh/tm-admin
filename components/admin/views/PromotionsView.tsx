@@ -25,6 +25,9 @@ import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import type { PromotionItem } from '../types';
+import { AppSelect } from '@/components/ui/select';
+import { AppInput } from '@/components/ui/input';
+import { AppTextarea } from '@/components/ui/textarea';
 
 interface PromotionsViewProps {
   promotions: PromotionItem[];
@@ -572,7 +575,7 @@ export function PromotionsView({
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('promoFieldCode')}
               </span>
-              <input
+              <AppInput
                 type="text"
                 value={draftCode}
                 onChange={(e) => setDraftCode(e.target.value.toUpperCase())}
@@ -585,7 +588,7 @@ export function PromotionsView({
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('promoFieldChannel')}
               </span>
-              <select
+              <AppSelect
                 value={draftChannel}
                 onChange={(e) => setDraftChannel(e.target.value as PromotionItem['channel'])}
                 className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
@@ -594,7 +597,7 @@ export function PromotionsView({
                 <option value="pos">{t('promoChanPos')}</option>
                 <option value="website">{t('promoChanWebsite')}</option>
                 <option value="wholesale">{t('promoChanWholesale')}</option>
-              </select>
+              </AppSelect>
             </label>
           </div>
 
@@ -602,7 +605,7 @@ export function PromotionsView({
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('promoFieldName')}
             </span>
-            <input
+            <AppInput
               type="text"
               value={draftName}
               onChange={(e) => setDraftName(e.target.value)}
@@ -615,7 +618,7 @@ export function PromotionsView({
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('promoFieldType')}
               </span>
-              <select
+              <AppSelect
                 value={draftType}
                 onChange={(e) =>
                   setDraftType(e.target.value as PromotionItem['discountType'])
@@ -625,14 +628,14 @@ export function PromotionsView({
                 <option value="percent">{t('promoTypePercent')}</option>
                 <option value="fixed">{t('promoTypeFixed')}</option>
                 <option value="free_shipping">{t('promoTypeFreeShip')}</option>
-              </select>
+              </AppSelect>
             </label>
 
             <label className="block">
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldStatus')}
               </span>
-              <select
+              <AppSelect
                 value={draftStatus}
                 onChange={(e) => setDraftStatus(e.target.value as PromotionItem['status'])}
                 className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
@@ -641,7 +644,7 @@ export function PromotionsView({
                 <option value="scheduled">{t('promoStatusScheduled')}</option>
                 <option value="paused">{t('promoStatusPaused')}</option>
                 <option value="expired">{t('promoStatusExpired')}</option>
-              </select>
+              </AppSelect>
             </label>
           </div>
 
@@ -651,7 +654,7 @@ export function PromotionsView({
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('promoFieldValue')} {draftType === 'percent' ? '(%)' : '(₫)'}
                 </span>
-                <input
+                <AppInput
                   type="number"
                   min={0}
                   max={draftType === 'percent' ? 100 : undefined}
@@ -666,7 +669,7 @@ export function PromotionsView({
                   <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                     {t('promoFieldMaxDiscount')}
                   </span>
-                  <input
+                  <AppInput
                     type="number"
                     min={0}
                     value={draftMaxDiscount}
@@ -685,7 +688,7 @@ export function PromotionsView({
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('promoFieldMinOrder')}
               </span>
-              <input
+              <AppInput
                 type="number"
                 min={0}
                 value={draftMinOrder}
@@ -697,7 +700,7 @@ export function PromotionsView({
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('promoFieldMaxUses')}
               </span>
-              <input
+              <AppInput
                 type="number"
                 min={0}
                 value={draftMaxUses}
@@ -712,7 +715,7 @@ export function PromotionsView({
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('promoFieldStartsAt')}
               </span>
-              <input
+              <AppInput
                 type="text"
                 value={draftStartsAt}
                 onChange={(e) => setDraftStartsAt(e.target.value)}
@@ -724,7 +727,7 @@ export function PromotionsView({
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('promoFieldEndsAt')}
               </span>
-              <input
+              <AppInput
                 type="text"
                 value={draftEndsAt}
                 onChange={(e) => setDraftEndsAt(e.target.value)}
@@ -738,7 +741,7 @@ export function PromotionsView({
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('invFieldNote')}
             </span>
-            <textarea
+            <AppTextarea
               rows={2}
               value={draftNote}
               onChange={(e) => setDraftNote(e.target.value)}

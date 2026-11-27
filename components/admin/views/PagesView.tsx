@@ -27,6 +27,9 @@ import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import { RichTextEditor } from '@/components/tm-ui/RichTextEditor';
 import type { EditorEngine, GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import { slugifyText, type StaticPageItem } from '../types';
+import { AppSelect } from '@/components/ui/select';
+import { AppInput } from '@/components/ui/input';
+import { AppTextarea } from '@/components/ui/textarea';
 
 interface PagesViewProps {
   pages: StaticPageItem[];
@@ -679,7 +682,7 @@ export function PagesView({
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldTitle')} ({editLocale.toUpperCase()})
               </span>
-              <input
+              <AppInput
                 type="text"
                 value={draftTitle[editLocale] ?? ''}
                 onChange={(e) =>
@@ -694,7 +697,7 @@ export function PagesView({
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldSlug')} ({editLocale.toUpperCase()})
               </span>
-              <input
+              <AppInput
                 type="text"
                 value={draftSlug[editLocale] ?? ''}
                 onChange={(e) =>
@@ -710,7 +713,7 @@ export function PagesView({
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('pagesColTemplate')}
                 </span>
-                <select
+                <AppSelect
                   value={draftTemplate}
                   onChange={(e) =>
                     setDraftTemplate(e.target.value as StaticPageItem['template'])
@@ -721,21 +724,21 @@ export function PagesView({
                   <option value="landing">{t('pagesTplLanding')}</option>
                   <option value="policy">{t('pagesTplPolicy')}</option>
                   <option value="contact">{t('pagesTplContact')}</option>
-                </select>
+                </AppSelect>
               </label>
 
               <label className="block">
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('fieldStatus')}
                 </span>
-                <select
+                <AppSelect
                   value={draftStatus}
                   onChange={(e) => setDraftStatus(e.target.value as StaticPageItem['status'])}
                   className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
                 >
                   <option value="draft">{t('statusDraft')}</option>
                   <option value="published">{t('statusPublished')}</option>
-                </select>
+                </AppSelect>
               </label>
             </div>
           </div>
@@ -758,7 +761,7 @@ export function PagesView({
                 {t('pagesSeoSection')} ({editLocale.toUpperCase()})
               </h4>
               <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
-                <input
+                <AppInput
                   type="checkbox"
                   checked={draftSitemap}
                   onChange={(e) => setDraftSitemap(e.target.checked)}
@@ -779,7 +782,7 @@ export function PagesView({
                       {(draftSeoTitle[editLocale] ?? '').length}/65
                     </span>
                   </div>
-                  <input
+                  <AppInput
                     type="text"
                     value={draftSeoTitle[editLocale] ?? ''}
                     onChange={(e) =>
@@ -798,7 +801,7 @@ export function PagesView({
                       {(draftSeoDesc[editLocale] ?? '').length}/160
                     </span>
                   </div>
-                  <textarea
+                  <AppTextarea
                     rows={2}
                     value={draftSeoDesc[editLocale] ?? ''}
                     onChange={(e) =>

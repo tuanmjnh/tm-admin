@@ -1,6 +1,6 @@
 import 'server-only';
 import crypto from 'node:crypto';
-import type { NextRequest } from 'next/server';
+import type { NextRequest, NextResponse } from 'next/server';
 import type { AccountRole } from '@/server/policies/permissions';
 
 export interface SessionUser {
@@ -39,11 +39,17 @@ declare global {
   var __tmFallbackAccounts: Map<string, FallbackAccountRecord> | undefined;
 }
 
+export const SESSION_COOKIE_NAME = 'tm_admin_session';
 const SESSION_TTL_SEC = 60 * 60 * 12; // 12 hours
 
 function getSigningKey(): Buffer {
-  const envSecret = process.env.AUTH_SESSION_SECRET?.trim();
-  if (envSecret && envSecret.length >= 16) {
+  const envSecret =
+    process.env.AUTH_SESSION_SECRET?.trim() ||
+    process.env.TM_HUB_APP_SECRET?.trim() ||
+    process.env.ADMIN_PASSCODE?.trim() ||
+    process.env.MONGODB_URI?.trim() ||
+    (process.env.NODE_ENV !== 'production' ? `tm-admin-dev:${process.cwd()}` : '');
+  if (envSecret && envSecret.length >= 8) {
     return crypto.createHash('sha256').update(envSecret).digest();
   }
   if (!global.__tmSessionSecret) {
@@ -177,9 +183,34 @@ export function revokeSessionToken(token: string): void {
 
 export function extractBearerToken(req: NextRequest): string | null {
   const auth = req.headers.get('authorization')?.trim();
-  if (!auth || !auth.toLowerCase().startsWith('bearer ')) return null;
-  const token = auth.slice(7).trim();
-  return token.length > 0 ? token : null;
+  if (auth && auth.toLowerCase().startsWith('bearer ')) {
+    const token = auth.slice(7).trim();
+    if (token.length > 0) return token;
+  }
+  const cookieToken = req.cookies.get(SESSION_COOKIE_NAME)?.value?.trim();
+  return cookieToken && cookieToken.length > 0 ? cookieToken : null;
+}
+
+export function attachSessionCookie(res: NextResponse, token: string): NextResponse {
+  res.cookies.set(SESSION_COOKIE_NAME, token, {
+    httpOnly: true,
+    sameSite: 'lax',
+    path: '/',
+    secure: process.env.NODE_ENV === 'production',
+    maxAge: SESSION_TTL_SEC,
+  });
+  return res;
+}
+
+export function clearSessionCookie(res: NextResponse): NextResponse {
+  res.cookies.set(SESSION_COOKIE_NAME, '', {
+    httpOnly: true,
+    sameSite: 'lax',
+    path: '/',
+    secure: process.env.NODE_ENV === 'production',
+    maxAge: 0,
+  });
+  return res;
 }
 
 export function getAuthenticatedUser(req: NextRequest): SessionUser | null {

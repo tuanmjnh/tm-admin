@@ -6,7 +6,7 @@ import {
   getFallbackAccounts,
   isAdminPasscodeConfigured,
 } from '@/server/auth/session';
-import { getTmHubStatus } from '@/server/auth/tmHub';
+import { getTmHubStatus, resolveTmHubConfig } from '@/server/auth/tmHub';
 import { getRequestId } from '@/server/observability/logger';
 import { getHomeRouteForRole } from '@/server/policies/permissions';
 import { checkRateLimit } from '@/server/security/rateLimit';
@@ -48,6 +48,7 @@ export async function GET(req: NextRequest) {
 
   const user = getAuthenticatedUser(req);
   const hub = getTmHubStatus();
+  const hubRuntime = await resolveTmHubConfig();
   const hasAdmin = await hasAnyAdminAccount();
 
   return NextResponse.json(
@@ -55,9 +56,9 @@ export async function GET(req: NextRequest) {
       authenticated: Boolean(user),
       user,
       homeRoute: user ? getHomeRouteForRole(user.role) : null,
-      setupRequired: !hasAdmin && !hub.configured,
+      setupRequired: !hasAdmin && !hubRuntime.configured,
       passcodeConfigured: isAdminPasscodeConfigured(),
-      hubConfigured: hub.configured,
+      hubConfigured: hubRuntime.configured,
       hubLoginUrl: hub.loginUrl,
     },
     { headers: baseHeaders }

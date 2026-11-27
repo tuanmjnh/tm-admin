@@ -14,6 +14,9 @@ import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import { computeMonthlyPayroll, formatVnd, type StaffItem } from '../types';
+import { AppSelect } from '@/components/ui/select';
+import { AppInput } from '@/components/ui/input';
+import { AppTextarea } from '@/components/ui/textarea';
 
 interface StaffViewProps {
   staff: StaffItem[];
@@ -554,7 +557,7 @@ export function StaffView({ staff, setStaff, dbConnected, showToast }: StaffView
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('fieldFullName')}
             </span>
-            <input
+            <AppInput
               type="text"
               value={draftName}
               onChange={(e) => setDraftName(e.target.value)}
@@ -566,7 +569,7 @@ export function StaffView({ staff, setStaff, dbConnected, showToast }: StaffView
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldDepartment')}
               </span>
-              <input
+              <AppInput
                 type="text"
                 value={draftDept}
                 onChange={(e) => setDraftDept(e.target.value)}
@@ -577,7 +580,7 @@ export function StaffView({ staff, setStaff, dbConnected, showToast }: StaffView
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldPosition')}
               </span>
-              <input
+              <AppInput
                 type="text"
                 value={draftPos}
                 onChange={(e) => setDraftPos(e.target.value)}
@@ -590,7 +593,7 @@ export function StaffView({ staff, setStaff, dbConnected, showToast }: StaffView
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldBaseSalary')}
               </span>
-              <input
+              <AppInput
                 type="number"
                 min={0}
                 value={draftBaseSalary}
@@ -602,7 +605,7 @@ export function StaffView({ staff, setStaff, dbConnected, showToast }: StaffView
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldAllowance')}
               </span>
-              <input
+              <AppInput
                 type="number"
                 min={0}
                 value={draftAllowance}
@@ -616,7 +619,7 @@ export function StaffView({ staff, setStaff, dbConnected, showToast }: StaffView
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldWorkDays')}
               </span>
-              <input
+              <AppInput
                 type="number"
                 min={0}
                 max={31}
@@ -629,7 +632,7 @@ export function StaffView({ staff, setStaff, dbConnected, showToast }: StaffView
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldStatus')}
               </span>
-              <select
+              <AppSelect
                 value={draftStatus}
                 onChange={(e) => setDraftStatus(e.target.value as StaffItem['status'])}
                 className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
@@ -637,7 +640,7 @@ export function StaffView({ staff, setStaff, dbConnected, showToast }: StaffView
                 <option value="active">{t('staffStatusActive')}</option>
                 <option value="on_leave">{t('staffStatusLeave')}</option>
                 <option value="inactive">{t('staffStatusInactive')}</option>
-              </select>
+              </AppSelect>
             </label>
           </div>
           <div className="grid grid-cols-2 gap-3">
@@ -645,7 +648,7 @@ export function StaffView({ staff, setStaff, dbConnected, showToast }: StaffView
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldPhone')}
               </span>
-              <input
+              <AppInput
                 type="text"
                 value={draftPhone}
                 onChange={(e) => setDraftPhone(e.target.value)}
@@ -656,7 +659,7 @@ export function StaffView({ staff, setStaff, dbConnected, showToast }: StaffView
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldJoinedAt')}
               </span>
-              <input
+              <AppInput
                 type="text"
                 value={draftJoinedAt}
                 onChange={(e) => setDraftJoinedAt(e.target.value)}
@@ -668,7 +671,7 @@ export function StaffView({ staff, setStaff, dbConnected, showToast }: StaffView
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('fieldEmail')}
             </span>
-            <input
+            <AppInput
               type="email"
               value={draftEmail}
               onChange={(e) => setDraftEmail(e.target.value)}
@@ -679,7 +682,7 @@ export function StaffView({ staff, setStaff, dbConnected, showToast }: StaffView
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('fieldOrderNote')}
             </span>
-            <textarea
+            <AppTextarea
               rows={2}
               value={draftNote}
               onChange={(e) => setDraftNote(e.target.value)}

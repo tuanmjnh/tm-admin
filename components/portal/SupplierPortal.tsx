@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   CheckCircle2,
   ClipboardList,
@@ -9,23 +10,30 @@ import {
   Globe,
   LogIn,
   LogOut,
+  Moon,
   PackageCheck,
   Search,
   Send,
+  Sun,
   Truck,
   XCircle,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { AppBackdrop } from '@/components/tm-ui/AppBackdrop';
+import { AppLoadingScreen } from '@/components/tm-ui/AppLoadingScreen';
 import { useAuth } from '@/components/tm-ui/AuthProvider';
 import { BentoCard } from '@/components/tm-ui/BentoGrid';
+import { BrandIcon } from '@/components/tm-ui/BrandIcon';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
+import { useTheme } from '@/components/tm-ui/ThemeProvider';
 import {
   formatVnd,
   INITIAL_PURCHASE_ORDERS,
   INITIAL_SUPPLIERS,
   type PurchaseOrderItem,
 } from '@/components/admin/types';
+import { AppInput } from '@/components/ui/input';
+import { AppTextarea } from '@/components/ui/textarea';
 
 interface LookupPoResult {
   poCode: string;
@@ -49,9 +57,22 @@ function normalizePhone(raw: string): string {
 }
 
 export function SupplierPortal() {
+  const router = useRouter();
   const { locale, setLocale, t } = useI18n();
-  const { user, authenticated, getAuthHeader, logout } = useAuth();
+  const { resolvedTheme, toggleTheme } = useTheme();
+  const { user, authenticated, loading: authLoading, getAuthHeader, logout } = useAuth();
   const [activeTab, setActiveTab] = useState<'track' | 'notice'>('track');
+
+  useEffect(() => {
+    if (authLoading) return;
+    if (!authenticated || !user) {
+      router.replace('/login');
+      return;
+    }
+    if (user.role === 'customer') {
+      router.replace('/portal');
+    }
+  }, [authLoading, authenticated, user, router]);
 
   // Authenticated supplier's own POs (server-scoped)
   const [myPos, setMyPos] = useState<LookupPoResult[]>([]);
@@ -237,22 +258,40 @@ export function SupplierPortal() {
 
   const currentStepIdx = lookupPo ? poSteps.findIndex((s) => s.key === lookupPo.status) : -1;
 
+  if (authLoading || !authenticated || !user) {
+    return (
+      <div className="min-h-screen w-full">
+        <AppLoadingScreen variant="splash" phase="workspace" />
+      </div>
+    );
+  }
+
   return (
     <div className="relative min-h-screen text-slate-900 dark:text-slate-100">
       <AppBackdrop />
 
-      <header className="tm-chrome-glass sticky top-0 z-30 border-b border-slate-200/80 dark:border-white/[0.07]">
-        <div className="mx-auto flex h-14 max-w-4xl items-center justify-between gap-3 px-4 sm:px-6">
+      <header className="tm-chrome-glass sticky top-0 z-30 border-b border-[var(--tm-hairline)]">
+        <div className="flex h-14 w-full items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 font-display text-xs font-bold text-white shadow-sm">
-              TM
-            </div>
+            <BrandIcon size="md" />
             <span className="font-display text-sm font-semibold tracking-tight text-slate-900 dark:text-white">
               {t('supplierPortalTitle')}
             </span>
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={resolvedTheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] text-slate-700 transition-colors hover:bg-[var(--tm-surface-subtle)] dark:text-slate-200"
+            >
+              {resolvedTheme === 'dark' ? (
+                <Sun className="h-3.5 w-3.5 text-amber-400" />
+              ) : (
+                <Moon className="h-3.5 w-3.5 text-slate-600" />
+              )}
+            </button>
             <button
               type="button"
               onClick={() => setLocale(locale === 'vi' ? 'en' : 'vi')}
@@ -398,7 +437,7 @@ export function SupplierPortal() {
                     <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                       {t('supplierPoCodeLabel')}
                     </span>
-                    <input
+                    <AppInput
                       type="text"
                       value={poCode}
                       onChange={(e) => setPoCode(e.target.value)}
@@ -410,7 +449,7 @@ export function SupplierPortal() {
                     <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                       {t('supplierPhoneLabel')}
                     </span>
-                    <input
+                    <AppInput
                       type="text"
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
@@ -595,7 +634,7 @@ export function SupplierPortal() {
                     <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                       {t('fieldContactName')} *
                     </span>
-                    <input
+                    <AppInput
                       type="text"
                       required
                       value={contactName}
@@ -607,7 +646,7 @@ export function SupplierPortal() {
                     <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                       {t('colSupplier')}
                     </span>
-                    <input
+                    <AppInput
                       type="text"
                       value={companyName}
                       onChange={(e) => setCompanyName(e.target.value)}
@@ -618,7 +657,7 @@ export function SupplierPortal() {
                     <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                       {t('fieldPhone')}
                     </span>
-                    <input
+                    <AppInput
                       type="text"
                       value={contactPhone}
                       onChange={(e) => setContactPhone(e.target.value)}
@@ -629,7 +668,7 @@ export function SupplierPortal() {
                     <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                       {t('fieldEmail')}
                     </span>
-                    <input
+                    <AppInput
                       type="email"
                       value={contactEmail}
                       onChange={(e) => setContactEmail(e.target.value)}
@@ -642,7 +681,7 @@ export function SupplierPortal() {
                   <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                     {t('inqFieldSubject')} *
                   </span>
-                  <input
+                  <AppInput
                     type="text"
                     required
                     value={subject}
@@ -660,7 +699,7 @@ export function SupplierPortal() {
                   <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                     {t('inqFieldMessage')} *
                   </span>
-                  <textarea
+                  <AppTextarea
                     rows={4}
                     required
                     value={message}

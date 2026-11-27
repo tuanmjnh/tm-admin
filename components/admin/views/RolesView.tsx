@@ -28,6 +28,8 @@ import {
   type RoleItem,
 } from '../types';
 import { AccountsPanel } from './AccountsPanel';
+import { AppInput } from '@/components/ui/input';
+import { AppTextarea } from '@/components/ui/textarea';
 
 interface RolesViewProps {
   roles: RoleItem[];
@@ -528,7 +530,7 @@ export function RolesView({
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('rolesFieldCode')}
             </span>
-            <input
+            <AppInput
               type="text"
               disabled={Boolean(editing)}
               value={draftCode}
@@ -542,7 +544,7 @@ export function RolesView({
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('rolesFieldName')}
             </span>
-            <input
+            <AppInput
               type="text"
               value={draftName}
               onChange={(e) => setDraftName(e.target.value)}
@@ -554,7 +556,7 @@ export function RolesView({
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('rolesFieldMembers')}
             </span>
-            <input
+            <AppInput
               type="number"
               min={0}
               value={draftMembers}
@@ -567,7 +569,7 @@ export function RolesView({
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('rolesFieldDesc')}
             </span>
-            <textarea
+            <AppTextarea
               rows={3}
               value={draftDesc}
               onChange={(e) => setDraftDesc(e.target.value)}

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { getAccountModel, type AccountDoc } from '@/server/models/Account';
 import {
+  attachSessionCookie,
   getFallbackAccounts,
   isAdminPasscodeConfigured,
   signSessionToken,
@@ -10,6 +11,7 @@ import {
   verifyPassword,
   type SessionUser,
 } from '@/server/auth/session';
+import { authenticateWithTmHub, resolveTmHubConfig } from '@/server/auth/tmHub';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { getHomeRouteForRole } from '@/server/policies/permissions';
 import { checkRateLimit } from '@/server/security/rateLimit';
@@ -17,10 +19,15 @@ import { checkRateLimit } from '@/server/security/rateLimit';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const loginSchema = z.object({
-  email: z.string().trim().email().max(160),
-  password: z.string().min(1).max(128),
-});
+const loginSchema = z
+  .object({
+    identifier: z.string().trim().min(1).max(160).optional(),
+    email: z.string().trim().min(1).max(160).optional(),
+    password: z.string().min(1).max(128),
+  })
+  .refine((data) => Boolean((data.identifier ?? data.email ?? '').trim()), {
+    message: 'Email or username is required.',
+  });
 
 export async function POST(req: NextRequest) {
   const requestId = getRequestId(req);
@@ -44,43 +51,93 @@ export async function POST(req: NextRequest) {
   const parsed = loginSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
-      { error: 'Invalid email or password format.' },
+      { error: 'Please enter your email or username and password.' },
       { status: 400, headers: baseHeaders }
     );
   }
 
-  const email = parsed.data.email.toLowerCase();
+  const identifier = (parsed.data.identifier ?? parsed.data.email ?? '').trim().toLowerCase();
   const password = parsed.data.password;
 
-  // 1. Configured server ADMIN_PASSCODE overrides any local fallback hash
+  // 1. Primary Authentication via TM-Hub Control Plane (whenever configured)
+  const hubConfig = await resolveTmHubConfig();
+  if (hubConfig.configured) {
+    const hubResult = await authenticateWithTmHub({ identifier, password });
+    if (!hubResult.ok) {
+      return NextResponse.json(
+        { error: hubResult.error },
+        { status: hubResult.status, headers: baseHeaders }
+      );
+    }
+
+    if (hubResult.totpRequired) {
+      return NextResponse.json(
+        {
+          ok: true,
+          totpRequired: true,
+          pendingTotpToken: hubResult.pendingTotpToken,
+          user: hubResult.user,
+        },
+        { headers: baseHeaders }
+      );
+    }
+
+    const user: SessionUser = {
+      ...hubResult.user,
+      provider: 'tm-hub',
+    };
+    const session = signSessionToken(user);
+    return attachSessionCookie(
+      NextResponse.json(
+        {
+          ok: true,
+          user,
+          homeRoute: getHomeRouteForRole(user.role),
+          token: session.token,
+          expiresAt: session.expiresAt,
+        },
+        { headers: baseHeaders }
+      ),
+      session.token
+    );
+  }
+
+  // 2. Configured server ADMIN_PASSCODE overrides any local fallback hash
   if (isAdminPasscodeConfigured() && verifyConfiguredAdminPasscode(password)) {
     const user: SessionUser = {
       id: 'env-admin',
-      email,
+      email: identifier,
       displayName: 'Administrator',
       role: 'admin',
       linkedEntityCode: 'ADMIN-ENV',
       provider: 'passcode',
     };
     const session = signSessionToken(user);
-    return NextResponse.json(
-      {
-        ok: true,
-        user,
-        homeRoute: getHomeRouteForRole(user.role),
-        token: session.token,
-        expiresAt: session.expiresAt,
-      },
-      { headers: baseHeaders }
+    return attachSessionCookie(
+      NextResponse.json(
+        {
+          ok: true,
+          user,
+          homeRoute: getHomeRouteForRole(user.role),
+          token: session.token,
+          expiresAt: session.expiresAt,
+        },
+        { headers: baseHeaders }
+      ),
+      session.token
     );
   }
 
-  // 2. Verify against MongoDB Account collection
+  // 3. Fallback MongoDB Account collection (by email or username) when TM-Hub is not configured
   const conn = await getMongoConnection();
   if (conn) {
     try {
       const Account = getAccountModel(conn);
-      const doc = (await Account.findOne({ email, active: true }).lean()) as
+      const query = identifier.includes('@')
+        ? { email: identifier, active: true }
+        : { $or: [{ username: identifier }, { email: identifier }], active: true };
+
+      const doc = (await Account.findOne(query).lean()) as
         | (AccountDoc & { _id: { toString: () => string } })
         | null;
 
@@ -95,15 +152,18 @@ export async function POST(req: NextRequest) {
           provider: 'local',
         };
         const session = signSessionToken(user);
-        return NextResponse.json(
-          {
-            ok: true,
-            user,
-            homeRoute: getHomeRouteForRole(user.role),
-            token: session.token,
-            expiresAt: session.expiresAt,
-          },
-          { headers: baseHeaders }
+        return attachSessionCookie(
+          NextResponse.json(
+            {
+              ok: true,
+              user,
+              homeRoute: getHomeRouteForRole(user.role),
+              token: session.token,
+              expiresAt: session.expiresAt,
+            },
+            { headers: baseHeaders }
+          ),
+          session.token
         );
       }
     } catch (err) {
@@ -116,8 +176,8 @@ export async function POST(req: NextRequest) {
       );
     }
   } else {
-    // 3. Fallback server memory account store when DB is unconfigured
-    const fallback = getFallbackAccounts().get(email);
+    // 4. Fallback server memory account store when DB is unconfigured
+    const fallback = getFallbackAccounts().get(identifier);
     if (fallback && verifyPassword(password, fallback.passwordHash)) {
       const user: SessionUser = {
         id: fallback.id,
@@ -128,22 +188,24 @@ export async function POST(req: NextRequest) {
         provider: 'local',
       };
       const session = signSessionToken(user);
-      return NextResponse.json(
-        {
-          ok: true,
-          user,
-          homeRoute: getHomeRouteForRole(user.role),
-          token: session.token,
-          expiresAt: session.expiresAt,
-        },
-        { headers: baseHeaders }
+      return attachSessionCookie(
+        NextResponse.json(
+          {
+            ok: true,
+            user,
+            homeRoute: getHomeRouteForRole(user.role),
+            token: session.token,
+            expiresAt: session.expiresAt,
+          },
+          { headers: baseHeaders }
+        ),
+        session.token
       );
     }
   }
 
-  logServerEvent('warn', 'auth.login.invalid_credentials', requestId, {});
   return NextResponse.json(
-    { error: 'Invalid email or password.' },
+    { error: 'Invalid credentials or inactive account.' },
     { status: 401, headers: baseHeaders }
   );
 }

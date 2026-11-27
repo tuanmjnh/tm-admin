@@ -26,6 +26,8 @@ import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import type { PageAction, ViewMode } from '@/components/tm-ui/types';
 import type { MediaAssetItem } from '../types';
+import { AppSelect } from '@/components/ui/select';
+import { AppInput } from '@/components/ui/input';
 
 interface MediaViewProps {
   assets: MediaAssetItem[];
@@ -521,7 +523,7 @@ export function MediaView({ assets, setAssets, dbConnected, showToast }: MediaVi
           )}
 
           <div>
-            <input
+            <AppInput
               ref={fileInputRef}
               type="file"
               accept="image/png,image/jpeg,image/webp,image/gif"
@@ -542,7 +544,7 @@ export function MediaView({ assets, setAssets, dbConnected, showToast }: MediaVi
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('mediaOrUrl')}
             </span>
-            <input
+            <AppInput
               type="text"
               value={draftUrl}
               onChange={(e) => setDraftUrl(e.target.value)}
@@ -556,7 +558,7 @@ export function MediaView({ assets, setAssets, dbConnected, showToast }: MediaVi
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('mediaFieldName')}
               </span>
-              <input
+              <AppInput
                 type="text"
                 value={draftName}
                 onChange={(e) => setDraftName(e.target.value)}
@@ -568,7 +570,7 @@ export function MediaView({ assets, setAssets, dbConnected, showToast }: MediaVi
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('mediaFieldFolder')}
               </span>
-              <select
+              <AppSelect
                 value={draftFolder}
                 onChange={(e) => setDraftFolder(e.target.value as MediaAssetItem['folder'])}
                 className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
@@ -577,7 +579,7 @@ export function MediaView({ assets, setAssets, dbConnected, showToast }: MediaVi
                 <option value="posts">{t('mediaFolderPosts')}</option>
                 <option value="branding">{t('mediaFolderBranding')}</option>
                 <option value="general">{t('mediaFolderGeneral')}</option>
-              </select>
+              </AppSelect>
             </label>
           </div>
 
@@ -604,7 +606,7 @@ export function MediaView({ assets, setAssets, dbConnected, showToast }: MediaVi
                 ))}
               </div>
             </div>
-            <input
+            <AppInput
               type="text"
               value={draftAlt[altLocale] ?? ''}
               onChange={(e) =>
@@ -618,7 +620,7 @@ export function MediaView({ assets, setAssets, dbConnected, showToast }: MediaVi
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('mediaFieldTags')}
             </span>
-            <input
+            <AppInput
               type="text"
               value={draftTags}
               onChange={(e) => setDraftTags(e.target.value)}

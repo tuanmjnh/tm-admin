@@ -32,6 +32,8 @@ import {
   type ProductItem,
   type PromotionItem,
 } from '../types';
+import { AppSelect } from '@/components/ui/select';
+import { AppInput } from '@/components/ui/input';
 
 interface CartLine {
   productId: string;
@@ -489,7 +491,7 @@ export function PosView({
           <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
             {t('posSelectCustomer')}
           </span>
-          <select
+          <AppSelect
             value={customerId}
             onChange={(e) => setCustomerId(e.target.value)}
             className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0e1118] dark:text-slate-100"
@@ -500,7 +502,7 @@ export function PosView({
                 {c.name} {c.phone ? `(${c.phone})` : ''}
               </option>
             ))}
-          </select>
+          </AppSelect>
         </label>
 
         <div>
@@ -541,7 +543,7 @@ export function PosView({
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('promoApplyLabel')}
             </span>
-            <select
+            <AppSelect
               value={selectedPromoId}
               onChange={(e) => {
                 const nextId = e.target.value;
@@ -556,7 +558,7 @@ export function PosView({
                   {p.code} — {p.name}
                 </option>
               ))}
-            </select>
+            </AppSelect>
             {selectedPromo && subtotal < selectedPromo.minOrderValue && (
               <p className="mt-1 text-[11px] text-amber-600 dark:text-amber-400">
                 {t('promoNotEligible')} ({formatMoneyWithConfig(selectedPromo.minOrderValue, configForm)})
@@ -570,7 +572,7 @@ export function PosView({
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('posDiscount')} ({configForm.finance.baseCurrency})
             </span>
-            <input
+            <AppInput
               type="number"
               min={0}
               disabled={Boolean(selectedPromo)}
@@ -585,7 +587,7 @@ export function PosView({
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('posCashReceived')}
               </span>
-              <input
+              <AppInput
                 type="number"
                 min={0}
                 value={cashReceivedInput}

@@ -27,6 +27,8 @@ import {
   type PurchaseOrderItem,
   type SupplierItem,
 } from '../types';
+import { AppSelect } from '@/components/ui/select';
+import { AppInput } from '@/components/ui/input';
 
 interface PurchasingViewProps {
   purchaseOrders: PurchaseOrderItem[];
@@ -833,7 +835,7 @@ export function PurchasingView({
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldSupplier')}
               </span>
-              <select
+              <AppSelect
                 value={poSupplierId}
                 onChange={(e) => setPoSupplierId(e.target.value)}
                 className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
@@ -843,13 +845,13 @@ export function PurchasingView({
                     {s.name}
                   </option>
                 ))}
-              </select>
+              </AppSelect>
             </label>
             <label className="block">
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldOrderNote')}
               </span>
-              <input
+              <AppInput
                 type="text"
                 value={poNote}
                 onChange={(e) => setPoNote(e.target.value)}
@@ -883,7 +885,7 @@ export function PurchasingView({
 
             {poLines.map((line, idx) => (
               <div key={idx} className="grid grid-cols-12 items-center gap-2">
-                <select
+                <AppSelect
                   value={line.productId}
                   onChange={(e) => {
                     const nextProd = products.find((p) => p.id === e.target.value);
@@ -906,8 +908,8 @@ export function PurchasingView({
                       {resolveLocalized(p.name, locale, defaultContentLocale)}
                     </option>
                   ))}
-                </select>
-                <input
+                </AppSelect>
+                <AppInput
                   type="number"
                   min={1}
                   value={line.quantity}
@@ -920,7 +922,7 @@ export function PurchasingView({
                   }
                   className="col-span-2 h-10 rounded-lg border border-slate-200 bg-white px-2 font-mono text-xs tabular-nums text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
                 />
-                <input
+                <AppInput
                   type="number"
                   min={0}
                   value={line.unitCost}
@@ -991,7 +993,7 @@ export function PurchasingView({
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('fieldSupplier')}
             </span>
-            <input
+            <AppInput
               type="text"
               value={supName}
               onChange={(e) => setSupName(e.target.value)}
@@ -1003,7 +1005,7 @@ export function PurchasingView({
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldContactName')}
               </span>
-              <input
+              <AppInput
                 type="text"
                 value={supContact}
                 onChange={(e) => setSupContact(e.target.value)}
@@ -1014,7 +1016,7 @@ export function PurchasingView({
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldPhone')}
               </span>
-              <input
+              <AppInput
                 type="text"
                 value={supPhone}
                 onChange={(e) => setSupPhone(e.target.value)}
@@ -1027,7 +1029,7 @@ export function PurchasingView({
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldTaxCode')}
               </span>
-              <input
+              <AppInput
                 type="text"
                 value={supTax}
                 onChange={(e) => setSupTax(e.target.value)}
@@ -1038,7 +1040,7 @@ export function PurchasingView({
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldDebtBalance')}
               </span>
-              <input
+              <AppInput
                 type="number"
                 value={supDebt}
                 onChange={(e) => setSupDebt(Number(e.target.value) || 0)}
@@ -1050,7 +1052,7 @@ export function PurchasingView({
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('fieldEmail')}
             </span>
-            <input
+            <AppInput
               type="email"
               value={supEmail}
               onChange={(e) => setSupEmail(e.target.value)}
@@ -1061,7 +1063,7 @@ export function PurchasingView({
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('fieldAddress')}
             </span>
-            <input
+            <AppInput
               type="text"
               value={supAddress}
               onChange={(e) => setSupAddress(e.target.value)}

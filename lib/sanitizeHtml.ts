@@ -1,6 +1,7 @@
 const ALLOWED_TAGS = new Set([
   'p',
   'br',
+  'hr',
   'h1',
   'h2',
   'h3',
@@ -16,6 +17,9 @@ const ALLOWED_TAGS = new Set([
   'ol',
   'li',
   'a',
+  'img',
+  'figure',
+  'figcaption',
   'code',
   'pre',
   'table',
@@ -28,15 +32,49 @@ const ALLOWED_TAGS = new Set([
   'span',
 ]);
 
+function extractAttr(rawAttrs: string, attrName: string): string {
+  const regex = new RegExp(`\\b${attrName}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'=<>\`]+))`, 'i');
+  const m = rawAttrs.match(regex);
+  return (m?.[1] ?? m?.[2] ?? m?.[3] ?? '').trim();
+}
+
+function isSafeHttpOrRelativeUrl(url: string): boolean {
+  const isSafeRelative = url.startsWith('/') && !url.startsWith('//');
+  return /^https?:\/\//i.test(url) || isSafeRelative;
+}
+
+function isSafeYouTubeEmbedUrl(url: string): boolean {
+  return /^https:\/\/(?:www\.)?(?:youtube\.com|youtube-nocookie\.com)\/embed\/[a-zA-Z0-9_-]{6,32}(?:\?[^\s"'<>]*)?$/i.test(
+    url
+  );
+}
+
 /**
  * Sanitizes rich-text HTML by stripping disallowed tags, event handler attributes,
- * and unsafe URL protocols (javascript:, data:, vbscript:).
+ * and unsafe URL protocols (javascript:, data:, vbscript:), while allowing safe images
+ * and YouTube embed iframes.
  */
 export function sanitizeRichHtml(input: string): string {
   if (!input) return '';
 
-  // Remove script/style/iframe/object/embed blocks iteratively to block nested bypasses
-  let clean = input;
+  // Remove dangerous tags (preserving safe YouTube embed iframes by replacing them temporarily)
+  const preservedEmbeds: string[] = [];
+  let clean = input.replace(
+    /<iframe\b([^>]*)>(?:[\s\S]*?<\/iframe>)?/gi,
+    (_full, attrs: string) => {
+      const src = extractAttr(attrs, 'src');
+      if (isSafeYouTubeEmbedUrl(src)) {
+        const idx = preservedEmbeds.length;
+        const safeSrc = src.replace(/"/g, '&quot;');
+        preservedEmbeds.push(
+          `<iframe src="${safeSrc}" title="YouTube video" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen loading="lazy" class="aspect-video w-full rounded-lg border-0"></iframe>`
+        );
+        return `__TM_YT_EMBED_${idx}__`;
+      }
+      return '';
+    }
+  );
+
   for (let pass = 0; pass < 5; pass++) {
     const next = clean
       .replace(/<(script|style|iframe|object|embed|form|meta|link|base)[\s\S]*?<\/\1>/gi, '')
@@ -58,18 +96,32 @@ export function sanitizeRichHtml(input: string): string {
     }
 
     if (tag === 'a') {
-      const hrefMatch = rawAttrs.match(/\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i);
-      const href = (hrefMatch?.[1] ?? hrefMatch?.[2] ?? hrefMatch?.[3] ?? '').trim();
-      const isSafeRelative = href.startsWith('/') && !href.startsWith('//');
-      if (/^https?:\/\//i.test(href) || isSafeRelative || href.startsWith('#')) {
+      const href = extractAttr(rawAttrs, 'href');
+      if (isSafeHttpOrRelativeUrl(href) || href.startsWith('#')) {
         const safeHref = href.replace(/"/g, '&quot;');
         return `<a href="${safeHref}" rel="noopener noreferrer" target="_blank">`;
       }
       return '<a>';
     }
 
+    if (tag === 'img') {
+      const src = extractAttr(rawAttrs, 'src');
+      if (!isSafeHttpOrRelativeUrl(src)) return '';
+      const alt = extractAttr(rawAttrs, 'alt').replace(/"/g, '&quot;');
+      const safeSrc = src.replace(/"/g, '&quot;');
+      return `<img src="${safeSrc}" alt="${alt}" loading="lazy" class="max-w-full rounded-lg" />`;
+    }
+
+    if (tag === 'hr') {
+      return '<hr />';
+    }
+
     return `<${tag}>`;
   });
+
+  for (let i = 0; i < preservedEmbeds.length; i++) {
+    clean = clean.replace(`__TM_YT_EMBED_${i}__`, preservedEmbeds[i]);
+  }
 
   return clean;
 }

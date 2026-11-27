@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlignCenter,
+  AlignJustify,
   AlignLeft,
   AlignRight,
   Bold,
@@ -10,17 +11,24 @@ import {
   Code2,
   Heading1,
   Heading2,
+  Heading3,
+  Image as ImageIcon,
+  Images,
   Italic,
   Link2,
   List,
   ListOrdered,
+  Minus,
   Plus,
   Quote,
   Redo2,
   RemoveFormatting,
+  Smile,
+  Strikethrough,
   Table,
   Underline,
   Undo2,
+  Youtube,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
@@ -94,8 +102,12 @@ export function RichTextEditor({
   const [internalEngine, setInternalEngine] = useState<EditorEngine>(defaultEngine);
   const [sourceMode, setSourceMode] = useState(false);
   const [slashMenuOpen, setSlashMenuOpen] = useState(false);
-  const [linkPromptOpen, setLinkPromptOpen] = useState(false);
+  const [activePopover, setActivePopover] = useState<null | 'link' | 'image' | 'video' | 'gallery' | 'emoji'>(null);
   const [linkUrl, setLinkUrl] = useState('https://');
+  const [imageUrl, setImageUrl] = useState('https://');
+  const [imageAlt, setImageAlt] = useState('');
+  const [videoUrl, setVideoUrl] = useState('');
+  const [galleryUrls, setGalleryUrls] = useState('');
   const editableRef = useRef<HTMLDivElement | null>(null);
   const lastExternalValue = useRef<string>(value);
 
@@ -156,8 +168,71 @@ export function RichTextEditor({
     if (trimmed && /^https?:\/\//i.test(trimmed)) {
       exec('createLink', trimmed);
     }
-    setLinkPromptOpen(false);
+    setActivePopover(null);
     setLinkUrl('https://');
+  };
+
+  const escapeHtmlAttr = (raw: string) =>
+    raw.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+  const applyImage = () => {
+    const trimmed = imageUrl.trim();
+    if (trimmed && (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('/'))) {
+      const safeSrc = escapeHtmlAttr(trimmed);
+      const safeAlt = escapeHtmlAttr(imageAlt.trim());
+      exec('insertHTML', `<figure><img src="${safeSrc}" alt="${safeAlt}" /></figure><p></p>`);
+    }
+    setActivePopover(null);
+    setImageUrl('https://');
+    setImageAlt('');
+  };
+
+  const extractYoutubeEmbed = (raw: string): string | null => {
+    const trimmed = raw.trim();
+    const match = trimmed.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
+    if (!match) return null;
+    return `https://www.youtube.com/embed/${match[1]}`;
+  };
+
+  const applyYoutubeVideo = () => {
+    const embed = extractYoutubeEmbed(videoUrl);
+    if (embed) {
+      exec(
+        'insertHTML',
+        `<figure><iframe src="${embed}" title="YouTube video" allowfullscreen></iframe></figure><p></p>`
+      );
+    }
+    setActivePopover(null);
+    setVideoUrl('');
+  };
+
+  const applyGallery = () => {
+    const urls = galleryUrls
+      .split(/\r?\n/)
+      .map((u) => u.trim())
+      .filter((u) => /^https?:\/\//i.test(u) || u.startsWith('/'));
+    if (urls.length > 0) {
+      const imgs = urls
+        .map((u) => `<img src="${escapeHtmlAttr(u)}" alt="Gallery image" />`)
+        .join('');
+      exec('insertHTML', `<figure data-gallery="true">${imgs}</figure><p></p>`);
+    }
+    setActivePopover(null);
+    setGalleryUrls('');
+  };
+
+  const insertHorizontalRule = () => {
+    exec('insertHTML', '<hr /><p></p>');
+    setSlashMenuOpen(false);
+  };
+
+  const insertEmoji = (emoji: string) => {
+    exec('insertText', emoji);
+    setActivePopover(null);
+  };
+
+  const togglePopover = (name: 'link' | 'image' | 'video' | 'gallery' | 'emoji') => {
+    setActivePopover((prev) => (prev === name ? null : name));
   };
 
   const stats = useMemo(() => {
@@ -229,6 +304,9 @@ export function RichTextEditor({
           <ToolbarBtn title="H2" onClick={() => exec('formatBlock', 'H2')}>
             <Heading2 className="h-4 w-4" />
           </ToolbarBtn>
+          <ToolbarBtn title="H3" onClick={() => exec('formatBlock', 'H3')}>
+            <Heading3 className="h-4 w-4" />
+          </ToolbarBtn>
 
           <div className="mx-1 h-4 w-px bg-slate-200 dark:bg-white/10" />
 
@@ -241,8 +319,29 @@ export function RichTextEditor({
           <ToolbarBtn title="Underline" onClick={() => exec('underline')}>
             <Underline className="h-3.5 w-3.5" />
           </ToolbarBtn>
+          <ToolbarBtn title="Strikethrough" onClick={() => exec('strikeThrough')}>
+            <Strikethrough className="h-3.5 w-3.5" />
+          </ToolbarBtn>
           <ToolbarBtn title="Quote" onClick={() => exec('formatBlock', 'BLOCKQUOTE')}>
             <Quote className="h-3.5 w-3.5" />
+          </ToolbarBtn>
+          <ToolbarBtn title="Divider" onClick={insertHorizontalRule}>
+            <Minus className="h-3.5 w-3.5" />
+          </ToolbarBtn>
+
+          <div className="mx-1 h-4 w-px bg-slate-200 dark:bg-white/10" />
+
+          <ToolbarBtn title="Align left" onClick={() => exec('justifyLeft')}>
+            <AlignLeft className="h-3.5 w-3.5" />
+          </ToolbarBtn>
+          <ToolbarBtn title="Align center" onClick={() => exec('justifyCenter')}>
+            <AlignCenter className="h-3.5 w-3.5" />
+          </ToolbarBtn>
+          <ToolbarBtn title="Align right" onClick={() => exec('justifyRight')}>
+            <AlignRight className="h-3.5 w-3.5" />
+          </ToolbarBtn>
+          <ToolbarBtn title="Align justify" onClick={() => exec('justifyFull')}>
+            <AlignJustify className="h-3.5 w-3.5" />
           </ToolbarBtn>
 
           <div className="mx-1 h-4 w-px bg-slate-200 dark:bg-white/10" />
@@ -253,8 +352,20 @@ export function RichTextEditor({
           <ToolbarBtn title="Ordered list" onClick={() => exec('insertOrderedList')}>
             <ListOrdered className="h-3.5 w-3.5" />
           </ToolbarBtn>
-          <ToolbarBtn title={t('editorInsertLink')} onClick={() => setLinkPromptOpen((v) => !v)}>
+          <ToolbarBtn title={t('editorInsertLink')} active={activePopover === 'link'} onClick={() => togglePopover('link')}>
             <Link2 className="h-3.5 w-3.5" />
+          </ToolbarBtn>
+          <ToolbarBtn title="Chèn hình ảnh" active={activePopover === 'image'} onClick={() => togglePopover('image')}>
+            <ImageIcon className="h-3.5 w-3.5" />
+          </ToolbarBtn>
+          <ToolbarBtn title="Nhúng YouTube" active={activePopover === 'video'} onClick={() => togglePopover('video')}>
+            <Youtube className="h-3.5 w-3.5" />
+          </ToolbarBtn>
+          <ToolbarBtn title="Chèn thư viện ảnh" active={activePopover === 'gallery'} onClick={() => togglePopover('gallery')}>
+            <Images className="h-3.5 w-3.5" />
+          </ToolbarBtn>
+          <ToolbarBtn title="Emoji" active={activePopover === 'emoji'} onClick={() => togglePopover('emoji')}>
+            <Smile className="h-3.5 w-3.5" />
           </ToolbarBtn>
 
           <div className="ml-auto flex items-center gap-0.5 pl-2">
@@ -321,6 +432,9 @@ export function RichTextEditor({
             <ToolbarBtn title="H2" onClick={() => exec('formatBlock', 'H2')}>
               <Heading2 className="h-4 w-4" />
             </ToolbarBtn>
+            <ToolbarBtn title="H3" onClick={() => exec('formatBlock', 'H3')}>
+              <Heading3 className="h-4 w-4" />
+            </ToolbarBtn>
             <ToolbarBtn title="Bold" onClick={() => exec('bold')}>
               <Bold className="h-3.5 w-3.5" />
             </ToolbarBtn>
@@ -329,6 +443,9 @@ export function RichTextEditor({
             </ToolbarBtn>
             <ToolbarBtn title="Underline" onClick={() => exec('underline')}>
               <Underline className="h-3.5 w-3.5" />
+            </ToolbarBtn>
+            <ToolbarBtn title="Strikethrough" onClick={() => exec('strikeThrough')}>
+              <Strikethrough className="h-3.5 w-3.5" />
             </ToolbarBtn>
 
             <div className="mx-1 h-4 w-px bg-slate-200 dark:bg-white/10" />
@@ -342,6 +459,9 @@ export function RichTextEditor({
             <ToolbarBtn title="Align right" onClick={() => exec('justifyRight')}>
               <AlignRight className="h-3.5 w-3.5" />
             </ToolbarBtn>
+            <ToolbarBtn title="Align justify" onClick={() => exec('justifyFull')}>
+              <AlignJustify className="h-3.5 w-3.5" />
+            </ToolbarBtn>
 
             <div className="mx-1 h-4 w-px bg-slate-200 dark:bg-white/10" />
 
@@ -354,8 +474,23 @@ export function RichTextEditor({
             <ToolbarBtn title={t('editorMenuInsertTable')} onClick={insertTable}>
               <Table className="h-3.5 w-3.5" />
             </ToolbarBtn>
-            <ToolbarBtn title={t('editorInsertLink')} onClick={() => setLinkPromptOpen((v) => !v)}>
+            <ToolbarBtn title={t('editorInsertLink')} active={activePopover === 'link'} onClick={() => togglePopover('link')}>
               <Link2 className="h-3.5 w-3.5" />
+            </ToolbarBtn>
+            <ToolbarBtn title="Chèn hình ảnh" active={activePopover === 'image'} onClick={() => togglePopover('image')}>
+              <ImageIcon className="h-3.5 w-3.5" />
+            </ToolbarBtn>
+            <ToolbarBtn title="Nhúng YouTube" active={activePopover === 'video'} onClick={() => togglePopover('video')}>
+              <Youtube className="h-3.5 w-3.5" />
+            </ToolbarBtn>
+            <ToolbarBtn title="Chèn thư viện ảnh" active={activePopover === 'gallery'} onClick={() => togglePopover('gallery')}>
+              <Images className="h-3.5 w-3.5" />
+            </ToolbarBtn>
+            <ToolbarBtn title="Emoji" active={activePopover === 'emoji'} onClick={() => togglePopover('emoji')}>
+              <Smile className="h-3.5 w-3.5" />
+            </ToolbarBtn>
+            <ToolbarBtn title="Divider" onClick={insertHorizontalRule}>
+              <Minus className="h-3.5 w-3.5" />
             </ToolbarBtn>
             <ToolbarBtn title="Clear formatting" onClick={() => exec('removeFormat')}>
               <RemoveFormatting className="h-3.5 w-3.5" />
@@ -380,28 +515,28 @@ export function RichTextEditor({
               exec('formatBlock', 'H2');
               setSlashMenuOpen(false);
             }}
-            className="rounded-md border border-slate-200/80 bg-white px-2.5 py-1 text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/8 dark:text-slate-200"
+            className="rounded-md border border-slate-200/80 bg-white px-2.5 py-1 text-slate-700 hover:bg-slate-100/80 dark:border-white/10 dark:bg-white/8 dark:text-slate-200 dark:hover:bg-white/12"
           >
             {t('editorBlockHeading')}
           </button>
           <button
             type="button"
             onClick={insertTable}
-            className="rounded-md border border-slate-200/80 bg-white px-2.5 py-1 text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/8 dark:text-slate-200"
+            className="rounded-md border border-slate-200/80 bg-white px-2.5 py-1 text-slate-700 hover:bg-slate-100/80 dark:border-white/10 dark:bg-white/8 dark:text-slate-200 dark:hover:bg-white/12"
           >
             {t('editorBlockTable')}
           </button>
           <button
             type="button"
             onClick={insertCallout}
-            className="rounded-md border border-slate-200/80 bg-white px-2.5 py-1 text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/8 dark:text-slate-200"
+            className="rounded-md border border-slate-200/80 bg-white px-2.5 py-1 text-slate-700 hover:bg-slate-100/80 dark:border-white/10 dark:bg-white/8 dark:text-slate-200 dark:hover:bg-white/12"
           >
             {t('editorBlockQuote')}
           </button>
         </div>
       )}
 
-      {linkPromptOpen && (
+      {activePopover === 'link' && (
         <div className="flex items-center gap-2 border-b border-slate-200/70 bg-slate-50 px-3 py-2 dark:border-white/[0.07] dark:bg-white/[0.03]">
           <input
             type="url"
@@ -419,11 +554,113 @@ export function RichTextEditor({
           </button>
           <button
             type="button"
-            onClick={() => setLinkPromptOpen(false)}
+            onClick={() => setActivePopover(null)}
             className="h-8 rounded-md px-2 text-xs text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
           >
             {t('cancel')}
           </button>
+        </div>
+      )}
+
+      {activePopover === 'image' && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-slate-200/70 bg-slate-50 px-3 py-2 dark:border-white/[0.07] dark:bg-white/[0.03]">
+          <input
+            type="url"
+            value={imageUrl}
+            onChange={(e) => setImageUrl(e.target.value)}
+            placeholder="https://.../image.jpg"
+            className="h-8 min-w-[200px] flex-1 rounded-md border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+          />
+          <input
+            type="text"
+            value={imageAlt}
+            onChange={(e) => setImageAlt(e.target.value)}
+            placeholder="Mô tả ảnh (alt)"
+            className="h-8 w-40 rounded-md border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+          />
+          <button
+            type="button"
+            onClick={applyImage}
+            className="h-8 rounded-md bg-indigo-600 px-3 text-xs font-medium text-white hover:bg-indigo-500"
+          >
+            Chèn ảnh
+          </button>
+          <button
+            type="button"
+            onClick={() => setActivePopover(null)}
+            className="h-8 rounded-md px-2 text-xs text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+          >
+            {t('cancel')}
+          </button>
+        </div>
+      )}
+
+      {activePopover === 'video' && (
+        <div className="flex items-center gap-2 border-b border-slate-200/70 bg-slate-50 px-3 py-2 dark:border-white/[0.07] dark:bg-white/[0.03]">
+          <input
+            type="url"
+            value={videoUrl}
+            onChange={(e) => setVideoUrl(e.target.value)}
+            placeholder="https://www.youtube.com/watch?v=... hoặc https://youtu.be/..."
+            className="h-8 flex-1 rounded-md border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+          />
+          <button
+            type="button"
+            onClick={applyYoutubeVideo}
+            className="h-8 rounded-md bg-indigo-600 px-3 text-xs font-medium text-white hover:bg-indigo-500"
+          >
+            Nhúng Video
+          </button>
+          <button
+            type="button"
+            onClick={() => setActivePopover(null)}
+            className="h-8 rounded-md px-2 text-xs text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+          >
+            {t('cancel')}
+          </button>
+        </div>
+      )}
+
+      {activePopover === 'gallery' && (
+        <div className="space-y-2 border-b border-slate-200/70 bg-slate-50 px-3 py-2.5 dark:border-white/[0.07] dark:bg-white/[0.03]">
+          <textarea
+            rows={3}
+            value={galleryUrls}
+            onChange={(e) => setGalleryUrls(e.target.value)}
+            placeholder="Nhập mỗi URL hình ảnh trên một dòng..."
+            className="w-full rounded-md border border-slate-200 bg-white p-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+          />
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setActivePopover(null)}
+              className="h-7 rounded-md px-2 text-xs text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+            >
+              {t('cancel')}
+            </button>
+            <button
+              type="button"
+              onClick={applyGallery}
+              className="h-7 rounded-md bg-indigo-600 px-3 text-xs font-medium text-white hover:bg-indigo-500"
+            >
+              Chèn thư viện ảnh
+            </button>
+          </div>
+        </div>
+      )}
+
+      {activePopover === 'emoji' && (
+        <div className="flex flex-wrap items-center gap-1 border-b border-slate-200/70 bg-slate-50 px-3 py-2 dark:border-white/[0.07] dark:bg-white/[0.03]">
+          {['👍', '🔥', '✨', '🚀', '✅', '⚠️', '📌', '💡', '🎉', '❤️', '📊', '📝'].map((emoji) => (
+            <button
+              key={emoji}
+              type="button"
+              onClick={() => insertEmoji(emoji)}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-sm transition-colors hover:bg-slate-200/70 dark:hover:bg-white/10"
+            >
+              {emoji}
+            </button>
+          ))}
         </div>
       )}
 

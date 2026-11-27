@@ -140,7 +140,11 @@ import { PurchasingView } from './views/PurchasingView';
 import { ReportsView } from './views/ReportsView';
 import { RolesView } from './views/RolesView';
 import { SettingsView, type CompanyFormData } from './views/SettingsView';
+import { ProvidersView } from './views/ProvidersView';
 import { StaffView } from './views/StaffView';
+import { AppSelect } from '@/components/ui/select';
+import { AppInput } from '@/components/ui/input';
+import { AppTextarea } from '@/components/ui/textarea';
 
 type NavTab =
   | 'dashboard'
@@ -163,17 +167,29 @@ type NavTab =
   | 'notifications'
   | 'audit'
   | 'roles'
+  | 'ai-providers'
+  | 'infra-providers'
   | 'company-config'
   | 'languages';
+
+type PostFormatType = 'standard' | 'gallery' | 'video' | 'audio' | 'quote' | 'link' | 'dynamic';
 
 interface ContentPost {
   id: string;
   title: LocalizedText;
   slug: LocalizedText;
+  excerpt?: LocalizedText;
   body: LocalizedText;
   category: string;
+  format?: PostFormatType;
   status: 'published' | 'draft' | 'scheduled';
   editorPreference: EditorEngine;
+  thumbnail?: string;
+  gallery?: string[];
+  media?: Array<{ type: 'video' | 'audio' | 'iframe'; url: string; title?: string }>;
+  quote?: { text?: LocalizedText; author?: string } | null;
+  linkUrl?: string;
+  tags?: string[];
   views: number;
   updatedAt: string;
   author: string;
@@ -296,6 +312,35 @@ const STAFF_RESTRICTED_TABS = new Set<NavTab>([
   'staff',
   'audit',
   'roles',
+  'ai-providers',
+  'infra-providers',
+  'company-config',
+  'languages',
+]);
+
+const VALID_NAV_TABS = new Set<NavTab>([
+  'dashboard',
+  'pos',
+  'orders',
+  'products',
+  'inventory',
+  'customers',
+  'inquiries',
+  'promotions',
+  'purchasing',
+  'finance',
+  'staff',
+  'reports',
+  'categories',
+  'content',
+  'pages',
+  'menus',
+  'media',
+  'notifications',
+  'audit',
+  'roles',
+  'ai-providers',
+  'infra-providers',
   'company-config',
   'languages',
 ]);
@@ -326,11 +371,35 @@ export function AdminWorkspace() {
   const isStaffRole = isAuthSignedIn && authUser?.role === 'staff';
   const isPortalOnlyRole =
     isAuthSignedIn && (authUser?.role === 'customer' || authUser?.role === 'supplier');
-  const requiresWorkspaceSignIn =
-    !authLoading && ((!setupRequired && !isAuthSignedIn) || isPortalOnlyRole);
-  const [rawActiveTab, setActiveTab] = useState<NavTab>('dashboard');
+  const requiresWorkspaceSignIn = !authLoading && (!isAuthSignedIn || isPortalOnlyRole);
+  const [rawActiveTab, setRawActiveTab] = useState<NavTab>('dashboard');
   const activeTab: NavTab =
     isStaffRole && STAFF_RESTRICTED_TABS.has(rawActiveTab) ? 'dashboard' : rawActiveTab;
+
+  const setActiveTab = useCallback((tab: NavTab) => {
+    setRawActiveTab(tab);
+    if (typeof window !== 'undefined') {
+      const targetUrl = tab === 'dashboard' ? '/' : `/?tab=${encodeURIComponent(tab)}`;
+      if (window.location.pathname + window.location.search !== targetUrl) {
+        window.history.pushState(null, '', targetUrl);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncFromUrl = () => {
+      const param = new URLSearchParams(window.location.search).get('tab') as NavTab | null;
+      if (param && VALID_NAV_TABS.has(param)) {
+        setRawActiveTab(param);
+      } else if (!param) {
+        setRawActiveTab('dashboard');
+      }
+    };
+    syncFromUrl();
+    window.addEventListener('popstate', syncFromUrl);
+    return () => window.removeEventListener('popstate', syncFromUrl);
+  }, []);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [splashMinDone, setSplashMinDone] = useState(false);
 
@@ -340,13 +409,17 @@ export function AdminWorkspace() {
   }, []);
 
   useEffect(() => {
-    if (!isAuthSignedIn || !authUser) return;
+    if (authLoading) return;
+    if (!isAuthSignedIn || !authUser) {
+      router.replace('/login');
+      return;
+    }
     if (authUser.role === 'customer') {
       router.replace('/portal');
     } else if (authUser.role === 'supplier') {
       router.replace('/supplier');
     }
-  }, [isAuthSignedIn, authUser, router]);
+  }, [authLoading, isAuthSignedIn, authUser, router]);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [mobileOverflowOpen, setMobileOverflowOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -398,10 +471,19 @@ export function AdminWorkspace() {
   const [editingLocale, setEditingLocale] = useState<string>('vi');
   const [draftTitle, setDraftTitle] = useState<LocalizedText>({});
   const [draftSlug, setDraftSlug] = useState<LocalizedText>({});
+  const [draftExcerpt, setDraftExcerpt] = useState<LocalizedText>({});
   const [draftBody, setDraftBody] = useState<LocalizedText>({});
   const [draftCategory, setDraftCategory] = useState('Tin tức');
+  const [draftFormat, setDraftFormat] = useState<PostFormatType>('standard');
   const [draftStatus, setDraftStatus] = useState<ContentPost['status']>('draft');
   const [draftEngine, setDraftEngine] = useState<EditorEngine>('tiptap');
+  const [draftThumbnail, setDraftThumbnail] = useState('');
+  const [draftGalleryText, setDraftGalleryText] = useState('');
+  const [draftMediaUrl, setDraftMediaUrl] = useState('');
+  const [draftQuoteText, setDraftQuoteText] = useState<LocalizedText>({});
+  const [draftQuoteAuthor, setDraftQuoteAuthor] = useState('');
+  const [draftLinkUrl, setDraftLinkUrl] = useState('');
+  const [draftTagsText, setDraftTagsText] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<ContentPost | null>(null);
 
   // Company & Settings
@@ -934,6 +1016,16 @@ export function AdminWorkspace() {
         { id: 'notifications', label: t('navNotifications'), icon: Bell },
         { id: 'audit', label: t('navAudit'), icon: History },
         { id: 'roles', label: t('navRoles'), icon: ShieldCheck },
+        {
+          id: 'ai-providers',
+          label: locale === 'vi' ? 'Nhà cung cấp AI' : 'AI Providers',
+          icon: Star,
+        },
+        {
+          id: 'infra-providers',
+          label: locale === 'vi' ? 'Lưu trữ & Tích hợp' : 'Storage & Integrations',
+          icon: Warehouse,
+        },
         { id: 'company-config', label: t('navCompanyConfig'), icon: Building2 },
         { id: 'languages', label: t('navLanguages'), icon: Languages },
       ],
@@ -962,10 +1054,19 @@ export function AdminWorkspace() {
     setEditingLocale(defaultContentLocale);
     setDraftTitle({ [defaultContentLocale]: '' });
     setDraftSlug({ [defaultContentLocale]: '' });
+    setDraftExcerpt({ [defaultContentLocale]: '' });
     setDraftBody({ [defaultContentLocale]: '' });
     setDraftCategory('Tin tức');
+    setDraftFormat('standard');
     setDraftStatus('draft');
     setDraftEngine(configForm.defaultEditor);
+    setDraftThumbnail('');
+    setDraftGalleryText('');
+    setDraftMediaUrl('');
+    setDraftQuoteText({ [defaultContentLocale]: '' });
+    setDraftQuoteAuthor('');
+    setDraftLinkUrl('');
+    setDraftTagsText('');
     setEditorModalOpen(true);
   };
 
@@ -975,10 +1076,19 @@ export function AdminWorkspace() {
     setEditingLocale(initialLocale ?? (enabledLanguages.some((l) => l.code === locale) ? locale : defaultContentLocale));
     setDraftTitle({ ...post.title });
     setDraftSlug({ ...post.slug });
+    setDraftExcerpt({ ...(post.excerpt ?? {}) });
     setDraftBody({ ...post.body });
     setDraftCategory(post.category);
+    setDraftFormat(post.format ?? 'standard');
     setDraftStatus(post.status);
     setDraftEngine(post.editorPreference);
+    setDraftThumbnail(post.thumbnail ?? '');
+    setDraftGalleryText((post.gallery ?? []).join('\n'));
+    setDraftMediaUrl(post.media?.[0]?.url ?? '');
+    setDraftQuoteText({ ...(post.quote?.text ?? {}) });
+    setDraftQuoteAuthor(post.quote?.author ?? '');
+    setDraftLinkUrl(post.linkUrl ?? '');
+    setDraftTagsText((post.tags ?? []).join(', '));
     setEditorModalOpen(true);
   };
 
@@ -999,13 +1109,35 @@ export function AdminWorkspace() {
       }
     }
 
+    const parsedGallery = draftGalleryText
+      .split(/\r?\n/)
+      .map((u) => u.trim())
+      .filter(Boolean);
+    const parsedTags = draftTagsText
+      .split(',')
+      .map((tag) => tag.trim())
+      .filter(Boolean);
+    const trimmedMedia = draftMediaUrl.trim();
+    const parsedMedia = trimmedMedia
+      ? [{ type: (draftFormat === 'audio' ? 'audio' : 'video') as 'audio' | 'video', url: trimmedMedia, title: '' }]
+      : [];
+    const hasQuote = Object.values(draftQuoteText).some((v) => v.trim()) || Boolean(draftQuoteAuthor.trim());
+
     const payload = {
       title: nextTitle,
       slug: nextSlug,
+      excerpt: { ...draftExcerpt },
       body: nextBody,
       category: draftCategory,
+      format: draftFormat,
       status: draftStatus,
       editorPreference: draftEngine,
+      thumbnail: draftThumbnail.trim(),
+      gallery: parsedGallery,
+      media: parsedMedia,
+      quote: hasQuote ? { text: { ...draftQuoteText }, author: draftQuoteAuthor.trim() } : null,
+      linkUrl: draftLinkUrl.trim(),
+      tags: parsedTags,
     };
 
     const resolvedTitle = resolveLocalized(nextTitle, locale, defaultContentLocale);
@@ -1667,7 +1799,7 @@ export function AdminWorkspace() {
   }
 
   return (
-    <div className="relative flex min-h-screen w-full text-slate-900 dark:text-slate-100">
+    <div className="relative flex h-dvh w-full overflow-hidden text-slate-900 dark:text-slate-100">
       <AnimatePresence>
         {(authLoading || !splashMinDone) && (
           <AppLoadingScreen variant="splash" phase="workspace" />
@@ -1678,7 +1810,7 @@ export function AdminWorkspace() {
       {/* Desktop Left Sidebar */}
       <aside
         className={cn(
-          'relative z-20 hidden shrink-0 flex-col border-r border-slate-200/80 bg-white/75 backdrop-blur-md transition-[width] duration-200 dark:border-white/[0.07] dark:bg-[#0e1117]/80 lg:flex',
+          'relative z-20 hidden h-full min-h-0 shrink-0 flex-col overflow-hidden border-r border-[var(--tm-hairline)] bg-white/75 backdrop-blur-md transition-[width] duration-200 dark:bg-[#0e1117]/80 lg:flex',
           sidebarCollapsed ? 'w-[68px]' : 'w-[244px]'
         )}
       >
@@ -1705,7 +1837,7 @@ export function AdminWorkspace() {
           </button>
         </div>
 
-        <nav className="flex flex-1 flex-col gap-3 overflow-y-auto p-2.5" aria-label={t('brand')}>
+        <nav className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-2.5" aria-label={t('brand')}>
           {navGroups.map((group, groupIdx) => (
             <div key={group.id} className="flex flex-col gap-1">
               {!sidebarCollapsed ? (
@@ -1819,7 +1951,7 @@ export function AdminWorkspace() {
       </AnimatePresence>
 
       {/* Main Column */}
-      <div className="relative z-10 flex min-w-0 flex-1 flex-col">
+      <div className="relative z-10 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {/* Top Glass Bar */}
         <header className="tm-chrome-glass sticky top-0 z-30 flex h-13 shrink-0 items-center justify-between gap-4 border-b border-slate-200/80 px-3 dark:border-white/[0.07] sm:h-14 sm:px-6">
           <div className="flex min-w-0 items-center gap-2">
@@ -1939,6 +2071,8 @@ export function AdminWorkspace() {
           </div>
         </header>
 
+        {/* Scrollable Content Viewport */}
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         {/* TAB 1: OVERVIEW */}
         {activeTab === 'dashboard' && (
           <Page
@@ -2568,6 +2702,16 @@ export function AdminWorkspace() {
           />
         )}
 
+        {/* TAB: AI PROVIDERS MANAGEMENT */}
+        {activeTab === 'ai-providers' && (
+          <ProvidersView group="ai" showToast={showToast} />
+        )}
+
+        {/* TAB: STORAGE, GOOGLE & INFRA PROVIDERS */}
+        {activeTab === 'infra-providers' && (
+          <ProvidersView group="infra" showToast={showToast} />
+        )}
+
         {/* TAB 4: DYNAMIC MULTI-LANGUAGE MANAGEMENT */}
         {activeTab === 'languages' && (
           <Page
@@ -2684,6 +2828,7 @@ export function AdminWorkspace() {
             </BentoGrid>
           </Page>
         )}
+        </div>
       </div>
 
       {/* Mobile Bottom Action Bar */}
@@ -2896,7 +3041,7 @@ export function AdminWorkspace() {
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('langCustomCode')}
               </span>
-              <input
+              <AppInput
                 type="text"
                 value={newLangCode}
                 onChange={(e) => setNewLangCode(e.target.value)}
@@ -2908,7 +3053,7 @@ export function AdminWorkspace() {
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('langCustomName')}
               </span>
-              <input
+              <AppInput
                 type="text"
                 value={newLangName}
                 onChange={(e) => setNewLangName(e.target.value)}
@@ -2983,7 +3128,7 @@ export function AdminWorkspace() {
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldTitle')} ({editingLocale.toUpperCase()})
               </span>
-              <input
+              <AppInput
                 type="text"
                 value={draftTitle[editingLocale] ?? ''}
                 onChange={(e) =>
@@ -2997,7 +3142,7 @@ export function AdminWorkspace() {
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldSlug')} ({editingLocale.toUpperCase()})
               </span>
-              <input
+              <AppInput
                 type="text"
                 value={draftSlug[editingLocale] ?? ''}
                 onChange={(e) =>
@@ -3007,12 +3152,12 @@ export function AdminWorkspace() {
                 className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
               />
             </label>
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
               <label className="block">
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('fieldCategory')}
                 </span>
-                <select
+                <AppSelect
                   value={draftCategory}
                   onChange={(e) => setDraftCategory(e.target.value)}
                   className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
@@ -3022,13 +3167,31 @@ export function AdminWorkspace() {
                       {catName}
                     </option>
                   ))}
-                </select>
+                </AppSelect>
+              </label>
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Định dạng bài viết
+                </span>
+                <AppSelect
+                  value={draftFormat}
+                  onChange={(e) => setDraftFormat(e.target.value as PostFormatType)}
+                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+                >
+                  <option value="standard">Chuẩn (Standard)</option>
+                  <option value="gallery">Thư viện ảnh (Gallery)</option>
+                  <option value="video">Video</option>
+                  <option value="audio">Audio / Podcast</option>
+                  <option value="quote">Trích dẫn (Quote)</option>
+                  <option value="link">Liên kết (Link)</option>
+                  <option value="dynamic">Tùy biến (Dynamic)</option>
+                </AppSelect>
               </label>
               <label className="block">
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('fieldStatus')}
                 </span>
-                <select
+                <AppSelect
                   value={draftStatus}
                   onChange={(e) => setDraftStatus(e.target.value as ContentPost['status'])}
                   className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
@@ -3036,9 +3199,133 @@ export function AdminWorkspace() {
                   <option value="draft">{t('statusDraft')}</option>
                   <option value="published">{t('statusPublished')}</option>
                   <option value="scheduled">{t('statusScheduled')}</option>
-                </select>
+                </AppSelect>
               </label>
             </div>
+
+            <label className="block sm:col-span-2">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                Tóm tắt ngắn (Excerpt - {editingLocale.toUpperCase()})
+              </span>
+              <AppTextarea
+                rows={2}
+                maxLength={500}
+                value={draftExcerpt[editingLocale] ?? ''}
+                onChange={(e) =>
+                  setDraftExcerpt((prev) => ({ ...prev, [editingLocale]: e.target.value }))
+                }
+                placeholder="Mô tả ngắn hiển thị trên thẻ bài viết & SEO..."
+                className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white p-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+              />
+            </label>
+
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                Ảnh đại diện (Thumbnail URL)
+              </span>
+              <AppInput
+                type="url"
+                maxLength={500}
+                value={draftThumbnail}
+                onChange={(e) => setDraftThumbnail(e.target.value)}
+                placeholder="https://.../cover.jpg"
+                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+              />
+            </label>
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                Thẻ (Tags, phân cách bằng dấu phẩy)
+              </span>
+              <AppInput
+                type="text"
+                maxLength={300}
+                value={draftTagsText}
+                onChange={(e) => setDraftTagsText(e.target.value)}
+                placeholder="tin-tuc, khuyen-mai, huong-dan"
+                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+              />
+            </label>
+
+            {draftFormat === 'gallery' && (
+              <label className="block sm:col-span-2">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Danh sách URL ảnh thư viện (mỗi dòng 1 URL)
+                </span>
+                <AppTextarea
+                  rows={3}
+                  maxLength={2000}
+                  value={draftGalleryText}
+                  onChange={(e) => setDraftGalleryText(e.target.value)}
+                  placeholder="https://.../img1.jpg&#10;https://.../img2.jpg"
+                  className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white p-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+                />
+              </label>
+            )}
+
+            {(draftFormat === 'video' || draftFormat === 'audio') && (
+              <label className="block sm:col-span-2">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  {draftFormat === 'video' ? 'URL Video (YouTube / MP4)' : 'URL Audio / Podcast'}
+                </span>
+                <AppInput
+                  type="url"
+                  maxLength={500}
+                  value={draftMediaUrl}
+                  onChange={(e) => setDraftMediaUrl(e.target.value)}
+                  placeholder={draftFormat === 'video' ? 'https://www.youtube.com/watch?v=...' : 'https://.../audio.mp3'}
+                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+                />
+              </label>
+            )}
+
+            {draftFormat === 'quote' && (
+              <>
+                <label className="block">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Nội dung trích dẫn
+                  </span>
+                  <AppInput
+                    type="text"
+                    maxLength={500}
+                    value={draftQuoteText[editingLocale] ?? ''}
+                    onChange={(e) =>
+                      setDraftQuoteText((prev) => ({ ...prev, [editingLocale]: e.target.value }))
+                    }
+                    placeholder="Nhập câu trích dẫn nổi bật..."
+                    className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Tác giả trích dẫn
+                  </span>
+                  <AppInput
+                    type="text"
+                    maxLength={120}
+                    value={draftQuoteAuthor}
+                    onChange={(e) => setDraftQuoteAuthor(e.target.value)}
+                    placeholder="Tên tác giả / Nguồn"
+                    className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+                  />
+                </label>
+              </>
+            )}
+
+            {draftFormat === 'link' && (
+              <label className="block sm:col-span-2">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Liên kết đích (External Link URL)
+                </span>
+                <AppInput
+                  type="url"
+                  maxLength={500}
+                  value={draftLinkUrl}
+                  onChange={(e) => setDraftLinkUrl(e.target.value)}
+                  placeholder="https://example.com/resource"
+                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+                />
+              </label>
+            )}
           </div>
 
           <RichTextEditor

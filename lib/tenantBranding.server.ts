@@ -88,24 +88,24 @@ export function getTenantBranding(rawTenantCode?: string): ResolvedTenantBrandin
     isFallbackTenant: !valid || !tenantDirExists,
     brand,
     assets: {
-      logo: resolveSingleAsset(effectiveTenant, 'logo.svg', '/icon.svg'),
+      logo: resolveSingleAsset(effectiveTenant, 'logo.svg', '/tenants/default/logo.svg'),
       appleTouchIcon: resolveSingleAsset(
         effectiveTenant,
         'apple-touch-icon.png',
-        '/apple-touch-icon.png'
+        '/tenants/default/apple-touch-icon.png'
       ),
-      pwa192: resolveSingleAsset(effectiveTenant, 'pwa-192.png', '/pwa-192x192.png'),
-      pwa384: resolveSingleAsset(effectiveTenant, 'pwa-384.png', '/pwa-384x384.png'),
-      pwa512: resolveSingleAsset(effectiveTenant, 'pwa-512.png', '/pwa-512x512.png'),
+      pwa192: resolveSingleAsset(effectiveTenant, 'pwa-192.png', '/tenants/default/pwa-192.png'),
+      pwa384: resolveSingleAsset(effectiveTenant, 'pwa-384.png', '/tenants/default/pwa-384.png'),
+      pwa512: resolveSingleAsset(effectiveTenant, 'pwa-512.png', '/tenants/default/pwa-512.png'),
       pwaMaskable192: resolveSingleAsset(
         effectiveTenant,
         'pwa-maskable-192.png',
-        '/pwa-maskable-192x192.png'
+        '/tenants/default/pwa-maskable-192.png'
       ),
       pwaMaskable512: resolveSingleAsset(
         effectiveTenant,
         'pwa-maskable-512.png',
-        '/pwa-maskable-512x512.png'
+        '/tenants/default/pwa-maskable-512.png'
       ),
     },
   };

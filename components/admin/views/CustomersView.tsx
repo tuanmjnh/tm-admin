@@ -24,6 +24,9 @@ import { ConfirmModal, ResponsiveModal } from '@/components/tm-ui/ResponsiveModa
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import { formatVnd, type CustomerItem, type OrderItem } from '../types';
+import { AppSelect } from '@/components/ui/select';
+import { AppInput } from '@/components/ui/input';
+import { AppTextarea } from '@/components/ui/textarea';
 
 interface CustomersViewProps {
   customers: CustomerItem[];
@@ -664,7 +667,7 @@ export function CustomersView({
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('fieldCustomerName')}
             </span>
-            <input
+            <AppInput
               type="text"
               value={draftName}
               onChange={(e) => setDraftName(e.target.value)}
@@ -676,7 +679,7 @@ export function CustomersView({
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldPhone')}
               </span>
-              <input
+              <AppInput
                 type="text"
                 value={draftPhone}
                 onChange={(e) => setDraftPhone(e.target.value)}
@@ -687,7 +690,7 @@ export function CustomersView({
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('colSegment')}
               </span>
-              <select
+              <AppSelect
                 value={draftSegment}
                 onChange={(e) => setDraftSegment(e.target.value as CustomerItem['segment'])}
                 className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
@@ -695,14 +698,14 @@ export function CustomersView({
                 <option value="retail">{t('segmentRetail')}</option>
                 <option value="vip">{t('segmentVip')}</option>
                 <option value="wholesale">{t('segmentWholesale')}</option>
-              </select>
+              </AppSelect>
             </label>
           </div>
           <label className="block">
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('fieldEmail')}
             </span>
-            <input
+            <AppInput
               type="email"
               value={draftEmail}
               onChange={(e) => setDraftEmail(e.target.value)}
@@ -713,7 +716,7 @@ export function CustomersView({
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('fieldAddress')}
             </span>
-            <input
+            <AppInput
               type="text"
               value={draftAddress}
               onChange={(e) => setDraftAddress(e.target.value)}
@@ -724,7 +727,7 @@ export function CustomersView({
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('fieldOrderNote')}
             </span>
-            <textarea
+            <AppTextarea
               rows={3}
               value={draftNote}
               onChange={(e) => setDraftNote(e.target.value)}
@@ -788,7 +791,7 @@ export function CustomersView({
             <label className="inline-flex min-h-[38px] cursor-pointer items-center gap-2 rounded-lg bg-indigo-600 px-3.5 text-xs font-medium text-white transition-colors hover:bg-indigo-500">
               <Upload className="h-3.5 w-3.5" />
               <span>{t('importCsvChooseFile')}</span>
-              <input
+              <AppInput
                 type="file"
                 accept=".csv,.json,text/csv,application/json"
                 onChange={handleImportFileUpload}
@@ -826,7 +829,7 @@ export function CustomersView({
                 </span>
               )}
             </div>
-            <textarea
+            <AppTextarea
               rows={5}
               value={importRaw}
               onChange={(e) => setImportRaw(e.target.value)}

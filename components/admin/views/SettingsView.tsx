@@ -44,6 +44,9 @@ import { Page } from '@/components/tm-ui/Page';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import type { PageAction } from '@/components/tm-ui/types';
 import { SystemMaintenancePanel } from './SystemMaintenancePanel';
+import { AppSelect } from '@/components/ui/select';
+import { AppInput } from '@/components/ui/input';
+import { AppTextarea } from '@/components/ui/textarea';
 
 export interface CompanyFormData {
   companyName: LocalizedText;
@@ -500,7 +503,7 @@ export function SettingsView({
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('fieldCompanyName')} ({companyLocale.toUpperCase()})
                 </span>
-                <input
+                <AppInput
                   type="text"
                   value={companyForm.companyName[companyLocale] ?? ''}
                   onChange={(e) =>
@@ -516,7 +519,7 @@ export function SettingsView({
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('fieldBrandName')}
                 </span>
-                <input
+                <AppInput
                   type="text"
                   value={companyForm.brandName}
                   onChange={(e) => setCompanyForm((f) => ({ ...f, brandName: e.target.value }))}
@@ -527,7 +530,7 @@ export function SettingsView({
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('fieldTaxCode')}
                 </span>
-                <input
+                <AppInput
                   type="text"
                   value={companyForm.taxCode}
                   onChange={(e) => setCompanyForm((f) => ({ ...f, taxCode: e.target.value }))}
@@ -538,7 +541,7 @@ export function SettingsView({
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('fieldEmail')}
                 </span>
-                <input
+                <AppInput
                   type="email"
                   value={companyForm.email}
                   onChange={(e) => setCompanyForm((f) => ({ ...f, email: e.target.value }))}
@@ -549,7 +552,7 @@ export function SettingsView({
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('fieldPhone')}
                 </span>
-                <input
+                <AppInput
                   type="text"
                   value={companyForm.phone}
                   onChange={(e) => setCompanyForm((f) => ({ ...f, phone: e.target.value }))}
@@ -560,7 +563,7 @@ export function SettingsView({
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('fieldAddress')}
                 </span>
-                <input
+                <AppInput
                   type="text"
                   value={companyForm.address}
                   onChange={(e) => setCompanyForm((f) => ({ ...f, address: e.target.value }))}
@@ -571,7 +574,7 @@ export function SettingsView({
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('fieldAbout')} ({companyLocale.toUpperCase()})
                 </span>
-                <textarea
+                <AppTextarea
                   rows={3}
                   value={companyForm.about[companyLocale] ?? ''}
                   onChange={(e) =>
@@ -702,7 +705,7 @@ export function SettingsView({
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('fieldSeoTemplate')}
                 </span>
-                <input
+                <AppInput
                   type="text"
                   value={configForm.seoTitleTemplate}
                   onChange={(e) =>
@@ -715,7 +718,7 @@ export function SettingsView({
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('fieldSiteShortName')}
                 </span>
-                <input
+                <AppInput
                   type="text"
                   value={configForm.siteShortName}
                   onChange={(e) => setConfigForm((c) => ({ ...c, siteShortName: e.target.value }))}
@@ -742,7 +745,7 @@ export function SettingsView({
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('locDefaultAdminLang')}
                 </span>
-                <select
+                <AppSelect
                   value={configForm.localization.defaultAdminLocale}
                   onChange={(e) =>
                     updateLocalization({ defaultAdminLocale: e.target.value as 'vi' | 'en' })
@@ -751,14 +754,14 @@ export function SettingsView({
                 >
                   <option value="vi">Tiếng Việt (VI)</option>
                   <option value="en">English (EN)</option>
-                </select>
+                </AppSelect>
               </label>
 
               <label className="block">
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('locDefaultSiteLang')}
                 </span>
-                <select
+                <AppSelect
                   value={configForm.localization.defaultSiteLocale}
                   onChange={(e) => updateLocalization({ defaultSiteLocale: e.target.value })}
                   className={selectClass}
@@ -768,14 +771,14 @@ export function SettingsView({
                       {lang.nativeName} ({lang.code.toUpperCase()})
                     </option>
                   ))}
-                </select>
+                </AppSelect>
               </label>
 
               <label className="block">
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('locFallbackLang')}
                 </span>
-                <select
+                <AppSelect
                   value={configForm.localization.fallbackLocale}
                   onChange={(e) => updateLocalization({ fallbackLocale: e.target.value })}
                   className={selectClass}
@@ -785,14 +788,14 @@ export function SettingsView({
                       {lang.nativeName} ({lang.code.toUpperCase()})
                     </option>
                   ))}
-                </select>
+                </AppSelect>
               </label>
 
               <label className="block">
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('locCountry')}
                 </span>
-                <select
+                <AppSelect
                   value={configForm.localization.country}
                   onChange={(e) => updateLocalization({ country: e.target.value })}
                   className={selectClass}
@@ -802,14 +805,14 @@ export function SettingsView({
                       {locale === 'vi' ? c.labelVi : c.labelEn} ({c.code})
                     </option>
                   ))}
-                </select>
+                </AppSelect>
               </label>
 
               <label className="block">
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('locUrlStrategy')}
                 </span>
-                <select
+                <AppSelect
                   value={configForm.localization.urlStrategy}
                   onChange={(e) =>
                     updateLocalization({
@@ -821,14 +824,14 @@ export function SettingsView({
                   <option value="prefix_except_default">{t('locUrlPrefixExceptDefault')}</option>
                   <option value="prefix_all">{t('locUrlPrefixAll')}</option>
                   <option value="query">{t('locUrlQuery')}</option>
-                </select>
+                </AppSelect>
               </label>
 
               <label className="block">
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('locMeasurement')}
                 </span>
-                <select
+                <AppSelect
                   value={configForm.localization.measurementUnit}
                   onChange={(e) =>
                     updateLocalization({
@@ -839,7 +842,7 @@ export function SettingsView({
                 >
                   <option value="metric">{t('locMetric')}</option>
                   <option value="imperial">{t('locImperial')}</option>
-                </select>
+                </AppSelect>
               </label>
 
               <div className="sm:col-span-2">
@@ -925,7 +928,7 @@ export function SettingsView({
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('dtTimezone')}
                 </span>
-                <select
+                <AppSelect
                   value={configForm.dateTime.timezone}
                   onChange={(e) => updateDateTime({ timezone: e.target.value })}
                   className={selectClass}
@@ -935,14 +938,14 @@ export function SettingsView({
                       {tz.label}
                     </option>
                   ))}
-                </select>
+                </AppSelect>
               </label>
 
               <label className="block">
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('dtDateFormat')}
                 </span>
-                <select
+                <AppSelect
                   value={configForm.dateTime.dateFormat}
                   onChange={(e) =>
                     updateDateTime({
@@ -955,14 +958,14 @@ export function SettingsView({
                   <option value="YYYY-MM-DD">YYYY-MM-DD (2026-11-25)</option>
                   <option value="MM/DD/YYYY">MM/DD/YYYY (11/25/2026)</option>
                   <option value="DD MMM YYYY">DD MMM YYYY (25 Nov 2026)</option>
-                </select>
+                </AppSelect>
               </label>
 
               <label className="block">
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('dtTimeFormat')}
                 </span>
-                <select
+                <AppSelect
                   value={configForm.dateTime.timeFormat}
                   onChange={(e) =>
                     updateDateTime({
@@ -973,14 +976,14 @@ export function SettingsView({
                 >
                   <option value="24h">{t('dtTime24h')}</option>
                   <option value="12h">{t('dtTime12h')}</option>
-                </select>
+                </AppSelect>
               </label>
 
               <label className="block">
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('dtFirstDay')}
                 </span>
-                <select
+                <AppSelect
                   value={configForm.dateTime.firstDayOfWeek}
                   onChange={(e) =>
                     updateDateTime({
@@ -991,14 +994,14 @@ export function SettingsView({
                 >
                   <option value="monday">{t('dtMonday')}</option>
                   <option value="sunday">{t('dtSunday')}</option>
-                </select>
+                </AppSelect>
               </label>
 
               <label className="block">
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('dtNumberFormat')}
                 </span>
-                <select
+                <AppSelect
                   value={configForm.dateTime.numberFormat}
                   onChange={(e) =>
                     updateDateTime({
@@ -1011,7 +1014,7 @@ export function SettingsView({
                   <option value="en-US">1,234,567.89 (US / UK)</option>
                   <option value="de-DE">1.234.567,89 (DE)</option>
                   <option value="ja-JP">1,234,567.89 (JP)</option>
-                </select>
+                </AppSelect>
               </label>
 
               <div className="sm:col-span-2">
@@ -1080,7 +1083,7 @@ export function SettingsView({
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('finBaseCurrency')}
                 </span>
-                <select
+                <AppSelect
                   value={configForm.finance.baseCurrency}
                   onChange={(e) => handleSetBaseCurrency(e.target.value)}
                   className={selectClass}
@@ -1090,14 +1093,14 @@ export function SettingsView({
                       {cur.code} — {cur.name} ({cur.symbol})
                     </option>
                   ))}
-                </select>
+                </AppSelect>
               </label>
 
               <label className="block">
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('finSymbolPosition')}
                 </span>
-                <select
+                <AppSelect
                   value={configForm.finance.currencyPosition}
                   onChange={(e) =>
                     updateFinance({
@@ -1108,14 +1111,14 @@ export function SettingsView({
                 >
                   <option value="suffix">{t('finPosSuffix')}</option>
                   <option value="prefix">{t('finPosPrefix')}</option>
-                </select>
+                </AppSelect>
               </label>
 
               <label className="block">
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('finDecimalPlaces')}
                 </span>
-                <select
+                <AppSelect
                   value={configForm.finance.decimalPlaces}
                   onChange={(e) =>
                     updateFinance({ decimalPlaces: Number(e.target.value) === 2 ? 2 : 0 })
@@ -1124,14 +1127,14 @@ export function SettingsView({
                 >
                   <option value={0}>{t('finDecimals0')}</option>
                   <option value={2}>{t('finDecimals2')}</option>
-                </select>
+                </AppSelect>
               </label>
 
               <label className="block">
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('finRoundingMode')}
                 </span>
-                <select
+                <AppSelect
                   value={configForm.finance.roundingMode}
                   onChange={(e) =>
                     updateFinance({
@@ -1143,7 +1146,7 @@ export function SettingsView({
                   <option value="round">{t('finRoundStandard')}</option>
                   <option value="ceil">{t('finRoundCeil')}</option>
                   <option value="floor">{t('finRoundFloor')}</option>
-                </select>
+                </AppSelect>
               </label>
 
               <div className="sm:col-span-2">
@@ -1259,7 +1262,7 @@ export function SettingsView({
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('finTaxRate')}
                 </span>
-                <input
+                <AppInput
                   type="number"
                   min={0}
                   max={100}
@@ -1279,7 +1282,7 @@ export function SettingsView({
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('finFiscalStart')}
                 </span>
-                <select
+                <AppSelect
                   value={configForm.finance.fiscalYearStartMonth}
                   onChange={(e) =>
                     updateFinance({ fiscalYearStartMonth: Number(e.target.value) || 1 })
@@ -1291,14 +1294,14 @@ export function SettingsView({
                       {locale === 'vi' ? `Tháng ${m}` : `Month ${m}`}
                     </option>
                   ))}
-                </select>
+                </AppSelect>
               </label>
 
               <label className="block">
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('finOrderPrefix')}
                 </span>
-                <input
+                <AppInput
                   type="text"
                   maxLength={12}
                   value={configForm.finance.orderPrefix}
@@ -1312,7 +1315,7 @@ export function SettingsView({
                   <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                     {t('finPurchasePrefix')}
                   </span>
-                  <input
+                  <AppInput
                     type="text"
                     maxLength={12}
                     value={configForm.finance.purchasePrefix}
@@ -1324,7 +1327,7 @@ export function SettingsView({
                   <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                     {t('finFinancePrefix')}
                   </span>
-                  <input
+                  <AppInput
                     type="text"
                     maxLength={12}
                     value={configForm.finance.financePrefix}
@@ -1535,7 +1538,7 @@ export function SettingsView({
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('finCurrencyCode')}
                 </span>
-                <input
+                <AppInput
                   type="text"
                   maxLength={6}
                   disabled={Boolean(editingCurrencyCode)}
@@ -1549,7 +1552,7 @@ export function SettingsView({
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('finCurrencySymbol')}
                 </span>
-                <input
+                <AppInput
                   type="text"
                   maxLength={8}
                   value={draftCurSymbol}
@@ -1564,7 +1567,7 @@ export function SettingsView({
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('finCurrencyName')}
               </span>
-              <input
+              <AppInput
                 type="text"
                 value={draftCurName}
                 onChange={(e) => setDraftCurName(e.target.value)}
@@ -1578,7 +1581,7 @@ export function SettingsView({
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('finExchangeRate')} ({configForm.finance.baseCurrency})
                 </span>
-                <input
+                <AppInput
                   type="number"
                   min={0.0001}
                   step="any"
@@ -1592,14 +1595,14 @@ export function SettingsView({
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('finDecimalPlaces')}
                 </span>
-                <select
+                <AppSelect
                   value={draftCurDecimals}
                   onChange={(e) => setDraftCurDecimals(Number(e.target.value) === 2 ? 2 : 0)}
                   className={selectClass}
                 >
                   <option value={0}>0</option>
                   <option value={2}>2</option>
-                </select>
+                </AppSelect>
               </label>
             </div>
           </div>
@@ -1608,7 +1611,7 @@ export function SettingsView({
 
       {subTab === 'maintenance' && <SystemMaintenancePanel showToast={showToast} />}
 
-      <input
+      <AppInput
         ref={settingsJsonInputRef}
         type="file"
         accept=".json,application/json"

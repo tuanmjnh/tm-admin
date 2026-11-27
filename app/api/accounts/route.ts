@@ -13,6 +13,13 @@ export const dynamic = 'force-dynamic';
 
 const createAccountSchema = z.object({
   email: z.string().trim().email().max(160),
+  username: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9._-]{3,40}$/)
+    .optional()
+    .or(z.literal('')),
   displayName: z.string().trim().min(2).max(120),
   password: z.string().min(8).max(128),
   role: z.enum(['admin', 'staff', 'customer', 'supplier']),
@@ -24,6 +31,7 @@ function toAccountDto(doc: AccountDoc & { _id: { toString: () => string } }) {
   return {
     id: doc._id.toString(),
     email: doc.email,
+    username: doc.username ?? '',
     displayName: doc.displayName,
     role: doc.role,
     linkedEntityCode: doc.linkedEntityCode ?? '',
@@ -116,6 +124,7 @@ export async function POST(req: NextRequest) {
   }
 
   const normalizedEmail = parsed.data.email.toLowerCase();
+  const normalizedUsername = parsed.data.username?.trim().toLowerCase() || '';
   const passwordHash = hashPassword(parsed.data.password);
 
   const conn = await getMongoConnection();
@@ -167,6 +176,7 @@ export async function POST(req: NextRequest) {
 
     const created = await Account.create({
       email: normalizedEmail,
+      ...(normalizedUsername ? { username: normalizedUsername } : {}),
       displayName: parsed.data.displayName,
       passwordHash,
       role: parsed.data.role,

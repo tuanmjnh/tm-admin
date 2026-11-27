@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -20,8 +21,10 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { AppBackdrop } from '@/components/tm-ui/AppBackdrop';
+import { AppLoadingScreen } from '@/components/tm-ui/AppLoadingScreen';
 import { useAuth } from '@/components/tm-ui/AuthProvider';
 import { BentoCard } from '@/components/tm-ui/BentoGrid';
+import { BrandIcon } from '@/components/tm-ui/BrandIcon';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { useTheme } from '@/components/tm-ui/ThemeProvider';
 import {
@@ -30,6 +33,9 @@ import {
   type InquiryItem,
   type OrderItem,
 } from '@/components/admin/types';
+import { AppSelect } from '@/components/ui/select';
+import { AppInput } from '@/components/ui/input';
+import { AppTextarea } from '@/components/ui/textarea';
 
 interface LookupOrderResult {
   orderCode: string;
@@ -61,10 +67,22 @@ function maskCustomerName(name: string): string {
 }
 
 export function CustomerPortal() {
+  const router = useRouter();
   const { locale, setLocale, t } = useI18n();
   const { resolvedTheme, toggleTheme } = useTheme();
-  const { user, authenticated, getAuthHeader, logout } = useAuth();
+  const { user, authenticated, loading: authLoading, getAuthHeader, logout } = useAuth();
   const [activeTab, setActiveTab] = useState<'track' | 'inquiry'>('track');
+
+  useEffect(() => {
+    if (authLoading) return;
+    if (!authenticated || !user) {
+      router.replace('/login');
+      return;
+    }
+    if (user.role === 'supplier') {
+      router.replace('/supplier');
+    }
+  }, [authLoading, authenticated, user, router]);
 
   // Authenticated customer's own order history (server-scoped)
   const [myOrders, setMyOrders] = useState<LookupOrderResult[]>([]);
@@ -184,7 +202,15 @@ export function CustomerPortal() {
       const found = INITIAL_ORDERS.find((ord) => {
         if (ord.orderCode.toUpperCase() !== code) return false;
         const storedPhone = normalizePhone(ord.customerPhone);
-        return (
+        if (authLoading || !authenticated || !user) {
+    return (
+      <div className="min-h-screen w-full">
+        <AppLoadingScreen variant="splash" phase="workspace" />
+      </div>
+    );
+  }
+
+  return (
           storedPhone.length > 0 &&
           (storedPhone === phone || storedPhone.endsWith(phone.slice(-4)))
         );
@@ -272,17 +298,23 @@ export function CustomerPortal() {
     ? orderStatusSteps.findIndex((s) => s.key === lookupOrder.status)
     : -1;
 
+  if (authLoading || !authenticated || !user) {
+    return (
+      <div className="min-h-screen w-full">
+        <AppLoadingScreen variant="splash" phase="workspace" />
+      </div>
+    );
+  }
+
   return (
     <div className="relative min-h-screen text-slate-900 dark:text-slate-100">
       <AppBackdrop />
 
       {/* Top Glass Bar */}
-      <header className="tm-chrome-glass sticky top-0 z-30 border-b border-slate-200/80 dark:border-white/[0.07]">
-        <div className="mx-auto flex h-14 max-w-4xl items-center justify-between gap-3 px-4 sm:px-6">
+      <header className="tm-chrome-glass sticky top-0 z-30 border-b border-[var(--tm-hairline)]">
+        <div className="flex h-14 w-full items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 font-display text-xs font-bold text-white shadow-sm">
-              TM
-            </div>
+            <BrandIcon size="md" />
             <span className="font-display text-sm font-semibold tracking-tight text-slate-900 dark:text-white">
               {t('navCustomerPortal')}
             </span>
@@ -448,7 +480,7 @@ export function CustomerPortal() {
                     <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                       {t('portalOrderCodeLabel')}
                     </span>
-                    <input
+                    <AppInput
                       type="text"
                       value={orderCode}
                       onChange={(e) => setOrderCode(e.target.value)}
@@ -460,7 +492,7 @@ export function CustomerPortal() {
                     <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                       {t('portalPhoneLabel')}
                     </span>
-                    <input
+                    <AppInput
                       type="text"
                       value={orderPhone}
                       onChange={(e) => setOrderPhone(e.target.value)}
@@ -683,7 +715,7 @@ export function CustomerPortal() {
                     <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                       {t('inqColType')}
                     </span>
-                    <select
+                    <AppSelect
                       value={inqType}
                       onChange={(e) => setInqType(e.target.value as InquiryItem['type'])}
                       className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
@@ -692,13 +724,13 @@ export function CustomerPortal() {
                       <option value="wholesale">{t('inqTypeWholesale')}</option>
                       <option value="warranty">{t('inqTypeWarranty')}</option>
                       <option value="support">{t('inqTypeSupport')}</option>
-                    </select>
+                    </AppSelect>
                   </label>
                   <label className="block">
                     <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                       {t('fieldCustomerName')} *
                     </span>
-                    <input
+                    <AppInput
                       type="text"
                       required
                       value={inqName}
@@ -710,7 +742,7 @@ export function CustomerPortal() {
                     <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                       {t('inqFieldCompany')}
                     </span>
-                    <input
+                    <AppInput
                       type="text"
                       value={inqCompany}
                       onChange={(e) => setInqCompany(e.target.value)}
@@ -722,7 +754,7 @@ export function CustomerPortal() {
                       <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                         {t('fieldPhone')}
                       </span>
-                      <input
+                      <AppInput
                         type="text"
                         value={inqPhone}
                         onChange={(e) => setInqPhone(e.target.value)}
@@ -733,7 +765,7 @@ export function CustomerPortal() {
                       <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                         {t('fieldEmail')}
                       </span>
-                      <input
+                      <AppInput
                         type="email"
                         value={inqEmail}
                         onChange={(e) => setInqEmail(e.target.value)}
@@ -747,7 +779,7 @@ export function CustomerPortal() {
                   <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                     {t('inqFieldSubject')} *
                   </span>
-                  <input
+                  <AppInput
                     type="text"
                     required
                     value={inqSubject}
@@ -760,7 +792,7 @@ export function CustomerPortal() {
                   <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                     {t('inqFieldMessage')} *
                   </span>
-                  <textarea
+                  <AppTextarea
                     rows={4}
                     required
                     value={inqMessage}

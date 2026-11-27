@@ -144,11 +144,11 @@ test('PWA Web App Manifest & icon assets meet installability standards', async (
   assert.ok(manifest.icons.some((i) => i.sizes === '512x512' && i.purpose === 'maskable'));
 
   for (const asset of [
-    '/icon.svg',
-    '/apple-touch-icon.png',
-    '/pwa-192x192.png',
-    '/pwa-512x512.png',
-    '/pwa-maskable-512x512.png',
+    '/tenants/default/logo.svg',
+    '/tenants/default/apple-touch-icon.png',
+    '/tenants/default/pwa-192.png',
+    '/tenants/default/pwa-512.png',
+    '/tenants/default/pwa-maskable-512.png',
   ]) {
     const iconRes = await fetch(`${BASE_URL}${asset}`);
     assert.equal(iconRes.status, 200, `Expected 200 for ${asset}`);
@@ -420,35 +420,20 @@ test('Protected /api/system/maintenance and /api/accounts emit X-Request-Id and 
   }
 });
 
-test('POST /api/auth/register-portal blocks privileged roles (400) and unowned entity codes (403)', async () => {
-  const privRes = await fetch(`${BASE_URL}/api/auth/register-portal`, {
+test('POST /api/auth/register-portal is disabled (403) because admin provisions all accounts', async () => {
+  const res = await fetch(`${BASE_URL}/api/auth/register-portal`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      email: 'attacker-role@example.com',
-      displayName: 'Test User',
-      password: 'Password123!',
-      role: 'admin',
-    }),
-  });
-  assert.equal(privRes.status, 400);
-  assert.equal(privRes.headers.get('cache-control'), 'no-store');
-  assert.ok(privRes.headers.get('x-request-id'));
-
-  const spoofCodeRes = await fetch(`${BASE_URL}/api/auth/register-portal`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      email: `unverified-${Date.now()}@example.com`,
+      email: `disabled-reg-${Date.now()}@example.com`,
       displayName: 'Test Customer',
       password: 'Password123!',
       role: 'customer',
-      linkedEntityCode: 'KH-UNOWNED-9999',
     }),
   });
-  assert.equal(spoofCodeRes.status, 403);
-  assert.equal(spoofCodeRes.headers.get('cache-control'), 'no-store');
-  assert.ok(spoofCodeRes.headers.get('x-request-id'));
+  assert.equal(res.status, 403);
+  assert.equal(res.headers.get('cache-control'), 'no-store');
+  assert.ok(res.headers.get('x-request-id'));
 });
 
 test('Auth API endpoints emit X-Request-Id and Cache-Control: no-store consistently', async () => {

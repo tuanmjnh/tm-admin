@@ -10,7 +10,7 @@ interface BentoGridProps {
 
 export function BentoGrid({ children, className }: BentoGridProps) {
   return (
-    <div className={cn('grid grid-cols-1 sm:grid-cols-6 xl:grid-cols-12 gap-3.5', className)}>
+    <div className={cn('grid grid-cols-1 sm:grid-cols-6 xl:grid-cols-12 gap-3', className)}>
       {children}
     </div>
   );
@@ -73,7 +73,7 @@ export function BentoCard({
   return (
     <section
       className={cn(
-        'glass-panel flex min-w-0 flex-col overflow-hidden transition-colors duration-150',
+        'glass-panel flex min-w-0 flex-col overflow-hidden transition-colors duration-150 hover:border-[var(--tm-hairline-strong)]',
         SPAN_XL[span] ?? SPAN_XL[12],
         SPAN_SM[spanSm] ?? SPAN_SM[6],
         solid && 'surface-solid',
@@ -98,7 +98,14 @@ export function BentoCard({
           {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
         </header>
       )}
-      <div className={cn('min-h-0 flex-1', flush ? '' : bodyClassName || 'px-4 pb-4')}>
+      <div
+        className={cn(
+          'min-h-0 flex-1',
+          flush
+            ? ''
+            : bodyClassName || (title || action ? 'px-4 pb-4' : 'flex flex-col justify-center p-4')
+        )}
+      >
         {children}
       </div>
     </section>

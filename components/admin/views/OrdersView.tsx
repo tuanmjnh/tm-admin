@@ -26,6 +26,8 @@ import { ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import { formatVnd, type OrderItem, type ProductItem } from '../types';
+import { AppSelect } from '@/components/ui/select';
+import { AppInput } from '@/components/ui/input';
 
 interface OrdersViewProps {
   orders: OrderItem[];
@@ -782,7 +784,7 @@ export function OrdersView({
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldCustomerName')}
               </span>
-              <input
+              <AppInput
                 type="text"
                 value={customerName}
                 onChange={(e) => setCustomerName(e.target.value)}
@@ -793,7 +795,7 @@ export function OrdersView({
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldCustomerPhone')}
               </span>
-              <input
+              <AppInput
                 type="text"
                 value={customerPhone}
                 onChange={(e) => setCustomerPhone(e.target.value)}
@@ -804,7 +806,7 @@ export function OrdersView({
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldChannel')}
               </span>
-              <select
+              <AppSelect
                 value={channel}
                 onChange={(e) => setChannel(e.target.value as OrderItem['channel'])}
                 className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
@@ -812,7 +814,7 @@ export function OrdersView({
                 <option value="pos">{t('orderChannelPos')}</option>
                 <option value="website">{t('orderChannelWebsite')}</option>
                 <option value="wholesale">{t('orderChannelWholesale')}</option>
-              </select>
+              </AppSelect>
             </label>
           </div>
 
@@ -836,7 +838,7 @@ export function OrdersView({
 
             {draftLines.map((line, idx) => (
               <div key={idx} className="flex items-center gap-2">
-                <select
+                <AppSelect
                   value={line.productId}
                   onChange={(e) =>
                     setDraftLines((prev) =>
@@ -851,8 +853,8 @@ export function OrdersView({
                       {p.stock})
                     </option>
                   ))}
-                </select>
-                <input
+                </AppSelect>
+                <AppInput
                   type="number"
                   min={1}
                   value={line.quantity}
@@ -884,7 +886,7 @@ export function OrdersView({
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldDiscount')}
               </span>
-              <input
+              <AppInput
                 type="number"
                 min={0}
                 value={discount}
@@ -896,7 +898,7 @@ export function OrdersView({
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldOrderNote')}
               </span>
-              <input
+              <AppInput
                 type="text"
                 value={note}
                 onChange={(e) => setNote(e.target.value)}

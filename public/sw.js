@@ -1,13 +1,13 @@
-const CACHE_VERSION = 'tm-admin-pwa-v1';
+const CACHE_VERSION = 'tm-admin-pwa-v2';
 const STATIC_ASSETS = [
   '/manifest.webmanifest',
-  '/icon.svg',
-  '/apple-touch-icon.png',
-  '/pwa-192x192.png',
-  '/pwa-384x384.png',
-  '/pwa-512x512.png',
-  '/pwa-maskable-192x192.png',
-  '/pwa-maskable-512x512.png',
+  '/tenants/default/logo.svg',
+  '/tenants/default/apple-touch-icon.png',
+  '/tenants/default/pwa-192.png',
+  '/tenants/default/pwa-384.png',
+  '/tenants/default/pwa-512.png',
+  '/tenants/default/pwa-maskable-192.png',
+  '/tenants/default/pwa-maskable-512.png',
 ];
 
 self.addEventListener('install', (event) => {

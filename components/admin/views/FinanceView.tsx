@@ -24,6 +24,9 @@ import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import { formatVnd, type FinanceTxItem } from '../types';
+import { AppSelect } from '@/components/ui/select';
+import { AppInput } from '@/components/ui/input';
+import { AppTextarea } from '@/components/ui/textarea';
 
 interface FinanceViewProps {
   transactions: FinanceTxItem[];
@@ -566,20 +569,20 @@ export function FinanceView({
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldTxType')}
               </span>
-              <select
+              <AppSelect
                 value={draftType}
                 onChange={(e) => setDraftType(e.target.value as FinanceTxItem['type'])}
                 className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
               >
                 <option value="income">{t('txTypeIncome')}</option>
                 <option value="expense">{t('txTypeExpense')}</option>
-              </select>
+              </AppSelect>
             </label>
             <label className="block">
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldAmount')}
               </span>
-              <input
+              <AppInput
                 type="number"
                 min={1}
                 value={draftAmount}
@@ -593,7 +596,7 @@ export function FinanceView({
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('fieldTxCategory')}
             </span>
-            <input
+            <AppInput
               type="text"
               value={draftCategory}
               onChange={(e) => setDraftCategory(e.target.value)}
@@ -606,7 +609,7 @@ export function FinanceView({
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldPaymentMethod')}
               </span>
-              <select
+              <AppSelect
                 value={draftMethod}
                 onChange={(e) =>
                   setDraftMethod(e.target.value as FinanceTxItem['paymentMethod'])
@@ -616,20 +619,20 @@ export function FinanceView({
                 <option value="bank_transfer">{t('payMethodBank')}</option>
                 <option value="cash">{t('payMethodCash')}</option>
                 <option value="card">{t('payMethodCard')}</option>
-              </select>
+              </AppSelect>
             </label>
             <label className="block">
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldStatus')}
               </span>
-              <select
+              <AppSelect
                 value={draftStatus}
                 onChange={(e) => setDraftStatus(e.target.value as FinanceTxItem['status'])}
                 className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
               >
                 <option value="completed">{t('txStatusCompleted')}</option>
                 <option value="pending">{t('txStatusPending')}</option>
-              </select>
+              </AppSelect>
             </label>
           </div>
 
@@ -637,7 +640,7 @@ export function FinanceView({
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('fieldCounterparty')}
             </span>
-            <input
+            <AppInput
               type="text"
               value={draftCounterparty}
               onChange={(e) => setDraftCounterparty(e.target.value)}
@@ -649,7 +652,7 @@ export function FinanceView({
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('fieldReferenceCode')}
             </span>
-            <input
+            <AppInput
               type="text"
               value={draftReference}
               onChange={(e) => setDraftReference(e.target.value.toUpperCase())}
@@ -662,7 +665,7 @@ export function FinanceView({
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('fieldOrderNote')}
             </span>
-            <textarea
+            <AppTextarea
               rows={2}
               value={draftNote}
               onChange={(e) => setDraftNote(e.target.value)}

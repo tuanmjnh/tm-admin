@@ -8,11 +8,6 @@ interface MobileActionLayout {
   overflow: PageAction[];
 }
 
-/**
- * Ported directly from @tuanmjnh/tm-ui `mobileActionLayout(actions, maxInline = 3)`.
- * Only primary actions render as inline buttons on mobile bottom bar; everything
- * else moves into the overflow sheet so pages define actions once.
- */
 export function mobileActionLayout(actions: PageAction[], maxInline = 3): MobileActionLayout {
   const inline: PageAction[] = [];
   const overflow: PageAction[] = [];
@@ -28,6 +23,12 @@ export function mobileActionLayout(actions: PageAction[], maxInline = 3): Mobile
   return { inline, overflow };
 }
 
+function getActionsSignature(list: PageAction[]): string {
+  return list
+    .map((a) => `${a.id}:${a.label}:${Boolean(a.disabled)}:${Boolean(a.primary)}:${a.tone ?? ''}`)
+    .join('|');
+}
+
 interface MobileBarContextValue {
   actions: PageAction[];
   setActions: (actions: PageAction[]) => void;
@@ -39,7 +40,12 @@ export function MobileBarProvider({ children }: { children: React.ReactNode }) {
   const [actions, setActionsState] = useState<PageAction[]>([]);
 
   const setActions = useCallback((next: PageAction[]) => {
-    setActionsState(next);
+    setActionsState((prev) => {
+      if (getActionsSignature(prev) === getActionsSignature(next)) {
+        return prev;
+      }
+      return next;
+    });
   }, []);
 
   return (

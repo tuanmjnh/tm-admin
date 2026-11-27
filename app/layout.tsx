@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from 'next';
-import { DM_Sans, JetBrains_Mono, Plus_Jakarta_Sans } from 'next/font/google';
+import { Inter, JetBrains_Mono, Plus_Jakarta_Sans } from 'next/font/google';
 import './globals.css';
 import { ThemeProvider } from '@/components/tm-ui/ThemeProvider';
 import { MobileBarProvider } from '@/components/tm-ui/MobileBarContext';
@@ -8,6 +8,7 @@ import { AuthProvider } from '@/components/tm-ui/AuthProvider';
 import { BrandProvider } from '@/components/tm-ui/BrandProvider';
 import { OfflineIndicator } from '@/components/tm-ui/PWAInstallButton';
 import { PwaServiceWorkerRegister } from '@/components/tm-ui/PwaServiceWorkerRegister';
+import { Toaster } from 'sonner';
 import { getTenantBranding } from '@/lib/tenantBranding.server';
 
 const plusJakartaSans = Plus_Jakarta_Sans({
@@ -17,8 +18,8 @@ const plusJakartaSans = Plus_Jakarta_Sans({
   display: 'swap',
 });
 
-const dmSans = DM_Sans({
-  subsets: ['latin'],
+const inter = Inter({
+  subsets: ['latin', 'vietnamese'],
   weight: ['400', '500', '600', '700'],
   variable: '--font-body',
   display: 'swap',
@@ -31,11 +32,25 @@ const jetbrainsMono = JetBrains_Mono({
   display: 'swap',
 });
 
+function resolveMetadataBase(): URL {
+  const raw = process.env.APP_URL?.trim();
+  if (raw && (raw.startsWith('http://') || raw.startsWith('https://'))) {
+    try {
+      return new URL(raw);
+    } catch {
+      // Fallback below
+    }
+  }
+  const port = process.env.PORT?.trim() || '5003';
+  return new URL(`http://localhost:${port}`);
+}
+
 export async function generateMetadata(): Promise<Metadata> {
   const { brand, assets } = getTenantBranding();
   const title = `${brand.name} — ${brand.tagline}`;
 
   return {
+    metadataBase: resolveMetadataBase(),
     title,
     description: brand.description,
     applicationName: brand.name,
@@ -83,7 +98,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html
       lang="vi"
       suppressHydrationWarning
-      className={`${plusJakartaSans.variable} ${dmSans.variable} ${jetbrainsMono.variable} dark`}
+      className={`${plusJakartaSans.variable} ${inter.variable} ${jetbrainsMono.variable} dark`}
     >
       <body suppressHydrationWarning className="min-h-screen antialiased selection:bg-indigo-500/20">
         <BrandProvider branding={branding}>
@@ -91,6 +106,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             <I18nProvider>
               <AuthProvider>
                 <MobileBarProvider>{children}</MobileBarProvider>
+                <Toaster position="bottom-right" richColors closeButton />
                 <OfflineIndicator />
                 <PwaServiceWorkerRegister />
               </AuthProvider>

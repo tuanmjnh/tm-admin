@@ -29,6 +29,9 @@ import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import type { ProductItem, StockMovementItem, WarehouseItem } from '../types';
+import { AppSelect } from '@/components/ui/select';
+import { AppInput } from '@/components/ui/input';
+import { AppTextarea } from '@/components/ui/textarea';
 
 interface InventoryViewProps {
   warehouses: WarehouseItem[];
@@ -1026,7 +1029,7 @@ export function InventoryView({
                   'min-h-[38px] rounded-lg border px-2.5 text-xs font-medium transition-colors',
                   mvType === tp
                     ? 'border-indigo-500 bg-indigo-600 text-white'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-white/10 dark:bg-white/[0.03] dark:text-slate-300'
+                    : 'border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] text-slate-700 hover:bg-[var(--tm-surface-subtle)] dark:bg-white/[0.03] dark:text-slate-300 dark:hover:bg-white/[0.07]'
                 )}
               >
                 {typeMeta[tp].text}
@@ -1038,7 +1041,7 @@ export function InventoryView({
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('invFieldProduct')}
             </span>
-            <select
+            <AppSelect
               value={mvProductId}
               onChange={(e) => {
                 setMvProductId(e.target.value);
@@ -1051,7 +1054,7 @@ export function InventoryView({
                   {p.sku} · {resolveLocalized(p.name, locale, defaultContentLocale)} (Tồn: {p.stock})
                 </option>
               ))}
-            </select>
+            </AppSelect>
           </label>
 
           {selectedProduct && (
@@ -1069,7 +1072,7 @@ export function InventoryView({
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('invFieldWarehouse')}
             </span>
-            <select
+            <AppSelect
               value={mvWarehouseId}
               onChange={(e) => {
                 setMvWarehouseId(e.target.value);
@@ -1082,7 +1085,7 @@ export function InventoryView({
                   {w.code} · {w.name}
                 </option>
               ))}
-            </select>
+            </AppSelect>
           </label>
 
           {mvType === 'transfer' && (
@@ -1090,7 +1093,7 @@ export function InventoryView({
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('invFieldToWarehouse')}
               </span>
-              <select
+              <AppSelect
                 value={mvToWarehouseId}
                 onChange={(e) => {
                   setMvToWarehouseId(e.target.value);
@@ -1103,7 +1106,7 @@ export function InventoryView({
                     {w.code} · {w.name}
                   </option>
                 ))}
-              </select>
+              </AppSelect>
             </label>
           )}
 
@@ -1112,7 +1115,7 @@ export function InventoryView({
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('invFieldQuantity')}
               </span>
-              <input
+              <AppInput
                 type="number"
                 min={1}
                 value={mvQuantity}
@@ -1129,7 +1132,7 @@ export function InventoryView({
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('invFieldAdjustDirection')}
                 </span>
-                <select
+                <AppSelect
                   value={mvDirection}
                   onChange={(e) => {
                     setMvDirection(e.target.value as 'in' | 'out');
@@ -1139,14 +1142,14 @@ export function InventoryView({
                 >
                   <option value="in">{t('invDirIncrease')}</option>
                   <option value="out">{t('invDirDecrease')}</option>
-                </select>
+                </AppSelect>
               </label>
             ) : (
               <label className="block">
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('invFieldRef')}
                 </span>
-                <input
+                <AppInput
                   type="text"
                   value={mvRef}
                   onChange={(e) => setMvRef(e.target.value)}
@@ -1161,7 +1164,7 @@ export function InventoryView({
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('invFieldNote')}
             </span>
-            <textarea
+            <AppTextarea
               rows={3}
               value={mvNote}
               onChange={(e) => setMvNote(e.target.value)}
@@ -1209,7 +1212,7 @@ export function InventoryView({
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('invFieldWhCode')}
               </span>
-              <input
+              <AppInput
                 type="text"
                 value={whCode}
                 onChange={(e) => setWhCode(e.target.value)}
@@ -1221,7 +1224,7 @@ export function InventoryView({
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('invFieldWhType')}
               </span>
-              <select
+              <AppSelect
                 value={whType}
                 onChange={(e) => setWhType(e.target.value as WarehouseItem['branchType'])}
                 className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
@@ -1229,7 +1232,7 @@ export function InventoryView({
                 <option value="main">{t('invBranchMain')}</option>
                 <option value="branch">{t('invBranchBranch')}</option>
                 <option value="retail">{t('invBranchRetail')}</option>
-              </select>
+              </AppSelect>
             </label>
           </div>
 
@@ -1237,7 +1240,7 @@ export function InventoryView({
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('invFieldWhName')}
             </span>
-            <input
+            <AppInput
               type="text"
               value={whName}
               onChange={(e) => setWhName(e.target.value)}
@@ -1250,7 +1253,7 @@ export function InventoryView({
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('invFieldWhManager')}
               </span>
-              <input
+              <AppInput
                 type="text"
                 value={whManager}
                 onChange={(e) => setWhManager(e.target.value)}
@@ -1261,7 +1264,7 @@ export function InventoryView({
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('invFieldWhPhone')}
               </span>
-              <input
+              <AppInput
                 type="text"
                 value={whPhone}
                 onChange={(e) => setWhPhone(e.target.value)}
@@ -1274,7 +1277,7 @@ export function InventoryView({
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('invFieldWhAddress')}
             </span>
-            <input
+            <AppInput
               type="text"
               value={whAddress}
               onChange={(e) => setWhAddress(e.target.value)}
@@ -1285,7 +1288,7 @@ export function InventoryView({
           <div className="space-y-2 border-t border-slate-200/70 pt-3 dark:border-white/[0.06]">
             <label className="flex items-center justify-between gap-3 text-xs text-slate-700 dark:text-slate-300">
               <span>{t('invWarehouseActive')}</span>
-              <input
+              <AppInput
                 type="checkbox"
                 checked={whActive}
                 onChange={(e) => setWhActive(e.target.checked)}
@@ -1294,7 +1297,7 @@ export function InventoryView({
             </label>
             <label className="flex items-center justify-between gap-3 text-xs text-slate-700 dark:text-slate-300">
               <span>{t('invWarehouseDefault')}</span>
-              <input
+              <AppInput
                 type="checkbox"
                 checked={whDefault}
                 onChange={(e) => setWhDefault(e.target.checked)}

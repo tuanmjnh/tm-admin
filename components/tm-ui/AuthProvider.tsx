@@ -16,6 +16,8 @@ export interface AuthUser {
 
 interface AuthResult {
   ok: boolean;
+  totpRequired?: boolean;
+  pendingTotpToken?: string;
   homeRoute?: '/' | '/portal' | '/supplier';
   error?: string;
 }
@@ -30,7 +32,8 @@ interface AuthContextValue {
   hubLoginUrl: string | null;
   getAuthHeader: () => Record<string, string>;
   refreshStatus: () => Promise<void>;
-  login: (email: string, password: string) => Promise<AuthResult>;
+  login: (identifier: string, password: string) => Promise<AuthResult>;
+  verifyTotp: (code: string, pendingTotpToken: string) => Promise<AuthResult>;
   setupAdmin: (email: string, displayName: string, password: string) => Promise<AuthResult>;
   registerPortal: (payload: {
     email: string;
@@ -108,6 +111,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setPasscodeConfigured(Boolean(data.passcodeConfigured));
         setHubConfigured(Boolean(data.hubConfigured));
         setHubLoginUrl(typeof data.hubLoginUrl === 'string' ? data.hubLoginUrl : null);
+        if (data.authenticated && data.user) {
+          setUser(data.user as AuthUser);
+        }
       } catch {
         // Ignore transient offline status
       } finally {
@@ -123,14 +129,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const login = useCallback(
-    async (email: string, password: string): Promise<AuthResult> => {
+    async (identifier: string, password: string): Promise<AuthResult> => {
       try {
         const res = await fetch('/api/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email, password }),
+          body: JSON.stringify({ identifier, password }),
         });
         const data = await res.json();
+        if (res.ok && data?.totpRequired && data?.pendingTotpToken) {
+          return {
+            ok: true,
+            totpRequired: true,
+            pendingTotpToken: data.pendingTotpToken as string,
+          };
+        }
         if (!res.ok || !data?.ok || !data.token || !data.user) {
           return { ok: false, error: data?.error || 'Sign-in failed' };
         }
@@ -140,6 +153,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return { ok: true, homeRoute: data.homeRoute as '/' | '/portal' | '/supplier' };
       } catch {
         return { ok: false, error: 'Unable to reach authentication service' };
+      }
+    },
+    [updateSessionToken]
+  );
+
+  const verifyTotp = useCallback(
+    async (code: string, pendingTotpToken: string): Promise<AuthResult> => {
+      try {
+        const res = await fetch('/api/auth/totp', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code, pendingTotpToken }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data?.ok || !data.token || !data.user) {
+          return { ok: false, error: data?.error || 'Invalid verification code' };
+        }
+        updateSessionToken(data.token as string);
+        setUser(data.user as AuthUser);
+        setSetupRequired(false);
+        return { ok: true, homeRoute: data.homeRoute as '/' | '/portal' | '/supplier' };
+      } catch {
+        return { ok: false, error: 'Unable to verify 2FA code' };
       }
     },
     [updateSessionToken]
@@ -227,22 +263,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const activeToken = token;
     updateSessionToken(null);
     setUser(null);
-    if (activeToken) {
-      try {
-        await fetch('/api/auth/logout', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${activeToken}` },
-        });
-      } catch {
-        // Ignore network error on logout
-      }
+    try {
+      await fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: activeToken ? { Authorization: `Bearer ${activeToken}` } : undefined,
+      });
+    } catch {
+      // Ignore network error on logout
     }
   }, [token, updateSessionToken]);
 
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
-      authenticated: Boolean(user && token),
+      authenticated: Boolean(user),
       loading,
       setupRequired,
       passcodeConfigured,
@@ -251,6 +285,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       getAuthHeader,
       refreshStatus,
       login,
+      verifyTotp,
       setupAdmin,
       registerPortal,
       refreshSession,
@@ -258,7 +293,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }),
     [
       user,
-      token,
       loading,
       setupRequired,
       passcodeConfigured,
@@ -267,6 +301,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       getAuthHeader,
       refreshStatus,
       login,
+      verifyTotp,
       setupAdmin,
       registerPortal,
       refreshSession,

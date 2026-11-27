@@ -4,6 +4,7 @@ import type { AccountRole } from '@/server/policies/permissions';
 
 export interface AccountDoc {
   email: string;
+  username?: string;
   displayName: string;
   passwordHash: string;
   role: AccountRole;
@@ -20,6 +21,13 @@ const AccountSchema = new Schema<AccountDoc>(
       type: String,
       required: true,
       unique: true,
+      lowercase: true,
+      trim: true,
+    },
+    username: {
+      type: String,
+      unique: true,
+      sparse: true,
       lowercase: true,
       trim: true,
     },

@@ -3,6 +3,7 @@ import { Types } from 'mongoose';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { getAccountModel, type AccountDoc } from '@/server/models/Account';
 import {
+  attachSessionCookie,
   extractBearerToken,
   revokeSessionToken,
   signSessionToken,
@@ -89,14 +90,17 @@ export async function POST(req: NextRequest) {
   revokeSessionToken(currentToken);
   const rotated = signSessionToken(nextUser);
 
-  return NextResponse.json(
-    {
-      ok: true,
-      user: nextUser,
-      homeRoute: getHomeRouteForRole(nextUser.role),
-      token: rotated.token,
-      expiresAt: rotated.expiresAt,
-    },
-    { headers: baseHeaders }
+  return attachSessionCookie(
+    NextResponse.json(
+      {
+        ok: true,
+        user: nextUser,
+        homeRoute: getHomeRouteForRole(nextUser.role),
+        token: rotated.token,
+        expiresAt: rotated.expiresAt,
+      },
+      { headers: baseHeaders }
+    ),
+    rotated.token
   );
 }

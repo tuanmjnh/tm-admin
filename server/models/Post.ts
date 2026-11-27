@@ -6,12 +6,40 @@ export interface SlugIndexEntry {
   value: string;
 }
 
+export type PostFormat =
+  | 'standard'
+  | 'gallery'
+  | 'video'
+  | 'audio'
+  | 'quote'
+  | 'link'
+  | 'dynamic';
+
+export interface PostMediaItem {
+  type: 'video' | 'audio' | 'iframe';
+  url: string;
+  title?: string;
+}
+
+export interface PostQuoteData {
+  text: Map<string, string>;
+  author: string;
+}
+
 export interface PostDoc {
   title: Map<string, string>;
   slug: Map<string, string>;
   slugIndex: SlugIndexEntry[];
+  excerpt: Map<string, string>;
   body: Map<string, string>;
   category: string;
+  format: PostFormat;
+  thumbnail: string;
+  gallery: string[];
+  media: PostMediaItem[];
+  quote?: PostQuoteData | null;
+  linkUrl: string;
+  tags: string[];
   status: 'published' | 'draft' | 'scheduled';
   editorPreference: 'tiptap' | 'tinymce';
   views: number;
@@ -33,8 +61,42 @@ const postSchema = new Schema<PostDoc>(
     title: { type: Map, of: String, default: {} },
     slug: { type: Map, of: String, default: {} },
     slugIndex: { type: [slugIndexSchema], default: [] },
+    excerpt: { type: Map, of: String, default: {} },
     body: { type: Map, of: String, default: {} },
     category: { type: String, required: true, default: 'Tin tức', index: true },
+    format: {
+      type: String,
+      enum: ['standard', 'gallery', 'video', 'audio', 'quote', 'link', 'dynamic'],
+      default: 'standard',
+      index: true,
+    },
+    thumbnail: { type: String, default: '' },
+    gallery: { type: [String], default: [] },
+    media: {
+      type: [
+        new Schema(
+          {
+            type: { type: String, enum: ['video', 'audio', 'iframe'], required: true },
+            url: { type: String, required: true },
+            title: { type: String, default: '' },
+          },
+          { _id: false }
+        ),
+      ],
+      default: [],
+    },
+    quote: {
+      type: new Schema(
+        {
+          text: { type: Map, of: String, default: {} },
+          author: { type: String, default: '' },
+        },
+        { _id: false }
+      ),
+      default: null,
+    },
+    linkUrl: { type: String, default: '' },
+    tags: { type: [String], default: [] },
     status: {
       type: String,
       enum: ['published', 'draft', 'scheduled'],

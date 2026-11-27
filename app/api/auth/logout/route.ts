@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { extractBearerToken, revokeSessionToken } from '@/server/auth/session';
+import {
+  clearSessionCookie,
+  extractBearerToken,
+  revokeSessionToken,
+} from '@/server/auth/session';
 import { getRequestId } from '@/server/observability/logger';
 import { checkRateLimit } from '@/server/security/rateLimit';
 
@@ -22,5 +26,5 @@ export async function POST(req: NextRequest) {
   if (token) {
     revokeSessionToken(token);
   }
-  return NextResponse.json({ ok: true }, { headers: baseHeaders });
+  return clearSessionCookie(NextResponse.json({ ok: true }, { headers: baseHeaders }));
 }

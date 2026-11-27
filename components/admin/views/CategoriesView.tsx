@@ -14,6 +14,8 @@ import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import { slugifyText, type CategoryItem } from '../types';
+import { AppSelect } from '@/components/ui/select';
+import { AppInput } from '@/components/ui/input';
 
 interface CategoriesViewProps {
   categories: CategoryItem[];
@@ -436,7 +438,7 @@ export function CategoriesView({
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('fieldCategoryName')} ({editLocale.toUpperCase()})
             </span>
-            <input
+            <AppInput
               type="text"
               value={draftName[editLocale] ?? ''}
               onChange={(e) =>
@@ -450,7 +452,7 @@ export function CategoriesView({
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('fieldSlug')} ({editLocale.toUpperCase()})
             </span>
-            <input
+            <AppInput
               type="text"
               value={draftSlug[editLocale] ?? ''}
               onChange={(e) =>
@@ -466,20 +468,20 @@ export function CategoriesView({
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldCategoryType')}
               </span>
-              <select
+              <AppSelect
                 value={draftType}
                 onChange={(e) => setDraftType(e.target.value as 'product' | 'post')}
                 className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
               >
                 <option value="product">{t('categoryTypeProduct')}</option>
                 <option value="post">{t('categoryTypePost')}</option>
-              </select>
+              </AppSelect>
             </label>
             <label className="block">
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldSortOrder')}
               </span>
-              <input
+              <AppInput
                 type="number"
                 min={0}
                 value={draftSortOrder}

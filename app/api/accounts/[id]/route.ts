@@ -13,6 +13,13 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const updateAccountSchema = z.object({
+  username: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9._-]{3,40}$/)
+    .optional()
+    .or(z.literal('')),
   displayName: z.string().trim().min(2).max(120).optional(),
   role: z.enum(['admin', 'staff', 'customer', 'supplier']).optional(),
   linkedEntityCode: z.string().trim().max(40).optional(),
@@ -24,6 +31,7 @@ function toAccountDto(doc: AccountDoc & { _id: { toString: () => string } }) {
   return {
     id: doc._id.toString(),
     email: doc.email,
+    username: doc.username ?? '',
     displayName: doc.displayName,
     role: doc.role,
     linkedEntityCode: doc.linkedEntityCode ?? '',

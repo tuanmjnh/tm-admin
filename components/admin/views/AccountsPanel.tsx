@@ -23,6 +23,8 @@ import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import type { PageAction } from '@/components/tm-ui/types';
+import { AppSelect } from '@/components/ui/select';
+import { AppInput } from '@/components/ui/input';
 
 export interface SystemAccountItem {
   id: string;
@@ -333,7 +335,7 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative min-w-[220px] flex-1 sm:flex-initial">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-              <input
+              <AppInput
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
@@ -565,7 +567,7 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('authFieldEmail')}
             </span>
-            <input
+            <AppInput
               type="email"
               disabled={Boolean(editing)}
               value={draftEmail}
@@ -579,7 +581,7 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('fieldFullName')}
             </span>
-            <input
+            <AppInput
               type="text"
               value={draftName}
               onChange={(e) => setDraftName(e.target.value)}
@@ -591,7 +593,7 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('accountsColRole')}
             </span>
-            <select
+            <AppSelect
               value={draftRole}
               onChange={(e) => setDraftRole(e.target.value as ClientAccountRole)}
               className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
@@ -600,14 +602,14 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
               <option value="staff">{t('accountRoleStaff')}</option>
               <option value="customer">{t('accountRoleCustomer')}</option>
               <option value="supplier">{t('accountRoleSupplier')}</option>
-            </select>
+            </AppSelect>
           </label>
 
           <label className="block">
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('authFieldEntityCode')}
             </span>
-            <input
+            <AppInput
               type="text"
               value={draftEntityCode}
               onChange={(e) => setDraftEntityCode(e.target.value)}
@@ -620,7 +622,7 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {editing ? t('accountsFieldNewPassword') : t('authFieldPassword')}
             </span>
-            <input
+            <AppInput
               type="password"
               autoComplete="new-password"
               value={draftPassword}
@@ -635,7 +637,7 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
 
           {editing && (
             <label className="flex items-center gap-2.5 pt-1 text-xs text-slate-700 dark:text-slate-300">
-              <input
+              <AppInput
                 type="checkbox"
                 checked={draftActive}
                 onChange={(e) => setDraftActive(e.target.checked)}

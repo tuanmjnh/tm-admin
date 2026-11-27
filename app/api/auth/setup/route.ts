@@ -4,6 +4,7 @@ import { getMongoConnection } from '@/server/db/mongodb';
 import { getAccountModel } from '@/server/models/Account';
 import { getAuditLogModel } from '@/server/models/AuditLog';
 import {
+  attachSessionCookie,
   getFallbackAccounts,
   hashPassword,
   isAdminPasscodeConfigured,
@@ -20,6 +21,13 @@ export const dynamic = 'force-dynamic';
 
 const setupSchema = z.object({
   email: z.string().trim().email().max(160),
+  username: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9._-]{3,40}$/)
+    .optional()
+    .or(z.literal('')),
   displayName: z.string().trim().min(2).max(120),
   password: z.string().min(8).max(128),
 });
@@ -112,9 +120,12 @@ export async function POST(req: NextRequest) {
       };
       const session = signSessionToken(user);
 
-      return NextResponse.json(
-        { ok: true, user, homeRoute: '/', token: session.token, expiresAt: session.expiresAt },
-        { status: 201, headers: baseHeaders }
+      return attachSessionCookie(
+        NextResponse.json(
+          { ok: true, user, homeRoute: '/', token: session.token, expiresAt: session.expiresAt },
+          { status: 201, headers: baseHeaders }
+        ),
+        session.token
       );
     } catch (err) {
       if ((err as { code?: number })?.code === 11000) {

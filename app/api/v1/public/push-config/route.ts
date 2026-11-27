@@ -1,27 +1,28 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { buildPublicCorsHeaders } from '@/server/security/cors';
 import { getRequestId } from '@/server/observability/logger';
+import { resolveProviderRuntime } from '@/server/providers/runtime';
+import { buildPublicCorsHeaders } from '@/server/security/cors';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 /**
- * Public Web Push readiness endpoint.
- * Returns only whether VAPID keys are configured server-side and the public key if enabled.
+ * Public Web Push VAPID capability endpoint.
+ * Resolves from DB-backed ProviderConfig first, falling back to process.env.
  * Strictly NEVER exposes VAPID_PRIVATE_KEY.
  */
 export async function GET(req: NextRequest) {
   const requestId = getRequestId(req);
   const corsHeaders = buildPublicCorsHeaders(req);
-
-  const vapidPublicKey = process.env.VAPID_PUBLIC_KEY?.trim() || '';
-  const hasPrivateKey = Boolean(process.env.VAPID_PRIVATE_KEY?.trim());
-  const enabled = Boolean(vapidPublicKey && hasPrivateKey);
+  const vapid = await resolveProviderRuntime('infra:vapid');
+  const vapidPublicKey = vapid.config.publicKey?.trim() || '';
+  const hasPrivateKey = Boolean(vapid.secrets.privateKey?.trim());
 
   return NextResponse.json(
     {
-      enabled,
-      vapidPublicKey: enabled ? vapidPublicKey : null,
+      enabled: Boolean(vapid.enabled && vapidPublicKey && hasPrivateKey),
+      vapidPublicKey,
+      requestId,
     },
     {
       status: 200,

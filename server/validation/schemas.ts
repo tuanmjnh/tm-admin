@@ -25,13 +25,43 @@ export const localizedHtmlRecordSchema = z
   });
 
 export const postStatusSchema = z.enum(['published', 'draft', 'scheduled']);
+export const postFormatSchema = z.enum([
+  'standard',
+  'gallery',
+  'video',
+  'audio',
+  'quote',
+  'link',
+  'dynamic',
+]);
 export const editorEngineSchema = z.enum(['tiptap', 'tinymce']);
+
+export const postMediaItemSchema = z.object({
+  type: z.enum(['video', 'audio', 'iframe']),
+  url: z.string().trim().max(1000),
+  title: z.string().trim().max(200).optional().default(''),
+});
 
 export const createPostSchema = z.object({
   title: localizedStringRecordSchema,
   slug: localizedStringRecordSchema.optional().default({}),
+  excerpt: localizedStringRecordSchema.optional().default({}),
   body: localizedHtmlRecordSchema.optional().default({}),
   category: z.string().trim().min(1).max(120).default('Tin tức'),
+  format: postFormatSchema.optional().default('standard'),
+  thumbnail: z.string().trim().max(1000).optional().default(''),
+  gallery: z.array(z.string().trim().max(1000)).max(50).optional().default([]),
+  media: z.array(postMediaItemSchema).max(20).optional().default([]),
+  quote: z
+    .object({
+      text: localizedStringRecordSchema.optional().default({}),
+      author: z.string().trim().max(160).optional().default(''),
+    })
+    .nullable()
+    .optional()
+    .default(null),
+  linkUrl: z.string().trim().max(1000).optional().default(''),
+  tags: z.array(z.string().trim().max(64)).max(30).optional().default([]),
   status: postStatusSchema.default('draft'),
   editorPreference: editorEngineSchema.default('tiptap'),
   author: z.string().trim().min(1).max(120).optional().default('Minh Tuấn'),

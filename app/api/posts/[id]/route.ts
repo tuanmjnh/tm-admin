@@ -79,11 +79,19 @@ export async function PATCH(
     if (parsed.data.body !== undefined) {
       updateDoc.body = sanitizeLocalizedHtmlMap(parsed.data.body);
     }
+    if (parsed.data.excerpt !== undefined) updateDoc.excerpt = parsed.data.excerpt;
     if (parsed.data.category !== undefined) updateDoc.category = parsed.data.category;
+    if (parsed.data.format !== undefined) updateDoc.format = parsed.data.format;
     if (parsed.data.status !== undefined) updateDoc.status = parsed.data.status;
     if (parsed.data.editorPreference !== undefined) {
       updateDoc.editorPreference = parsed.data.editorPreference;
     }
+    if (parsed.data.thumbnail !== undefined) updateDoc.thumbnail = parsed.data.thumbnail;
+    if (parsed.data.gallery !== undefined) updateDoc.gallery = parsed.data.gallery;
+    if (parsed.data.media !== undefined) updateDoc.media = parsed.data.media;
+    if (parsed.data.quote !== undefined) updateDoc.quote = parsed.data.quote;
+    if (parsed.data.linkUrl !== undefined) updateDoc.linkUrl = parsed.data.linkUrl;
+    if (parsed.data.tags !== undefined) updateDoc.tags = parsed.data.tags;
 
     const updated = await Post.findByIdAndUpdate(
       id,
@@ -106,10 +114,20 @@ export async function PATCH(
           id: doc._id.toString(),
           title: mapToRecord(doc.title),
           slug: mapToRecord(doc.slug),
+          excerpt: mapToRecord(doc.excerpt),
           body: mapToRecord(doc.body),
           category: doc.category,
+          format: doc.format ?? 'standard',
           status: doc.status,
           editorPreference: doc.editorPreference,
+          thumbnail: doc.thumbnail ?? '',
+          gallery: doc.gallery ?? [],
+          media: doc.media ?? [],
+          quote: doc.quote
+            ? { text: mapToRecord(doc.quote.text), author: doc.quote.author ?? '' }
+            : null,
+          linkUrl: doc.linkUrl ?? '',
+          tags: doc.tags ?? [],
           views: doc.views ?? 0,
           author: doc.author ?? 'Minh Tuấn',
           updatedAt: formatDate(doc.updatedAt),
