@@ -5,7 +5,10 @@ import { ThemeProvider } from '@/components/tm-ui/ThemeProvider';
 import { MobileBarProvider } from '@/components/tm-ui/MobileBarContext';
 import { I18nProvider } from '@/components/tm-ui/I18nProvider';
 import { AuthProvider } from '@/components/tm-ui/AuthProvider';
+import { BrandProvider } from '@/components/tm-ui/BrandProvider';
 import { OfflineIndicator } from '@/components/tm-ui/PWAInstallButton';
+import { PwaServiceWorkerRegister } from '@/components/tm-ui/PwaServiceWorkerRegister';
+import { getTenantBranding } from '@/lib/tenantBranding.server';
 
 const plusJakartaSans = Plus_Jakarta_Sans({
   subsets: ['latin', 'vietnamese'],
@@ -28,44 +31,54 @@ const jetbrainsMono = JetBrains_Mono({
   display: 'swap',
 });
 
-export const metadata: Metadata = {
-  title: 'TM-Admin — Quản trị doanh nghiệp & nội dung',
-  description:
-    'Hệ thống quản trị doanh nghiệp, nội dung đa ngôn ngữ và cấu hình thương hiệu tập trung.',
-  openGraph: {
-    title: 'TM-Admin — Quản trị doanh nghiệp & nội dung',
-    description:
-      'Hệ thống quản trị doanh nghiệp, nội dung đa ngôn ngữ và cấu hình thương hiệu tập trung.',
-    type: 'website',
-  },
-  twitter: {
-    card: 'summary_large_image',
-    title: 'TM-Admin — Quản trị doanh nghiệp & nội dung',
-    description:
-      'Hệ thống quản trị doanh nghiệp, nội dung đa ngôn ngữ và cấu hình thương hiệu tập trung.',
-  },
-  appleWebApp: {
-    capable: true,
-    statusBarStyle: 'default',
-    title: 'TM-Admin',
-  },
-  icons: {
-    icon: [
-      { url: '/icon.svg', type: 'image/svg+xml' },
-      { url: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' },
-    ],
-    apple: [{ url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
-  },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { brand, assets } = getTenantBranding();
+  const title = `${brand.name} — ${brand.tagline}`;
 
-export const viewport: Viewport = {
-  themeColor: '#0f172a',
-  width: 'device-width',
-  initialScale: 1,
-  viewportFit: 'cover',
-};
+  return {
+    title,
+    description: brand.description,
+    applicationName: brand.name,
+    openGraph: {
+      title,
+      description: brand.description,
+      type: 'website',
+      images: [assets.pwa512],
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title,
+      description: brand.description,
+    },
+    appleWebApp: {
+      capable: true,
+      statusBarStyle: 'black-translucent',
+      title: brand.shortName,
+    },
+    icons: {
+      icon: [
+        { url: assets.pwa192, sizes: '192x192', type: 'image/png' },
+        { url: assets.pwa512, sizes: '512x512', type: 'image/png' },
+      ],
+      shortcut: assets.pwa192,
+      apple: [{ url: assets.appleTouchIcon, sizes: '180x180', type: 'image/png' }],
+    },
+  };
+}
+
+export async function generateViewport(): Promise<Viewport> {
+  const { brand } = getTenantBranding();
+  return {
+    themeColor: brand.themeColor,
+    width: 'device-width',
+    initialScale: 1,
+    viewportFit: 'cover',
+  };
+}
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
+  const branding = getTenantBranding();
+
   return (
     <html
       lang="vi"
@@ -73,14 +86,17 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       className={`${plusJakartaSans.variable} ${dmSans.variable} ${jetbrainsMono.variable} dark`}
     >
       <body suppressHydrationWarning className="min-h-screen antialiased selection:bg-indigo-500/20">
-        <ThemeProvider>
-          <I18nProvider>
-            <AuthProvider>
-              <MobileBarProvider>{children}</MobileBarProvider>
-              <OfflineIndicator />
-            </AuthProvider>
-          </I18nProvider>
-        </ThemeProvider>
+        <BrandProvider branding={branding}>
+          <ThemeProvider>
+            <I18nProvider>
+              <AuthProvider>
+                <MobileBarProvider>{children}</MobileBarProvider>
+                <OfflineIndicator />
+                <PwaServiceWorkerRegister />
+              </AuthProvider>
+            </I18nProvider>
+          </ThemeProvider>
+        </BrandProvider>
       </body>
     </html>
   );

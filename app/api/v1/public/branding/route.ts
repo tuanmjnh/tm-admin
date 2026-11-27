@@ -19,6 +19,7 @@ export async function GET(req: NextRequest) {
     {
       version: 'v1',
       tenantCode: branding.tenantCode,
+      brand: branding.brand,
       assets: branding.assets,
     },
     {

@@ -4,11 +4,18 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "dev:local": "next dev -p 5003",
     "build": "next build",
+    "pages:build": "opennextjs-cloudflare build",
+    "preview": "opennextjs-cloudflare preview",
+    "deploy": "opennextjs-cloudflare deploy",
+    "cf-build": "opennextjs-cloudflare build",
     "start": "next start",
     "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
     "test": "node --test scripts/verify-core.mjs",
     "check:boundary": "node scripts/check-client-boundary.mjs",
+    "brand:icons": "node scripts/generate-brand-icons.mjs",
     "clean": "next clean"
   },
   "dependencies": {

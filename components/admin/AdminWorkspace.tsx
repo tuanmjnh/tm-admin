@@ -64,7 +64,9 @@ import {
   type SystemConfigData,
 } from '@/lib/systemConfig';
 import { AppBackdrop } from '@/components/tm-ui/AppBackdrop';
+import { AppLoadingScreen } from '@/components/tm-ui/AppLoadingScreen';
 import { useAuth } from '@/components/tm-ui/AuthProvider';
+import { BrandIcon } from '@/components/tm-ui/BrandIcon';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { GridList } from '@/components/tm-ui/GridList';
@@ -299,7 +301,12 @@ const STAFF_RESTRICTED_TABS = new Set<NavTab>([
 
 export function AdminWorkspace() {
   const router = useRouter();
-  const { user: authUser, authenticated: isAuthSignedIn, logout: authLogout } = useAuth();
+  const {
+    user: authUser,
+    authenticated: isAuthSignedIn,
+    loading: authLoading,
+    logout: authLogout,
+  } = useAuth();
   const {
     locale,
     setLocale,
@@ -318,6 +325,12 @@ export function AdminWorkspace() {
   const activeTab: NavTab =
     isStaffRole && STAFF_RESTRICTED_TABS.has(rawActiveTab) ? 'dashboard' : rawActiveTab;
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [splashMinDone, setSplashMinDone] = useState(false);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSplashMinDone(true), 650);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     if (!isAuthSignedIn || !authUser) return;
@@ -1535,6 +1548,11 @@ export function AdminWorkspace() {
 
   return (
     <div className="relative flex min-h-screen w-full text-slate-900 dark:text-slate-100">
+      <AnimatePresence>
+        {(authLoading || !splashMinDone) && (
+          <AppLoadingScreen variant="splash" phase="workspace" />
+        )}
+      </AnimatePresence>
       <AppBackdrop grid />
 
       {/* Desktop Left Sidebar */}
@@ -1546,9 +1564,7 @@ export function AdminWorkspace() {
       >
         <div className="flex h-14 items-center justify-between border-b border-slate-200/70 px-3.5 dark:border-white/[0.07]">
           <div className="flex min-w-0 items-center gap-2.5">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-600 font-display text-xs font-bold text-white">
-              TM
-            </div>
+            <BrandIcon size="md" />
             {!sidebarCollapsed && (
               <span className="font-display truncate text-[15px] font-semibold tracking-tight text-slate-900 dark:text-white">
                 {t('brand')}
