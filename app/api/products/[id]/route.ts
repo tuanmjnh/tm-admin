@@ -4,6 +4,7 @@ import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { buildSlugIndex, mapToRecord } from '@/server/models/Post';
 import { getProductModel, type ProductDoc } from '@/server/models/Product';
+import { requireWorkspacePermission } from '@/server/auth/guard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { updateProductSchema } from '@/server/validation/schemas';
 
@@ -31,11 +32,14 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   const requestId = getRequestId(req);
+  const auth = await requireWorkspacePermission(req, 'products', 'edit', requestId);
+  if (!auth.ok) return auth.response;
+
   const { id } = await context.params;
   if (!Types.ObjectId.isValid(id)) {
     return NextResponse.json(
       { error: 'Invalid product identifier' },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -43,7 +47,7 @@ export async function PATCH(
   if (!conn) {
     return NextResponse.json(
       { connected: false, error: 'Database not configured' },
-      { status: 503, headers: { 'X-Request-Id': requestId } }
+      { status: 503, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -53,7 +57,7 @@ export async function PATCH(
   } catch {
     return NextResponse.json(
       { error: 'Invalid JSON payload' },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -61,7 +65,7 @@ export async function PATCH(
   if (!parsed.success) {
     return NextResponse.json(
       { error: 'Invalid product update payload' },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -85,7 +89,7 @@ export async function PATCH(
       if (!adjusted) {
         return NextResponse.json(
           { error: 'Insufficient stock or product not found' },
-          { status: 409, headers: { 'X-Request-Id': requestId } }
+          { status: 409, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
         );
       }
 
@@ -118,7 +122,7 @@ export async function PATCH(
             updatedAt: formatDate(doc.updatedAt),
           },
         },
-        { headers: { 'X-Request-Id': requestId } }
+        { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
 
@@ -156,7 +160,7 @@ export async function PATCH(
     if (!updated) {
       return NextResponse.json(
         { error: 'Product not found' },
-        { status: 404, headers: { 'X-Request-Id': requestId } }
+        { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
 
@@ -181,14 +185,14 @@ export async function PATCH(
           updatedAt: formatDate(doc.updatedAt),
         },
       },
-      { headers: { 'X-Request-Id': requestId } }
+      { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   } catch (err: unknown) {
     const mongoErr = err as { code?: number };
     if (mongoErr?.code === 11000) {
       return NextResponse.json(
         { error: 'Duplicate SKU or product slug' },
-        { status: 409, headers: { 'X-Request-Id': requestId } }
+        { status: 409, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
     logServerEvent('error', 'products.update_failed', requestId, {
@@ -197,7 +201,7 @@ export async function PATCH(
     });
     return NextResponse.json(
       { error: 'Unable to update product' },
-      { status: 500, headers: { 'X-Request-Id': requestId } }
+      { status: 500, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 }
@@ -207,11 +211,14 @@ export async function DELETE(
   context: { params: Promise<{ id: string }> }
 ) {
   const requestId = getRequestId(req);
+  const auth = await requireWorkspacePermission(req, 'products', 'delete', requestId);
+  if (!auth.ok) return auth.response;
+
   const { id } = await context.params;
   if (!Types.ObjectId.isValid(id)) {
     return NextResponse.json(
       { error: 'Invalid product identifier' },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -219,7 +226,7 @@ export async function DELETE(
   if (!conn) {
     return NextResponse.json(
       { connected: false, error: 'Database not configured' },
-      { status: 503, headers: { 'X-Request-Id': requestId } }
+      { status: 503, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -229,12 +236,12 @@ export async function DELETE(
     if (!deleted) {
       return NextResponse.json(
         { error: 'Product not found' },
-        { status: 404, headers: { 'X-Request-Id': requestId } }
+        { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
     return NextResponse.json(
       { connected: true, deletedId: id },
-      { headers: { 'X-Request-Id': requestId } }
+      { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   } catch (err) {
     logServerEvent('error', 'products.delete_failed', requestId, {
@@ -243,7 +250,7 @@ export async function DELETE(
     });
     return NextResponse.json(
       { error: 'Unable to delete product' },
-      { status: 500, headers: { 'X-Request-Id': requestId } }
+      { status: 500, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 }

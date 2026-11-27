@@ -8,6 +8,7 @@ import {
 } from '@/server/models/FinanceTransaction';
 import { getPurchaseOrderModel } from '@/server/models/PurchaseOrder';
 import { getSupplierModel } from '@/server/models/Supplier';
+import { requireWorkspacePermission } from '@/server/auth/guard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { updateFinanceTxSchema } from '@/server/validation/schemas';
 
@@ -43,11 +44,14 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   const requestId = getRequestId(req);
+  const auth = await requireWorkspacePermission(req, 'finance', 'edit', requestId);
+  if (!auth.ok) return auth.response;
+
   const { id } = await context.params;
   if (!Types.ObjectId.isValid(id)) {
     return NextResponse.json(
       { error: 'Invalid transaction ID' },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -55,7 +59,7 @@ export async function PATCH(
   if (!conn) {
     return NextResponse.json(
       { connected: false, error: 'Database not configured' },
-      { status: 503, headers: { 'X-Request-Id': requestId } }
+      { status: 503, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -65,7 +69,7 @@ export async function PATCH(
   } catch {
     return NextResponse.json(
       { error: 'Invalid JSON payload' },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -73,7 +77,7 @@ export async function PATCH(
   if (!parsed.success) {
     return NextResponse.json(
       { error: 'Invalid transaction payload' },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -83,7 +87,7 @@ export async function PATCH(
     if (!existing) {
       return NextResponse.json(
         { error: 'Transaction not found' },
-        { status: 404, headers: { 'X-Request-Id': requestId } }
+        { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
 
@@ -91,7 +95,7 @@ export async function PATCH(
     if (existing.status === 'completed' && parsed.data.status === 'pending') {
       return NextResponse.json(
         { error: 'Completed vouchers cannot be reverted to pending' },
-        { status: 409, headers: { 'X-Request-Id': requestId } }
+        { status: 409, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
 
@@ -106,7 +110,7 @@ export async function PATCH(
       if (!settled) {
         return NextResponse.json(
           { error: 'Voucher has already been settled' },
-          { status: 409, headers: { 'X-Request-Id': requestId } }
+          { status: 409, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
         );
       }
 
@@ -171,7 +175,7 @@ export async function PATCH(
               module: 'finance',
               action: 'supplier_payable_settled',
               summary: `Thanh toán công nợ NCC (${settledDoc.counterparty || 'NCC'}) · ${settledDoc.txCode} (${settledDoc.amount.toLocaleString('vi-VN')} ₫)`,
-              actor: 'Hệ thống',
+              actor: auth.user?.displayName || 'Hệ thống',
               targetCode: settledDoc.referenceCode || settledDoc.txCode,
               severity: 'info',
             })
@@ -189,7 +193,7 @@ export async function PATCH(
           connected: true,
           item: serializeTx(settledDoc),
         },
-        { headers: { 'X-Request-Id': requestId } }
+        { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
 
@@ -201,7 +205,7 @@ export async function PATCH(
     if (!updated) {
       return NextResponse.json(
         { error: 'Transaction not found' },
-        { status: 404, headers: { 'X-Request-Id': requestId } }
+        { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
     return NextResponse.json(
@@ -211,7 +215,7 @@ export async function PATCH(
           updated as unknown as FinanceTransactionDoc & { _id: { toString: () => string } }
         ),
       },
-      { headers: { 'X-Request-Id': requestId } }
+      { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   } catch (err) {
     logServerEvent('error', 'finance.update_failed', requestId, {
@@ -220,7 +224,7 @@ export async function PATCH(
     });
     return NextResponse.json(
       { error: 'Unable to update transaction' },
-      { status: 500, headers: { 'X-Request-Id': requestId } }
+      { status: 500, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 }
@@ -230,11 +234,14 @@ export async function DELETE(
   context: { params: Promise<{ id: string }> }
 ) {
   const requestId = getRequestId(req);
+  const auth = await requireWorkspacePermission(req, 'finance', 'delete', requestId);
+  if (!auth.ok) return auth.response;
+
   const { id } = await context.params;
   if (!Types.ObjectId.isValid(id)) {
     return NextResponse.json(
       { error: 'Invalid transaction ID' },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -242,7 +249,7 @@ export async function DELETE(
   if (!conn) {
     return NextResponse.json(
       { connected: false, error: 'Database not configured' },
-      { status: 503, headers: { 'X-Request-Id': requestId } }
+      { status: 503, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -252,12 +259,12 @@ export async function DELETE(
     if (!deleted) {
       return NextResponse.json(
         { error: 'Transaction not found' },
-        { status: 404, headers: { 'X-Request-Id': requestId } }
+        { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
     return NextResponse.json(
       { connected: true, deleted: true },
-      { headers: { 'X-Request-Id': requestId } }
+      { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   } catch (err) {
     logServerEvent('error', 'finance.delete_failed', requestId, {
@@ -266,7 +273,7 @@ export async function DELETE(
     });
     return NextResponse.json(
       { error: 'Unable to delete transaction' },
-      { status: 500, headers: { 'X-Request-Id': requestId } }
+      { status: 500, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 }

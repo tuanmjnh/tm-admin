@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { getAuditLogModel } from '@/server/models/AuditLog';
 import { getRoleModel, serializeRole, type RoleDoc } from '@/server/models/Role';
+import { requireWorkspacePermission } from '@/server/auth/guard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { updateRoleSchema } from '@/server/validation/schemas';
 
@@ -14,11 +15,14 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   const requestId = getRequestId(req);
+  const auth = await requireWorkspacePermission(req, 'staff', 'edit', requestId);
+  if (!auth.ok) return auth.response;
+
   const { id } = await context.params;
   if (!mongoose.Types.ObjectId.isValid(id)) {
     return NextResponse.json(
       { error: 'Invalid role identifier' },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -26,7 +30,7 @@ export async function PATCH(
   if (!conn) {
     return NextResponse.json(
       { connected: false, error: 'Database not configured' },
-      { status: 503, headers: { 'X-Request-Id': requestId } }
+      { status: 503, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -36,7 +40,7 @@ export async function PATCH(
   } catch {
     return NextResponse.json(
       { error: 'Invalid JSON payload' },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -44,7 +48,7 @@ export async function PATCH(
   if (!parsed.success) {
     return NextResponse.json(
       { error: 'Validation failed', details: parsed.error.flatten().fieldErrors },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -54,7 +58,7 @@ export async function PATCH(
     if (!existing) {
       return NextResponse.json(
         { error: 'Role not found' },
-        { status: 404, headers: { 'X-Request-Id': requestId } }
+        { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
 
@@ -62,13 +66,13 @@ export async function PATCH(
       if (parsed.data.isSystem === false) {
         return NextResponse.json(
           { error: 'Cannot downgrade a system role' },
-          { status: 403, headers: { 'X-Request-Id': requestId } }
+          { status: 403, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
         );
       }
       if (parsed.data.code && parsed.data.code.toLowerCase() !== existing.code.toLowerCase()) {
         return NextResponse.json(
           { error: 'Cannot rename the code of a system role' },
-          { status: 403, headers: { 'X-Request-Id': requestId } }
+          { status: 403, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
         );
       }
     }
@@ -81,7 +85,7 @@ export async function PATCH(
     if (!updated) {
       return NextResponse.json(
         { error: 'Role not found' },
-        { status: 404, headers: { 'X-Request-Id': requestId } }
+        { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
 
@@ -90,7 +94,7 @@ export async function PATCH(
         module: 'settings',
         action: 'role_updated',
         summary: `Cập nhật phân quyền vai trò ${updated.name} (${updated.code})`,
-        actor: 'Hệ thống',
+        actor: auth.user?.displayName || 'Hệ thống',
         targetCode: updated.code,
         severity: 'info',
       })
@@ -103,14 +107,14 @@ export async function PATCH(
           updated as unknown as RoleDoc & { _id: { toString: () => string } }
         ),
       },
-      { headers: { 'X-Request-Id': requestId } }
+      { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   } catch (err: unknown) {
     const mongoErr = err as { code?: number };
     if (mongoErr?.code === 11000) {
       return NextResponse.json(
         { error: 'Role code already exists' },
-        { status: 409, headers: { 'X-Request-Id': requestId } }
+        { status: 409, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
     logServerEvent('error', 'roles.update_failed', requestId, {
@@ -119,7 +123,7 @@ export async function PATCH(
     });
     return NextResponse.json(
       { error: 'Unable to update role' },
-      { status: 500, headers: { 'X-Request-Id': requestId } }
+      { status: 500, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 }
@@ -129,11 +133,14 @@ export async function DELETE(
   context: { params: Promise<{ id: string }> }
 ) {
   const requestId = getRequestId(req);
+  const auth = await requireWorkspacePermission(req, 'staff', 'delete', requestId);
+  if (!auth.ok) return auth.response;
+
   const { id } = await context.params;
   if (!mongoose.Types.ObjectId.isValid(id)) {
     return NextResponse.json(
       { error: 'Invalid role identifier' },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -141,7 +148,7 @@ export async function DELETE(
   if (!conn) {
     return NextResponse.json(
       { connected: false, error: 'Database not configured' },
-      { status: 503, headers: { 'X-Request-Id': requestId } }
+      { status: 503, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -151,13 +158,13 @@ export async function DELETE(
     if (!existing) {
       return NextResponse.json(
         { error: 'Role not found' },
-        { status: 404, headers: { 'X-Request-Id': requestId } }
+        { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
     if (existing.isSystem) {
       return NextResponse.json(
         { error: 'Cannot delete system role' },
-        { status: 403, headers: { 'X-Request-Id': requestId } }
+        { status: 403, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
     await Role.findByIdAndDelete(id);
@@ -166,7 +173,7 @@ export async function DELETE(
         module: 'settings',
         action: 'role_deleted',
         summary: `Xóa vai trò tùy chỉnh ${existing.name} (${existing.code})`,
-        actor: 'Hệ thống',
+        actor: auth.user?.displayName || 'Hệ thống',
         targetCode: existing.code,
         severity: 'warning',
       })
@@ -174,7 +181,7 @@ export async function DELETE(
 
     return NextResponse.json(
       { connected: true, deleted: true },
-      { headers: { 'X-Request-Id': requestId } }
+      { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   } catch (err) {
     logServerEvent('error', 'roles.delete_failed', requestId, {
@@ -183,7 +190,7 @@ export async function DELETE(
     });
     return NextResponse.json(
       { error: 'Unable to delete role' },
-      { status: 500, headers: { 'X-Request-Id': requestId } }
+      { status: 500, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 }

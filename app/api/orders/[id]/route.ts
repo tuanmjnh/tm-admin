@@ -7,6 +7,7 @@ import { getOrderModel, type OrderDoc } from '@/server/models/Order';
 import { getProductModel } from '@/server/models/Product';
 import { getStockMovementModel } from '@/server/models/StockMovement';
 import { getWarehouseModel } from '@/server/models/Warehouse';
+import { requireWorkspacePermission } from '@/server/auth/guard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { updateOrderSchema } from '@/server/validation/schemas';
 
@@ -26,11 +27,14 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   const requestId = getRequestId(req);
+  const auth = await requireWorkspacePermission(req, 'orders', 'edit', requestId);
+  if (!auth.ok) return auth.response;
+
   const { id } = await context.params;
   if (!Types.ObjectId.isValid(id)) {
     return NextResponse.json(
       { error: 'Invalid order identifier' },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -38,7 +42,7 @@ export async function PATCH(
   if (!conn) {
     return NextResponse.json(
       { connected: false, error: 'Database not configured' },
-      { status: 503, headers: { 'X-Request-Id': requestId } }
+      { status: 503, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -48,7 +52,7 @@ export async function PATCH(
   } catch {
     return NextResponse.json(
       { error: 'Invalid JSON payload' },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -56,7 +60,7 @@ export async function PATCH(
   if (!parsed.success) {
     return NextResponse.json(
       { error: 'Invalid order update payload' },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -66,7 +70,7 @@ export async function PATCH(
     if (!existing) {
       return NextResponse.json(
         { error: 'Order not found' },
-        { status: 404, headers: { 'X-Request-Id': requestId } }
+        { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
 
@@ -78,7 +82,7 @@ export async function PATCH(
     ) {
       return NextResponse.json(
         { error: 'Cancelled orders cannot be reopened; create a new order instead' },
-        { status: 409, headers: { 'X-Request-Id': requestId } }
+        { status: 409, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
 
@@ -101,7 +105,7 @@ export async function PATCH(
     if (!updated) {
       return NextResponse.json(
         { error: 'Order not found' },
-        { status: 404, headers: { 'X-Request-Id': requestId } }
+        { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
 
@@ -144,7 +148,7 @@ export async function PATCH(
             balanceAfter: Math.max(0, restoredProduct.stock),
             referenceCode: existing.orderCode,
             note: `Hoàn kho tự động do hủy đơn ${existing.orderCode}`,
-            actor: 'Hệ thống',
+            actor: auth.user?.displayName || 'Hệ thống',
           });
         }
       }
@@ -154,7 +158,7 @@ export async function PATCH(
           module: 'orders',
           action: 'order_cancelled_stock_restored',
           summary: `Hủy đơn ${existing.orderCode} và hoàn kho ${restoredItems} dòng sản phẩm`,
-          actor: 'Hệ thống',
+          actor: auth.user?.displayName || 'Hệ thống',
           targetCode: existing.orderCode,
           severity: 'warning',
         });
@@ -220,7 +224,7 @@ export async function PATCH(
           createdAt: formatDate(doc.createdAt),
         },
       },
-      { headers: { 'X-Request-Id': requestId } }
+      { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   } catch (err) {
     logServerEvent('error', 'orders.update.failed', requestId, {
@@ -229,7 +233,7 @@ export async function PATCH(
     });
     return NextResponse.json(
       { error: 'Unable to update order' },
-      { status: 500, headers: { 'X-Request-Id': requestId } }
+      { status: 500, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 }
@@ -239,11 +243,14 @@ export async function DELETE(
   context: { params: Promise<{ id: string }> }
 ) {
   const requestId = getRequestId(req);
+  const auth = await requireWorkspacePermission(req, 'orders', 'delete', requestId);
+  if (!auth.ok) return auth.response;
+
   const { id } = await context.params;
   if (!Types.ObjectId.isValid(id)) {
     return NextResponse.json(
       { error: 'Invalid order identifier' },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -251,7 +258,7 @@ export async function DELETE(
   if (!conn) {
     return NextResponse.json(
       { connected: false, error: 'Database not configured' },
-      { status: 503, headers: { 'X-Request-Id': requestId } }
+      { status: 503, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -261,12 +268,12 @@ export async function DELETE(
     if (!deleted) {
       return NextResponse.json(
         { error: 'Order not found' },
-        { status: 404, headers: { 'X-Request-Id': requestId } }
+        { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
     return NextResponse.json(
       { connected: true, deletedId: id },
-      { headers: { 'X-Request-Id': requestId } }
+      { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   } catch (err) {
     logServerEvent('error', 'orders.delete.failed', requestId, {
@@ -275,7 +282,7 @@ export async function DELETE(
     });
     return NextResponse.json(
       { error: 'Unable to delete order' },
-      { status: 500, headers: { 'X-Request-Id': requestId } }
+      { status: 500, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 }

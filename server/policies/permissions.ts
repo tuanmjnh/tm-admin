@@ -13,6 +13,8 @@ export type PolicyModule =
   | 'finance'
   | 'staff'
   | 'content'
+  | 'audit'
+  | 'workspace_settings'
   | 'settings';
 
 export type PolicyAction = 'view' | 'create' | 'edit' | 'delete' | 'export';
@@ -28,6 +30,8 @@ const STAFF_ALLOWED: Record<PolicyModule, PolicyAction[]> = {
   finance: ['view'],
   staff: [],
   content: ['view', 'create', 'edit'],
+  audit: ['create'],
+  workspace_settings: ['view'],
   settings: [],
 };
 

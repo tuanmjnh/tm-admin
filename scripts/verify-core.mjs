@@ -544,3 +544,111 @@ test('Core collection GET APIs consistently emit X-Request-Id and Cache-Control:
     assert.ok(res.headers.get('x-request-id'), `Missing X-Request-Id on ${path}`);
   }
 });
+
+test('All Workspace Admin APIs reject forged Bearer tokens with 401 + no-store + X-Request-Id', async () => {
+  const endpoints = [
+    { method: 'GET', path: '/api/settings' },
+    { method: 'PUT', path: '/api/settings' },
+    { method: 'GET', path: '/api/audit' },
+    { method: 'GET', path: '/api/roles' },
+    { method: 'GET', path: '/api/staff' },
+    { method: 'GET', path: '/api/finance' },
+    { method: 'GET', path: '/api/orders' },
+    { method: 'GET', path: '/api/purchasing' },
+    { method: 'GET', path: '/api/suppliers' },
+    { method: 'GET', path: '/api/inventory/movements' },
+    { method: 'GET', path: '/api/warehouses' },
+    { method: 'GET', path: '/api/products' },
+    { method: 'GET', path: '/api/customers' },
+    { method: 'GET', path: '/api/promotions' },
+    { method: 'GET', path: '/api/inquiries' },
+    { method: 'GET', path: '/api/notifications' },
+    { method: 'GET', path: '/api/categories' },
+    { method: 'GET', path: '/api/posts' },
+    { method: 'GET', path: '/api/pages' },
+    { method: 'GET', path: '/api/menus' },
+    { method: 'GET', path: '/api/media' },
+  ];
+
+  for (const ep of endpoints) {
+    const res = await fetch(`${BASE_URL}${ep.path}`, {
+      method: ep.method,
+      headers: {
+        Authorization: 'Bearer forged.invalid-signature-token',
+        ...(ep.method !== 'GET' ? { 'Content-Type': 'application/json' } : {}),
+      },
+      ...(ep.method !== 'GET' ? { body: '{}' } : {}),
+    });
+    assert.equal(res.status, 401, `Expected 401 on ${ep.method} ${ep.path}, got ${res.status}`);
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    assert.ok(res.headers.get('x-request-id'), `Missing X-Request-Id on ${ep.method} ${ep.path}`);
+  }
+});
+
+test('Language mutations enforce workspace RBAC while GET /api/languages remains available for i18n hydration', async () => {
+  const getRes = await fetch(`${BASE_URL}/api/languages`);
+  assert.equal(getRes.status, 200);
+  assert.ok(getRes.headers.get('x-request-id'));
+
+  const postRes = await fetch(`${BASE_URL}/api/languages`, {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer forged.invalid-token',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ code: 'jp', name: 'Japanese', nativeName: '日本語' }),
+  });
+  assert.equal(postRes.status, 401);
+  assert.equal(postRes.headers.get('cache-control'), 'no-store');
+  assert.ok(postRes.headers.get('x-request-id'));
+
+  const patchRes = await fetch(`${BASE_URL}/api/languages/vi`, {
+    method: 'PATCH',
+    headers: {
+      Authorization: 'Bearer forged.invalid-token',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ enabled: false }),
+  });
+  assert.equal(patchRes.status, 401);
+  assert.equal(patchRes.headers.get('cache-control'), 'no-store');
+  assert.ok(patchRes.headers.get('x-request-id'));
+});
+
+test('Remaining Admin Workspace GET APIs consistently emit X-Request-Id and Cache-Control: no-store', async () => {
+  const paths = [
+    '/api/orders',
+    '/api/finance',
+    '/api/products',
+    '/api/inventory/movements',
+    '/api/warehouses',
+    '/api/promotions',
+    '/api/posts',
+    '/api/pages',
+    '/api/menus',
+    '/api/settings',
+  ];
+  for (const path of paths) {
+    const res = await fetch(`${BASE_URL}${path}`);
+    assert.equal(res.status, 200, `Expected 200 on ${path}, got ${res.status}`);
+    assert.equal(res.headers.get('cache-control'), 'no-store', `Missing no-store on ${path}`);
+    assert.ok(res.headers.get('x-request-id'), `Missing X-Request-Id on ${path}`);
+  }
+});
+
+test('OpenAPI 3.1 spec documents auth setup, portal registration, TM-Hub callback, accounts, and BearerAuth on /api/orders', async () => {
+  const res = await fetch(`${BASE_URL}/api/v1/openapi`);
+  assert.equal(res.status, 200);
+  assert.ok(res.headers.get('x-request-id'));
+  const spec = await res.json();
+  assert.equal(spec.openapi, '3.1.0');
+  assert.ok(spec.paths['/api/auth/setup']?.post);
+  assert.ok(spec.paths['/api/auth/register-portal']?.post);
+  assert.ok(spec.paths['/api/auth/hub-callback']?.get);
+  assert.ok(spec.paths['/api/accounts']?.get);
+  assert.ok(spec.paths['/api/accounts']?.post);
+  assert.ok(Array.isArray(spec.paths['/api/orders']?.get?.security));
+  assert.ok(Array.isArray(spec.paths['/api/orders']?.post?.security));
+});
+
+

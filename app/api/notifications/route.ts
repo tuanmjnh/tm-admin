@@ -4,6 +4,7 @@ import {
   getNotificationModel,
   type NotificationDoc,
 } from '@/server/models/Notification';
+import { requireWorkspacePermission } from '@/server/auth/guard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { createNotificationSchema } from '@/server/validation/schemas';
 
@@ -35,6 +36,8 @@ function serializeNotification(doc: NotificationDoc & { _id: { toString: () => s
 export async function GET(req: NextRequest) {
   const requestId = getRequestId(req);
   const baseHeaders = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
+  const auth = await requireWorkspacePermission(req, 'orders', 'view', requestId);
+  if (!auth.ok) return auth.response;
 
   const conn = await getMongoConnection();
   if (!conn) {
@@ -69,6 +72,8 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const requestId = getRequestId(req);
   const baseHeaders = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
+  const auth = await requireWorkspacePermission(req, 'orders', 'create', requestId);
+  if (!auth.ok) return auth.response;
 
   let body: unknown;
   try {
@@ -122,6 +127,8 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   const requestId = getRequestId(req);
   const baseHeaders = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
+  const auth = await requireWorkspacePermission(req, 'orders', 'edit', requestId);
+  if (!auth.ok) return auth.response;
 
   const conn = await getMongoConnection();
   if (!conn) {

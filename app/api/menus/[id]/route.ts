@@ -6,6 +6,7 @@ import {
   serializeMenuItem,
   type MenuItemDoc,
 } from '@/server/models/MenuItem';
+import { requireWorkspacePermission } from '@/server/auth/guard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { updateMenuItemSchema } from '@/server/validation/schemas';
 
@@ -17,11 +18,14 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   const requestId = getRequestId(req);
+  const auth = await requireWorkspacePermission(req, 'content', 'edit', requestId);
+  if (!auth.ok) return auth.response;
+
   const { id } = await context.params;
   if (!isValidObjectId(id)) {
     return NextResponse.json(
       { error: 'Invalid menu item ID' },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -31,7 +35,7 @@ export async function PATCH(
   } catch {
     return NextResponse.json(
       { error: 'Invalid JSON payload' },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -39,14 +43,14 @@ export async function PATCH(
   if (!parsed.success) {
     return NextResponse.json(
       { error: 'Invalid menu update payload' },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
   if (parsed.data.parentId && parsed.data.parentId === id) {
     return NextResponse.json(
       { error: 'Menu item cannot reference itself as parent' },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -54,7 +58,7 @@ export async function PATCH(
   if (!conn) {
     return NextResponse.json(
       { connected: false, error: 'Database not configured' },
-      { status: 503, headers: { 'X-Request-Id': requestId } }
+      { status: 503, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -69,7 +73,7 @@ export async function PATCH(
     if (!updated) {
       return NextResponse.json(
         { error: 'Menu item not found' },
-        { status: 404, headers: { 'X-Request-Id': requestId } }
+        { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
 
@@ -80,7 +84,7 @@ export async function PATCH(
           updated as unknown as MenuItemDoc & { _id: { toString: () => string } }
         ),
       },
-      { headers: { 'X-Request-Id': requestId } }
+      { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   } catch (err) {
     logServerEvent('error', 'menus.update_failed', requestId, {
@@ -89,7 +93,7 @@ export async function PATCH(
     });
     return NextResponse.json(
       { error: 'Unable to update menu item' },
-      { status: 500, headers: { 'X-Request-Id': requestId } }
+      { status: 500, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 }
@@ -99,11 +103,14 @@ export async function DELETE(
   context: { params: Promise<{ id: string }> }
 ) {
   const requestId = getRequestId(req);
+  const auth = await requireWorkspacePermission(req, 'content', 'delete', requestId);
+  if (!auth.ok) return auth.response;
+
   const { id } = await context.params;
   if (!isValidObjectId(id)) {
     return NextResponse.json(
       { error: 'Invalid menu item ID' },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -111,7 +118,7 @@ export async function DELETE(
   if (!conn) {
     return NextResponse.json(
       { connected: false, error: 'Database not configured' },
-      { status: 503, headers: { 'X-Request-Id': requestId } }
+      { status: 503, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -121,7 +128,7 @@ export async function DELETE(
     if (!deleted) {
       return NextResponse.json(
         { error: 'Menu item not found' },
-        { status: 404, headers: { 'X-Request-Id': requestId } }
+        { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
     // Promote any direct child items to top-level to prevent dangling parent references
@@ -129,7 +136,7 @@ export async function DELETE(
 
     return NextResponse.json(
       { connected: true, deletedId: id },
-      { headers: { 'X-Request-Id': requestId } }
+      { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   } catch (err) {
     logServerEvent('error', 'menus.delete_failed', requestId, {
@@ -138,7 +145,7 @@ export async function DELETE(
     });
     return NextResponse.json(
       { error: 'Unable to delete menu item' },
-      { status: 500, headers: { 'X-Request-Id': requestId } }
+      { status: 500, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 }

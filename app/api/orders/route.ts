@@ -7,6 +7,7 @@ import { getOrderModel, type OrderDoc } from '@/server/models/Order';
 import { getProductModel } from '@/server/models/Product';
 import { getStockMovementModel } from '@/server/models/StockMovement';
 import { getWarehouseModel } from '@/server/models/Warehouse';
+import { requireWorkspacePermission } from '@/server/auth/guard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { createOrderSchema } from '@/server/validation/schemas';
 
@@ -44,11 +45,14 @@ function serializeOrder(doc: OrderDoc & { _id: { toString: () => string } }) {
 
 export async function GET(req: NextRequest) {
   const requestId = getRequestId(req);
+  const auth = await requireWorkspacePermission(req, 'orders', 'view', requestId);
+  if (!auth.ok) return auth.response;
+
   const conn = await getMongoConnection();
   if (!conn) {
     return NextResponse.json(
       { connected: false, items: [] },
-      { status: 200, headers: { 'X-Request-Id': requestId } }
+      { status: 200, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -62,7 +66,7 @@ export async function GET(req: NextRequest) {
           serializeOrder(d as unknown as OrderDoc & { _id: { toString: () => string } })
         ),
       },
-      { headers: { 'X-Request-Id': requestId } }
+      { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   } catch (err) {
     logServerEvent('error', 'orders.list.failed', requestId, {
@@ -70,19 +74,22 @@ export async function GET(req: NextRequest) {
     });
     return NextResponse.json(
       { error: 'Unable to load orders' },
-      { status: 500, headers: { 'X-Request-Id': requestId } }
+      { status: 500, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 }
 
 export async function POST(req: NextRequest) {
   const requestId = getRequestId(req);
+  const auth = await requireWorkspacePermission(req, 'orders', 'create', requestId);
+  if (!auth.ok) return auth.response;
+
   const rawIdempotencyKey = req.headers.get('x-idempotency-key')?.trim();
 
   if (rawIdempotencyKey !== undefined && rawIdempotencyKey !== '' && !IDEMPOTENCY_KEY_RE.test(rawIdempotencyKey)) {
     return NextResponse.json(
       { error: 'Invalid X-Idempotency-Key header format' },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
   const idempotencyKey = rawIdempotencyKey || undefined;
@@ -91,7 +98,7 @@ export async function POST(req: NextRequest) {
   if (!conn) {
     return NextResponse.json(
       { connected: false, error: 'Database not configured' },
-      { status: 503, headers: { 'X-Request-Id': requestId } }
+      { status: 503, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -101,7 +108,7 @@ export async function POST(req: NextRequest) {
   } catch {
     return NextResponse.json(
       { error: 'Invalid JSON payload' },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -109,7 +116,7 @@ export async function POST(req: NextRequest) {
   if (!parsed.success) {
     return NextResponse.json(
       { error: 'Invalid order payload' },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -146,8 +153,7 @@ export async function POST(req: NextRequest) {
           {
             status: 200,
             headers: {
-              'X-Idempotency-Replayed': 'true',
-              'X-Request-Id': requestId,
+              'Cache-Control': 'no-store', 'X-Idempotency-Replayed': 'true', 'X-Request-Id': requestId,
             },
           }
         );
@@ -180,7 +186,7 @@ export async function POST(req: NextRequest) {
           await rollbackStock();
           return NextResponse.json(
             { error: 'Insufficient product inventory' },
-            { status: 409, headers: { 'X-Request-Id': requestId } }
+            { status: 409, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
           );
         }
         deducted.push({
@@ -309,7 +315,7 @@ export async function POST(req: NextRequest) {
           created.toObject() as unknown as OrderDoc & { _id: { toString: () => string } }
         ),
       },
-      { status: 201, headers: { 'X-Request-Id': requestId } }
+      { status: 201, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   } catch (err) {
     // Always restore deducted stock if order persistence fails
@@ -331,8 +337,7 @@ export async function POST(req: NextRequest) {
           {
             status: 200,
             headers: {
-              'X-Idempotency-Replayed': 'true',
-              'X-Request-Id': requestId,
+              'Cache-Control': 'no-store', 'X-Idempotency-Replayed': 'true', 'X-Request-Id': requestId,
             },
           }
         );
@@ -344,7 +349,7 @@ export async function POST(req: NextRequest) {
     });
     return NextResponse.json(
       { error: 'Unable to create order' },
-      { status: 500, headers: { 'X-Request-Id': requestId } }
+      { status: 500, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 }

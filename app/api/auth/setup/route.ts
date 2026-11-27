@@ -10,6 +10,7 @@ import {
   signSessionToken,
   type SessionUser,
 } from '@/server/auth/session';
+import { invalidateWorkspaceAuthCache } from '@/server/auth/guard';
 import { getTmHubStatus } from '@/server/auth/tmHub';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { checkRateLimit } from '@/server/security/rateLimit';
@@ -85,6 +86,7 @@ export async function POST(req: NextRequest) {
         active: true,
         lastLoginAt: new Date(),
       });
+      invalidateWorkspaceAuthCache();
 
       try {
         const AuditLog = getAuditLogModel(conn);
@@ -151,6 +153,7 @@ export async function POST(req: NextRequest) {
     role: 'admin',
     linkedEntityCode: 'ADMIN-01',
   });
+  invalidateWorkspaceAuthCache();
 
   const user: SessionUser = {
     id,

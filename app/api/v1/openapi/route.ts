@@ -88,11 +88,66 @@ export async function GET(req: NextRequest) {
           },
         },
       },
+      '/api/auth/setup': {
+        post: {
+          summary: 'One-time initial administrator account claim (locks permanently once claimed)',
+          responses: {
+            '201': { description: 'Admin account created and Bearer session token issued' },
+            '400': { description: 'Invalid email, displayName, or weak password' },
+            '403': { description: 'Initial setup already completed or locked by ADMIN_PASSCODE/TM-Hub' },
+            '429': { description: 'Rate limit exceeded' },
+          },
+        },
+      },
+      '/api/auth/register-portal': {
+        post: {
+          summary: 'Self-registration strictly scoped to customer or supplier portal accounts',
+          responses: {
+            '201': { description: 'Portal account created and Bearer session token issued' },
+            '400': { description: 'Invalid payload or non-portal role requested' },
+            '403': { description: 'Unverified linkedEntityCode ownership' },
+            '409': { description: 'Email already registered' },
+            '429': { description: 'Rate limit exceeded' },
+          },
+        },
+      },
+      '/api/auth/hub-callback': {
+        get: {
+          summary: 'TM-Hub centralized IAM authorization code exchange callback',
+          responses: {
+            '200': { description: 'Session established via TM-Hub' },
+            '400': { description: 'Missing or invalid callback parameters' },
+            '503': { description: 'TM-Hub integration not configured' },
+          },
+        },
+      },
       '/api/auth/logout': {
         post: {
           summary: 'Revoke active session token',
           security: [{ BearerAuth: [] }],
           responses: { '200': { description: 'Signed out' } },
+        },
+      },
+      '/api/accounts': {
+        get: {
+          summary: 'List workspace and portal accounts (admin-only RBAC)',
+          security: [{ BearerAuth: [] }],
+          responses: {
+            '200': { description: 'Sanitized account directory (no password hashes)' },
+            '401': { description: 'Authentication required' },
+            '403': { description: 'Admin permission required' },
+          },
+        },
+        post: {
+          summary: 'Provision a new workspace or portal account (admin-only RBAC)',
+          security: [{ BearerAuth: [] }],
+          responses: {
+            '201': { description: 'Account created' },
+            '400': { description: 'Validation error' },
+            '401': { description: 'Authentication required' },
+            '403': { description: 'Admin permission required' },
+            '409': { description: 'Email already registered' },
+          },
         },
       },
       '/api/v1/public/bootstrap': {
@@ -121,8 +176,18 @@ export async function GET(req: NextRequest) {
         },
       },
       '/api/orders': {
+        get: {
+          summary: 'List workspace sales/POS orders (workspace RBAC enforced)',
+          security: [{ BearerAuth: [] }],
+          responses: {
+            '200': { description: 'Order list' },
+            '401': { description: 'Authentication required' },
+            '403': { description: 'Orders view permission required' },
+          },
+        },
         post: {
           summary: 'Create sales/POS order with atomic inventory deduction & X-Idempotency-Key replay safety',
+          security: [{ BearerAuth: [] }],
           parameters: [
             {
               name: 'X-Idempotency-Key',
@@ -136,6 +201,8 @@ export async function GET(req: NextRequest) {
             '200': { description: 'Idempotent replay of existing order (X-Idempotency-Replayed: true)' },
             '201': { description: 'Order created and stock atomically deducted' },
             '400': { description: 'Invalid payload or malformed X-Idempotency-Key' },
+            '401': { description: 'Authentication required' },
+            '403': { description: 'Orders create permission required' },
             '409': { description: 'Insufficient product inventory (atomically rolled back)' },
           },
         },

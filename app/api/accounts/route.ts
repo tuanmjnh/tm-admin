@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { getAccountModel, type AccountDoc } from '@/server/models/Account';
 import { getAuditLogModel } from '@/server/models/AuditLog';
-import { requirePermission } from '@/server/auth/guard';
+import { invalidateWorkspaceAuthCache, requirePermission } from '@/server/auth/guard';
 import { getFallbackAccounts, hashPassword } from '@/server/auth/session';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { checkRateLimit } from '@/server/security/rateLimit';
@@ -136,6 +136,7 @@ export async function POST(req: NextRequest) {
       role: parsed.data.role,
       linkedEntityCode: parsed.data.linkedEntityCode.toUpperCase(),
     });
+    if (parsed.data.role === 'admin') invalidateWorkspaceAuthCache();
     return NextResponse.json(
       {
         connected: false,
@@ -172,6 +173,7 @@ export async function POST(req: NextRequest) {
       linkedEntityCode: parsed.data.linkedEntityCode.toUpperCase(),
       active: parsed.data.active,
     });
+    if (created.role === 'admin') invalidateWorkspaceAuthCache();
 
     try {
       const AuditLog = getAuditLogModel(conn);

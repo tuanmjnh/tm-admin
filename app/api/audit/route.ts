@@ -5,6 +5,7 @@ import {
   serializeAuditLog,
   type AuditLogDoc,
 } from '@/server/models/AuditLog';
+import { requireWorkspacePermission } from '@/server/auth/guard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { createAuditLogSchema } from '@/server/validation/schemas';
 
@@ -14,6 +15,8 @@ export const dynamic = 'force-dynamic';
 export async function GET(req: NextRequest) {
   const requestId = getRequestId(req);
   const baseHeaders = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
+  const auth = await requireWorkspacePermission(req, 'audit', 'view', requestId);
+  if (!auth.ok) return auth.response;
 
   const conn = await getMongoConnection();
   if (!conn) {
@@ -46,6 +49,8 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const requestId = getRequestId(req);
   const baseHeaders = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
+  const auth = await requireWorkspacePermission(req, 'audit', 'create', requestId);
+  if (!auth.ok) return auth.response;
 
   let body: unknown;
   try {

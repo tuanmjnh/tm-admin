@@ -1,5 +1,6 @@
 'use client';
 
+import { apiFetch } from '@/lib/apiClient';
 import React, { useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
@@ -193,7 +194,7 @@ export function InventoryView({
 
     if (dbConnected) {
       try {
-        const res = await fetch('/api/inventory/movements', {
+        const res = await apiFetch('/api/inventory/movements', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -350,7 +351,7 @@ export function InventoryView({
     if (editingWh) {
       if (dbConnected) {
         try {
-          const res = await fetch(`/api/warehouses/${encodeURIComponent(editingWh.id)}`, {
+          const res = await apiFetch(`/api/warehouses/${encodeURIComponent(editingWh.id)}`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
@@ -385,7 +386,7 @@ export function InventoryView({
     } else {
       if (dbConnected) {
         try {
-          const res = await fetch('/api/warehouses', {
+          const res = await apiFetch('/api/warehouses', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
@@ -425,7 +426,7 @@ export function InventoryView({
     setWarehouses((prev) => prev.map((w) => ({ ...w, isDefault: w.id === wh.id })));
     if (dbConnected) {
       try {
-        await fetch(`/api/warehouses/${encodeURIComponent(wh.id)}`, {
+        await apiFetch(`/api/warehouses/${encodeURIComponent(wh.id)}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ isDefault: true }),
@@ -1312,7 +1313,7 @@ export function InventoryView({
           const targetId = deleteWhTarget.id;
           setWarehouses((prev) => prev.filter((w) => w.id !== targetId));
           if (dbConnected) {
-            void fetch(`/api/warehouses/${encodeURIComponent(targetId)}`, {
+            void apiFetch(`/api/warehouses/${encodeURIComponent(targetId)}`, {
               method: 'DELETE',
             });
           }

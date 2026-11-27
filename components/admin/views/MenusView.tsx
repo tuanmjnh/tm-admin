@@ -1,5 +1,6 @@
 'use client';
 
+import { apiFetch } from '@/lib/apiClient';
 import React, { useMemo, useState } from 'react';
 import {
   ArrowDown,
@@ -120,7 +121,7 @@ export function MenusView({
     if (editing) {
       if (dbConnected) {
         try {
-          const res = await fetch(`/api/menus/${encodeURIComponent(editing.id)}`, {
+          const res = await apiFetch(`/api/menus/${encodeURIComponent(editing.id)}`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
@@ -146,7 +147,7 @@ export function MenusView({
     } else {
       if (dbConnected) {
         try {
-          const res = await fetch('/api/menus', {
+          const res = await apiFetch('/api/menus', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
@@ -181,7 +182,7 @@ export function MenusView({
     setMenus((prev) => prev.map((m) => (m.id === item.id ? { ...m, active: nextActive } : m)));
     if (dbConnected) {
       try {
-        await fetch(`/api/menus/${encodeURIComponent(item.id)}`, {
+        await apiFetch(`/api/menus/${encodeURIComponent(item.id)}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ active: nextActive }),
@@ -210,12 +211,12 @@ export function MenusView({
 
     if (dbConnected) {
       void Promise.all([
-        fetch(`/api/menus/${encodeURIComponent(item.id)}`, {
+        apiFetch(`/api/menus/${encodeURIComponent(item.id)}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ sortOrder: nextA }),
         }),
-        fetch(`/api/menus/${encodeURIComponent(swapTarget.id)}`, {
+        apiFetch(`/api/menus/${encodeURIComponent(swapTarget.id)}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ sortOrder: nextB }),
@@ -231,7 +232,7 @@ export function MenusView({
     setMenus((prev) => prev.filter((m) => m.id !== id));
     if (dbConnected) {
       try {
-        await fetch(`/api/menus/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        await apiFetch(`/api/menus/${encodeURIComponent(id)}`, { method: 'DELETE' });
       } catch {
         // Ignore
       }

@@ -1,5 +1,6 @@
 'use client';
 
+import { apiFetch } from '@/lib/apiClient';
 import React, { useMemo, useRef, useState } from 'react';
 import Image from 'next/image';
 import {
@@ -164,7 +165,7 @@ export function MediaView({ assets, setAssets, dbConnected, showToast }: MediaVi
     if (editing) {
       if (dbConnected) {
         try {
-          const res = await fetch(`/api/media/${encodeURIComponent(editing.id)}`, {
+          const res = await apiFetch(`/api/media/${encodeURIComponent(editing.id)}`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
@@ -188,7 +189,7 @@ export function MediaView({ assets, setAssets, dbConnected, showToast }: MediaVi
     } else {
       if (dbConnected) {
         try {
-          const res = await fetch('/api/media', {
+          const res = await apiFetch('/api/media', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
@@ -225,7 +226,7 @@ export function MediaView({ assets, setAssets, dbConnected, showToast }: MediaVi
     setAssets((prev) => prev.filter((a) => a.id !== id));
     if (dbConnected) {
       try {
-        await fetch(`/api/media/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        await apiFetch(`/api/media/${encodeURIComponent(id)}`, { method: 'DELETE' });
       } catch {
         // Ignore
       }

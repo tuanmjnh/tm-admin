@@ -5,6 +5,7 @@ import {
   serializeInquiry,
   type InquiryDoc,
 } from '@/server/models/Inquiry';
+import { requireWorkspacePermission } from '@/server/auth/guard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { createInquirySchema } from '@/server/validation/schemas';
 
@@ -22,6 +23,8 @@ function generateTicketCode(): string {
 export async function GET(req: NextRequest) {
   const requestId = getRequestId(req);
   const baseHeaders = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
+  const auth = await requireWorkspacePermission(req, 'customers', 'view', requestId);
+  if (!auth.ok) return auth.response;
 
   const conn = await getMongoConnection();
   if (!conn) {
@@ -54,6 +57,8 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const requestId = getRequestId(req);
   const baseHeaders = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
+  const auth = await requireWorkspacePermission(req, 'customers', 'create', requestId);
+  if (!auth.ok) return auth.response;
 
   let body: unknown;
   try {

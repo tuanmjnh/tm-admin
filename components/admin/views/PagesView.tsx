@@ -1,5 +1,6 @@
 'use client';
 
+import { apiFetch } from '@/lib/apiClient';
 import React, { useMemo, useState } from 'react';
 import {
   ChevronDown,
@@ -169,7 +170,7 @@ export function PagesView({
     if (editing) {
       if (dbConnected) {
         try {
-          const res = await fetch(`/api/pages/${encodeURIComponent(editing.id)}`, {
+          const res = await apiFetch(`/api/pages/${encodeURIComponent(editing.id)}`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
@@ -198,7 +199,7 @@ export function PagesView({
     } else {
       if (dbConnected) {
         try {
-          const res = await fetch('/api/pages', {
+          const res = await apiFetch('/api/pages', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ ...payload, author: 'Minh Tuấn' }),
@@ -234,7 +235,7 @@ export function PagesView({
     const nextStatus = item.status === 'published' ? 'draft' : 'published';
     setPages((prev) => prev.map((p) => (p.id === item.id ? { ...p, status: nextStatus } : p)));
     if (dbConnected) {
-      void fetch(`/api/pages/${encodeURIComponent(item.id)}`, {
+      void apiFetch(`/api/pages/${encodeURIComponent(item.id)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: nextStatus }),
@@ -836,7 +837,7 @@ export function PagesView({
           const deletedTitle = resolveLocalized(deleteTarget.title, locale, defaultContentLocale);
           setPages((prev) => prev.filter((p) => p.id !== targetId));
           if (dbConnected) {
-            void fetch(`/api/pages/${encodeURIComponent(targetId)}`, {
+            void apiFetch(`/api/pages/${encodeURIComponent(targetId)}`, {
               method: 'DELETE',
             });
           }

@@ -1,5 +1,6 @@
 'use client';
 
+import { apiFetch } from '@/lib/apiClient';
 import React, { useMemo, useState } from 'react';
 import {
   Check,
@@ -133,7 +134,7 @@ export function RolesView({
     if (!selectedRole) return;
     if (dbConnected) {
       try {
-        await fetch(`/api/roles/${encodeURIComponent(selectedRole.id)}`, {
+        await apiFetch(`/api/roles/${encodeURIComponent(selectedRole.id)}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ permissions: selectedRole.permissions }),
@@ -183,7 +184,7 @@ export function RolesView({
       };
       if (dbConnected) {
         try {
-          const res = await fetch(`/api/roles/${encodeURIComponent(editing.id)}`, {
+          const res = await apiFetch(`/api/roles/${encodeURIComponent(editing.id)}`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
@@ -221,7 +222,7 @@ export function RolesView({
       };
       if (dbConnected) {
         try {
-          const res = await fetch('/api/roles', {
+          const res = await apiFetch('/api/roles', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
@@ -590,7 +591,7 @@ export function RolesView({
             return next;
           });
           if (dbConnected) {
-            void fetch(`/api/roles/${encodeURIComponent(targetId)}`, {
+            void apiFetch(`/api/roles/${encodeURIComponent(targetId)}`, {
               method: 'DELETE',
             });
           }

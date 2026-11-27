@@ -1,5 +1,6 @@
 'use client';
 
+import { apiFetch } from '@/lib/apiClient';
 import React, { useMemo, useState } from 'react';
 import {
   Banknote,
@@ -244,7 +245,7 @@ export function PosView({
           typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
             ? `pos-${crypto.randomUUID()}`
             : `pos-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-        const res = await fetch('/api/orders', {
+        const res = await apiFetch('/api/orders', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -273,7 +274,7 @@ export function PosView({
           if (data?.item) {
             createdOrder = data.item;
             // Mark POS order completed & paid immediately
-            const patchRes = await fetch(`/api/orders/${encodeURIComponent(data.item.id)}`, {
+            const patchRes = await apiFetch(`/api/orders/${encodeURIComponent(data.item.id)}`, {
               method: 'PATCH',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ status: 'completed', paymentStatus: 'paid' }),
@@ -339,7 +340,7 @@ export function PosView({
     let createdTx: FinanceTxItem | null = null;
     if (dbConnected) {
       try {
-        const finRes = await fetch('/api/finance', {
+        const finRes = await apiFetch('/api/finance', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

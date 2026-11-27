@@ -5,6 +5,7 @@ import { getAuditLogModel } from '@/server/models/AuditLog';
 import { getCompanyModel, type CompanyDoc } from '@/server/models/Company';
 import { mapToRecord } from '@/server/models/Post';
 import { getSystemConfigModel, type SystemConfigDoc } from '@/server/models/SystemConfig';
+import { requireWorkspacePermission } from '@/server/auth/guard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { updateSettingsSchema } from '@/server/validation/schemas';
 
@@ -39,11 +40,14 @@ function serializeConfig(doc: SystemConfigDoc) {
 
 export async function GET(req: NextRequest) {
   const requestId = getRequestId(req);
+  const auth = await requireWorkspacePermission(req, 'workspace_settings', 'view', requestId);
+  if (!auth.ok) return auth.response;
+
   const conn = await getMongoConnection();
   if (!conn) {
     return NextResponse.json(
       { connected: false, company: null, config: null },
-      { status: 200, headers: { 'X-Request-Id': requestId } }
+      { status: 200, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -62,7 +66,7 @@ export async function GET(req: NextRequest) {
         company: companyDoc ? serializeCompany(companyDoc as unknown as CompanyDoc) : null,
         config: configDoc ? serializeConfig(configDoc as unknown as SystemConfigDoc) : null,
       },
-      { headers: { 'X-Request-Id': requestId } }
+      { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   } catch (err) {
     logServerEvent('error', 'settings.get_failed', requestId, {
@@ -70,18 +74,21 @@ export async function GET(req: NextRequest) {
     });
     return NextResponse.json(
       { error: 'Unable to load settings' },
-      { status: 500, headers: { 'X-Request-Id': requestId } }
+      { status: 500, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 }
 
 export async function PUT(req: NextRequest) {
   const requestId = getRequestId(req);
+  const auth = await requireWorkspacePermission(req, 'settings', 'edit', requestId);
+  if (!auth.ok) return auth.response;
+
   const conn = await getMongoConnection();
   if (!conn) {
     return NextResponse.json(
       { connected: false, error: 'Database not configured' },
-      { status: 503, headers: { 'X-Request-Id': requestId } }
+      { status: 503, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -91,7 +98,7 @@ export async function PUT(req: NextRequest) {
   } catch {
     return NextResponse.json(
       { error: 'Invalid JSON payload' },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -99,7 +106,7 @@ export async function PUT(req: NextRequest) {
   if (!parsed.success) {
     return NextResponse.json(
       { error: 'Invalid settings payload' },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -141,7 +148,7 @@ export async function PUT(req: NextRequest) {
           module: 'settings',
           action: 'settings_updated',
           summary: `Cập nhật ${updatedScopes.join(' & ')}`,
-          actor: 'Hệ thống',
+          actor: auth.user?.displayName || 'Hệ thống',
           targetCode: 'primary',
           severity: 'info',
         })
@@ -154,7 +161,7 @@ export async function PUT(req: NextRequest) {
         company: savedCompany,
         config: savedConfig,
       },
-      { headers: { 'X-Request-Id': requestId } }
+      { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   } catch (err) {
     logServerEvent('error', 'settings.save_failed', requestId, {
@@ -162,7 +169,7 @@ export async function PUT(req: NextRequest) {
     });
     return NextResponse.json(
       { error: 'Unable to save settings' },
-      { status: 500, headers: { 'X-Request-Id': requestId } }
+      { status: 500, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 }

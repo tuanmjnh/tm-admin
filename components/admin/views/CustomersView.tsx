@@ -1,5 +1,6 @@
 'use client';
 
+import { apiFetch } from '@/lib/apiClient';
 import React, { useMemo, useState } from 'react';
 import {
   ChevronDown,
@@ -144,7 +145,7 @@ export function CustomersView({
       let saved: CustomerItem | null = null;
       if (dbConnected) {
         try {
-          const res = await fetch('/api/customers', {
+          const res = await apiFetch('/api/customers', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
@@ -216,7 +217,7 @@ export function CustomersView({
     if (editing) {
       if (dbConnected) {
         try {
-          const res = await fetch(`/api/customers/${encodeURIComponent(editing.id)}`, {
+          const res = await apiFetch(`/api/customers/${encodeURIComponent(editing.id)}`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
@@ -240,7 +241,7 @@ export function CustomersView({
     } else {
       if (dbConnected) {
         try {
-          const res = await fetch('/api/customers', {
+          const res = await apiFetch('/api/customers', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
@@ -741,7 +742,7 @@ export function CustomersView({
           const id = deleteTarget.id;
           setCustomers((prev) => prev.filter((c) => c.id !== id));
           if (dbConnected) {
-            void fetch(`/api/customers/${encodeURIComponent(id)}`, { method: 'DELETE' });
+            void apiFetch(`/api/customers/${encodeURIComponent(id)}`, { method: 'DELETE' });
           }
           showToast(t('toastDeletedCustomer'));
           setDeleteTarget(null);

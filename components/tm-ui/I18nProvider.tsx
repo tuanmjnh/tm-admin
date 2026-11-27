@@ -1,5 +1,6 @@
 'use client';
 
+import { apiFetch } from '@/lib/apiClient';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
   DEFAULT_CONTENT_LANGUAGES,
@@ -32,7 +33,7 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
-    fetch('/api/languages')
+    apiFetch('/api/languages')
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (cancelled || !data) return;
@@ -79,7 +80,7 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
 
       if (dbConnected) {
         try {
-          const res = await fetch('/api/languages', {
+          const res = await apiFetch('/api/languages', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
@@ -116,7 +117,7 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
 
       if (dbConnected) {
         try {
-          await fetch(`/api/languages/${encodeURIComponent(code)}`, {
+          await apiFetch(`/api/languages/${encodeURIComponent(code)}`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ enabled: nextEnabled }),
@@ -141,7 +142,7 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
 
       if (dbConnected) {
         try {
-          await fetch(`/api/languages/${encodeURIComponent(code)}`, {
+          await apiFetch(`/api/languages/${encodeURIComponent(code)}`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ isDefault: true }),

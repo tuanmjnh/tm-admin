@@ -1,5 +1,6 @@
 'use client';
 
+import { apiFetch } from '@/lib/apiClient';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   BellRing,
@@ -101,7 +102,7 @@ export function NotificationsView({
     let cancelled = false;
     async function loadPushReadiness() {
       try {
-        const res = await fetch('/api/v1/public/push-config', { cache: 'no-store' });
+        const res = await apiFetch('/api/v1/public/push-config', { cache: 'no-store' });
         if (!res.ok || cancelled) return;
         const data = await res.json();
         if (!cancelled) {
@@ -189,7 +190,7 @@ export function NotificationsView({
   const handleMarkAllRead = async () => {
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
     if (dbConnected) {
-      void fetch('/api/notifications', { method: 'PATCH' });
+      void apiFetch('/api/notifications', { method: 'PATCH' });
     }
     showToast(t('toastMarkedAllRead'));
   };
@@ -200,7 +201,7 @@ export function NotificationsView({
       prev.map((n) => (n.id === item.id ? { ...n, read: nextRead } : n))
     );
     if (dbConnected) {
-      void fetch(`/api/notifications/${encodeURIComponent(item.id)}`, {
+      void apiFetch(`/api/notifications/${encodeURIComponent(item.id)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ read: nextRead }),
@@ -211,7 +212,7 @@ export function NotificationsView({
   const handleDelete = async (id: string) => {
     setNotifications((prev) => prev.filter((n) => n.id !== id));
     if (dbConnected) {
-      void fetch(`/api/notifications/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      void apiFetch(`/api/notifications/${encodeURIComponent(id)}`, { method: 'DELETE' });
     }
     showToast(t('toastDeletedNotice'));
   };
@@ -228,7 +229,7 @@ export function NotificationsView({
 
     if (dbConnected) {
       try {
-        const res = await fetch('/api/notifications', {
+        const res = await apiFetch('/api/notifications', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),

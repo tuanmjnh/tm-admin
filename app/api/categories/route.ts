@@ -3,6 +3,7 @@ import { Types } from 'mongoose';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { getCategoryModel, type CategoryDoc } from '@/server/models/Category';
 import { buildSlugIndex, mapToRecord } from '@/server/models/Post';
+import { requireWorkspacePermission } from '@/server/auth/guard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { createCategorySchema } from '@/server/validation/schemas';
 
@@ -24,6 +25,8 @@ function serializeCategory(doc: CategoryDoc & { _id: { toString: () => string } 
 export async function GET(req: NextRequest) {
   const requestId = getRequestId(req);
   const baseHeaders = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
+  const auth = await requireWorkspacePermission(req, 'content', 'view', requestId);
+  if (!auth.ok) return auth.response;
 
   const conn = await getMongoConnection();
   if (!conn) {
@@ -62,6 +65,8 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const requestId = getRequestId(req);
   const baseHeaders = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
+  const auth = await requireWorkspacePermission(req, 'content', 'create', requestId);
+  if (!auth.ok) return auth.response;
 
   let body: unknown;
   try {

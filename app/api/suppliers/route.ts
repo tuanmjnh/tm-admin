@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { getSupplierModel, type SupplierDoc } from '@/server/models/Supplier';
+import { requireWorkspacePermission } from '@/server/auth/guard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { createSupplierSchema } from '@/server/validation/schemas';
 
@@ -26,6 +27,8 @@ function serializeSupplier(doc: SupplierDoc & { _id: { toString: () => string } 
 export async function GET(req: NextRequest) {
   const requestId = getRequestId(req);
   const baseHeaders = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
+  const auth = await requireWorkspacePermission(req, 'purchasing', 'view', requestId);
+  if (!auth.ok) return auth.response;
 
   const conn = await getMongoConnection();
   if (!conn) {
@@ -58,6 +61,8 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const requestId = getRequestId(req);
   const baseHeaders = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
+  const auth = await requireWorkspacePermission(req, 'purchasing', 'create', requestId);
+  if (!auth.ok) return auth.response;
 
   let body: unknown;
   try {

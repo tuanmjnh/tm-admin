@@ -1,5 +1,6 @@
 'use client';
 
+import { apiFetch } from '@/lib/apiClient';
 import React, { useMemo, useState } from 'react';
 import { ChevronDown, Download, Edit3, Eye, FileJson, Filter, Plus, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -102,7 +103,7 @@ export function StaffView({ staff, setStaff, dbConnected, showToast }: StaffView
     if (editing) {
       if (dbConnected) {
         try {
-          const res = await fetch(`/api/staff/${encodeURIComponent(editing.id)}`, {
+          const res = await apiFetch(`/api/staff/${encodeURIComponent(editing.id)}`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
@@ -124,7 +125,7 @@ export function StaffView({ staff, setStaff, dbConnected, showToast }: StaffView
     } else {
       if (dbConnected) {
         try {
-          const res = await fetch('/api/staff', {
+          const res = await apiFetch('/api/staff', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
@@ -696,7 +697,7 @@ export function StaffView({ staff, setStaff, dbConnected, showToast }: StaffView
           const id = deleteTarget.id;
           setStaff((prev) => prev.filter((s) => s.id !== id));
           if (dbConnected) {
-            void fetch(`/api/staff/${encodeURIComponent(id)}`, { method: 'DELETE' });
+            void apiFetch(`/api/staff/${encodeURIComponent(id)}`, { method: 'DELETE' });
           }
           showToast(t('toastDeletedStaff'));
           setDeleteTarget(null);

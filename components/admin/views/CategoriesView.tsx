@@ -1,5 +1,6 @@
 'use client';
 
+import { apiFetch } from '@/lib/apiClient';
 import React, { useMemo, useState } from 'react';
 import { ChevronDown, Download, Edit3, FileJson, Filter, Globe, Plus, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -92,7 +93,7 @@ export function CategoriesView({
     if (editing) {
       if (dbConnected) {
         try {
-          const res = await fetch(`/api/categories/${encodeURIComponent(editing.id)}`, {
+          const res = await apiFetch(`/api/categories/${encodeURIComponent(editing.id)}`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
@@ -116,7 +117,7 @@ export function CategoriesView({
     } else {
       if (dbConnected) {
         try {
-          const res = await fetch('/api/categories', {
+          const res = await apiFetch('/api/categories', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
@@ -338,7 +339,7 @@ export function CategoriesView({
                 prev.map((c) => (c.id === item.id ? { ...c, active: nextActive } : c))
               );
               if (dbConnected) {
-                void fetch(`/api/categories/${encodeURIComponent(item.id)}`, {
+                void apiFetch(`/api/categories/${encodeURIComponent(item.id)}`, {
                   method: 'PATCH',
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({ active: nextActive }),
@@ -521,7 +522,7 @@ export function CategoriesView({
           const id = deleteTarget.id;
           setCategories((prev) => prev.filter((c) => c.id !== id));
           if (dbConnected) {
-            void fetch(`/api/categories/${encodeURIComponent(id)}`, { method: 'DELETE' });
+            void apiFetch(`/api/categories/${encodeURIComponent(id)}`, { method: 'DELETE' });
           }
           showToast(t('toastDeletedCategory'));
           setDeleteTarget(null);

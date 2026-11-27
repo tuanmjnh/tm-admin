@@ -7,6 +7,7 @@ import {
   serializeStockMovement,
   type StockMovementDoc,
 } from '@/server/models/StockMovement';
+import { requireWorkspacePermission } from '@/server/auth/guard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { createStockMovementSchema } from '@/server/validation/schemas';
 
@@ -28,11 +29,14 @@ function buildMovementCode(type: 'import' | 'export' | 'transfer' | 'adjust'): s
 
 export async function GET(req: NextRequest) {
   const requestId = getRequestId(req);
+  const auth = await requireWorkspacePermission(req, 'inventory', 'view', requestId);
+  if (!auth.ok) return auth.response;
+
   const conn = await getMongoConnection();
   if (!conn) {
     return NextResponse.json(
       { connected: false, items: [] },
-      { headers: { 'X-Request-Id': requestId } }
+      { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -48,7 +52,7 @@ export async function GET(req: NextRequest) {
           )
         ),
       },
-      { headers: { 'X-Request-Id': requestId } }
+      { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   } catch (err) {
     logServerEvent('error', 'inventory.movements.list_failed', requestId, {
@@ -56,18 +60,21 @@ export async function GET(req: NextRequest) {
     });
     return NextResponse.json(
       { error: 'Unable to load stock movements' },
-      { status: 500, headers: { 'X-Request-Id': requestId } }
+      { status: 500, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 }
 
 export async function POST(req: NextRequest) {
   const requestId = getRequestId(req);
+  const auth = await requireWorkspacePermission(req, 'inventory', 'create', requestId);
+  if (!auth.ok) return auth.response;
+
   const conn = await getMongoConnection();
   if (!conn) {
     return NextResponse.json(
       { connected: false, error: 'Database not configured' },
-      { status: 503, headers: { 'X-Request-Id': requestId } }
+      { status: 503, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -77,7 +84,7 @@ export async function POST(req: NextRequest) {
   } catch {
     return NextResponse.json(
       { error: 'Invalid JSON payload' },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -85,7 +92,7 @@ export async function POST(req: NextRequest) {
   if (!parsed.success) {
     return NextResponse.json(
       { error: 'Validation failed', details: parsed.error.flatten().fieldErrors },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -93,7 +100,7 @@ export async function POST(req: NextRequest) {
   if (data.type === 'transfer' && (!data.toWarehouseId || data.toWarehouseId === data.warehouseId)) {
     return NextResponse.json(
       { error: 'Destination warehouse must differ from source' },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -138,7 +145,7 @@ export async function POST(req: NextRequest) {
           if (exists) {
             return NextResponse.json(
               { error: 'Insufficient stock available for this deduction' },
-              { status: 409, headers: { 'X-Request-Id': requestId } }
+              { status: 409, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
             );
           }
         } else {
@@ -180,7 +187,7 @@ export async function POST(req: NextRequest) {
         ),
         balanceAfter,
       },
-      { status: 201, headers: { 'X-Request-Id': requestId } }
+      { status: 201, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   } catch (err) {
     // Roll back atomic stock change if ledger creation fails
@@ -194,7 +201,7 @@ export async function POST(req: NextRequest) {
     });
     return NextResponse.json(
       { error: 'Unable to record stock movement' },
-      { status: 500, headers: { 'X-Request-Id': requestId } }
+      { status: 500, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 }

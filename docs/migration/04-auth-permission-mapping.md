@@ -30,7 +30,15 @@ Reference: Section 4 (`Authentication & Authorization qua TM-Hub`) and Section 6
 | `customer` | `/portal` (Customer Portal) | Order tracking (`GET /api/v1/public/orders/lookup`) & Contact/Warranty/Wholesale inquiries |
 | `supplier` | `/supplier` (Supplier Portal) | Purchase Order tracking (`GET /api/v1/public/supplier/orders`) & Supply/Dispatch notices |
 
-## 4. Abuse & Rate-Limit Protection
+## 4. Workspace API RBAC & Memory-Only Token Propagation
+
+- Every admin workspace API route (`/api/orders`, `/api/products`, `/api/finance`, `/api/purchasing`, `/api/suppliers`, `/api/inventory/movements`, `/api/warehouses`, `/api/customers`, `/api/promotions`, `/api/inquiries`, `/api/notifications`, `/api/categories`, `/api/posts`, `/api/pages`, `/api/menus`, `/api/media`, `/api/staff`, `/api/roles`, `/api/audit`, `/api/settings`, and `/api/languages` mutations) enforces `requireWorkspacePermission(req, module, action, requestId)` (`server/auth/guard.ts`).
+- Whenever an `Authorization` header is presented, the server ALWAYS verifies the HMAC-SHA256 Bearer token (`401` on invalid/expired/revoked) and enforces `canPerform(role, module, action)` (`403` for unauthorized roles such as `customer`/`supplier` or restricted `staff` actions).
+- Once an initial administrator account is claimed via `/api/auth/setup`, or `ADMIN_PASSCODE`, TM-Hub SSO, or `ENFORCE_WORKSPACE_AUTH=true` is configured, all workspace APIs automatically fail closed with HTTP `401` for unauthenticated requests.
+- Client admin components propagate the active in-memory Bearer token automatically via `lib/apiClient.ts` (`apiFetch`) synced from `AuthProvider` — strictly in JavaScript memory and never written to `localStorage` or `sessionStorage`.
+- Privileged endpoints (`/api/accounts/*`, `/api/system/maintenance`, `/api/v1/service/*`, `/api/v1/portal/*`) always require valid authentication regardless of initial setup state.
+
+## 5. Abuse & Rate-Limit Protection
 
 All authentication and public lookup/submission endpoints enforce sliding-window IP rate limiting (`server/security/rateLimit.ts`) returning HTTP `429` with `Retry-After`:
 - `POST /api/auth/setup`: 5 req / 5 min

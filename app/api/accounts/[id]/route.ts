@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { getAccountModel, type AccountDoc } from '@/server/models/Account';
 import { getAuditLogModel } from '@/server/models/AuditLog';
-import { requirePermission } from '@/server/auth/guard';
+import { invalidateWorkspaceAuthCache, requirePermission } from '@/server/auth/guard';
 import { hashPassword } from '@/server/auth/session';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { checkRateLimit } from '@/server/security/rateLimit';
@@ -137,6 +137,7 @@ export async function PATCH(
     if (!updated) {
       return NextResponse.json({ error: 'Account not found' }, { status: 404, headers: baseHeaders });
     }
+    invalidateWorkspaceAuthCache();
 
     try {
       const AuditLog = getAuditLogModel(conn);
@@ -236,6 +237,7 @@ export async function DELETE(
     }
 
     await Account.deleteOne({ _id: existing._id });
+    invalidateWorkspaceAuthCache();
 
     try {
       const AuditLog = getAuditLogModel(conn);

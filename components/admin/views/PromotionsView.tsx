@@ -1,5 +1,6 @@
 'use client';
 
+import { apiFetch } from '@/lib/apiClient';
 import React, { useMemo, useState } from 'react';
 import {
   ChevronDown,
@@ -177,7 +178,7 @@ export function PromotionsView({
     if (editing) {
       if (dbConnected) {
         try {
-          const res = await fetch(`/api/promotions/${encodeURIComponent(editing.id)}`, {
+          const res = await apiFetch(`/api/promotions/${encodeURIComponent(editing.id)}`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
@@ -204,7 +205,7 @@ export function PromotionsView({
     } else {
       if (dbConnected) {
         try {
-          const res = await fetch('/api/promotions', {
+          const res = await apiFetch('/api/promotions', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
@@ -241,7 +242,7 @@ export function PromotionsView({
       prev.map((p) => (p.id === item.id ? { ...p, status: nextStatus } : p))
     );
     if (dbConnected) {
-      void fetch(`/api/promotions/${encodeURIComponent(item.id)}`, {
+      void apiFetch(`/api/promotions/${encodeURIComponent(item.id)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: nextStatus }),
@@ -755,7 +756,7 @@ export function PromotionsView({
           const targetId = deleteTarget.id;
           setPromotions((prev) => prev.filter((p) => p.id !== targetId));
           if (dbConnected) {
-            void fetch(`/api/promotions/${encodeURIComponent(targetId)}`, {
+            void apiFetch(`/api/promotions/${encodeURIComponent(targetId)}`, {
               method: 'DELETE',
             });
           }

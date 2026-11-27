@@ -4,6 +4,7 @@ import { getMongoConnection } from '@/server/db/mongodb';
 import { getAuditLogModel } from '@/server/models/AuditLog';
 import { getPurchaseOrderModel } from '@/server/models/PurchaseOrder';
 import { getSupplierModel, type SupplierDoc } from '@/server/models/Supplier';
+import { requireWorkspacePermission } from '@/server/auth/guard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { updateSupplierSchema } from '@/server/validation/schemas';
 
@@ -31,11 +32,14 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   const requestId = getRequestId(req);
+  const auth = await requireWorkspacePermission(req, 'purchasing', 'edit', requestId);
+  if (!auth.ok) return auth.response;
+
   const { id } = await context.params;
   if (!Types.ObjectId.isValid(id)) {
     return NextResponse.json(
       { error: 'Invalid supplier ID' },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -43,7 +47,7 @@ export async function PATCH(
   if (!conn) {
     return NextResponse.json(
       { connected: false, error: 'Database not configured' },
-      { status: 503, headers: { 'X-Request-Id': requestId } }
+      { status: 503, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -53,7 +57,7 @@ export async function PATCH(
   } catch {
     return NextResponse.json(
       { error: 'Invalid JSON payload' },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -61,7 +65,7 @@ export async function PATCH(
   if (!parsed.success) {
     return NextResponse.json(
       { error: 'Invalid supplier payload' },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -75,7 +79,7 @@ export async function PATCH(
     if (!updated) {
       return NextResponse.json(
         { error: 'Supplier not found' },
-        { status: 404, headers: { 'X-Request-Id': requestId } }
+        { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
     return NextResponse.json(
@@ -85,7 +89,7 @@ export async function PATCH(
           updated as unknown as SupplierDoc & { _id: { toString: () => string } }
         ),
       },
-      { headers: { 'X-Request-Id': requestId } }
+      { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   } catch (err) {
     logServerEvent('error', 'suppliers.update_failed', requestId, {
@@ -94,7 +98,7 @@ export async function PATCH(
     });
     return NextResponse.json(
       { error: 'Unable to update supplier' },
-      { status: 500, headers: { 'X-Request-Id': requestId } }
+      { status: 500, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 }
@@ -104,11 +108,14 @@ export async function DELETE(
   context: { params: Promise<{ id: string }> }
 ) {
   const requestId = getRequestId(req);
+  const auth = await requireWorkspacePermission(req, 'purchasing', 'delete', requestId);
+  if (!auth.ok) return auth.response;
+
   const { id } = await context.params;
   if (!Types.ObjectId.isValid(id)) {
     return NextResponse.json(
       { error: 'Invalid supplier ID' },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -116,7 +123,7 @@ export async function DELETE(
   if (!conn) {
     return NextResponse.json(
       { connected: false, error: 'Database not configured' },
-      { status: 503, headers: { 'X-Request-Id': requestId } }
+      { status: 503, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -126,14 +133,14 @@ export async function DELETE(
     if (!existing) {
       return NextResponse.json(
         { error: 'Supplier not found' },
-        { status: 404, headers: { 'X-Request-Id': requestId } }
+        { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
 
     if (Math.abs(existing.debtBalance ?? 0) > 0) {
       return NextResponse.json(
         { error: 'Cannot delete supplier with unsettled debt balance' },
-        { status: 409, headers: { 'X-Request-Id': requestId } }
+        { status: 409, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
 
@@ -145,7 +152,7 @@ export async function DELETE(
     if (hasOpenPo) {
       return NextResponse.json(
         { error: 'Cannot delete supplier with open purchase orders' },
-        { status: 409, headers: { 'X-Request-Id': requestId } }
+        { status: 409, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
 
@@ -155,7 +162,7 @@ export async function DELETE(
         module: 'products',
         action: 'supplier_deleted',
         summary: `Xóa nhà cung cấp ${existing.name} (${existing.supplierCode})`,
-        actor: 'Hệ thống',
+        actor: auth.user?.displayName || 'Hệ thống',
         targetCode: existing.supplierCode,
         severity: 'warning',
       })
@@ -163,7 +170,7 @@ export async function DELETE(
 
     return NextResponse.json(
       { connected: true, deleted: true },
-      { headers: { 'X-Request-Id': requestId } }
+      { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   } catch (err) {
     logServerEvent('error', 'suppliers.delete_failed', requestId, {
@@ -172,7 +179,7 @@ export async function DELETE(
     });
     return NextResponse.json(
       { error: 'Unable to delete supplier' },
-      { status: 500, headers: { 'X-Request-Id': requestId } }
+      { status: 500, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 }

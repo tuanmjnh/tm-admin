@@ -1,5 +1,6 @@
 'use client';
 
+import { apiFetch } from '@/lib/apiClient';
 import React, { useMemo, useState } from 'react';
 import {
   ArrowUpDown,
@@ -178,7 +179,7 @@ export function ProductsView({
       let savedFromApi: ProductItem | null = null;
       if (dbConnected) {
         try {
-          const res = await fetch('/api/products', {
+          const res = await apiFetch('/api/products', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
@@ -291,7 +292,7 @@ export function ProductsView({
     if (editing) {
       if (dbConnected) {
         try {
-          const res = await fetch(`/api/products/${encodeURIComponent(editing.id)}`, {
+          const res = await apiFetch(`/api/products/${encodeURIComponent(editing.id)}`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
@@ -317,7 +318,7 @@ export function ProductsView({
     } else {
       if (dbConnected) {
         try {
-          const res = await fetch('/api/products', {
+          const res = await apiFetch('/api/products', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
@@ -355,7 +356,7 @@ export function ProductsView({
 
     if (dbConnected) {
       try {
-        const res = await fetch(`/api/products/${encodeURIComponent(stockTarget.id)}`, {
+        const res = await apiFetch(`/api/products/${encodeURIComponent(stockTarget.id)}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ stockDelta }),
@@ -1068,7 +1069,7 @@ export function ProductsView({
           const id = deleteTarget.id;
           setProducts((prev) => prev.filter((p) => p.id !== id));
           if (dbConnected) {
-            void fetch(`/api/products/${encodeURIComponent(id)}`, { method: 'DELETE' });
+            void apiFetch(`/api/products/${encodeURIComponent(id)}`, { method: 'DELETE' });
           }
           showToast(t('toastDeletedProduct'));
           setDeleteTarget(null);

@@ -4,6 +4,7 @@ import {
   getFinanceTransactionModel,
   type FinanceTransactionDoc,
 } from '@/server/models/FinanceTransaction';
+import { requireWorkspacePermission } from '@/server/auth/guard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { createFinanceTxSchema } from '@/server/validation/schemas';
 
@@ -36,11 +37,14 @@ function serializeTx(doc: FinanceTransactionDoc & { _id: { toString: () => strin
 
 export async function GET(req: NextRequest) {
   const requestId = getRequestId(req);
+  const auth = await requireWorkspacePermission(req, 'finance', 'view', requestId);
+  if (!auth.ok) return auth.response;
+
   const conn = await getMongoConnection();
   if (!conn) {
     return NextResponse.json(
       { connected: false, items: [] },
-      { status: 200, headers: { 'X-Request-Id': requestId } }
+      { status: 200, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -54,7 +58,7 @@ export async function GET(req: NextRequest) {
           serializeTx(d as unknown as FinanceTransactionDoc & { _id: { toString: () => string } })
         ),
       },
-      { headers: { 'X-Request-Id': requestId } }
+      { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   } catch (err) {
     logServerEvent('error', 'finance.list_failed', requestId, {
@@ -62,18 +66,21 @@ export async function GET(req: NextRequest) {
     });
     return NextResponse.json(
       { error: 'Unable to load finance ledger' },
-      { status: 500, headers: { 'X-Request-Id': requestId } }
+      { status: 500, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 }
 
 export async function POST(req: NextRequest) {
   const requestId = getRequestId(req);
+  const auth = await requireWorkspacePermission(req, 'finance', 'create', requestId);
+  if (!auth.ok) return auth.response;
+
   const conn = await getMongoConnection();
   if (!conn) {
     return NextResponse.json(
       { connected: false, error: 'Database not configured' },
-      { status: 503, headers: { 'X-Request-Id': requestId } }
+      { status: 503, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -83,7 +90,7 @@ export async function POST(req: NextRequest) {
   } catch {
     return NextResponse.json(
       { error: 'Invalid JSON payload' },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -91,7 +98,7 @@ export async function POST(req: NextRequest) {
   if (!parsed.success) {
     return NextResponse.json(
       { error: 'Invalid transaction payload' },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -116,7 +123,7 @@ export async function POST(req: NextRequest) {
           }
         ),
       },
-      { status: 201, headers: { 'X-Request-Id': requestId } }
+      { status: 201, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   } catch (err) {
     logServerEvent('error', 'finance.create_failed', requestId, {
@@ -124,7 +131,7 @@ export async function POST(req: NextRequest) {
     });
     return NextResponse.json(
       { error: 'Unable to create transaction' },
-      { status: 500, headers: { 'X-Request-Id': requestId } }
+      { status: 500, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 }

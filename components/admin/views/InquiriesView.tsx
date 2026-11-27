@@ -1,5 +1,6 @@
 'use client';
 
+import { apiFetch } from '@/lib/apiClient';
 import React, { useMemo, useState } from 'react';
 import {
   Building2,
@@ -168,7 +169,7 @@ export function InquiriesView({
 
     if (dbConnected) {
       try {
-        const res = await fetch(`/api/inquiries/${encodeURIComponent(activeInquiry.id)}`, {
+        const res = await apiFetch(`/api/inquiries/${encodeURIComponent(activeInquiry.id)}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
@@ -209,7 +210,7 @@ export function InquiriesView({
   const handleQuickResolve = async (item: InquiryItem) => {
     if (dbConnected) {
       try {
-        const res = await fetch(`/api/inquiries/${encodeURIComponent(item.id)}`, {
+        const res = await apiFetch(`/api/inquiries/${encodeURIComponent(item.id)}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ status: 'resolved' }),
@@ -253,7 +254,7 @@ export function InquiriesView({
 
     if (dbConnected) {
       try {
-        const res = await fetch('/api/inquiries', {
+        const res = await apiFetch('/api/inquiries', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
@@ -968,7 +969,7 @@ export function InquiriesView({
           const code = deleteTarget.ticketCode;
           setInquiries((prev) => prev.filter((i) => i.id !== id));
           if (dbConnected) {
-            void fetch(`/api/inquiries/${encodeURIComponent(id)}`, { method: 'DELETE' });
+            void apiFetch(`/api/inquiries/${encodeURIComponent(id)}`, { method: 'DELETE' });
           }
           onRecordAudit(t('actionDelete'), deleteTarget.subject, code, 'warning');
           showToast(t('toastDeletedInquiry'));

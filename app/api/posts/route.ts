@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { buildSlugIndex, getPostModel, mapToRecord, type PostDoc } from '@/server/models/Post';
+import { requireWorkspacePermission } from '@/server/auth/guard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { createPostSchema } from '@/server/validation/schemas';
 
@@ -41,11 +42,14 @@ function serializePost(doc: PostDoc & { _id: { toString: () => string } }) {
 
 export async function GET(req: NextRequest) {
   const requestId = getRequestId(req);
+  const auth = await requireWorkspacePermission(req, 'content', 'view', requestId);
+  if (!auth.ok) return auth.response;
+
   const conn = await getMongoConnection();
   if (!conn) {
     return NextResponse.json(
       { connected: false, items: [] },
-      { status: 200, headers: { 'X-Request-Id': requestId } }
+      { status: 200, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -59,7 +63,7 @@ export async function GET(req: NextRequest) {
           serializePost(d as unknown as PostDoc & { _id: { toString: () => string } })
         ),
       },
-      { headers: { 'X-Request-Id': requestId } }
+      { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   } catch (err) {
     logServerEvent('error', 'posts.list_failed', requestId, {
@@ -67,18 +71,21 @@ export async function GET(req: NextRequest) {
     });
     return NextResponse.json(
       { error: 'Unable to load articles' },
-      { status: 500, headers: { 'X-Request-Id': requestId } }
+      { status: 500, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 }
 
 export async function POST(req: NextRequest) {
   const requestId = getRequestId(req);
+  const auth = await requireWorkspacePermission(req, 'content', 'create', requestId);
+  if (!auth.ok) return auth.response;
+
   const conn = await getMongoConnection();
   if (!conn) {
     return NextResponse.json(
       { connected: false, error: 'Database not configured' },
-      { status: 503, headers: { 'X-Request-Id': requestId } }
+      { status: 503, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -88,7 +95,7 @@ export async function POST(req: NextRequest) {
   } catch {
     return NextResponse.json(
       { error: 'Invalid JSON payload' },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -96,7 +103,7 @@ export async function POST(req: NextRequest) {
   if (!parsed.success) {
     return NextResponse.json(
       { error: 'Invalid article payload' },
-      { status: 400, headers: { 'X-Request-Id': requestId } }
+      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
@@ -121,14 +128,14 @@ export async function POST(req: NextRequest) {
           created.toObject() as unknown as PostDoc & { _id: { toString: () => string } }
         ),
       },
-      { status: 201, headers: { 'X-Request-Id': requestId } }
+      { status: 201, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   } catch (err: unknown) {
     const mongoErr = err as { code?: number };
     if (mongoErr?.code === 11000) {
       return NextResponse.json(
         { error: 'Duplicate URL slug for this language' },
-        { status: 409, headers: { 'X-Request-Id': requestId } }
+        { status: 409, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
     logServerEvent('error', 'posts.create_failed', requestId, {
@@ -136,7 +143,7 @@ export async function POST(req: NextRequest) {
     });
     return NextResponse.json(
       { error: 'Unable to create article' },
-      { status: 500, headers: { 'X-Request-Id': requestId } }
+      { status: 500, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 }

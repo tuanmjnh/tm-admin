@@ -1,5 +1,6 @@
 'use client';
 
+import { apiFetch } from '@/lib/apiClient';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { AnimatePresence, motion } from 'motion/react';
@@ -305,6 +306,8 @@ export function AdminWorkspace() {
     user: authUser,
     authenticated: isAuthSignedIn,
     loading: authLoading,
+    setupRequired,
+    refreshStatus,
     logout: authLogout,
   } = useAuth();
   const {
@@ -321,6 +324,10 @@ export function AdminWorkspace() {
   const { actions: mobileBarActions } = useMobileBar();
 
   const isStaffRole = isAuthSignedIn && authUser?.role === 'staff';
+  const isPortalOnlyRole =
+    isAuthSignedIn && (authUser?.role === 'customer' || authUser?.role === 'supplier');
+  const requiresWorkspaceSignIn =
+    !authLoading && ((!setupRequired && !isAuthSignedIn) || isPortalOnlyRole);
   const [rawActiveTab, setActiveTab] = useState<NavTab>('dashboard');
   const activeTab: NavTab =
     isStaffRole && STAFF_RESTRICTED_TABS.has(rawActiveTab) ? 'dashboard' : rawActiveTab;
@@ -446,26 +453,26 @@ export function AdminWorkspace() {
         rolesRes,
         inquiriesRes,
       ] = await Promise.all([
-        fetch('/api/posts'),
-        fetch('/api/settings'),
-        fetch('/api/categories'),
-        fetch('/api/products'),
-        fetch('/api/orders'),
-        fetch('/api/customers'),
-        fetch('/api/suppliers'),
-        fetch('/api/purchasing'),
-        fetch('/api/finance'),
-        fetch('/api/staff'),
-        fetch('/api/notifications'),
-        fetch('/api/media'),
-        fetch('/api/menus'),
-        fetch('/api/audit'),
-        fetch('/api/warehouses'),
-        fetch('/api/inventory/movements'),
-        fetch('/api/pages'),
-        fetch('/api/promotions'),
-        fetch('/api/roles'),
-        fetch('/api/inquiries'),
+        apiFetch('/api/posts'),
+        apiFetch('/api/settings'),
+        apiFetch('/api/categories'),
+        apiFetch('/api/products'),
+        apiFetch('/api/orders'),
+        apiFetch('/api/customers'),
+        apiFetch('/api/suppliers'),
+        apiFetch('/api/purchasing'),
+        apiFetch('/api/finance'),
+        apiFetch('/api/staff'),
+        apiFetch('/api/notifications'),
+        apiFetch('/api/media'),
+        apiFetch('/api/menus'),
+        apiFetch('/api/audit'),
+        apiFetch('/api/warehouses'),
+        apiFetch('/api/inventory/movements'),
+        apiFetch('/api/pages'),
+        apiFetch('/api/promotions'),
+        apiFetch('/api/roles'),
+        apiFetch('/api/inquiries'),
       ]);
       if (postsRes.ok) {
         const postsData = await postsRes.json();
@@ -629,28 +636,30 @@ export function AdminWorkspace() {
   }, []);
 
   useEffect(() => {
+    if (authLoading || requiresWorkspaceSignIn) return;
     let cancelled = false;
+    const init: RequestInit | undefined = isAuthSignedIn ? { cache: 'no-store' } : undefined;
     Promise.all([
-      fetch('/api/posts'),
-      fetch('/api/settings'),
-      fetch('/api/categories'),
-      fetch('/api/products'),
-      fetch('/api/orders'),
-      fetch('/api/customers'),
-      fetch('/api/suppliers'),
-      fetch('/api/purchasing'),
-      fetch('/api/finance'),
-      fetch('/api/staff'),
-      fetch('/api/notifications'),
-      fetch('/api/media'),
-      fetch('/api/menus'),
-      fetch('/api/audit'),
-      fetch('/api/warehouses'),
-      fetch('/api/inventory/movements'),
-      fetch('/api/pages'),
-      fetch('/api/promotions'),
-      fetch('/api/roles'),
-      fetch('/api/inquiries'),
+      apiFetch('/api/posts', init),
+      apiFetch('/api/settings', init),
+      apiFetch('/api/categories', init),
+      apiFetch('/api/products', init),
+      apiFetch('/api/orders', init),
+      apiFetch('/api/customers', init),
+      apiFetch('/api/suppliers', init),
+      apiFetch('/api/purchasing', init),
+      apiFetch('/api/finance', init),
+      apiFetch('/api/staff', init),
+      apiFetch('/api/notifications', init),
+      apiFetch('/api/media', init),
+      apiFetch('/api/menus', init),
+      apiFetch('/api/audit', init),
+      apiFetch('/api/warehouses', init),
+      apiFetch('/api/inventory/movements', init),
+      apiFetch('/api/pages', init),
+      apiFetch('/api/promotions', init),
+      apiFetch('/api/roles', init),
+      apiFetch('/api/inquiries', init),
     ])
       .then(
         async ([
@@ -676,6 +685,10 @@ export function AdminWorkspace() {
           inquiriesRes,
         ]) => {
           if (cancelled) return;
+          if (settingsRes.status === 401 || ordersRes.status === 401) {
+            void refreshStatus();
+            return;
+          }
           if (postsRes.ok) {
             const postsData = await postsRes.json();
             if (!cancelled && postsData.connected) {
@@ -825,7 +838,7 @@ export function AdminWorkspace() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [authLoading, isAuthSignedIn, requiresWorkspaceSignIn, refreshStatus]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -857,7 +870,7 @@ export function AdminWorkspace() {
       };
       setAuditLogs((prev) => [localEntry, ...prev]);
       if (dbConnected) {
-        void fetch('/api/audit', {
+        void apiFetch('/api/audit', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1000,7 +1013,7 @@ export function AdminWorkspace() {
     if (editingPost) {
       if (dbConnected) {
         try {
-          const res = await fetch(`/api/posts/${encodeURIComponent(editingPost.id)}`, {
+          const res = await apiFetch(`/api/posts/${encodeURIComponent(editingPost.id)}`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
@@ -1031,7 +1044,7 @@ export function AdminWorkspace() {
     } else {
       if (dbConnected) {
         try {
-          const res = await fetch('/api/posts', {
+          const res = await apiFetch('/api/posts', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ ...payload, author: 'Minh Tuấn' }),
@@ -1136,7 +1149,7 @@ export function AdminWorkspace() {
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
     if (dbConnected) {
       try {
-        await fetch('/api/notifications', { method: 'PATCH' });
+        await apiFetch('/api/notifications', { method: 'PATCH' });
       } catch {
         // Ignore network error
       }
@@ -1151,7 +1164,7 @@ export function AdminWorkspace() {
     );
     if (dbConnected) {
       try {
-        await fetch(`/api/notifications/${encodeURIComponent(item.id)}`, {
+        await apiFetch(`/api/notifications/${encodeURIComponent(item.id)}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ read: nextRead }),
@@ -1218,7 +1231,7 @@ export function AdminWorkspace() {
     async (scope: 'company' | 'config') => {
       if (dbConnected) {
         try {
-          await fetch('/api/settings', {
+          await apiFetch('/api/settings', {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(
@@ -1545,6 +1558,113 @@ export function AdminWorkspace() {
 
   const activeNavLabel = navItems.find((n) => n.id === activeTab)?.label ?? t('navOverview');
   const chartData = chartRange === '7d' ? REVENUE_7D : REVENUE_30D;
+
+  if (requiresWorkspaceSignIn) {
+    const portalHref = authUser?.role === 'supplier' ? '/supplier' : '/portal';
+    return (
+      <div className="relative flex min-h-screen w-full items-center justify-center p-4 text-slate-900 dark:text-slate-100">
+        <AnimatePresence>
+          {(authLoading || !splashMinDone) && (
+            <AppLoadingScreen variant="splash" phase="workspace" />
+          )}
+        </AnimatePresence>
+        <AppBackdrop grid />
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.2 }}
+          className="relative z-10 w-full max-w-md rounded-2xl border border-slate-200/80 bg-white/90 p-7 shadow-xl backdrop-blur-md dark:border-white/[0.08] dark:bg-[#11151d]/90"
+        >
+          <div className="mb-5 flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <BrandIcon size="md" />
+              <span className="font-display text-[15px] font-semibold tracking-tight text-slate-900 dark:text-white">
+                {t('brand')}
+              </span>
+            </div>
+            <ShieldCheck className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+          </div>
+
+          <h1 className="font-display text-xl font-semibold tracking-tight text-slate-900 dark:text-white">
+            {isPortalOnlyRole
+              ? locale === 'vi'
+                ? 'Khu vực quản trị nội bộ'
+                : 'Internal Admin Workspace'
+              : locale === 'vi'
+                ? 'Yêu cầu đăng nhập quản trị'
+                : 'Workspace Sign-In Required'}
+          </h1>
+
+          <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+            {isPortalOnlyRole
+              ? locale === 'vi'
+                ? 'Tài khoản hiện tại chỉ áp dụng cho cổng đối tác/khách hàng. Vui lòng chuyển sang cổng phù hợp hoặc đăng xuất để đổi sang tài khoản quản trị.'
+                : 'Your current account is scoped to the external portal. Open your portal below or sign out to switch to a staff or admin account.'
+              : locale === 'vi'
+                ? 'Hệ thống quản trị đã được bảo vệ bằng tài khoản. Vui lòng đăng nhập để truy cập dữ liệu vận hành, đơn hàng và cấu hình doanh nghiệp.'
+                : 'This workspace is protected by account authentication. Sign in with an administrator or staff account to access operational data and settings.'}
+          </p>
+
+          <div className="mt-6 flex flex-col gap-2.5">
+            {isPortalOnlyRole ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => router.push(portalHref)}
+                  className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 text-sm font-medium text-white transition-colors hover:bg-slate-800 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-100"
+                >
+                  <LogIn className="h-4 w-4" />
+                  {authUser?.role === 'supplier'
+                    ? locale === 'vi'
+                      ? 'Mở Cổng Nhà cung cấp'
+                      : 'Open Supplier Portal'
+                    : locale === 'vi'
+                      ? 'Mở Cổng Khách hàng'
+                      : 'Open Customer Portal'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void authLogout().then(() => router.push('/login'));
+                  }}
+                  className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/[0.08]"
+                >
+                  <LogOut className="h-4 w-4" />
+                  {locale === 'vi' ? 'Đăng xuất & đổi tài khoản' : 'Sign out & switch account'}
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => router.push('/login')}
+                className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 text-sm font-medium text-white transition-colors hover:bg-slate-800 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-100"
+              >
+                <LogIn className="h-4 w-4" />
+                {locale === 'vi' ? 'Đăng nhập TM-Admin' : 'Sign in to TM-Admin'}
+              </button>
+            )}
+          </div>
+
+          <div className="mt-5 flex items-center justify-between border-t border-slate-200/70 pt-4 text-xs text-slate-500 dark:border-white/[0.07] dark:text-slate-400">
+            <button
+              type="button"
+              onClick={() => router.push('/portal')}
+              className="transition-colors hover:text-slate-900 dark:hover:text-white"
+            >
+              {locale === 'vi' ? 'Cổng Khách hàng' : 'Customer Portal'}
+            </button>
+            <button
+              type="button"
+              onClick={() => router.push('/supplier')}
+              className="transition-colors hover:text-slate-900 dark:hover:text-white"
+            >
+              {locale === 'vi' ? 'Cổng Nhà cung cấp' : 'Supplier Portal'}
+            </button>
+          </div>
+        </motion.div>
+      </div>
+    );
+  }
 
   return (
     <div className="relative flex min-h-screen w-full text-slate-900 dark:text-slate-100">
@@ -2063,7 +2183,7 @@ export function AdminWorkspace() {
                 prev.map((p) => (p.id === promo.id ? { ...p, usedCount: nextUsed } : p))
               );
               if (dbConnected) {
-                void fetch(`/api/promotions/${encodeURIComponent(promo.id)}`, {
+                void apiFetch(`/api/promotions/${encodeURIComponent(promo.id)}`, {
                   method: 'PATCH',
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({ usedCount: nextUsed }),
@@ -2360,7 +2480,7 @@ export function AdminWorkspace() {
                       prev.map((p) => (p.id === item.id ? { ...p, status: nextStatus } : p))
                     );
                     if (dbConnected) {
-                      void fetch(`/api/posts/${encodeURIComponent(item.id)}`, {
+                      void apiFetch(`/api/posts/${encodeURIComponent(item.id)}`, {
                         method: 'PATCH',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ status: nextStatus }),
@@ -2945,7 +3065,7 @@ export function AdminWorkspace() {
           setPosts((prev) => prev.filter((p) => p.id !== targetId));
           setSelectedIds((prev) => prev.filter((id) => id !== targetId));
           if (dbConnected) {
-            void fetch(`/api/posts/${encodeURIComponent(targetId)}`, {
+            void apiFetch(`/api/posts/${encodeURIComponent(targetId)}`, {
               method: 'DELETE',
             });
           }

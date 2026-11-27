@@ -1,5 +1,6 @@
 'use client';
 
+import { apiFetch } from '@/lib/apiClient';
 import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
@@ -158,7 +159,7 @@ export function PurchasingView({
 
     if (dbConnected) {
       try {
-        const res = await fetch('/api/purchasing', {
+        const res = await apiFetch('/api/purchasing', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
@@ -199,7 +200,7 @@ export function PurchasingView({
 
     if (dbConnected) {
       try {
-        const res = await fetch(`/api/purchasing/${encodeURIComponent(po.id)}`, {
+        const res = await apiFetch(`/api/purchasing/${encodeURIComponent(po.id)}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ status: 'received' }),
@@ -246,7 +247,7 @@ export function PurchasingView({
     );
     if (detailPO?.id === po.id) setDetailPO({ ...po, status: 'cancelled' });
     if (dbConnected) {
-      void fetch(`/api/purchasing/${encodeURIComponent(po.id)}`, {
+      void apiFetch(`/api/purchasing/${encodeURIComponent(po.id)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: 'cancelled' }),
@@ -272,7 +273,7 @@ export function PurchasingView({
     if (editingSupplier) {
       if (dbConnected) {
         try {
-          const res = await fetch(`/api/suppliers/${encodeURIComponent(editingSupplier.id)}`, {
+          const res = await apiFetch(`/api/suppliers/${encodeURIComponent(editingSupplier.id)}`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
@@ -298,7 +299,7 @@ export function PurchasingView({
     } else {
       if (dbConnected) {
         try {
-          const res = await fetch('/api/suppliers', {
+          const res = await apiFetch('/api/suppliers', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
@@ -1078,7 +1079,7 @@ export function PurchasingView({
           const id = deleteSupplierTarget.id;
           setSuppliers((prev) => prev.filter((s) => s.id !== id));
           if (dbConnected) {
-            void fetch(`/api/suppliers/${encodeURIComponent(id)}`, { method: 'DELETE' });
+            void apiFetch(`/api/suppliers/${encodeURIComponent(id)}`, { method: 'DELETE' });
           }
           showToast(t('toastDeletedSupplier'));
           setDeleteSupplierTarget(null);

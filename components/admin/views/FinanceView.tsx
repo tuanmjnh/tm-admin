@@ -1,5 +1,6 @@
 'use client';
 
+import { apiFetch } from '@/lib/apiClient';
 import React, { useMemo, useState } from 'react';
 import {
   ArrowDownLeft,
@@ -111,7 +112,7 @@ export function FinanceView({
     if (editing) {
       if (dbConnected) {
         try {
-          const res = await fetch(`/api/finance/${encodeURIComponent(editing.id)}`, {
+          const res = await apiFetch(`/api/finance/${encodeURIComponent(editing.id)}`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
@@ -135,7 +136,7 @@ export function FinanceView({
     } else {
       if (dbConnected) {
         try {
-          const res = await fetch('/api/finance', {
+          const res = await apiFetch('/api/finance', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
@@ -172,7 +173,7 @@ export function FinanceView({
       prev.map((x) => (x.id === tx.id ? { ...x, status: 'completed' } : x))
     );
     if (dbConnected) {
-      void fetch(`/api/finance/${encodeURIComponent(tx.id)}`, {
+      void apiFetch(`/api/finance/${encodeURIComponent(tx.id)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: 'completed' }),
@@ -679,7 +680,7 @@ export function FinanceView({
           const id = deleteTarget.id;
           setTransactions((prev) => prev.filter((x) => x.id !== id));
           if (dbConnected) {
-            void fetch(`/api/finance/${encodeURIComponent(id)}`, { method: 'DELETE' });
+            void apiFetch(`/api/finance/${encodeURIComponent(id)}`, { method: 'DELETE' });
           }
           showToast(t('toastDeletedTx'));
           setDeleteTarget(null);

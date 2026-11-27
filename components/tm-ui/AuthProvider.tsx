@@ -1,6 +1,7 @@
 'use client';
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { setClientAuthToken } from '@/lib/apiClient';
 
 export type ClientAccountRole = 'admin' | 'staff' | 'customer' | 'supplier';
 
@@ -57,6 +58,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [hubConfigured, setHubConfigured] = useState<boolean>(false);
   const [hubLoginUrl, setHubLoginUrl] = useState<string | null>(null);
 
+  const updateSessionToken = useCallback((nextToken: string | null) => {
+    setClientAuthToken(nextToken);
+    setToken(nextToken);
+  }, []);
+
+  useEffect(() => {
+    setClientAuthToken(token);
+  }, [token]);
+
   const getAuthHeader = useCallback((): Record<string, string> => {
     return token ? { Authorization: `Bearer ${token}` } : {};
   }, [token]);
@@ -76,7 +86,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (data.authenticated && data.user) {
         setUser(data.user as AuthUser);
       } else if (token) {
-        setToken(null);
+        updateSessionToken(null);
         setUser(null);
       }
     } catch {
@@ -84,7 +94,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setLoading(false);
     }
-  }, [token]);
+  }, [token, updateSessionToken]);
 
   useEffect(() => {
     let cancelled = false;
@@ -112,25 +122,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  const login = useCallback(async (email: string, password: string): Promise<AuthResult> => {
-    try {
-      const res = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data?.ok || !data.token || !data.user) {
-        return { ok: false, error: data?.error || 'Sign-in failed' };
+  const login = useCallback(
+    async (email: string, password: string): Promise<AuthResult> => {
+      try {
+        const res = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data?.ok || !data.token || !data.user) {
+          return { ok: false, error: data?.error || 'Sign-in failed' };
+        }
+        updateSessionToken(data.token as string);
+        setUser(data.user as AuthUser);
+        setSetupRequired(false);
+        return { ok: true, homeRoute: data.homeRoute as '/' | '/portal' | '/supplier' };
+      } catch {
+        return { ok: false, error: 'Unable to reach authentication service' };
       }
-      setToken(data.token as string);
-      setUser(data.user as AuthUser);
-      setSetupRequired(false);
-      return { ok: true, homeRoute: data.homeRoute as '/' | '/portal' | '/supplier' };
-    } catch {
-      return { ok: false, error: 'Unable to reach authentication service' };
-    }
-  }, []);
+    },
+    [updateSessionToken]
+  );
 
   const setupAdmin = useCallback(
     async (email: string, displayName: string, password: string): Promise<AuthResult> => {
@@ -144,7 +157,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (!res.ok || !data?.ok || !data.token || !data.user) {
           return { ok: false, error: data?.error || 'Setup failed' };
         }
-        setToken(data.token as string);
+        updateSessionToken(data.token as string);
         setUser(data.user as AuthUser);
         setSetupRequired(false);
         return { ok: true, homeRoute: '/' };
@@ -152,7 +165,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, error: 'Unable to complete admin setup' };
       }
     },
-    []
+    [updateSessionToken]
   );
 
   const registerPortal = useCallback(
@@ -173,14 +186,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (!res.ok || !data?.ok || !data.token || !data.user) {
           return { ok: false, error: data?.error || 'Registration failed' };
         }
-        setToken(data.token as string);
+        updateSessionToken(data.token as string);
         setUser(data.user as AuthUser);
         return { ok: true, homeRoute: data.homeRoute as '/portal' | '/supplier' };
       } catch {
         return { ok: false, error: 'Unable to register portal account' };
       }
     },
-    []
+    [updateSessionToken]
   );
 
   const refreshSession = useCallback(async (): Promise<boolean> => {
@@ -193,14 +206,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
       if (!res.ok) {
         if (res.status === 401) {
-          setToken(null);
+          updateSessionToken(null);
           setUser(null);
         }
         return false;
       }
       const data = await res.json();
       if (data?.ok && data.token && data.user) {
-        setToken(data.token as string);
+        updateSessionToken(data.token as string);
         setUser(data.user as AuthUser);
         return true;
       }
@@ -208,11 +221,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch {
       return false;
     }
-  }, [token]);
+  }, [token, updateSessionToken]);
 
   const logout = useCallback(async () => {
     const activeToken = token;
-    setToken(null);
+    updateSessionToken(null);
     setUser(null);
     if (activeToken) {
       try {
@@ -224,7 +237,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // Ignore network error on logout
       }
     }
-  }, [token]);
+  }, [token, updateSessionToken]);
 
   const value = useMemo<AuthContextValue>(
     () => ({

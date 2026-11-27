@@ -1,5 +1,6 @@
 'use client';
 
+import { apiFetch } from '@/lib/apiClient';
 import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
@@ -112,7 +113,7 @@ export function OrdersView({
 
     if (dbConnected) {
       try {
-        const res = await fetch(`/api/orders/${encodeURIComponent(order.id)}`, {
+        const res = await apiFetch(`/api/orders/${encodeURIComponent(order.id)}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(patch),
@@ -215,7 +216,7 @@ export function OrdersView({
           typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
             ? `ord-${crypto.randomUUID()}`
             : `ord-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-        const res = await fetch('/api/orders', {
+        const res = await apiFetch('/api/orders', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
