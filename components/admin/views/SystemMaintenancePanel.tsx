@@ -176,7 +176,7 @@ export function SystemMaintenancePanel({ showToast }: SystemMaintenancePanelProp
       <BentoCard solid>
         <div className="flex flex-col items-start justify-between gap-4 py-4 sm:flex-row sm:items-center">
           <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-300">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-slate-50 text-slate-600 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-300">
               <Lock className="h-4 w-4" />
             </div>
             <div className="space-y-1">
@@ -191,7 +191,7 @@ export function SystemMaintenancePanel({ showToast }: SystemMaintenancePanelProp
           <button
             type="button"
             onClick={() => router.push('/login')}
-            className="inline-flex min-h-[40px] shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white transition-colors hover:bg-indigo-500"
+            className="btn-glass-primary min-h-[40px] shrink-0 gap-2 px-4"
           >
             {t('accountsSignInBtn')}
           </button>
@@ -321,7 +321,7 @@ export function SystemMaintenancePanel({ showToast }: SystemMaintenancePanelProp
                 type="button"
                 onClick={() => void fetchReport()}
                 disabled={loading}
-                className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
+                className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-md border border-slate-200 px-3 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
               >
                 <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
                 <span>{locale === 'vi' ? 'Làm mới' : 'Refresh'}</span>
@@ -334,7 +334,7 @@ export function SystemMaintenancePanel({ showToast }: SystemMaintenancePanelProp
                   downloadJson('tm-admin-maintenance-diagnostics.json', report);
                   showToast(t('toastJsonDownloaded'));
                 }}
-                className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-45 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
+                className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-md border border-slate-200 px-3 text-xs font-normal text-slate-700 hover:bg-slate-100 disabled:opacity-45 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
               >
                 <FileJson className="h-3.5 w-3.5" />
                 <span>{t('maintExportReport')}</span>
@@ -435,7 +435,7 @@ export function SystemMaintenancePanel({ showToast }: SystemMaintenancePanelProp
                 // Ignore transient error
               }
             }}
-            className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:text-slate-200 dark:hover:bg-white/10"
+            className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md border border-slate-200 px-3 text-xs font-normal text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:text-slate-200 dark:hover:bg-white/10"
           >
             <Download className="h-3.5 w-3.5" />
             <span>{locale === 'vi' ? 'Tải OpenAPI JSON' : 'Download OpenAPI'}</span>
@@ -453,7 +453,7 @@ export function SystemMaintenancePanel({ showToast }: SystemMaintenancePanelProp
           ].map((ep) => (
             <div
               key={ep.path}
-              className="flex items-center justify-between gap-2 rounded-lg border border-slate-200/80 px-3 py-2 dark:border-white/[0.08]"
+              className="flex items-center justify-between gap-2 rounded-md border border-slate-200/80 px-3 py-2 dark:border-white/[0.08]"
             >
               <div className="min-w-0">
                 <p className="truncate font-mono text-xs text-slate-800 dark:text-slate-100">

@@ -13,14 +13,27 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 function serializeCompany(doc: CompanyDoc) {
+  const raw = doc as unknown as Record<string, unknown>;
+  const cName = mapToRecord(doc.companyName);
+  const companyName =
+    Object.keys(cName).length > 0 ? cName : mapToRecord(raw.name as Map<string, string>);
+  const shortNameMap = mapToRecord(raw.shortName as Map<string, string>);
+  const brandName =
+    (typeof raw.brandName === 'string' && raw.brandName.trim()) ||
+    shortNameMap.vi ||
+    shortNameMap.en ||
+    '';
+  const aboutMap = mapToRecord(doc.about);
+  const about = Object.keys(aboutMap).length > 0 ? aboutMap : mapToRecord(raw.desc as Map<string, string>);
+
   return {
-    companyName: mapToRecord(doc.companyName),
-    brandName: doc.brandName,
-    taxCode: doc.taxCode,
-    email: doc.email,
-    phone: doc.phone,
-    address: doc.address,
-    about: mapToRecord(doc.about),
+    companyName,
+    brandName,
+    taxCode: String(raw.taxCode ?? ''),
+    email: String(raw.email ?? ''),
+    phone: String(raw.phone ?? ''),
+    address: String(raw.address ?? ''),
+    about,
   };
 }
 

@@ -7,8 +7,6 @@ import {
   Cloud,
   Database,
   Edit3,
-  Eye,
-  EyeOff,
   HardDrive,
   KeyRound,
   Plus,
@@ -30,6 +28,7 @@ import { useAuth } from '@/components/tm-ui/AuthProvider';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
+import { ProviderBadge } from '@/components/tm-ui/ProviderBadge';
 import { ConfirmModal, ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import { Badge } from '@/components/ui/badge';
@@ -42,7 +41,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
-import { AppInput } from '@/components/ui/input';
+import { AppInput, AppPasswordInput } from '@/components/ui/input';
 
 interface ProvidersViewProps {
   group: ProviderGroup;
@@ -54,15 +53,6 @@ interface DraftState {
   config: Record<string, string>;
   secrets: Record<string, string>;
 }
-
-const CORE_ENV_VARS = [
-  { key: 'MONGODB_URI', scope: 'Database' },
-  { key: 'MONGODB_DB_NAME', scope: 'Database' },
-  { key: 'APP_URL', scope: 'Runtime URL' },
-  { key: 'TM_TENANT_CODE', scope: 'Multi-Tenant Brand' },
-  { key: 'ADMIN_PASSCODE', scope: 'Bootstrap Auth' },
-  { key: 'TM_ADMIN_SERVICE_KEY', scope: 'Service S2S Key' },
-];
 
 function isProviderConnected(item: ProviderAdminDTO): boolean {
   const hasSecret = Object.values(item.secrets).some((s) => s.configured);
@@ -80,7 +70,6 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
   const [saving, setSaving] = useState<boolean>(false);
   const [testingKey, setTestingKey] = useState<string | null>(null);
   const [testResults, setTestResults] = useState<Record<string, { ok: boolean; message: string }>>({});
-  const [revealedInputs, setRevealedInputs] = useState<Record<string, boolean>>({});
 
   // Slideover (Update) & Modal (Add) & Confirm (Disconnect)
   const [editingKey, setEditingKey] = useState<string | null>(null);
@@ -363,8 +352,6 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
 
       {def.secretFields.map((field) => {
         const status = item?.secrets[field.key];
-        const inputId = `${def.key}:${field.key}`;
-        const revealed = Boolean(revealedInputs[inputId]);
 
         return (
           <div
@@ -394,36 +381,24 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
               )}
             </div>
 
-            <div className="relative flex items-center">
-              <AppInput
-                type={revealed ? 'text' : 'password'}
-                value={draft.secrets[field.key] ?? ''}
-                placeholder={
-                  status?.configured
-                    ? isVi
-                      ? 'Nhập key mới để ghi đè (để trống nếu giữ nguyên)'
-                      : 'Enter new key to override (leave blank to keep)'
-                    : field.placeholder || '••••••••'
-                }
-                onChange={(e) =>
-                  setDraft((prev) => ({
-                    ...prev,
-                    secrets: { ...prev.secrets, [field.key]: e.target.value },
-                  }))
-                }
-                autoComplete="new-password"
-                className="h-9 w-full rounded-lg border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] pr-9 pl-3 font-mono text-xs text-slate-900 placeholder:text-slate-400 outline-none focus:border-indigo-500 dark:text-slate-100"
-              />
-              <button
-                type="button"
-                onClick={() =>
-                  setRevealedInputs((prev) => ({ ...prev, [inputId]: !prev[inputId] }))
-                }
-                className="absolute right-2.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-              >
-                {revealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-              </button>
-            </div>
+            <AppPasswordInput
+              value={draft.secrets[field.key] ?? ''}
+              placeholder={
+                status?.configured
+                  ? isVi
+                    ? 'Nhập key mới để ghi đè (để trống nếu giữ nguyên)'
+                    : 'Enter new key to override (leave blank to keep)'
+                  : field.placeholder || '••••••••'
+              }
+              onChange={(e) =>
+                setDraft((prev) => ({
+                  ...prev,
+                  secrets: { ...prev.secrets, [field.key]: e.target.value },
+                }))
+              }
+              autoComplete="new-password"
+              className="h-9 w-full rounded-lg border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] pl-3 font-mono text-xs text-slate-900 placeholder:text-slate-400 outline-none focus:border-indigo-500 dark:text-slate-100"
+            />
           </div>
         );
       })}
@@ -535,7 +510,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
               <button
                 type="button"
                 onClick={openAddModal}
-                className="mt-4 inline-flex h-9 items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 text-xs font-medium text-white hover:bg-indigo-500"
+                className="btn-glass-primary mt-4 h-9 gap-1.5 px-3.5"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>{isVi ? 'Thêm Provider' : 'Add Provider'}</span>
@@ -553,8 +528,6 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
                 key={item.key}
                 span={6}
                 spanSm={6}
-                title={item.name}
-                subtitle={isVi ? item.descriptionVi : item.description}
                 action={
                   <div className="flex items-center gap-1.5">
                     <Badge variant={item.enabled ? 'success' : 'default'}>
@@ -565,6 +538,17 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
                 }
               >
                 <div className="space-y-3">
+                  <div className="flex items-start gap-2.5">
+                    <ProviderBadge providerKey={item.key} display="icon" size="md" />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-display text-xs font-medium text-slate-900 dark:text-white">
+                        {item.name}
+                      </p>
+                      <p className="mt-0.5 line-clamp-2 text-[11px] text-slate-500 dark:text-slate-400">
+                        {isVi ? item.descriptionVi : item.description}
+                      </p>
+                    </div>
+                  </div>
                   {/* Config & Secret summary */}
                   <div className="space-y-1.5 rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/50 p-2.5 text-xs">
                     {configEntries.map(([k, v]) => (
@@ -612,7 +596,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
                         type="button"
                         onClick={() => void handleTestProvider(item.key)}
                         disabled={testingKey === item.key}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--tm-hairline-strong)] px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-[var(--tm-surface-subtle)] dark:text-slate-200"
+                        className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--tm-hairline-strong)] px-2.5 text-xs font-normal text-slate-700 transition-colors hover:bg-[var(--tm-surface-subtle)] dark:text-slate-200"
                       >
                         <Sparkles className={cn('h-3.5 w-3.5', testingKey === item.key && 'animate-pulse')} />
                         <span>{isVi ? 'Kiểm tra' : 'Test'}</span>
@@ -641,33 +625,6 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
           })
         )}
 
-        {/* Core .env Reference Card */}
-        <BentoCard
-          span={12}
-          spanSm={6}
-          title={isVi ? 'Tham chiếu biến môi trường (.env Core)' : 'Core Environment Reference (.env)'}
-          subtitle={
-            isVi
-              ? 'Các biến hạ tầng cốt lõi giữ ở server/deploy; toàn bộ API Key tích hợp được quản lý qua Modal & Slideover.'
-              : 'Core bootstrap variables stay in server .env; integration API keys are managed dynamically.'
-          }
-        >
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
-            {CORE_ENV_VARS.map((envItem) => (
-              <div
-                key={envItem.key}
-                className="flex items-center justify-between rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/50 px-3 py-2"
-              >
-                <span className="font-mono text-xs font-medium text-slate-800 dark:text-slate-200">
-                  {envItem.key}
-                </span>
-                <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {envItem.scope}
-                </span>
-              </div>
-            ))}
-          </div>
-        </BentoCard>
       </BentoGrid>
 
       {/* Add Provider Modal */}
@@ -685,7 +642,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
             <button
               type="button"
               onClick={() => setAddModalOpen(false)}
-              className="h-9 rounded-lg border border-[var(--tm-hairline-strong)] px-3.5 text-xs font-medium text-slate-700 hover:bg-[var(--tm-surface-subtle)] dark:text-slate-200"
+              className="h-9 rounded-md border border-[var(--tm-hairline-strong)] px-3.5 text-xs font-normal text-slate-700 hover:bg-[var(--tm-surface-subtle)] dark:text-slate-200"
             >
               {isVi ? 'Hủy' : 'Cancel'}
             </button>
@@ -698,7 +655,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
                   if (ok) setAddModalOpen(false);
                 });
               }}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-60"
+              className="btn-glass-primary h-9 gap-1.5 px-4 disabled:opacity-60"
             >
               <Save className="h-3.5 w-3.5" />
               <span>{saving ? (isVi ? 'Đang lưu...' : 'Saving...') : isVi ? 'Kết nối & Lưu' : 'Connect & Save'}</span>
@@ -718,7 +675,11 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
               <SelectContent>
                 {(availableToAdd.length > 0 ? availableToAdd : items).map((opt) => (
                   <SelectItem key={opt.key} value={opt.key}>
-                    {opt.name} ({opt.badge})
+                    <ProviderBadge
+                      providerKey={opt.key}
+                      label={`${opt.name} (${opt.badge})`}
+                      size="sm"
+                    />
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -741,7 +702,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
             <button
               type="button"
               onClick={() => setEditingKey(null)}
-              className="h-9 rounded-lg border border-[var(--tm-hairline-strong)] px-3.5 text-xs font-medium text-slate-700 hover:bg-[var(--tm-surface-subtle)] dark:text-slate-200"
+              className="h-9 rounded-md border border-[var(--tm-hairline-strong)] px-3.5 text-xs font-normal text-slate-700 hover:bg-[var(--tm-surface-subtle)] dark:text-slate-200"
             >
               {isVi ? 'Đóng' : 'Close'}
             </button>
@@ -754,7 +715,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
                   if (ok) setEditingKey(null);
                 });
               }}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-60"
+              className="btn-glass-primary h-9 gap-1.5 px-4 disabled:opacity-60"
             >
               <Save className="h-3.5 w-3.5" />
               <span>{saving ? (isVi ? 'Đang lưu...' : 'Saving...') : isVi ? 'Lưu thay đổi' : 'Save Changes'}</span>

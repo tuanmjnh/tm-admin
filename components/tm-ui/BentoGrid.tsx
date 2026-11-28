@@ -82,10 +82,10 @@ export function BentoCard({
       )}
     >
       {(title || action) && (
-        <header className="flex shrink-0 items-center justify-between gap-3 px-4 pt-4 pb-2.5">
+        <header className="flex shrink-0 items-center justify-between gap-3 px-4 pt-4 pb-2.5 sm:px-5 sm:pt-5">
           <div className="min-w-0">
             {title && (
-              <h2 className="font-display truncate text-[14px] font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+              <h2 className="font-display truncate text-xs font-medium tracking-tight text-slate-900 sm:text-sm dark:text-slate-100">
                 {title}
               </h2>
             )}
@@ -103,7 +103,7 @@ export function BentoCard({
           'min-h-0 flex-1',
           flush
             ? ''
-            : bodyClassName || (title || action ? 'px-4 pb-4' : 'flex flex-col justify-center p-4')
+            : bodyClassName || (title || action ? 'px-4 pb-4 sm:px-5 sm:pb-5' : 'flex flex-col justify-center p-4 sm:p-5')
         )}
       >
         {children}

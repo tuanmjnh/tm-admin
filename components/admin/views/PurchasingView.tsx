@@ -83,6 +83,8 @@ export function PurchasingView({
     received: { text: t('poStatusReceived'), color: 'text-emerald-600 dark:text-emerald-400' },
     cancelled: { text: t('poStatusCancelled'), color: 'text-slate-400' },
   };
+  const getPoStatusMeta = (st: unknown) =>
+    poStatusMeta[st as PurchaseOrderItem['status']] ?? poStatusMeta.draft;
 
   const openCreatePO = () => {
     const firstProd = products[0];
@@ -490,8 +492,8 @@ export function PurchasingView({
       label: t('colStatus'),
       widthClass: 'w-32',
       render: (item) => (
-        <span className={cn('text-xs font-medium', poStatusMeta[item.status].color)}>
-          {poStatusMeta[item.status].text}
+        <span className={cn('text-xs font-medium', getPoStatusMeta(item.status).color)}>
+          {getPoStatusMeta(item.status).text}
         </span>
       ),
     },
@@ -668,8 +670,8 @@ export function PurchasingView({
                 <div className="shrink-0">{actionsMenu}</div>
               </div>
               <div className="mt-3 flex items-center justify-between border-t border-slate-200/70 pt-2.5 text-xs dark:border-white/[0.06]">
-                <span className={cn('font-medium', poStatusMeta[item.status].color)}>
-                  {poStatusMeta[item.status].text}
+                <span className={cn('font-medium', getPoStatusMeta(item.status).color)}>
+                  {getPoStatusMeta(item.status).text}
                 </span>
                 <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
                   {formatVnd(item.total, locale)}
@@ -737,7 +739,7 @@ export function PurchasingView({
         title={detailPO ? `${t('poDetailTitle')} ${detailPO.poCode}` : ''}
         description={
           detailPO
-            ? `${detailPO.supplierName} · ${poStatusMeta[detailPO.status].text}`
+            ? `${detailPO.supplierName} · ${getPoStatusMeta(detailPO.status).text}`
             : undefined
         }
         size="md"
@@ -748,14 +750,14 @@ export function PurchasingView({
               <button
                 type="button"
                 onClick={() => void handleCancelPO(detailPO)}
-                className="min-h-[40px] rounded-lg border border-slate-200 px-3.5 text-xs font-medium text-red-600 hover:bg-red-50 dark:border-white/10 dark:text-red-400 dark:hover:bg-red-500/10"
+                className="min-h-[40px] rounded-md border border-slate-200 px-3.5 text-xs font-normal text-red-600 hover:bg-red-50 dark:border-white/10 dark:text-red-400 dark:hover:bg-red-500/10"
               >
                 {t('poCancelAction')}
               </button>
               <button
                 type="button"
                 onClick={() => void handleReceivePO(detailPO)}
-                className="min-h-[40px] rounded-lg bg-emerald-600 px-4 text-xs font-medium text-white hover:bg-emerald-500"
+                className="min-h-[40px] rounded-md bg-emerald-600 px-4 text-xs font-normal text-white hover:bg-emerald-500"
               >
                 {t('poReceiveAction')}
               </button>
@@ -814,7 +816,7 @@ export function PurchasingView({
             <button
               type="button"
               onClick={() => setCreatePOOpen(false)}
-              className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
+              className="min-h-[40px] rounded-md border border-slate-200 px-4 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
             >
               {t('cancel')}
             </button>
@@ -822,7 +824,7 @@ export function PurchasingView({
               type="button"
               disabled={!poSupplierId || resolvedPoLines.length === 0}
               onClick={() => void handleCreatePO()}
-              className="min-h-[40px] rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-45"
+              className="btn-glass-primary min-h-[40px] px-4 disabled:opacity-45"
             >
               {t('actionCreatePO')}
             </button>
@@ -973,7 +975,7 @@ export function PurchasingView({
             <button
               type="button"
               onClick={() => setSupplierFormOpen(false)}
-              className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
+              className="min-h-[40px] rounded-md border border-slate-200 px-4 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
             >
               {t('cancel')}
             </button>
@@ -981,7 +983,7 @@ export function PurchasingView({
               type="button"
               disabled={!supName.trim()}
               onClick={() => void handleSaveSupplier()}
-              className="min-h-[40px] rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-45"
+              className="btn-glass-primary min-h-[40px] px-4 disabled:opacity-45"
             >
               {t('save')}
             </button>

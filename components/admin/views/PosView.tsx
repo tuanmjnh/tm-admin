@@ -648,7 +648,7 @@ export function PosView({
         type="button"
         disabled={cart.length === 0 || submitting}
         onClick={() => void handleCompleteSale()}
-        className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 text-sm font-medium text-white transition-colors hover:bg-indigo-500 disabled:opacity-45"
+        className="btn-glass-primary min-h-[44px] w-full gap-2 px-4 text-sm disabled:opacity-45"
       >
         <Check className="h-4 w-4" />
         <span>{t('posCheckoutBtn')}</span>
@@ -804,7 +804,7 @@ export function PosView({
             <button
               type="button"
               onClick={() => window.print()}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-200 dark:hover:bg-white/8"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-md border border-slate-200 px-4 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-200 dark:hover:bg-white/8"
             >
               <Printer className="h-3.5 w-3.5" />
               <span>{t('posPrintReceipt')}</span>
@@ -812,7 +812,7 @@ export function PosView({
             <button
               type="button"
               onClick={() => setReceipt(null)}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white hover:bg-indigo-500"
+              className="btn-glass-primary min-h-[40px] gap-1.5 px-4"
             >
               <Check className="h-3.5 w-3.5" />
               <span>{t('posNewSale')}</span>

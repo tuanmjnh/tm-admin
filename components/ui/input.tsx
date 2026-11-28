@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import { Eye, EyeOff } from 'lucide-react';
 import { z } from 'zod';
 import { cn } from '@/lib/utils';
 
@@ -23,6 +24,7 @@ const NON_TEXT_TYPES = new Set([
 export interface AppInputProps extends React.InputHTMLAttributes<HTMLInputElement> {
   showCount?: boolean;
   zodSchema?: z.ZodType<string>;
+  endAdornment?: React.ReactNode;
 }
 
 export const AppInput = React.forwardRef<HTMLInputElement, AppInputProps>(
@@ -37,6 +39,7 @@ export const AppInput = React.forwardRef<HTMLInputElement, AppInputProps>(
       required,
       showCount,
       zodSchema,
+      endAdornment,
       onChange,
       onBlur,
       ...props
@@ -83,20 +86,42 @@ export const AppInput = React.forwardRef<HTMLInputElement, AppInputProps>(
     );
 
     if (!shouldShowCount) {
+      if (!endAdornment) {
+        return (
+          <input
+            ref={ref}
+            type={type}
+            value={value}
+            defaultValue={defaultValue}
+            maxLength={maxLength}
+            minLength={minLength}
+            required={required}
+            onChange={onChange}
+            onBlur={onBlur}
+            className={className}
+            {...props}
+          />
+        );
+      }
       return (
-        <input
-          ref={ref}
-          type={type}
-          value={value}
-          defaultValue={defaultValue}
-          maxLength={maxLength}
-          minLength={minLength}
-          required={required}
-          onChange={onChange}
-          onBlur={onBlur}
-          className={className}
-          {...props}
-        />
+        <div className="relative flex w-full items-center">
+          <input
+            ref={ref}
+            type={type}
+            value={value}
+            defaultValue={defaultValue}
+            maxLength={maxLength}
+            minLength={minLength}
+            required={required}
+            onChange={onChange}
+            onBlur={onBlur}
+            className={cn(className, 'pr-10')}
+            {...props}
+          />
+          <div className="absolute right-2.5 top-1/2 flex -translate-y-1/2 items-center">
+            {endAdornment}
+          </div>
+        </div>
       );
     }
 
@@ -104,30 +129,38 @@ export const AppInput = React.forwardRef<HTMLInputElement, AppInputProps>(
 
     return (
       <div className="w-full">
-        <input
-          ref={ref}
-          type={type}
-          value={value}
-          defaultValue={defaultValue}
-          maxLength={effectiveMax}
-          minLength={minLength}
-          required={required}
-          aria-invalid={Boolean(zodError) || undefined}
-          onChange={(e) => {
-            setInternalLen(e.target.value.length);
-            validateValue(e.target.value, false);
-            onChange?.(e);
-          }}
-          onBlur={(e) => {
-            validateValue(e.target.value, true);
-            onBlur?.(e);
-          }}
-          className={cn(
-            className,
-            zodError && '!border-rose-500 focus:!border-rose-500'
+        <div className="relative flex w-full items-center">
+          <input
+            ref={ref}
+            type={type}
+            value={value}
+            defaultValue={defaultValue}
+            maxLength={effectiveMax}
+            minLength={minLength}
+            required={required}
+            aria-invalid={Boolean(zodError) || undefined}
+            onChange={(e) => {
+              setInternalLen(e.target.value.length);
+              validateValue(e.target.value, false);
+              onChange?.(e);
+            }}
+            onBlur={(e) => {
+              validateValue(e.target.value, true);
+              onBlur?.(e);
+            }}
+            className={cn(
+              className,
+              endAdornment && 'pr-10',
+              zodError && '!border-rose-500 focus:!border-rose-500'
+            )}
+            {...props}
+          />
+          {endAdornment && (
+            <div className="absolute right-2.5 top-1/2 flex -translate-y-1/2 items-center">
+              {endAdornment}
+            </div>
           )}
-          {...props}
-        />
+        </div>
         <div className="mt-1 flex items-center justify-between gap-2 px-0.5">
           <span className="truncate text-[10px] text-rose-500">{zodError}</span>
           <span
@@ -148,3 +181,32 @@ export const AppInput = React.forwardRef<HTMLInputElement, AppInputProps>(
   }
 );
 AppInput.displayName = 'AppInput';
+
+export type AppPasswordInputProps = Omit<AppInputProps, 'type' | 'endAdornment'>;
+
+export const AppPasswordInput = React.forwardRef<HTMLInputElement, AppPasswordInputProps>(
+  ({ className, ...props }, ref) => {
+    const [revealed, setRevealed] = React.useState(false);
+
+    return (
+      <AppInput
+        ref={ref}
+        type={revealed ? 'text' : 'password'}
+        className={className}
+        endAdornment={
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label={revealed ? 'Hide value' : 'Show value'}
+            onClick={() => setRevealed((prev) => !prev)}
+            className="inline-flex h-6 w-6 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-slate-200/60 hover:text-slate-600 dark:hover:bg-white/10 dark:hover:text-slate-200"
+          >
+            {revealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+          </button>
+        }
+        {...props}
+      />
+    );
+  }
+);
+AppPasswordInput.displayName = 'AppPasswordInput';

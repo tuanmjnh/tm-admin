@@ -24,7 +24,7 @@ import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import type { PageAction } from '@/components/tm-ui/types';
 import { AppSelect } from '@/components/ui/select';
-import { AppInput } from '@/components/ui/input';
+import { AppInput, AppPasswordInput } from '@/components/ui/input';
 
 export interface SystemAccountItem {
   id: string;
@@ -303,7 +303,7 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
       <BentoCard solid>
         <div className="flex flex-col items-start justify-between gap-4 py-4 sm:flex-row sm:items-center">
           <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-300">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-slate-50 text-slate-600 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-300">
               <Lock className="h-4 w-4" />
             </div>
             <div className="space-y-1">
@@ -318,7 +318,7 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
           <button
             type="button"
             onClick={() => router.push('/login')}
-            className="inline-flex min-h-[40px] shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white transition-colors hover:bg-indigo-500"
+            className="btn-glass-primary min-h-[40px] shrink-0 gap-2 px-4"
           >
             {t('accountsSignInBtn')}
           </button>
@@ -368,7 +368,7 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
               type="button"
               onClick={() => void loadAccounts()}
               aria-label="Reload accounts"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-slate-200 text-slate-600 transition-colors hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
             >
               <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
             </button>
@@ -382,7 +382,7 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
                 });
                 showToast(t('toastJsonDownloaded'));
               }}
-              className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
+              className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-md border border-slate-200 px-3 text-xs font-normal text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
             >
               <FileJson className="h-3.5 w-3.5" />
               <span>{t('actionExportJson')}</span>
@@ -390,7 +390,7 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
             <button
               type="button"
               onClick={openCreate}
-              className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg bg-indigo-600 px-3.5 text-xs font-medium text-white transition-colors hover:bg-indigo-500"
+              className="btn-glass-primary h-9 gap-1.5 px-3.5"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>{t('accountsCreateBtn')}</span>
@@ -536,7 +536,7 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
             <button
               type="button"
               onClick={() => setFormOpen(false)}
-              className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
+              className="min-h-[40px] rounded-md border border-slate-200 px-4 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
             >
               {t('cancel')}
             </button>
@@ -549,7 +549,7 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
                 (Boolean(editing) && draftPassword.length > 0 && draftPassword.length < 8)
               }
               onClick={() => void handleSave()}
-              className="min-h-[40px] rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-45"
+              className="btn-glass-primary min-h-[40px] px-4 disabled:opacity-45"
             >
               {t('save')}
             </button>

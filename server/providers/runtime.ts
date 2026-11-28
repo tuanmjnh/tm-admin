@@ -66,6 +66,29 @@ function mapToPlainObject(mapLike: unknown): Record<string, string> {
   return {};
 }
 
+function parseCloudinaryEnvUrl(): { cloudName: string; apiKey: string; apiSecret: string } {
+  const raw = process.env.CLOUDINARY_URL?.trim() || '';
+  const match = raw.match(/^cloudinary:\/\/([^:]+):([^@]+)@(.+)$/);
+  if (!match) return { cloudName: '', apiKey: '', apiSecret: '' };
+  return {
+    apiKey: decodeURIComponent(match[1]),
+    apiSecret: decodeURIComponent(match[2]),
+    cloudName: match[3].trim(),
+  };
+}
+
+function getProviderEnvFallback(defKey: string, fieldKey: string, envVar?: string): string {
+  const direct = envVar ? process.env[envVar]?.trim() || '' : '';
+  if (direct) return direct;
+  if (defKey === 'infra:cloudinary') {
+    const parsed = parseCloudinaryEnvUrl();
+    if (fieldKey === 'cloudName') return parsed.cloudName;
+    if (fieldKey === 'apiKey') return parsed.apiKey;
+    if (fieldKey === 'apiSecret') return parsed.apiSecret;
+  }
+  return '';
+}
+
 function buildAdminDto(
   def: ProviderDefinition,
   doc?: {
@@ -81,8 +104,9 @@ function buildAdminDto(
   const config: Record<string, string> = {};
   for (const field of def.configFields) {
     const dbVal = dbConfig[field.key];
-    const envVal = field.envVar ? process.env[field.envVar]?.trim() : '';
-    config[field.key] = dbVal !== undefined && dbVal !== '' ? dbVal : envVal || '';
+    const envVal = getProviderEnvFallback(def.key, field.key, field.envVar);
+    const defaultVal = field.key === 'baseUrl' && def.defaultBaseUrl ? def.defaultBaseUrl : '';
+    config[field.key] = dbVal !== undefined && dbVal !== '' ? dbVal : envVal || defaultVal;
   }
 
   const secrets: Record<string, SecretFieldStatus> = {};
@@ -90,7 +114,7 @@ function buildAdminDto(
   for (const field of def.secretFields) {
     const encrypted = dbEncryptedSecrets[field.key];
     const decrypted = encrypted ? decryptProviderSecret(encrypted) : '';
-    const envVal = field.envVar ? process.env[field.envVar]?.trim() || '' : '';
+    const envVal = getProviderEnvFallback(def.key, field.key, field.envVar);
 
     if (decrypted) {
       hasAnySecret = true;
@@ -242,15 +266,16 @@ export async function resolveProviderRuntime(key: string): Promise<{
   const config: Record<string, string> = {};
   for (const field of def.configFields) {
     const dbVal = dbConfig[field.key];
-    const envVal = field.envVar ? process.env[field.envVar]?.trim() : '';
-    config[field.key] = dbVal !== undefined && dbVal !== '' ? dbVal : envVal || '';
+    const envVal = getProviderEnvFallback(def.key, field.key, field.envVar);
+    const defaultVal = field.key === 'baseUrl' && def.defaultBaseUrl ? def.defaultBaseUrl : '';
+    config[field.key] = dbVal !== undefined && dbVal !== '' ? dbVal : envVal || defaultVal;
   }
 
   const secrets: Record<string, string> = {};
   let hasSecret = false;
   for (const field of def.secretFields) {
     const decrypted = dbEncrypted[field.key] ? decryptProviderSecret(dbEncrypted[field.key]) : '';
-    const envVal = field.envVar ? process.env[field.envVar]?.trim() || '' : '';
+    const envVal = getProviderEnvFallback(def.key, field.key, field.envVar);
     const resolved = decrypted || envVal;
     if (resolved) hasSecret = true;
     secrets[field.key] = resolved;

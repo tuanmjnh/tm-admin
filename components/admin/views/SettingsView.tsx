@@ -1350,7 +1350,7 @@ export function SettingsView({
               <button
                 type="button"
                 onClick={openAddCurrency}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-indigo-600 px-3 text-xs font-medium text-white transition-colors hover:bg-indigo-500"
+                className="btn-glass-primary h-8 gap-1.5 px-3"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>{t('finAddCurrency')}</span>
@@ -1475,7 +1475,7 @@ export function SettingsView({
             <button
               type="button"
               onClick={() => setCurrencySlideoverOpen(false)}
-              className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
+              className="min-h-[40px] rounded-md border border-slate-200 px-4 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
             >
               {t('cancel')}
             </button>
@@ -1483,7 +1483,7 @@ export function SettingsView({
               type="button"
               disabled={!draftCurCode.trim() || !draftCurName.trim() || !draftCurSymbol.trim()}
               onClick={handleSaveCurrency}
-              className="min-h-[40px] rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-45"
+              className="btn-glass-primary min-h-[40px] px-4 disabled:opacity-45"
             >
               {t('save')}
             </button>
@@ -1507,7 +1507,7 @@ export function SettingsView({
                       type="button"
                       disabled={exists}
                       onClick={() => handleQuickAddPreset(preset)}
-                      className="flex min-h-[44px] items-center justify-between rounded-xl border border-slate-200/90 px-3.5 py-2 text-left text-xs transition-colors hover:bg-slate-50 disabled:opacity-45 dark:border-white/10 dark:hover:bg-white/[0.04]"
+                      className="flex min-h-[44px] items-center justify-between rounded-md border border-slate-200/90 px-3.5 py-2 text-left text-xs transition-colors hover:bg-slate-50 disabled:opacity-45 dark:border-white/10 dark:hover:bg-white/[0.04]"
                     >
                       <div>
                         <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">

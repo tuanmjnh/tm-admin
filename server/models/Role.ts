@@ -53,16 +53,35 @@ function mapPermissionsToRecord(
   return out;
 }
 
+function extractRoleStr(val: unknown): string {
+  if (typeof val === 'string') return val.trim();
+  if (val && typeof val === 'object') {
+    const obj = val as Record<string, unknown>;
+    const candidate = obj.vi ?? obj.en ?? Object.values(obj)[0];
+    if (typeof candidate === 'string') return candidate.trim();
+  }
+  return '';
+}
+
 export function serializeRole(
   doc: RoleDoc & { _id: { toString: () => string } }
 ) {
+  const raw = doc as unknown as Record<string, unknown>;
+  const code = String(raw.code ?? 'ROLE');
+  const name =
+    (typeof raw.name === 'string' && raw.name.trim()) ||
+    extractRoleStr(raw.title) ||
+    code;
+  const description =
+    (typeof raw.description === 'string' ? raw.description : extractRoleStr(raw.description)) || '';
+
   return {
     id: doc._id.toString(),
-    code: doc.code,
-    name: doc.name,
-    description: doc.description ?? '',
-    isSystem: Boolean(doc.isSystem),
-    memberCount: doc.memberCount ?? 0,
+    code,
+    name,
+    description,
+    isSystem: Boolean(raw.isSystem ?? (code === 'ROOT' || code === 'ADMIN')),
+    memberCount: Number(raw.memberCount ?? 0) || 0,
     permissions: mapPermissionsToRecord(doc.permissions),
   };
 }

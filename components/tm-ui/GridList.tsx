@@ -1,10 +1,11 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpDown, Inbox, MoreHorizontal } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { DropdownMenu } from './DropdownMenu';
 import { useI18n } from './I18nProvider';
+import { BottomActionSheet } from './ResponsiveModal';
 import type { GridColumn, PageAction, ViewMode } from './types';
 
 interface GridListProps<T extends { id: string }> {
@@ -45,6 +46,53 @@ export function GridList<T extends { id: string }>({
   emptyAction,
 }: GridListProps<T>) {
   const { t } = useI18n();
+  const [contextMenu, setContextMenu] = useState<{
+    item: T;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [mobileSheetItem, setMobileSheetItem] = useState<T | null>(null);
+  const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const close = () => setContextMenu(null);
+    window.addEventListener('click', close);
+    window.addEventListener('scroll', close, true);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('scroll', close, true);
+    };
+  }, [contextMenu]);
+
+  const clearLongPress = () => {
+    if (longPressRef.current) {
+      clearTimeout(longPressRef.current);
+      longPressRef.current = null;
+    }
+  };
+
+  const openContextFor = (item: T, e: React.MouseEvent) => {
+    if (!rowActions) return;
+    const acts = rowActions(item);
+    if (acts.length === 0) return;
+    e.preventDefault();
+    if (window.innerWidth < 768) {
+      setMobileSheetItem(item);
+    } else {
+      setContextMenu({ item, x: e.clientX, y: e.clientY });
+    }
+  };
+
+  const startLongPressFor = (item: T) => {
+    if (!rowActions) return;
+    const acts = rowActions(item);
+    if (acts.length === 0) return;
+    clearLongPress();
+    longPressRef.current = setTimeout(() => {
+      setMobileSheetItem(item);
+    }, 520);
+  };
 
   const allSelected = items.length > 0 && selectedIds.length === items.length;
 
@@ -182,6 +230,7 @@ export function GridList<T extends { id: string }>({
                     <tr
                       key={item.id}
                       onClick={() => onRowClick?.(item)}
+                      onContextMenu={(e) => openContextFor(item, e)}
                       className={cn(
                         'h-11 transition-colors',
                         onRowClick && 'cursor-pointer',
@@ -239,11 +288,70 @@ export function GridList<T extends { id: string }>({
         )}
       >
         {items.map((item) => (
-          <div key={item.id} className="min-w-0">
+          <div
+            key={item.id}
+            className="min-w-0"
+            onContextMenu={(e) => openContextFor(item, e)}
+            onTouchStart={() => startLongPressFor(item)}
+            onTouchEnd={clearLongPress}
+            onTouchMove={clearLongPress}
+          >
             {renderCard(item, renderRowMenu(item, true))}
           </div>
         ))}
       </div>
+
+      {/* Desktop Right-Click Context Menu */}
+      {contextMenu && rowActions && (
+        <div
+          style={{
+            top: Math.min(
+              contextMenu.y,
+              typeof window !== 'undefined' ? window.innerHeight - 240 : contextMenu.y
+            ),
+            left: Math.min(
+              contextMenu.x,
+              typeof window !== 'undefined' ? window.innerWidth - 210 : contextMenu.x
+            ),
+          }}
+          onClick={(e) => e.stopPropagation()}
+          className="fixed z-[120] min-w-[184px] rounded-lg border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] p-1 shadow-xl backdrop-blur-xl"
+        >
+          {rowActions(contextMenu.item).map((act) => {
+            const Icon = act.icon;
+            return (
+              <button
+                key={act.id}
+                type="button"
+                disabled={act.disabled}
+                onClick={() => {
+                  act.onSelect();
+                  setContextMenu(null);
+                }}
+                className={cn(
+                  'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-normal transition-colors disabled:opacity-40',
+                  act.tone === 'danger'
+                    ? 'text-rose-600 hover:bg-rose-500/10 dark:text-rose-400'
+                    : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-white/10'
+                )}
+              >
+                {Icon && <Icon className="h-3.5 w-3.5 shrink-0" />}
+                <span className="truncate">{act.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Mobile Long-Press / Touch Context Action Sheet */}
+      {rowActions && (
+        <BottomActionSheet
+          open={Boolean(mobileSheetItem)}
+          onClose={() => setMobileSheetItem(null)}
+          title={t('recordActions')}
+          actions={mobileSheetItem ? rowActions(mobileSheetItem) : []}
+        />
+      )}
     </>
   );
 }

@@ -390,7 +390,7 @@ export function NotificationsView({
               <button
                 type="button"
                 onClick={toggle}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200/90 bg-white/85 px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 sm:h-8 whitespace-nowrap shrink-0"
+                className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-200/90 bg-white/85 px-3 text-xs font-normal text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 sm:h-8 whitespace-nowrap shrink-0"
               >
                 <Filter className="h-3.5 w-3.5 text-slate-400" />
                 <span>{activeCatLabel}</span>
@@ -515,7 +515,7 @@ export function NotificationsView({
             <button
               type="button"
               onClick={() => setCreateOpen(false)}
-              className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
+              className="min-h-[40px] rounded-md border border-slate-200 px-4 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
             >
               {t('cancel')}
             </button>
@@ -523,7 +523,7 @@ export function NotificationsView({
               type="button"
               disabled={!draftTitle.trim()}
               onClick={() => void handleCreate()}
-              className="min-h-[40px] rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-45"
+              className="btn-glass-primary min-h-[40px] px-4 disabled:opacity-45"
             >
               {t('actionCreateNotice')}
             </button>
@@ -600,7 +600,7 @@ export function NotificationsView({
           <button
             type="button"
             onClick={() => setPrefsOpen(false)}
-            className="min-h-[40px] rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white hover:bg-indigo-500"
+            className="btn-glass-primary min-h-[40px] px-4"
           >
             {locale === 'vi' ? 'Đóng' : 'Done'}
           </button>
@@ -712,7 +712,7 @@ export function NotificationsView({
                 <button
                   type="button"
                   onClick={() => void handleRequestBrowserPermission()}
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 text-xs font-medium text-white hover:bg-indigo-500"
+                  className="btn-glass-primary min-h-[38px] gap-1.5 px-3.5"
                 >
                   <BellRing className="h-3.5 w-3.5" />
                   <span>
@@ -724,7 +724,7 @@ export function NotificationsView({
                 <button
                   type="button"
                   onClick={handleSendTestBrowserAlert}
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10"
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3.5 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10"
                 >
                   <Send className="h-3.5 w-3.5" />
                   <span>

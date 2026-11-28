@@ -6,11 +6,9 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
-  CornerDownRight,
   Edit3,
   ExternalLink,
   FileJson,
-  MoreHorizontal,
   Plus,
   Trash2,
 } from 'lucide-react';
@@ -18,11 +16,12 @@ import { cn } from '@/lib/utils';
 import { downloadJson } from '@/lib/csvExport';
 import { resolveLocalized, type LocalizedText } from '@/lib/i18n/messages';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
-import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
 import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
+import { StatusBadge } from '@/components/tm-ui/StatusBadge';
+import { TreeMenu } from '@/components/tm-ui/TreeMenu';
 import type { PageAction } from '@/components/tm-ui/types';
 import type { MenuNavItem } from '../types';
 import { AppSelect } from '@/components/ui/select';
@@ -279,6 +278,62 @@ export function MenusView({
 
   const activeTopLevelPreview = locationItems.filter((m) => m.active && !m.parentId);
 
+  type MenuTreeNode = MenuNavItem & { children: MenuTreeNode[] } & Record<string, unknown>;
+
+  const menuTree = useMemo<MenuTreeNode[]>(() => {
+    const map = new Map<string, MenuTreeNode>();
+    for (const item of locationItems) {
+      map.set(item.id, { ...item, children: [] });
+    }
+    const roots: MenuTreeNode[] = [];
+    for (const node of map.values()) {
+      if (node.parentId && map.has(node.parentId)) {
+        map.get(node.parentId)!.children.push(node);
+      } else {
+        roots.push(node);
+      }
+    }
+    return roots;
+  }, [locationItems]);
+
+  const handleTreeChange = async (nextTree: MenuTreeNode[]) => {
+    const updates: Array<{ id: string; parentId: string | null; sortOrder: number }> = [];
+    const flatten = (nodes: MenuTreeNode[], parentId: string | null) => {
+      nodes.forEach((n, idx) => {
+        updates.push({ id: n.id, parentId, sortOrder: idx + 1 });
+        if (Array.isArray(n.children) && n.children.length > 0) {
+          flatten(n.children, n.id);
+        }
+      });
+    };
+    flatten(nextTree, null);
+
+    const updateMap = new Map(updates.map((u) => [u.id, u]));
+    setMenus((prev) =>
+      prev.map((m) => {
+        const u = updateMap.get(m.id);
+        return u ? { ...m, parentId: u.parentId, sortOrder: u.sortOrder } : m;
+      })
+    );
+
+    if (dbConnected) {
+      const changed = updates.filter((u) => {
+        const orig = locationItems.find((x) => x.id === u.id);
+        return !orig || orig.parentId !== u.parentId || orig.sortOrder !== u.sortOrder;
+      });
+      await Promise.all(
+        changed.map((u) =>
+          apiFetch(`/api/menus/${encodeURIComponent(u.id)}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ parentId: u.parentId, sortOrder: u.sortOrder }),
+          }).catch(() => null)
+        )
+      );
+      showToast(t('toastSavedMenu'));
+    }
+  };
+
   return (
     <Page
       title={t('menusTitle')}
@@ -348,118 +403,92 @@ export function MenusView({
           </div>
         </BentoCard>
 
-        {/* Menu Items List */}
-        <BentoCard span={12} spanSm={6} solid flush>
-          <div className="divide-y divide-slate-200/70 dark:divide-white/[0.06]">
-            {locationItems.map((item, idx) => {
-              const displayLabel = resolveLocalized(item.label, locale, defaultContentLocale);
-              const displayHref = resolveLocalized(item.href, locale, defaultContentLocale, '/');
-              const isChild = Boolean(item.parentId);
-              const rowActions: PageAction[] = [
+        {/* Menu Items Tree (Drag & Drop Sort + Nesting) */}
+        <BentoCard span={12} spanSm={6} solid>
+          <TreeMenu
+            items={menuTree}
+            fieldNames={{ id: 'id', label: 'id', children: 'children' }}
+            defaultExpandAll
+            hideCheckbox
+            draggable
+            cardClickable
+            onNodeClick={(node) => openEdit(node)}
+            onChange={(nextTree) => void handleTreeChange(nextTree)}
+            actionOptions={(node) => {
+              const idx = locationItems.findIndex((x) => x.id === node.id);
+              return [
                 {
                   id: 'edit',
                   label: t('actionEdit'),
                   icon: Edit3,
-                  onSelect: () => openEdit(item),
+                  onSelect: () => openEdit(node),
                 },
                 {
                   id: 'up',
                   label: t('menuMoveUp'),
                   icon: ArrowUp,
-                  disabled: idx === 0,
-                  onSelect: () => void handleShiftOrder(item, -1),
+                  disabled: idx <= 0,
+                  onSelect: () => void handleShiftOrder(node, -1),
                 },
                 {
                   id: 'down',
                   label: t('menuMoveDown'),
                   icon: ArrowDown,
-                  disabled: idx === locationItems.length - 1,
-                  onSelect: () => void handleShiftOrder(item, 1),
+                  disabled: idx === -1 || idx >= locationItems.length - 1,
+                  onSelect: () => void handleShiftOrder(node, 1),
                 },
                 {
                   id: 'toggle',
-                  label: item.active ? t('langStateDisabled') : t('langStateActive'),
+                  label: node.active ? t('langStateDisabled') : t('langStateActive'),
                   icon: Check,
-                  onSelect: () => void handleToggleActive(item),
+                  onSelect: () => void handleToggleActive(node),
                 },
                 {
                   id: 'delete',
                   label: t('actionDelete'),
                   icon: Trash2,
                   tone: 'danger',
-                  onSelect: () => setDeleteTarget(item),
+                  onSelect: () => setDeleteTarget(node),
                 },
               ];
-
+            }}
+            renderLabel={(node) => {
+              const displayLabel = resolveLocalized(node.label, locale, defaultContentLocale);
+              const displayHref = resolveLocalized(node.href, locale, defaultContentLocale, '/');
               return (
-                <div
-                  key={item.id}
-                  className={cn(
-                    'flex items-center justify-between gap-3 px-4 py-3 text-xs transition-colors hover:bg-slate-50/70 dark:hover:bg-white/[0.02]',
-                    isChild && 'pl-9'
-                  )}
-                >
-                  <button
-                    type="button"
-                    onClick={() => openEdit(item)}
-                    className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
-                  >
-                    {isChild && (
-                      <CornerDownRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                    )}
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-medium text-slate-900 dark:text-slate-100">
-                          {displayLabel}
-                        </span>
-                        <span className="text-[11px] text-slate-400">
-                          · {linkTypeLabel[item.linkType]}
-                        </span>
-                      </div>
-                      <p className="mt-0.5 truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                        {displayHref}
-                      </p>
+                <div className="flex items-center justify-between gap-3 py-0.5">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium text-slate-900 dark:text-slate-100">
+                        {displayLabel}
+                      </span>
+                      <span className="text-[11px] text-slate-400">
+                        · {linkTypeLabel[node.linkType]}
+                      </span>
                     </div>
-                  </button>
-
-                  <div className="flex shrink-0 items-center gap-3">
+                    <p className="mt-0.5 truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                      {displayHref}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
                     <span className="hidden font-mono text-[11px] text-slate-400 sm:inline">
                       {enabledLanguages
-                        .filter((l) => item.label[l.code]?.trim())
+                        .filter((l) => node.label[l.code]?.trim())
                         .map((l) => l.code.toUpperCase())
                         .join(' · ')}
                     </span>
-                    <span
-                      className={cn(
-                        'font-medium',
-                        item.active
-                          ? 'text-emerald-600 dark:text-emerald-400'
-                          : 'text-slate-400'
-                      )}
-                    >
-                      {item.active ? t('langStateActive') : t('langStateDisabled')}
-                    </span>
-                    <DropdownMenu
-                      actions={rowActions}
-                      sheetTitle={displayLabel}
-                      widthClass="w-44"
-                      trigger={({ toggle }) => (
-                        <button
-                          type="button"
-                          onClick={toggle}
-                          aria-label={displayLabel}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-white/10"
-                        >
-                          <MoreHorizontal className="h-4 w-4" />
-                        </button>
-                      )}
+                    <StatusBadge
+                      label={node.active ? t('langStateActive') : t('langStateDisabled')}
+                      tone={node.active ? 'success' : 'neutral'}
+                      dot
                     />
                   </div>
                 </div>
               );
-            })}
-          </div>
+            }}
+          />
         </BentoCard>
+        
       </BentoGrid>
 
       {/* CREATE / EDIT MENU ITEM SLIDEOVER */}
@@ -473,14 +502,14 @@ export function MenusView({
             <button
               type="button"
               onClick={() => setFormOpen(false)}
-              className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
+              className="min-h-[40px] rounded-md border border-slate-200 px-4 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
             >
               {t('cancel')}
             </button>
             <button
               type="button"
               onClick={() => void handleSave()}
-              className="min-h-[40px] rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white hover:bg-indigo-500"
+              className="btn-glass-primary min-h-[40px] px-4"
             >
               {t('save')}
             </button>
@@ -489,7 +518,7 @@ export function MenusView({
       >
         <div className="space-y-4">
           {/* Locale Switcher */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2 dark:border-white/10 dark:bg-white/[0.025]">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200/80 bg-slate-50/70 px-3 py-2 dark:border-white/10 dark:bg-white/[0.025]">
             <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
               {t('editingLocaleHint')}
             </span>

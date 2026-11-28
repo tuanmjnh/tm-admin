@@ -16,19 +16,47 @@ function formatDate(d: Date | string | undefined): string {
   return `${dd}/${mm}/${yyyy}`;
 }
 
+function normalizeSegment(rawSegment: unknown, customerSegment: unknown): 'retail' | 'vip' | 'wholesale' {
+  const candidate = String(rawSegment ?? customerSegment ?? '').toLowerCase();
+  if (candidate.includes('vip')) return 'vip';
+  if (candidate.includes('wholesale') || candidate.includes('si') || candidate.includes('b2b')) return 'wholesale';
+  return 'retail';
+}
+
 function serializeCustomer(doc: CustomerDoc & { _id: { toString: () => string } }) {
+  const raw = doc as unknown as Record<string, unknown>;
+  const addresses = Array.isArray(raw.addresses) ? (raw.addresses as Array<Record<string, unknown>>) : [];
+  const primaryAddr = addresses[0];
+  const metrics = raw.metrics && typeof raw.metrics === 'object' ? (raw.metrics as Record<string, unknown>) : {};
+  const customerCode = String(raw.customerCode ?? raw.code ?? doc._id.toString().slice(-6).toUpperCase());
+  const name = String(
+    raw.name ??
+      primaryAddr?.fullName ??
+      primaryAddr?.name ??
+      customerCode
+  );
+  const phone = String(raw.phone ?? primaryAddr?.phone ?? '');
+  const address = String(
+    raw.address ??
+      (primaryAddr
+        ? [primaryAddr.street, primaryAddr.ward, primaryAddr.district, primaryAddr.province]
+            .filter(Boolean)
+            .join(', ')
+        : '')
+  );
+
   return {
     id: doc._id.toString(),
-    customerCode: doc.customerCode,
-    name: doc.name,
-    phone: doc.phone ?? '',
-    email: doc.email ?? '',
-    segment: doc.segment,
-    address: doc.address ?? '',
-    totalOrders: doc.totalOrders ?? 0,
-    totalSpent: doc.totalSpent ?? 0,
-    note: doc.note ?? '',
-    active: doc.active ?? true,
+    customerCode,
+    name,
+    phone,
+    email: String(raw.email ?? ''),
+    segment: normalizeSegment(raw.segment, raw.customerSegment),
+    address,
+    totalOrders: Number(raw.totalOrders ?? metrics.totalOrders ?? 0) || 0,
+    totalSpent: Number(raw.totalSpent ?? metrics.totalSpent ?? 0) || 0,
+    note: String(raw.note ?? ''),
+    active: typeof raw.active === 'boolean' ? raw.active : typeof raw.isActive === 'boolean' ? raw.isActive : true,
     createdAt: formatDate(doc.createdAt),
   };
 }

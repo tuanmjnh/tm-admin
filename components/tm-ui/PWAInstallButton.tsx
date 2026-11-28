@@ -33,7 +33,7 @@ export function PWAInstallButton({ compact = false }: PWAInstallButtonProps) {
       <button
         type="button"
         onClick={() => void install()}
-        className="inline-flex min-h-[40px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-indigo-600 px-3.5 text-xs font-medium text-white transition-colors hover:bg-indigo-500"
+        className="btn-glass-primary min-h-[40px] w-full gap-2 px-3.5"
       >
         <Download className="h-3.5 w-3.5 shrink-0" />
         <span>{locale === 'vi' ? 'Cài đặt ứng dụng TM-Admin' : 'Install TM-Admin App'}</span>

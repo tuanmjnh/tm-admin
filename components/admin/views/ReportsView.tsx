@@ -673,7 +673,7 @@ export function ReportsView({
               {exportCatalog.map((item) => (
                 <div
                   key={item.id}
-                  className="flex min-h-[58px] items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-white/80 px-3.5 py-2.5 dark:border-white/10 dark:bg-white/[0.025]"
+                  className="flex min-h-[58px] items-center justify-between gap-3 rounded-md border border-slate-200/80 bg-white/80 px-3.5 py-2.5 dark:border-white/10 dark:bg-white/[0.025]"
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
                     <FileSpreadsheet className="h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-400" />
@@ -690,7 +690,7 @@ export function ReportsView({
                     <button
                       type="button"
                       onClick={item.onExportCsv}
-                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2.5 font-mono text-[11px] font-medium text-slate-700 transition-colors hover:border-indigo-500/40 hover:bg-indigo-50/60 hover:text-indigo-700 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10"
+                      className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200/90 bg-white px-2.5 font-mono text-[11px] font-normal text-slate-700 transition-colors hover:border-indigo-500/40 hover:bg-indigo-50/60 hover:text-indigo-700 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10"
                     >
                       <Download className="h-3 w-3" />
                       <span>CSV</span>
@@ -698,7 +698,7 @@ export function ReportsView({
                     <button
                       type="button"
                       onClick={item.onExportJson}
-                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2.5 font-mono text-[11px] font-medium text-slate-700 transition-colors hover:border-indigo-500/40 hover:bg-indigo-50/60 hover:text-indigo-700 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10"
+                      className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200/90 bg-white px-2.5 font-mono text-[11px] font-normal text-slate-700 transition-colors hover:border-indigo-500/40 hover:bg-indigo-50/60 hover:text-indigo-700 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10"
                     >
                       <FileJson className="h-3 w-3" />
                       <span>JSON</span>

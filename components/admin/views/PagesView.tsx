@@ -419,7 +419,7 @@ export function PagesView({
             <button
               type="button"
               onClick={toggle}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200/90 bg-white/85 px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 sm:h-8 whitespace-nowrap shrink-0"
+              className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-200/90 bg-white/85 px-3 text-xs font-normal text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 sm:h-8 whitespace-nowrap shrink-0"
             >
               <Filter className="h-3.5 w-3.5 text-slate-400" />
               <span>
@@ -522,14 +522,14 @@ export function PagesView({
               <button
                 type="button"
                 onClick={() => setPreviewPage(null)}
-                className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
+                className="min-h-[40px] rounded-md border border-slate-200 px-4 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
               >
                 {t('close')}
               </button>
               <button
                 type="button"
                 onClick={() => openEdit(previewPage)}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white hover:bg-indigo-500"
+                className="btn-glass-primary min-h-[40px] gap-1.5 px-4"
               >
                 <Edit3 className="h-3.5 w-3.5" />
                 <span>{t('actionEdit')}</span>
@@ -587,7 +587,7 @@ export function PagesView({
                     <button
                       type="button"
                       onClick={() => openEdit(previewPage, lang.code)}
-                      className="shrink-0 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-200 dark:hover:bg-white/8"
+                      className="shrink-0 rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-200 dark:hover:bg-white/8"
                     >
                       {t('actionEdit')}
                     </button>
@@ -631,14 +631,14 @@ export function PagesView({
             <button
               type="button"
               onClick={() => setModalOpen(false)}
-              className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
+              className="min-h-[40px] rounded-md border border-slate-200 px-4 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
             >
               {t('close')}
             </button>
             <button
               type="button"
               onClick={() => void handleSavePage()}
-              className="min-h-[40px] rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white hover:bg-indigo-500"
+              className="btn-glass-primary min-h-[40px] px-4"
             >
               {t('save')}
             </button>
@@ -647,7 +647,7 @@ export function PagesView({
       >
         <div className="space-y-4">
           {/* Dynamic Language Switcher */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2 dark:border-white/10 dark:bg-white/[0.025]">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200/80 bg-slate-50/70 px-3 py-2 dark:border-white/10 dark:bg-white/[0.025]">
             <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
               {t('editingLocaleHint')}
             </span>

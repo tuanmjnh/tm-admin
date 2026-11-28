@@ -27,17 +27,37 @@ function formatDate(d: Date | string | undefined | null): string {
   return `${dd}/${mm}/${yyyy}`;
 }
 
+function normalizePoStatus(rawStatus: unknown): 'draft' | 'ordered' | 'received' | 'cancelled' {
+  const s = typeof rawStatus === 'string' ? rawStatus.toLowerCase() : '';
+  if (s === 'received' || s === 'completed' || s === 'done') return 'received';
+  if (s === 'ordered' || s === 'pending' || s === 'confirmed' || s === 'shipping') return 'ordered';
+  if (s === 'cancelled' || s === 'canceled') return 'cancelled';
+  return 'draft';
+}
+
 function serializePO(doc: PurchaseOrderDoc & { _id: { toString: () => string } }) {
+  const raw = doc as unknown as Record<string, unknown>;
+  const poCode = String(raw.poCode ?? raw.code ?? doc._id.toString().slice(-6).toUpperCase());
+  const rawItems = Array.isArray(raw.items) ? (raw.items as Array<Record<string, unknown>>) : [];
+  const items = rawItems.map((it) => ({
+    productId: String(it.productId ?? it.itemId ?? ''),
+    sku: String(it.sku ?? ''),
+    productName: String(it.productName ?? it.title ?? it.sku ?? 'Sản phẩm'),
+    quantity: Number(it.quantity ?? it.orderedQty ?? 0) || 0,
+    unitCost: Number(it.unitCost ?? it.importPrice ?? it.price ?? 0) || 0,
+    lineTotal: Number(it.lineTotal ?? it.total ?? (Number(it.quantity ?? 0) * Number(it.unitCost ?? it.importPrice ?? 0))) || 0,
+  }));
+
   return {
     id: doc._id.toString(),
-    poCode: doc.poCode,
-    supplierId: doc.supplierId ?? '',
-    supplierName: doc.supplierName,
-    items: doc.items ?? [],
-    total: doc.total ?? 0,
-    status: doc.status,
+    poCode,
+    supplierId: raw.supplierId ? String(raw.supplierId) : '',
+    supplierName: String(raw.supplierName ?? raw.supplierTitle ?? 'Nhà cung cấp'),
+    items,
+    total: Number(raw.total ?? raw.totalAmount ?? raw.orderedTotalAmount ?? 0) || 0,
+    status: normalizePoStatus(raw.status),
     receivedAt: doc.receivedAt ? formatDate(doc.receivedAt) : null,
-    note: doc.note ?? '',
+    note: String(raw.note ?? raw.reconcileNote ?? ''),
     createdAt: formatDate(doc.createdAt),
   };
 }

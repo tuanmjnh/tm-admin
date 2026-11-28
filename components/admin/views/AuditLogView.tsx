@@ -45,11 +45,17 @@ export function AuditLogView({ logs, showToast }: AuditLogViewProps) {
     return logs.filter((l) => {
       if (moduleFilter !== 'all' && l.module !== moduleFilter) return false;
       if (!q) return true;
+      const actorStr =
+        typeof l.actor === 'string'
+          ? l.actor
+          : typeof l.actor === 'object' && l.actor !== null
+            ? String((l.actor as { name?: string; email?: string }).name ?? (l.actor as { email?: string }).email ?? '')
+            : '';
       return (
-        l.action.toLowerCase().includes(q) ||
-        l.summary.toLowerCase().includes(q) ||
-        l.actor.toLowerCase().includes(q) ||
-        l.targetCode.toLowerCase().includes(q)
+        String(l.action ?? '').toLowerCase().includes(q) ||
+        String(l.summary ?? '').toLowerCase().includes(q) ||
+        actorStr.toLowerCase().includes(q) ||
+        String(l.targetCode ?? '').toLowerCase().includes(q)
       );
     });
   }, [logs, search, moduleFilter]);
@@ -200,7 +206,7 @@ export function AuditLogView({ logs, showToast }: AuditLogViewProps) {
             <button
               type="button"
               onClick={toggle}
-              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-slate-200/90 bg-white/85 px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 sm:h-8 whitespace-nowrap"
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-slate-200/90 bg-white/85 px-3 text-xs font-normal text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 sm:h-8 whitespace-nowrap"
             >
               <Filter className="h-3.5 w-3.5 text-slate-400" />
               <span>{activeModuleLabel}</span>

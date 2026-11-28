@@ -11,14 +11,42 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 function serializeCategory(doc: CategoryDoc & { _id: { toString: () => string } }) {
+  const raw = doc as unknown as Record<string, unknown>;
+  let name = mapToRecord(doc.name);
+  let slug = mapToRecord(doc.slug);
+
+  if (Object.keys(name).length === 0 && raw.locales && typeof raw.locales === 'object') {
+    const locs = raw.locales as Record<string, Record<string, unknown>>;
+    const nextName: Record<string, string> = {};
+    const nextSlug: Record<string, string> = {};
+    for (const [lang, val] of Object.entries(locs)) {
+      if (val && typeof val === 'object') {
+        if (typeof val.title === 'string') nextName[lang] = val.title;
+        else if (typeof val.name === 'string') nextName[lang] = val.name;
+        if (typeof val.slug === 'string') nextSlug[lang] = val.slug;
+      }
+    }
+    name = nextName;
+    slug = nextSlug;
+  }
+
+  if (Object.keys(name).length === 0 && typeof raw.key === 'string') {
+    name = { vi: raw.key, en: raw.key };
+  }
+  if (Object.keys(slug).length === 0 && typeof raw.key === 'string') {
+    slug = { vi: raw.key, en: raw.key };
+  }
+
+  const catType = raw.type === 'product' ? 'product' : 'post';
+
   return {
     id: doc._id.toString(),
-    name: mapToRecord(doc.name),
-    slug: mapToRecord(doc.slug),
-    type: doc.type,
-    parentId: doc.parentId ?? null,
-    sortOrder: doc.sortOrder ?? 0,
-    active: doc.active ?? true,
+    name,
+    slug,
+    type: catType,
+    parentId: raw.parentId ? String(raw.parentId) : raw.parent ? String(raw.parent) : null,
+    sortOrder: Number(raw.sortOrder ?? raw.order ?? 0) || 0,
+    active: typeof raw.active === 'boolean' ? raw.active : true,
   };
 }
 

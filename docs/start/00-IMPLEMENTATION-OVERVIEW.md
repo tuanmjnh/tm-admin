@@ -397,3 +397,5 @@ xác nhận.
     thiện trước.
 2.  [02-TM-SITE-MIGRATION.md](./02-TM-SITE-MIGRATION.md) --- chỉ triển
     khai sau khi TM-Admin API contracts ổn định.
+3.  [app-managed-providers.md](../integration/app-managed-providers.md) --- kiến trúc App-Managed Providers (19 AI + 9 Infra) đồng bộ với `tm-hub` & `tm-platform`.
+4.  [UI_ARCHITECTURE_GUIDE.md](../architecture/UI_ARCHITECTURE_GUIDE.md) & [AGENTS.md](../../AGENTS.md) --- quy chuẩn tái sử dụng component, `GridList` (`list`/`grid`), Dropdown Actions & Mobile Context Menu.

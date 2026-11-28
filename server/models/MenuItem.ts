@@ -56,15 +56,36 @@ export function getMenuItemModel(conn: Connection): Model<MenuItemDoc> {
 export function serializeMenuItem(
   doc: MenuItemDoc & { _id: { toString: () => string } }
 ) {
+  const raw = doc as unknown as Record<string, unknown>;
+  const labelRec = mapToRecord(doc.label);
+  const label = Object.keys(labelRec).length > 0 ? labelRec : mapToRecord(raw.title as Map<string, string>);
+  const hrefRec = mapToRecord(doc.href);
+  const href = Object.keys(hrefRec).length > 0 ? hrefRec : mapToRecord(raw.url as Map<string, string>);
+  const location: MenuLocation =
+    raw.location === 'footer' || raw.location === 'quick' ? raw.location : 'header';
+  const linkType: MenuLinkType =
+    raw.linkType === 'category' || raw.linkType === 'external' || raw.linkType === 'internal'
+      ? raw.linkType
+      : raw.type === 'category'
+        ? 'category'
+        : raw.target === '_blank'
+          ? 'external'
+          : 'internal';
+
   return {
     id: doc._id.toString(),
-    location: doc.location,
-    label: mapToRecord(doc.label),
-    href: mapToRecord(doc.href),
-    linkType: doc.linkType ?? 'internal',
-    parentId: doc.parentId ?? null,
-    sortOrder: doc.sortOrder ?? 0,
-    openInNewTab: Boolean(doc.openInNewTab),
-    active: doc.active !== false,
+    location,
+    label,
+    href,
+    linkType,
+    parentId: raw.parentId ? String(raw.parentId) : raw.pid ? String(raw.pid) : null,
+    sortOrder: Number(raw.sortOrder ?? raw.sort ?? 0) || 0,
+    openInNewTab: Boolean(raw.openInNewTab ?? raw.target === '_blank'),
+    active:
+      typeof raw.active === 'boolean'
+        ? raw.active
+        : typeof raw.isVisible === 'boolean'
+          ? raw.isVisible
+          : true,
   };
 }

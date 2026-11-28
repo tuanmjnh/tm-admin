@@ -6,8 +6,6 @@ import { useRouter } from 'next/navigation';
 import {
   ArrowRight,
   Building2,
-  Eye,
-  EyeOff,
   Globe,
   LogIn,
   Moon,
@@ -20,7 +18,7 @@ import { useBrand } from '@/components/tm-ui/BrandProvider';
 import { BrandIcon } from '@/components/tm-ui/BrandIcon';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { useTheme } from '@/components/tm-ui/ThemeProvider';
-import { AppInput } from '@/components/ui/input';
+import { AppInput, AppPasswordInput } from '@/components/ui/input';
 
 export function LoginView() {
   const router = useRouter();
@@ -41,7 +39,6 @@ export function LoginView() {
   const [password, setPassword] = useState('');
   const [pendingTotpToken, setPendingTotpToken] = useState<string | null>(null);
   const [totpCode, setTotpCode] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -100,7 +97,7 @@ export function LoginView() {
           type="button"
           onClick={toggleTheme}
           aria-label={resolvedTheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface)] text-slate-600 backdrop-blur-md transition-colors hover:border-[var(--tm-hairline-strong)] hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"
+          className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface)] text-slate-600 backdrop-blur-md transition-colors hover:border-[var(--tm-hairline-strong)] hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"
         >
           {resolvedTheme === 'dark' ? (
             <Sun className="h-3.5 w-3.5 text-amber-400" />
@@ -111,7 +108,7 @@ export function LoginView() {
         <button
           type="button"
           onClick={() => setLocale(isVi ? 'en' : 'vi')}
-          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface)] px-2.5 text-[11px] font-medium text-slate-600 backdrop-blur-md transition-colors hover:border-[var(--tm-hairline-strong)] hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"
+          className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface)] px-2.5 text-[11px] font-normal text-slate-600 backdrop-blur-md transition-colors hover:border-[var(--tm-hairline-strong)] hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"
         >
           <Globe className="h-3.5 w-3.5" />
           <span>{locale.toUpperCase()}</span>
@@ -208,7 +205,7 @@ export function LoginView() {
                 <div className="flex flex-wrap gap-2">
                   <Link
                     href={roleRoute}
-                    className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white transition-colors hover:bg-indigo-500"
+                    className="btn-glass-primary h-10 flex-1 gap-1.5 px-4"
                   >
                     <span>
                       {user.role === 'customer'
@@ -222,7 +219,7 @@ export function LoginView() {
                   <button
                     type="button"
                     onClick={() => void logout()}
-                    className="h-10 rounded-lg border border-[var(--tm-hairline-strong)] px-4 text-xs font-medium text-slate-700 transition-colors hover:bg-[var(--tm-surface-subtle)] dark:text-slate-200"
+                    className="h-10 rounded-md border border-[var(--tm-hairline-strong)] px-4 text-xs font-normal text-slate-700 transition-colors hover:bg-[var(--tm-surface-subtle)] dark:text-slate-200"
                   >
                     {t('accountSignOutAction')}
                   </button>
@@ -251,7 +248,7 @@ export function LoginView() {
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="mt-1 inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white transition-colors hover:bg-indigo-500 disabled:opacity-50"
+                  className="btn-glass-primary mt-1 h-10 w-full gap-2 px-4 disabled:opacity-50"
                 >
                   <ShieldCheck className="h-3.5 w-3.5" />
                   <span>{isVi ? 'Xác nhận mã' : 'Verify Code'}</span>
@@ -290,23 +287,13 @@ export function LoginView() {
                   <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                     {t('authFieldPassword')}
                   </span>
-                  <div className="relative">
-                    <AppInput
-                      type={showPassword ? 'text' : 'password'}
-                      required
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="••••••••"
-                      className="h-10 w-full rounded-lg border border-[var(--tm-hairline-strong)] bg-white/75 pr-9 pl-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:bg-white/[0.04] dark:text-slate-100"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((s) => !s)}
-                      className="absolute inset-y-0 right-2.5 flex items-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-                    >
-                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
-                  </div>
+                  <AppPasswordInput
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="h-10 w-full rounded-lg border border-[var(--tm-hairline-strong)] bg-white/75 px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:bg-white/[0.04] dark:text-slate-100"
+                  />
                 </label>
 
                 {error && <p className="text-xs text-rose-500">{error}</p>}
@@ -314,7 +301,7 @@ export function LoginView() {
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="mt-1 inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white transition-colors hover:bg-indigo-500 disabled:opacity-50"
+                  className="btn-glass-primary mt-1 h-10 w-full gap-2 px-4 disabled:opacity-50"
                 >
                   <LogIn className="h-3.5 w-3.5" />
                   <span>{t('authBtnSignIn')}</span>

@@ -82,6 +82,8 @@ export function CustomersView({
     vip: { text: t('segmentVip'), color: 'text-amber-600 dark:text-amber-400' },
     wholesale: { text: t('segmentWholesale'), color: 'text-indigo-600 dark:text-indigo-400' },
   };
+  const getSegmentMeta = (seg: unknown) =>
+    segmentMeta[(seg as CustomerItem['segment'])] ?? segmentMeta.retail;
 
   const handleImportFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -340,7 +342,7 @@ export function CustomersView({
               c.name,
               c.phone,
               c.email,
-              segmentMeta[c.segment].text,
+              getSegmentMeta(c.segment).text,
               c.totalOrders,
               c.totalSpent,
             ])
@@ -403,8 +405,8 @@ export function CustomersView({
       label: t('colSegment'),
       widthClass: 'w-28',
       render: (item) => (
-        <span className={cn('text-xs font-medium', segmentMeta[item.segment].color)}>
-          {segmentMeta[item.segment].text}
+        <span className={cn('text-xs font-medium', getSegmentMeta(item.segment).color)}>
+          {getSegmentMeta(item.segment).text}
         </span>
       ),
     },
@@ -431,7 +433,7 @@ export function CustomersView({
   ];
 
   const activeSegmentLabel =
-    segmentFilter === 'all' ? t('filterAll') : segmentMeta[segmentFilter].text;
+    segmentFilter === 'all' ? t('filterAll') : getSegmentMeta(segmentFilter).text;
 
   return (
     <Page
@@ -453,7 +455,7 @@ export function CustomersView({
             <button
               type="button"
               onClick={toggle}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200/90 bg-white/85 px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 sm:h-8 whitespace-nowrap shrink-0"
+              className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-200/90 bg-white/85 px-3 text-xs font-normal text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 sm:h-8 whitespace-nowrap shrink-0"
             >
               <Filter className="h-3.5 w-3.5 text-slate-400" />
               <span>
@@ -506,8 +508,8 @@ export function CustomersView({
               >
                 <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
                   {item.customerCode} ·{' '}
-                  <span className={cn('font-sans font-medium', segmentMeta[item.segment].color)}>
-                    {segmentMeta[item.segment].text}
+                  <span className={cn('font-sans font-medium', getSegmentMeta(item.segment).color)}>
+                    {getSegmentMeta(item.segment).text}
                   </span>
                 </div>
                 <h3 className="mt-0.5 truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -540,7 +542,7 @@ export function CustomersView({
         title={detailCustomer?.name ?? ''}
         description={
           detailCustomer
-            ? `${detailCustomer.customerCode} · ${segmentMeta[detailCustomer.segment].text}`
+            ? `${detailCustomer.customerCode} · ${getSegmentMeta(detailCustomer.segment).text}`
             : undefined
         }
         size="md"
@@ -549,7 +551,7 @@ export function CustomersView({
             <button
               type="button"
               onClick={() => openEdit(detailCustomer)}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white hover:bg-indigo-500"
+              className="btn-glass-primary min-h-[40px] gap-1.5 px-4"
             >
               <Edit3 className="h-3.5 w-3.5" />
               <span>{t('actionEdit')}</span>
@@ -647,7 +649,7 @@ export function CustomersView({
             <button
               type="button"
               onClick={() => setFormOpen(false)}
-              className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
+              className="min-h-[40px] rounded-md border border-slate-200 px-4 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
             >
               {t('cancel')}
             </button>
@@ -655,7 +657,7 @@ export function CustomersView({
               type="button"
               disabled={!draftName.trim()}
               onClick={() => void handleSave()}
-              className="min-h-[40px] rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-45"
+              className="btn-glass-primary min-h-[40px] px-4 disabled:opacity-45"
             >
               {t('save')}
             </button>
@@ -768,7 +770,7 @@ export function CustomersView({
             <button
               type="button"
               onClick={() => setImportOpen(false)}
-              className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
+              className="min-h-[40px] rounded-md border border-slate-200 px-4 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
             >
               {t('cancel')}
             </button>
@@ -776,7 +778,7 @@ export function CustomersView({
               type="button"
               disabled={validImportRows.length === 0 || importing}
               onClick={() => void handleConfirmCustomerImport()}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-45"
+              className="btn-glass-primary min-h-[40px] gap-1.5 px-4 disabled:opacity-45"
             >
               <Upload className="h-3.5 w-3.5" />
               <span>
@@ -788,7 +790,7 @@ export function CustomersView({
       >
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 dark:border-white/10 dark:bg-white/[0.03]">
-            <label className="inline-flex min-h-[38px] cursor-pointer items-center gap-2 rounded-lg bg-indigo-600 px-3.5 text-xs font-medium text-white transition-colors hover:bg-indigo-500">
+            <label className="btn-glass-primary min-h-[38px] cursor-pointer gap-2 px-3.5">
               <Upload className="h-3.5 w-3.5" />
               <span>{t('importCsvChooseFile')}</span>
               <AppInput
@@ -802,7 +804,7 @@ export function CustomersView({
               <button
                 type="button"
                 onClick={handleDownloadCustomerCsvTemplate}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.05] dark:text-slate-200 dark:hover:bg-white/10"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.05] dark:text-slate-200 dark:hover:bg-white/10"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>{t('importCsvDownloadTemplate')}</span>
@@ -810,7 +812,7 @@ export function CustomersView({
               <button
                 type="button"
                 onClick={handleDownloadCustomerJsonTemplate}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.05] dark:text-slate-200 dark:hover:bg-white/10"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.05] dark:text-slate-200 dark:hover:bg-white/10"
               >
                 <FileJson className="h-3.5 w-3.5" />
                 <span>{t('importJsonDownloadTemplate')}</span>
@@ -886,8 +888,8 @@ export function CustomersView({
                           {row.email || '—'}
                         </td>
                         <td className="px-3 py-1.5">
-                          <span className={cn('font-medium', segmentMeta[row.segment].color)}>
-                            {segmentMeta[row.segment].text}
+                          <span className={cn('font-medium', getSegmentMeta(row.segment).color)}>
+                            {getSegmentMeta(row.segment).text}
                           </span>
                         </td>
                         <td className="px-3 py-1.5 font-medium">

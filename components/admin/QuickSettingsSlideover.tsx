@@ -195,7 +195,7 @@ export function QuickSettingsSlideover({
           <button
             type="button"
             onClick={handleResetAppearance}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 px-3.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8 dark:hover:text-white whitespace-nowrap"
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-md border border-slate-200 px-3.5 text-xs font-normal text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8 dark:hover:text-white whitespace-nowrap"
           >
             <RotateCcw className="h-3.5 w-3.5 shrink-0" />
             <span>{t('qsCacheResetAppearance')}</span>
@@ -203,7 +203,7 @@ export function QuickSettingsSlideover({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[40px] rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white transition-colors hover:bg-indigo-500 whitespace-nowrap"
+            className="btn-glass-primary min-h-[40px] px-4"
           >
             {t('close')}
           </button>
@@ -476,7 +476,7 @@ export function QuickSettingsSlideover({
               type="button"
               disabled={reloading}
               onClick={() => void handleReloadData()}
-              className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg border border-slate-200/90 bg-white/80 px-3.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-50 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 whitespace-nowrap"
+              className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-md border border-slate-200/90 bg-white/80 px-3.5 text-xs font-normal text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-50 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 whitespace-nowrap"
             >
               <RefreshCw className={cn('h-3.5 w-3.5 shrink-0', reloading && 'animate-spin')} />
               <span>{t('qsCacheReloadData')}</span>

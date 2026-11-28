@@ -83,24 +83,6 @@ import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import { RichTextEditor } from '@/components/tm-ui/RichTextEditor';
 import type { EditorEngine, GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import {
-  INITIAL_AUDIT_LOGS,
-  INITIAL_CATEGORIES,
-  INITIAL_CUSTOMERS,
-  INITIAL_FINANCE_TXS,
-  INITIAL_INQUIRIES,
-  INITIAL_MEDIA_ASSETS,
-  INITIAL_MENU_ITEMS,
-  INITIAL_NOTIFICATIONS,
-  INITIAL_ORDERS,
-  INITIAL_PRODUCTS,
-  INITIAL_PROMOTIONS,
-  INITIAL_PURCHASE_ORDERS,
-  INITIAL_ROLES,
-  INITIAL_STAFF,
-  INITIAL_STATIC_PAGES,
-  INITIAL_STOCK_MOVEMENTS,
-  INITIAL_SUPPLIERS,
-  INITIAL_WAREHOUSES,
   type AuditLogItem,
   type CategoryItem,
   type CustomerItem,
@@ -194,93 +176,6 @@ interface ContentPost {
   updatedAt: string;
   author: string;
 }
-
-const INITIAL_POSTS: ContentPost[] = [
-  {
-    id: 'post-1',
-    title: {
-      vi: 'Chương trình ưu đãi mùa cuối năm cho khách hàng doanh nghiệp',
-      en: 'Year-end promotional program for enterprise customers',
-    },
-    slug: {
-      vi: 'chuong-trinh-uu-dai-mua-cuoi-nam',
-      en: 'year-end-enterprise-promotion',
-    },
-    body: {
-      vi: '<h2>Chính sách chiết khấu theo bậc doanh số</h2><p>Áp dụng cho toàn bộ đơn hàng đặt qua hệ thống bán lẻ và đại lý trên toàn quốc từ ngày 01/12.</p><ul><li>Chiết khấu trực tiếp 8% cho đơn từ 50 triệu đồng.</li><li>Hỗ trợ giao hàng nhanh trong ngày tại TP.HCM và Hà Nội.</li></ul>',
-      en: '<h2>Volume-based discount policy</h2><p>Valid across all retail and distributor orders nationwide starting December 1st.</p><ul><li>Direct 8% discount on qualifying orders.</li><li>Same-day express delivery in major metropolitan areas.</li></ul>',
-    },
-    category: 'Khuyến mãi',
-    status: 'published',
-    editorPreference: 'tiptap',
-    views: 4280,
-    updatedAt: '25/11/2026',
-    author: 'Minh Tuấn',
-  },
-  {
-    id: 'post-2',
-    title: {
-      vi: 'Bảng thông số quy cách đóng gói và chính sách bảo hành 2026',
-      en: '2026 packaging specifications and warranty policy table',
-    },
-    slug: {
-      vi: 'bang-thong-so-dong-goi-bao-hanh-2026',
-      en: 'packaging-specs-warranty-2026',
-    },
-    body: {
-      vi: '<h2>Chi tiết bảo hành tiêu chuẩn</h2><p>Dùng trình soạn thảo bảng biểu để cập nhật nhanh thông số cho đội ngũ kinh doanh.</p><table><thead><tr><th>Nhóm sản phẩm</th><th>Thời hạn bảo hành</th><th>Đổi mới</th></tr></thead><tbody><tr><td>Dòng tiêu chuẩn</td><td>12 tháng</td><td>7 ngày đầu</td></tr><tr><td>Dòng cao cấp</td><td>24 tháng</td><td>30 ngày đầu</td></tr></tbody></table>',
-      en: '<h2>Standard warranty coverage</h2><table><thead><tr><th>Product line</th><th>Warranty period</th><th>Replacement</th></tr></thead><tbody><tr><td>Standard series</td><td>12 months</td><td>First 7 days</td></tr><tr><td>Premium series</td><td>24 months</td><td>First 30 days</td></tr></tbody></table>',
-    },
-    category: 'Sản phẩm',
-    status: 'published',
-    editorPreference: 'tinymce',
-    views: 3190,
-    updatedAt: '24/11/2026',
-    author: 'Lan Anh',
-  },
-  {
-    id: 'post-3',
-    title: {
-      vi: 'Khai trương chi nhánh mới tại Quận 3 và ưu đãi trải nghiệm',
-      en: '',
-    },
-    slug: {
-      vi: 'khai-truong-chi-nhanh-moi-quan-3',
-      en: '',
-    },
-    body: {
-      vi: '<p>Chi nhánh mới chính thức đi vào hoạt động với khu vực trải nghiệm sản phẩm và tiếp nhận bảo hành trực tiếp.</p>',
-      en: '',
-    },
-    category: 'Tin tức',
-    status: 'draft',
-    editorPreference: 'tiptap',
-    views: 940,
-    updatedAt: '23/11/2026',
-    author: 'Minh Tuấn',
-  },
-  {
-    id: 'post-4',
-    title: {
-      vi: 'Hướng dẫn đặt hàng số lượng lớn dành cho đối tác đại lý',
-      en: 'Wholesale ordering guide for regional distributors',
-    },
-    slug: {
-      vi: 'huong-dan-dat-hang-so-luong-lon',
-      en: 'wholesale-ordering-guide',
-    },
-    body: {
-      vi: '<p>Quy trình xác nhận công nợ, xuất hóa đơn VAT và theo dõi trạng thái vận chuyển cho đối tác B2B.</p>',
-      en: '<p>Step-by-step billing, VAT invoicing, and shipment tracking guide for B2B partners.</p>',
-    },
-    category: 'Hướng dẫn',
-    status: 'scheduled',
-    editorPreference: 'tinymce',
-    views: 1845,
-    updatedAt: '22/11/2026',
-    author: 'Hoàng Nam',
-  },
-];
 
 const REVENUE_7D = [
   { labelVi: 'T2', labelEn: 'Mon', value: 64, orders: 42 },
@@ -427,29 +322,25 @@ export function AdminWorkspace() {
   const [chartRange, setChartRange] = useState<'7d' | '30d'>('7d');
 
   // Domain collections
-  const [posts, setPosts] = useState<ContentPost[]>(INITIAL_POSTS);
-  const [categories, setCategories] = useState<CategoryItem[]>(INITIAL_CATEGORIES);
-  const [products, setProducts] = useState<ProductItem[]>(INITIAL_PRODUCTS);
-  const [orders, setOrders] = useState<OrderItem[]>(INITIAL_ORDERS);
-  const [customers, setCustomers] = useState<CustomerItem[]>(INITIAL_CUSTOMERS);
-  const [suppliers, setSuppliers] = useState<SupplierItem[]>(INITIAL_SUPPLIERS);
-  const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrderItem[]>(
-    INITIAL_PURCHASE_ORDERS
-  );
-  const [financeTxs, setFinanceTxs] = useState<FinanceTxItem[]>(INITIAL_FINANCE_TXS);
-  const [staff, setStaff] = useState<StaffItem[]>(INITIAL_STAFF);
-  const [notifications, setNotifications] = useState<NotificationItem[]>(INITIAL_NOTIFICATIONS);
-  const [mediaAssets, setMediaAssets] = useState<MediaAssetItem[]>(INITIAL_MEDIA_ASSETS);
-  const [menus, setMenus] = useState<MenuNavItem[]>(INITIAL_MENU_ITEMS);
-  const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>(INITIAL_AUDIT_LOGS);
-  const [warehouses, setWarehouses] = useState<WarehouseItem[]>(INITIAL_WAREHOUSES);
-  const [stockMovements, setStockMovements] = useState<StockMovementItem[]>(
-    INITIAL_STOCK_MOVEMENTS
-  );
-  const [staticPages, setStaticPages] = useState<StaticPageItem[]>(INITIAL_STATIC_PAGES);
-  const [promotions, setPromotions] = useState<PromotionItem[]>(INITIAL_PROMOTIONS);
-  const [roles, setRoles] = useState<RoleItem[]>(INITIAL_ROLES);
-  const [inquiries, setInquiries] = useState<InquiryItem[]>(INITIAL_INQUIRIES);
+  const [posts, setPosts] = useState<ContentPost[]>([]);
+  const [categories, setCategories] = useState<CategoryItem[]>([]);
+  const [products, setProducts] = useState<ProductItem[]>([]);
+  const [orders, setOrders] = useState<OrderItem[]>([]);
+  const [customers, setCustomers] = useState<CustomerItem[]>([]);
+  const [suppliers, setSuppliers] = useState<SupplierItem[]>([]);
+  const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrderItem[]>([]);
+  const [financeTxs, setFinanceTxs] = useState<FinanceTxItem[]>([]);
+  const [staff, setStaff] = useState<StaffItem[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [mediaAssets, setMediaAssets] = useState<MediaAssetItem[]>([]);
+  const [menus, setMenus] = useState<MenuNavItem[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
+  const [warehouses, setWarehouses] = useState<WarehouseItem[]>([]);
+  const [stockMovements, setStockMovements] = useState<StockMovementItem[]>([]);
+  const [staticPages, setStaticPages] = useState<StaticPageItem[]>([]);
+  const [promotions, setPromotions] = useState<PromotionItem[]>([]);
+  const [roles, setRoles] = useState<RoleItem[]>([]);
+  const [inquiries, setInquiries] = useState<InquiryItem[]>([]);
   const [notiSlideoverOpen, setNotiSlideoverOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [quickSettingsOpen, setQuickSettingsOpen] = useState(false);
@@ -459,7 +350,7 @@ export function AdminWorkspace() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [sortKey, setSortKey] = useState<string>('updatedAt');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
-  const [isLoadingList, setIsLoadingList] = useState(false);
+  const [isLoadingList, setIsLoadingList] = useState(true);
 
   // Quick Preview Slideover
   const [previewPost, setPreviewPost] = useState<ContentPost | null>(null);
@@ -658,7 +549,7 @@ export function AdminWorkspace() {
       }
       if (warehousesRes.ok) {
         const whData = await warehousesRes.json();
-        if (whData.connected && Array.isArray(whData.items) && whData.items.length > 0) {
+        if (whData.connected && Array.isArray(whData.items)) {
           setDbConnected(true);
           setWarehouses(whData.items);
         }
@@ -686,7 +577,7 @@ export function AdminWorkspace() {
       }
       if (rolesRes.ok) {
         const rolesData = await rolesRes.json();
-        if (rolesData.connected && Array.isArray(rolesData.items) && rolesData.items.length > 0) {
+        if (rolesData.connected && Array.isArray(rolesData.items)) {
           setDbConnected(true);
           setRoles(rolesData.items);
         }
@@ -1896,7 +1787,7 @@ export function AdminWorkspace() {
             >
               <div className="flex h-14 items-center justify-between border-b border-slate-200/80 px-4 dark:border-white/10">
                 <div className="flex items-center gap-2.5">
-                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 font-display text-xs font-bold text-white">
+                  <div className="flex h-8 w-8 items-center justify-center rounded-md bg-indigo-600 font-display text-xs font-bold text-white">
                     TM
                   </div>
                   <span className="font-display text-sm font-semibold text-slate-900 dark:text-white">
@@ -1981,7 +1872,7 @@ export function AdminWorkspace() {
               type="button"
               onClick={() => setCmdOpen(true)}
               aria-label={t('cmdTitle')}
-              className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center gap-2 rounded-lg border border-slate-200/80 bg-white/70 px-2.5 text-xs text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-slate-100 sm:h-8 sm:min-h-0 sm:min-w-0"
+              className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center gap-2 rounded-md border border-slate-200/80 bg-white/70 px-2.5 text-xs text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-slate-100 sm:h-8 sm:min-h-0 sm:min-w-0"
             >
               <Search className="h-3.5 w-3.5 shrink-0" />
               <span className="hidden md:inline">{t('cmdTriggerLabel')}</span>
@@ -1995,7 +1886,7 @@ export function AdminWorkspace() {
               type="button"
               onClick={() => setNotiSlideoverOpen(true)}
               aria-label={t('navNotifications')}
-              className="relative inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-200/80 bg-white/70 text-slate-600 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-300 dark:hover:bg-white/10 sm:h-8 sm:min-h-0 sm:w-8 sm:min-w-0"
+              className="relative inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-md border border-slate-200/80 bg-white/70 text-slate-600 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-300 dark:hover:bg-white/10 sm:h-8 sm:min-h-0 sm:w-8 sm:min-w-0"
             >
               <Bell className="h-4 w-4" />
               {unreadNotificationsCount > 0 && (
@@ -2012,7 +1903,7 @@ export function AdminWorkspace() {
               onClick={() => setQuickSettingsOpen(true)}
               title={t('quickSettingsBtn')}
               aria-label={t('quickSettingsTitle')}
-              className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-200/80 bg-white/70 text-slate-600 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-300 dark:hover:bg-white/10 sm:h-8 sm:min-h-0 sm:w-8 sm:min-w-0"
+              className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-md border border-slate-200/80 bg-white/70 text-slate-600 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-300 dark:hover:bg-white/10 sm:h-8 sm:min-h-0 sm:w-8 sm:min-w-0"
             >
               <SlidersHorizontal className="h-4 w-4" />
             </button>
@@ -2055,7 +1946,7 @@ export function AdminWorkspace() {
                   onClick={toggle}
                   title={isAuthSignedIn && authUser ? authUser.displayName : t('accountMenuLabel')}
                   aria-label={t('accountMenuLabel')}
-                  className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-200/80 bg-white/70 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 sm:h-8 sm:min-h-0 sm:w-8 sm:min-w-0"
+                  className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-md border border-slate-200/80 bg-white/70 text-xs font-normal text-slate-600 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 sm:h-8 sm:min-h-0 sm:w-8 sm:min-w-0"
                 >
                   {isAuthSignedIn && authUser ? (
                     <span className="font-display text-[11px] text-indigo-600 dark:text-indigo-400">
@@ -2554,7 +2445,7 @@ export function AdminWorkspace() {
                   <button
                     type="button"
                     onClick={toggle}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200/90 bg-white/85 px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 sm:h-8 whitespace-nowrap shrink-0"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-200/90 bg-white/85 px-3 text-xs font-normal text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 sm:h-8 whitespace-nowrap shrink-0"
                   >
                     <Filter className="h-3.5 w-3.5 text-slate-400" />
                     <span>
@@ -2679,7 +2570,7 @@ export function AdminWorkspace() {
                     setSearch('');
                     setStatusFilter('all');
                   }}
-                  className="rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-indigo-500"
+                  className="btn-glass-primary px-3.5 py-2"
                 >
                   {t('resetFilters')}
                 </button>
@@ -2898,14 +2789,14 @@ export function AdminWorkspace() {
               <button
                 type="button"
                 onClick={() => setPreviewPost(null)}
-                className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
+                className="min-h-[40px] rounded-md border border-slate-200 px-4 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
               >
                 {t('close')}
               </button>
               <button
                 type="button"
                 onClick={() => openEditPost(previewPost)}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white hover:bg-indigo-500"
+                className="btn-glass-primary min-h-[40px] gap-1.5 px-4"
               >
                 <Edit3 className="h-3.5 w-3.5" />
                 <span>{t('actionEdit')}</span>
@@ -2948,7 +2839,7 @@ export function AdminWorkspace() {
                       <button
                         type="button"
                         onClick={() => openEditPost(previewPost, lang.code)}
-                        className="shrink-0 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-200 dark:hover:bg-white/8"
+                        className="shrink-0 rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-200 dark:hover:bg-white/8"
                       >
                         {t('actionEdit')}
                       </button>
@@ -2992,7 +2883,7 @@ export function AdminWorkspace() {
             <button
               type="button"
               onClick={() => setAddLangSlideoverOpen(false)}
-              className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
+              className="min-h-[40px] rounded-md border border-slate-200 px-4 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
             >
               {t('cancel')}
             </button>
@@ -3000,7 +2891,7 @@ export function AdminWorkspace() {
               type="button"
               disabled={!newLangCode.trim()}
               onClick={() => handleAddCustomLanguage()}
-              className="min-h-[40px] rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-45"
+              className="btn-glass-primary min-h-[40px] px-4 disabled:opacity-45"
             >
               {t('langAddBtn')}
             </button>
@@ -3017,7 +2908,7 @@ export function AdminWorkspace() {
                   type="button"
                   disabled={exists}
                   onClick={() => handleAddCustomLanguage(preset)}
-                  className="flex min-h-[46px] items-center justify-between rounded-xl border border-slate-200/90 px-3.5 py-2 text-left text-sm transition-colors hover:bg-slate-50 disabled:opacity-45 dark:border-white/10 dark:hover:bg-white/[0.04]"
+                  className="flex min-h-[46px] items-center justify-between rounded-md border border-slate-200/90 px-3.5 py-2 text-left text-sm transition-colors hover:bg-slate-50 disabled:opacity-45 dark:border-white/10 dark:hover:bg-white/[0.04]"
                 >
                   <div>
                     <span className="font-medium text-slate-900 dark:text-slate-100">
@@ -3076,14 +2967,14 @@ export function AdminWorkspace() {
             <button
               type="button"
               onClick={() => setEditorModalOpen(false)}
-              className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
+              className="min-h-[40px] rounded-md border border-slate-200 px-4 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
             >
               {t('close')}
             </button>
             <button
               type="button"
               onClick={handleSavePost}
-              className="min-h-[40px] rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white hover:bg-indigo-500"
+              className="btn-glass-primary min-h-[40px] px-4"
             >
               {t('savePost')}
             </button>
@@ -3092,7 +2983,7 @@ export function AdminWorkspace() {
       >
         <div className="space-y-4">
           {/* Dynamic Multi-Language Selector Strip */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2 dark:border-white/10 dark:bg-white/[0.025]">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200/80 bg-slate-50/70 px-3 py-2 dark:border-white/10 dark:bg-white/[0.025]">
             <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
               {t('editingLocaleHint')}
             </span>
@@ -3386,7 +3277,7 @@ export function AdminWorkspace() {
               <button
                 type="button"
                 onClick={() => void handleMarkAllNotificationsRead()}
-                className="min-h-[40px] rounded-lg border border-slate-200 px-3.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
+                className="min-h-[40px] rounded-md border border-slate-200 px-3.5 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
               >
                 {t('actionMarkAllRead')}
               </button>
@@ -3397,7 +3288,7 @@ export function AdminWorkspace() {
                 setNotiSlideoverOpen(false);
                 setActiveTab('notifications');
               }}
-              className="min-h-[40px] rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white hover:bg-indigo-500"
+              className="btn-glass-primary min-h-[40px] px-4"
             >
               {t('viewAll')}
             </button>
@@ -3589,7 +3480,7 @@ export function AdminWorkspace() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 8 }}
             transition={{ duration: 0.16 }}
-            className="fixed right-4 bottom-20 z-50 flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-900 px-3.5 py-2.5 text-xs font-medium text-white shadow-lg dark:border-white/15 dark:bg-white dark:text-slate-950 lg:bottom-6"
+            className="fixed right-4 bottom-20 z-50 flex items-center gap-2 rounded-md border border-slate-200 bg-slate-900 px-3.5 py-2.5 text-xs font-normal text-white shadow-lg dark:border-white/15 dark:bg-white dark:text-slate-950 lg:bottom-6"
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
             <span>{toastMessage}</span>

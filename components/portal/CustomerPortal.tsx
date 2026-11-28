@@ -324,7 +324,7 @@ export function CustomerPortal() {
             <button
               type="button"
               onClick={() => setLocale(locale === 'vi' ? 'en' : 'vi')}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200/90 bg-white/80 px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200/90 bg-white/80 px-2.5 text-xs font-normal text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10"
             >
               <Globe className="h-3.5 w-3.5 text-slate-400" />
               <span className="uppercase">{locale}</span>
@@ -333,7 +333,7 @@ export function CustomerPortal() {
               type="button"
               onClick={toggleTheme}
               aria-label={t('toggleTheme')}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200/90 bg-white/80 text-slate-600 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-300 dark:hover:bg-white/10"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200/90 bg-white/80 text-slate-600 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-300 dark:hover:bg-white/10"
             >
               {resolvedTheme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
@@ -342,7 +342,7 @@ export function CustomerPortal() {
                 {(user.role === 'admin' || user.role === 'staff') && (
                   <Link
                     href="/"
-                    className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200/90 bg-white/80 px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10"
+                    className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md border border-slate-200/90 bg-white/80 px-2.5 text-xs font-normal text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10"
                   >
                     <ArrowLeft className="h-3.5 w-3.5" />
                     <span className="hidden sm:inline">{t('portalBackToAdmin')}</span>
@@ -355,7 +355,7 @@ export function CustomerPortal() {
                 <button
                   type="button"
                   onClick={() => void logout()}
-                  className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200/90 bg-white/80 px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10"
+                  className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md border border-slate-200/90 bg-white/80 px-2.5 text-xs font-normal text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10"
                 >
                   <LogOut className="h-3.5 w-3.5" />
                   <span className="hidden sm:inline">{t('accountSignOutAction')}</span>
@@ -364,7 +364,7 @@ export function CustomerPortal() {
             ) : (
               <Link
                 href="/login"
-                className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200/90 bg-white/80 px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10"
+                className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md border border-slate-200/90 bg-white/80 px-2.5 text-xs font-normal text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10"
               >
                 <LogIn className="h-3.5 w-3.5" />
                 <span>{t('authBtnSignIn')}</span>
@@ -531,7 +531,7 @@ export function CustomerPortal() {
                   <button
                     type="submit"
                     disabled={searching || !orderCode.trim() || !orderPhone.trim()}
-                    className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-indigo-600 px-5 text-xs font-medium text-white transition-colors hover:bg-indigo-500 disabled:opacity-45"
+                    className="btn-glass-primary min-h-[40px] gap-2 px-5 disabled:opacity-45"
                   >
                     <Search className="h-3.5 w-3.5" />
                     <span>{t('portalTrackBtn')}</span>
@@ -703,7 +703,7 @@ export function CustomerPortal() {
                 <button
                   type="button"
                   onClick={() => setSubmittedTicket(null)}
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-200 dark:hover:bg-white/10"
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md border border-slate-200 px-4 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-200 dark:hover:bg-white/10"
                 >
                   <span>{locale === 'vi' ? 'Gửi yêu cầu khác' : 'Submit another inquiry'}</span>
                 </button>
@@ -814,7 +814,7 @@ export function CustomerPortal() {
                       !inqSubject.trim() ||
                       !inqMessage.trim()
                     }
-                    className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-indigo-600 px-5 text-xs font-medium text-white transition-colors hover:bg-indigo-500 disabled:opacity-45"
+                    className="btn-glass-primary min-h-[40px] gap-2 px-5 disabled:opacity-45"
                   >
                     <Send className="h-3.5 w-3.5" />
                     <span>{t('portalSubmitInquiryBtn')}</span>

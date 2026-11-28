@@ -26,3 +26,9 @@ This document defines the clean modular boundaries prepared inside TM-Admin so f
 2. On layout/boot, fetch `GET /api/v1/public/bootstrap?locale=<activeLocale>` and cache with Next.js `revalidate: 60`.
 3. Render dynamic header/footer menus from `bootstrap.menus`, enabled language switcher from `bootstrap.languages`, and currency formatting rules from `bootstrap.currency`.
 4. Wire storefront catalog to `GET /api/v1/public/products`, blog to `GET /api/v1/public/posts`, static SEO pages to `GET /api/v1/public/pages`, order tracking to `GET /api/v1/public/orders/lookup`, and contact/wholesale forms to `POST /api/v1/public/inquiries`.
+
+## 4. App-Managed Providers (Đồng bộ Catalog với `tm-hub` & `tm-platform`)
+
+- `tm-admin` triển khai mô hình **App-Managed Providers** (lưu trực tiếp trong MongoDB `provider_configs`, mã hóa AES-256-GCM bằng `TM_PROVIDER_SECRET_KEY`, fallback về `.env.local` / `.env`).
+- Danh mục [lib/providerCatalog.ts](../../lib/providerCatalog.ts) đã hỗ trợ đầy đủ **19 AI Providers** tương thích chuẩn `tm-hub/shared/ai-providers.ts` & `@tm-platform/tm-ai-client`, cùng **9 Infra Providers** (Cloudinary, Cloudflare R2, S3, Google, SMTP, Resend, Brevo, VAPID, TM-Hub IAM).
+- Xem chi tiết tại [app-managed-providers.md](./app-managed-providers.md).

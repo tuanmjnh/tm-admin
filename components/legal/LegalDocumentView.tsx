@@ -61,7 +61,7 @@ export function LegalDocumentView({ doc }: { doc: LegalDocumentData }) {
               type="button"
               onClick={toggleTheme}
               aria-label={resolvedTheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] text-slate-700 transition-colors hover:bg-[var(--tm-surface-subtle)] dark:text-slate-200"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] text-slate-700 transition-colors hover:bg-[var(--tm-surface-subtle)] dark:text-slate-200"
             >
               {resolvedTheme === 'dark' ? (
                 <Sun className="h-3.5 w-3.5 text-amber-400" />
@@ -72,7 +72,7 @@ export function LegalDocumentView({ doc }: { doc: LegalDocumentData }) {
 
             <Link
               href="/login"
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-[var(--tm-surface-subtle)] dark:text-slate-200"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] px-3 text-xs font-normal text-slate-700 transition-colors hover:bg-[var(--tm-surface-subtle)] dark:text-slate-200"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               <span>Sign in</span>

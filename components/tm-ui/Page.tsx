@@ -26,7 +26,7 @@ export function ViewModeToggle({ value, onChange }: ViewModeToggleProps) {
 
   return (
     <div
-      className="inline-flex items-center rounded-lg border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-subtle)] p-0.5"
+      className="inline-flex items-center rounded-md border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-subtle)] p-0.5"
       role="group"
       aria-label={t('viewList')}
     >
@@ -36,7 +36,7 @@ export function ViewModeToggle({ value, onChange }: ViewModeToggleProps) {
         title={t('viewList')}
         aria-label={t('viewList')}
         className={cn(
-          'inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors',
+          'inline-flex h-7 w-7 items-center justify-center rounded-[5px] transition-colors',
           value === 'list'
             ? 'bg-[var(--tm-surface-solid)] text-slate-900 dark:text-white'
             : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
@@ -50,7 +50,7 @@ export function ViewModeToggle({ value, onChange }: ViewModeToggleProps) {
         title={t('viewGrid')}
         aria-label={t('viewGrid')}
         className={cn(
-          'inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors',
+          'inline-flex h-7 w-7 items-center justify-center rounded-[5px] transition-colors',
           value === 'grid'
             ? 'bg-[var(--tm-surface-solid)] text-slate-900 dark:text-white'
             : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
@@ -83,12 +83,12 @@ export function HeaderActions({ actions }: HeaderActionsProps) {
             onClick={act.onSelect}
             title={act.label}
             className={cn(
-              'inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer',
+              'shrink-0',
               act.tone === 'danger'
-                ? 'bg-rose-600 text-white hover:bg-rose-500'
+                ? 'btn-glass-danger'
                 : act.tone === 'neutral'
-                  ? 'border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] text-slate-800 hover:bg-[var(--tm-surface-subtle)] dark:text-slate-100'
-                  : 'bg-indigo-600 text-white hover:bg-indigo-500'
+                  ? 'btn-glass'
+                  : 'btn-glass-primary'
             )}
           >
             {Icon && <Icon className="h-3.5 w-3.5" />}
@@ -108,7 +108,7 @@ export function HeaderActions({ actions }: HeaderActionsProps) {
               onClick={act.onSelect}
               title={act.label}
               aria-label={act.label}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] text-slate-600 transition-colors hover:bg-[var(--tm-surface-subtle)] hover:text-slate-900 disabled:opacity-45 dark:text-slate-300 dark:hover:text-white shrink-0 cursor-pointer"
+              className="btn-glass !h-8 !w-8 !p-0 shrink-0"
             >
               <Icon className="h-3.5 w-3.5" />
             </button>
@@ -126,7 +126,7 @@ export function HeaderActions({ actions }: HeaderActionsProps) {
               onClick={toggle}
               title={t('moreActions')}
               aria-label={t('moreActions')}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] text-slate-600 transition-colors hover:bg-[var(--tm-surface-subtle)] hover:text-slate-900 dark:text-slate-300 dark:hover:text-white shrink-0 cursor-pointer"
+              className="btn-glass !h-8 !w-8 !p-0 shrink-0"
             >
               <MoreHorizontal className="h-4 w-4" />
             </button>
@@ -220,11 +220,11 @@ export function Page({
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex flex-col gap-3 px-4 pt-4 pb-3 sm:px-6 lg:flex-row lg:items-center lg:justify-between">
         <div className="min-w-0">
-          <h1 className="font-display text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-50 sm:text-xl">
+          <h1 className="font-display text-sm font-medium tracking-tight text-slate-900 dark:text-slate-50 sm:text-base">
             {title}
           </h1>
           {subtitle && (
-            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 sm:text-[13px]">
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
               {subtitle}
             </p>
           )}
@@ -329,7 +329,7 @@ export function Page({
         </div>
       )}
 
-      <div className="min-h-0 flex-1 px-4 py-4 pb-20 sm:px-6 lg:pb-6">{children}</div>
+      <div className="mx-auto min-h-0 w-full max-w-[1600px] flex-1 px-4 py-4 pb-20 sm:px-6 lg:pb-6">{children}</div>
 
       {hasFooter && (
         <div className="hidden shrink-0 items-center justify-between border-t border-slate-200/70 px-6 py-2.5 text-xs text-slate-500 dark:border-white/[0.06] dark:text-slate-400 sm:flex">

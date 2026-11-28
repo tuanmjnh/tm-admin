@@ -2,16 +2,19 @@
 
 import { apiFetch } from '@/lib/apiClient';
 import React, { useMemo, useState } from 'react';
-import { ChevronDown, Download, Edit3, FileJson, Filter, Globe, Plus, Trash2 } from 'lucide-react';
+import { ChevronDown, Download, Edit3, FileJson, Filter, FolderTree, Globe, Plus, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { downloadCsv, downloadJson } from '@/lib/csvExport';
 import { resolveLocalized, type LocalizedText } from '@/lib/i18n/messages';
+import { BentoCard } from '@/components/tm-ui/BentoGrid';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
 import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
+import { StatusBadge } from '@/components/tm-ui/StatusBadge';
+import { TreeMenu } from '@/components/tm-ui/TreeMenu';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import { slugifyText, type CategoryItem } from '../types';
 import { AppSelect } from '@/components/ui/select';
@@ -34,6 +37,7 @@ export function CategoriesView({
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'product' | 'post'>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
+  const [treeMode, setTreeMode] = useState(false);
 
   // Slideover state
   const [slideoverOpen, setSlideoverOpen] = useState(false);
@@ -266,14 +270,11 @@ export function CategoriesView({
       label: t('colStatus'),
       widthClass: 'w-28',
       render: (item) => (
-        <span
-          className={cn(
-            'text-xs font-medium',
-            item.active ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'
-          )}
-        >
-          {item.active ? t('langStateActive') : t('langStateDisabled')}
-        </span>
+        <StatusBadge
+          label={item.active ? t('langStateActive') : t('langStateDisabled')}
+          tone={item.active ? 'success' : 'neutral'}
+          dot
+        />
       ),
     },
   ];
@@ -285,6 +286,62 @@ export function CategoriesView({
         ? t('categoryTypeProduct')
         : t('categoryTypePost');
 
+  type CategoryTreeNode = CategoryItem & { children: CategoryTreeNode[] } & Record<string, unknown>;
+
+  const categoryTree = useMemo<CategoryTreeNode[]>(() => {
+    const map = new Map<string, CategoryTreeNode>();
+    for (const item of filtered) {
+      map.set(item.id, { ...item, children: [] });
+    }
+    const roots: CategoryTreeNode[] = [];
+    for (const node of map.values()) {
+      if (node.parentId && map.has(node.parentId)) {
+        map.get(node.parentId)!.children.push(node);
+      } else {
+        roots.push(node);
+      }
+    }
+    return roots;
+  }, [filtered]);
+
+  const handleCategoryTreeChange = async (nextTree: CategoryTreeNode[]) => {
+    const updates: Array<{ id: string; parentId: string | null; sortOrder: number }> = [];
+    const flatten = (nodes: CategoryTreeNode[], parentId: string | null) => {
+      nodes.forEach((n, idx) => {
+        updates.push({ id: n.id, parentId, sortOrder: idx + 1 });
+        if (Array.isArray(n.children) && n.children.length > 0) {
+          flatten(n.children, n.id);
+        }
+      });
+    };
+    flatten(nextTree, null);
+
+    const updateMap = new Map(updates.map((u) => [u.id, u]));
+    setCategories((prev) =>
+      prev.map((c) => {
+        const u = updateMap.get(c.id);
+        return u ? { ...c, parentId: u.parentId, sortOrder: u.sortOrder } : c;
+      })
+    );
+
+    if (dbConnected) {
+      const changed = updates.filter((u) => {
+        const orig = categories.find((x) => x.id === u.id);
+        return !orig || orig.parentId !== u.parentId || orig.sortOrder !== u.sortOrder;
+      });
+      await Promise.all(
+        changed.map((u) =>
+          apiFetch(`/api/categories/${encodeURIComponent(u.id)}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ parentId: u.parentId, sortOrder: u.sortOrder }),
+          }).catch(() => null)
+        )
+      );
+      showToast(t('toastSavedCategory'));
+    }
+  };
+
   return (
     <Page
       title={t('categoriesTitle')}
@@ -293,7 +350,24 @@ export function CategoriesView({
       search={search}
       onSearchChange={setSearch}
       viewMode={viewMode}
-      onViewModeChange={setViewMode}
+      onViewModeChange={(m) => {
+        setTreeMode(false);
+        setViewMode(m);
+      }}
+      toolbarRight={
+        <button
+          type="button"
+          onClick={() => setTreeMode((v) => !v)}
+          title={locale === 'vi' ? 'Cây phân cấp (Kéo thả)' : 'Hierarchy Tree'}
+          className={cn(
+            'btn-glass !h-8',
+            treeMode && 'border-indigo-500/40 text-indigo-600 dark:text-indigo-300'
+          )}
+        >
+          <FolderTree className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">{locale === 'vi' ? 'Cây' : 'Tree'}</span>
+        </button>
+      }
       filters={
         <DropdownMenu
           actions={filterActions}
@@ -304,7 +378,7 @@ export function CategoriesView({
             <button
               type="button"
               onClick={toggle}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200/90 bg-white/85 px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 sm:h-8 whitespace-nowrap shrink-0"
+              className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-200/90 bg-white/85 px-3 text-xs font-normal text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 sm:h-8 whitespace-nowrap shrink-0"
             >
               <Filter className="h-3.5 w-3.5 text-slate-400" />
               <span>{activeTypeLabel}</span>
@@ -319,6 +393,78 @@ export function CategoriesView({
         </span>
       }
     >
+      {treeMode ? (
+        <BentoCard solid>
+          <TreeMenu
+            items={categoryTree}
+            fieldNames={{ id: 'id', label: 'id', children: 'children' }}
+            hideCheckbox
+            draggable
+            cardClickable
+            onNodeClick={openEdit}
+            onChange={(nextTree) => void handleCategoryTreeChange(nextTree)}
+            actionOptions={(node) => [
+              {
+                id: 'edit',
+                label: t('actionEdit'),
+                icon: Edit3,
+                onSelect: () => openEdit(node),
+              },
+              {
+                id: 'toggle',
+                label: node.active ? t('langDisable') : t('langEnable'),
+                icon: Globe,
+                onSelect: () => {
+                  const nextActive = !node.active;
+                  setCategories((prev) =>
+                    prev.map((c) => (c.id === node.id ? { ...c, active: nextActive } : c))
+                  );
+                  if (dbConnected) {
+                    void apiFetch(`/api/categories/${encodeURIComponent(node.id)}`, {
+                      method: 'PATCH',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ active: nextActive }),
+                    });
+                  }
+                  showToast(t('toastSavedCategory'));
+                },
+              },
+              {
+                id: 'delete',
+                label: t('deleteConfirmBtn'),
+                icon: Trash2,
+                tone: 'danger',
+                onSelect: () => setDeleteTarget(node),
+              },
+            ]}
+            renderLabel={(node) => {
+              const title = resolveLocalized(node.name, locale, defaultContentLocale);
+              const slug = resolveLocalized(node.slug, locale, defaultContentLocale);
+              return (
+                <div className="flex items-center justify-between gap-2 py-0.5">
+                  <div className="min-w-0">
+                    <span className="font-medium text-slate-900 dark:text-slate-100">{title}</span>
+                    {slug && (
+                      <span className="ml-2 font-mono text-[11px] text-slate-400">/{slug}</span>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <StatusBadge
+                      label={node.type === 'product' ? t('categoryTypeProduct') : t('categoryTypePost')}
+                      tone={node.type === 'product' ? 'accent' : 'info'}
+                    />
+                    <StatusBadge
+                      label={node.active ? t('langStateActive') : t('langStateDisabled')}
+                      tone={node.active ? 'success' : 'neutral'}
+                      dot
+                    />
+                  </div>
+                </div>
+              );
+            }}
+          />
+        </BentoCard>
+      ) : (
       <GridList
         items={filtered}
         columns={columns}
@@ -390,6 +536,7 @@ export function CategoriesView({
           </article>
         )}
       />
+      )}
 
       <ResponsiveSlideover
         open={slideoverOpen}
@@ -401,14 +548,14 @@ export function CategoriesView({
             <button
               type="button"
               onClick={() => setSlideoverOpen(false)}
-              className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
+              className="min-h-[40px] rounded-md border border-slate-200 px-4 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
             >
               {t('cancel')}
             </button>
             <button
               type="button"
               onClick={() => void handleSave()}
-              className="min-h-[40px] rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white hover:bg-indigo-500"
+              className="btn-glass-primary min-h-[40px] px-4"
             >
               {t('save')}
             </button>

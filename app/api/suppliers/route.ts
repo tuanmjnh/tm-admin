@@ -8,19 +8,40 @@ import { createSupplierSchema } from '@/server/validation/schemas';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
+function extractSupplierName(raw: Record<string, unknown>, fallbackId: string): string {
+  if (typeof raw.name === 'string' && raw.name.trim()) return raw.name.trim();
+  if (typeof raw.title === 'string' && raw.title.trim()) return raw.title.trim();
+  if (raw.title && typeof raw.title === 'object') {
+    const t = raw.title as Record<string, unknown>;
+    const first = t.vi ?? t.en ?? Object.values(t)[0];
+    if (typeof first === 'string' && first.trim()) return first.trim();
+  }
+  return String(raw.code ?? raw.supplierCode ?? fallbackId);
+}
+
 function serializeSupplier(doc: SupplierDoc & { _id: { toString: () => string } }) {
+  const raw = doc as unknown as Record<string, unknown>;
+  const supplierCode = String(raw.supplierCode ?? raw.code ?? doc._id.toString().slice(-6).toUpperCase());
+  const statusStr = typeof raw.status === 'string' ? raw.status.toLowerCase() : '';
+  const active =
+    typeof raw.active === 'boolean'
+      ? raw.active
+      : statusStr
+        ? statusStr === 'active' || statusStr === '1'
+        : true;
+
   return {
     id: doc._id.toString(),
-    supplierCode: doc.supplierCode,
-    name: doc.name,
-    contactName: doc.contactName ?? '',
-    phone: doc.phone ?? '',
-    email: doc.email ?? '',
-    taxCode: doc.taxCode ?? '',
-    address: doc.address ?? '',
-    debtBalance: doc.debtBalance ?? 0,
-    note: doc.note ?? '',
-    active: doc.active ?? true,
+    supplierCode,
+    name: extractSupplierName(raw, supplierCode),
+    contactName: String(raw.contactName ?? ''),
+    phone: String(raw.phone ?? ''),
+    email: String(raw.email ?? ''),
+    taxCode: String(raw.taxCode ?? ''),
+    address: String(raw.address ?? ''),
+    debtBalance: Number(raw.debtBalance ?? 0) || 0,
+    note: String(raw.note ?? ''),
+    active,
   };
 }
 

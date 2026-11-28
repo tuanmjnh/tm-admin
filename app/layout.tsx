@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from 'next';
-import { Inter, JetBrains_Mono, Plus_Jakarta_Sans } from 'next/font/google';
+import { Be_Vietnam_Pro, JetBrains_Mono } from 'next/font/google';
 import './globals.css';
 import { ThemeProvider } from '@/components/tm-ui/ThemeProvider';
 import { MobileBarProvider } from '@/components/tm-ui/MobileBarContext';
@@ -11,14 +11,7 @@ import { PwaServiceWorkerRegister } from '@/components/tm-ui/PwaServiceWorkerReg
 import { Toaster } from 'sonner';
 import { getTenantBranding } from '@/lib/tenantBranding.server';
 
-const plusJakartaSans = Plus_Jakarta_Sans({
-  subsets: ['latin', 'vietnamese'],
-  weight: ['500', '600', '700'],
-  variable: '--font-display',
-  display: 'swap',
-});
-
-const inter = Inter({
+const beVietnamPro = Be_Vietnam_Pro({
   subsets: ['latin', 'vietnamese'],
   weight: ['400', '500', '600', '700'],
   variable: '--font-body',
@@ -97,8 +90,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html
       lang="vi"
+      data-scroll-behavior="smooth"
       suppressHydrationWarning
-      className={`${plusJakartaSans.variable} ${inter.variable} ${jetbrainsMono.variable} dark`}
+      className={`${beVietnamPro.variable} ${jetbrainsMono.variable} dark`}
     >
       <body suppressHydrationWarning className="min-h-screen antialiased selection:bg-indigo-500/20">
         <BrandProvider branding={branding}>

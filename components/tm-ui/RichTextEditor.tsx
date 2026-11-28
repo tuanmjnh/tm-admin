@@ -292,7 +292,7 @@ export function RichTextEditor({
             type="button"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => setSlashMenuOpen((o) => !o)}
-            className="mr-1 inline-flex h-8 items-center gap-1 rounded-md border border-slate-200/90 bg-slate-50 px-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 whitespace-nowrap shrink-0"
+            className="mr-1 inline-flex h-8 items-center gap-1 rounded-md border border-slate-200/90 bg-slate-50 px-2 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 whitespace-nowrap shrink-0"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>{t('editorInsertBlock')}</span>
@@ -548,7 +548,7 @@ export function RichTextEditor({
           <button
             type="button"
             onClick={applyLink}
-            className="h-8 rounded-md bg-indigo-600 px-3 text-xs font-medium text-white hover:bg-indigo-500"
+            className="btn-glass-primary h-8 px-3"
           >
             {t('editorInsertLink')}
           </button>
@@ -581,7 +581,7 @@ export function RichTextEditor({
           <button
             type="button"
             onClick={applyImage}
-            className="h-8 rounded-md bg-indigo-600 px-3 text-xs font-medium text-white hover:bg-indigo-500"
+            className="btn-glass-primary h-8 px-3"
           >
             Chèn ảnh
           </button>
@@ -607,7 +607,7 @@ export function RichTextEditor({
           <button
             type="button"
             onClick={applyYoutubeVideo}
-            className="h-8 rounded-md bg-indigo-600 px-3 text-xs font-medium text-white hover:bg-indigo-500"
+            className="btn-glass-primary h-8 px-3"
           >
             Nhúng Video
           </button>
@@ -641,7 +641,7 @@ export function RichTextEditor({
             <button
               type="button"
               onClick={applyGallery}
-              className="h-7 rounded-md bg-indigo-600 px-3 text-xs font-medium text-white hover:bg-indigo-500"
+              className="btn-glass-primary h-7 px-3"
             >
               Chèn thư viện ảnh
             </button>

@@ -163,7 +163,7 @@ export function ConfirmModal({
           <button
             type="button"
             onClick={onClose}
-            className="h-8 rounded-lg border border-[var(--tm-hairline-strong)] px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-[var(--tm-surface-subtle)] dark:text-slate-300"
+            className="h-8 rounded-md border border-[var(--tm-hairline-strong)] px-3 text-xs font-normal text-slate-700 transition-colors hover:bg-[var(--tm-surface-subtle)] dark:text-slate-300"
           >
             {cancelLabel ?? t('cancel')}
           </button>

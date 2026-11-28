@@ -620,7 +620,7 @@ export function ProductsView({
             <button
               type="button"
               onClick={toggle}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200/90 bg-white/85 px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 sm:h-8 whitespace-nowrap shrink-0"
+              className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-200/90 bg-white/85 px-3 text-xs font-normal text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 sm:h-8 whitespace-nowrap shrink-0"
             >
               <Filter className="h-3.5 w-3.5 text-slate-400" />
               <span>
@@ -752,7 +752,7 @@ export function ProductsView({
                   setBarcodeTarget(p);
                   setLabelCopies(4);
                 }}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 px-3.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-200 dark:hover:bg-white/8"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-md border border-slate-200 px-3.5 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-200 dark:hover:bg-white/8"
               >
                 <Barcode className="h-3.5 w-3.5" />
                 <span>{t('actionBarcodeLabel')}</span>
@@ -765,7 +765,7 @@ export function ProductsView({
                   setStockTarget(p);
                   setStockDelta(10);
                 }}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 px-3.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-200 dark:hover:bg-white/8"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-md border border-slate-200 px-3.5 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-200 dark:hover:bg-white/8"
               >
                 <PackagePlus className="h-3.5 w-3.5" />
                 <span>{t('actionAdjustStock')}</span>
@@ -773,7 +773,7 @@ export function ProductsView({
               <button
                 type="button"
                 onClick={() => openEdit(previewProduct)}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white hover:bg-indigo-500"
+                className="btn-glass-primary min-h-[40px] gap-1.5 px-4"
               >
                 <Edit3 className="h-3.5 w-3.5" />
                 <span>{t('actionEdit')}</span>
@@ -833,14 +833,14 @@ export function ProductsView({
             <button
               type="button"
               onClick={() => setStockTarget(null)}
-              className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
+              className="min-h-[40px] rounded-md border border-slate-200 px-4 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
             >
               {t('cancel')}
             </button>
             <button
               type="button"
               onClick={() => void handleAdjustStock()}
-              className="min-h-[40px] rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white hover:bg-indigo-500"
+              className="btn-glass-primary min-h-[40px] px-4"
             >
               {t('stockApplyBtn')}
             </button>
@@ -903,14 +903,14 @@ export function ProductsView({
             <button
               type="button"
               onClick={() => setModalOpen(false)}
-              className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
+              className="min-h-[40px] rounded-md border border-slate-200 px-4 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
             >
               {t('close')}
             </button>
             <button
               type="button"
               onClick={() => void handleSave()}
-              className="min-h-[40px] rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white hover:bg-indigo-500"
+              className="btn-glass-primary min-h-[40px] px-4"
             >
               {t('save')}
             </button>
@@ -918,7 +918,7 @@ export function ProductsView({
         }
       >
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2 dark:border-white/10 dark:bg-white/[0.025]">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200/80 bg-slate-50/70 px-3 py-2 dark:border-white/10 dark:bg-white/[0.025]">
             <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
               {t('editingLocaleHint')}
             </span>
@@ -1098,7 +1098,7 @@ export function ProductsView({
               type="button"
               disabled={importingCsv}
               onClick={() => setImportOpen(false)}
-              className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-45 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
+              className="min-h-[40px] rounded-md border border-slate-200 px-4 text-xs font-normal text-slate-700 hover:bg-slate-100 disabled:opacity-45 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
             >
               {t('cancel')}
             </button>
@@ -1106,7 +1106,7 @@ export function ProductsView({
               type="button"
               disabled={validCsvRows.length === 0 || importingCsv}
               onClick={() => void handleConfirmCsvImport()}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-45"
+              className="btn-glass-primary min-h-[40px] gap-1.5 px-4 disabled:opacity-45"
             >
               <Upload className="h-3.5 w-3.5" />
               <span>
@@ -1118,7 +1118,7 @@ export function ProductsView({
       >
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 dark:border-white/10 dark:bg-white/[0.03]">
-            <label className="inline-flex min-h-[38px] cursor-pointer items-center gap-2 rounded-lg bg-indigo-600 px-3.5 text-xs font-medium text-white transition-colors hover:bg-indigo-500">
+            <label className="btn-glass-primary min-h-[38px] cursor-pointer gap-2 px-3.5">
               <Upload className="h-3.5 w-3.5" />
               <span>{t('importCsvChooseFile')}</span>
               <AppInput
@@ -1132,7 +1132,7 @@ export function ProductsView({
               <button
                 type="button"
                 onClick={handleDownloadCsvTemplate}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.05] dark:text-slate-200 dark:hover:bg-white/10"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.05] dark:text-slate-200 dark:hover:bg-white/10"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>{t('importCsvDownloadTemplate')}</span>
@@ -1140,7 +1140,7 @@ export function ProductsView({
               <button
                 type="button"
                 onClick={handleDownloadJsonTemplate}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.05] dark:text-slate-200 dark:hover:bg-white/10"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.05] dark:text-slate-200 dark:hover:bg-white/10"
               >
                 <FileJson className="h-3.5 w-3.5" />
                 <span>{t('importJsonDownloadTemplate')}</span>
@@ -1245,14 +1245,14 @@ export function ProductsView({
             <button
               type="button"
               onClick={() => setBarcodeTarget(null)}
-              className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
+              className="min-h-[40px] rounded-md border border-slate-200 px-4 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
             >
               {t('close')}
             </button>
             <button
               type="button"
               onClick={() => window.print()}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white hover:bg-indigo-500"
+              className="btn-glass-primary min-h-[40px] gap-1.5 px-4"
             >
               <Printer className="h-3.5 w-3.5" />
               <span>{t('barcodePrintBtn')}</span>

@@ -44,18 +44,41 @@ export function getWarehouseModel(conn: Connection): Model<WarehouseDoc> {
   );
 }
 
+function extractLocStr(val: unknown): string {
+  if (typeof val === 'string') return val.trim();
+  if (val && typeof val === 'object') {
+    const obj = val as Record<string, unknown>;
+    const candidate = obj.vi ?? obj.en ?? Object.values(obj)[0];
+    if (typeof candidate === 'string') return candidate.trim();
+  }
+  return '';
+}
+
 export function serializeWarehouse(
   doc: WarehouseDoc & { _id: { toString: () => string } }
 ) {
+  const raw = doc as unknown as Record<string, unknown>;
+  const code = String(raw.code ?? doc._id.toString().slice(-6).toUpperCase());
+  const name =
+    (typeof raw.name === 'string' && raw.name.trim()) ||
+    extractLocStr(raw.title) ||
+    code;
+  const active =
+    typeof raw.active === 'boolean'
+      ? raw.active
+      : typeof raw.status === 'string'
+        ? raw.status.toLowerCase() === 'active'
+        : true;
+
   return {
     id: doc._id.toString(),
-    code: doc.code,
-    name: doc.name,
+    code,
+    name,
     branchType: doc.branchType ?? 'branch',
-    address: doc.address ?? '',
-    manager: doc.manager ?? '',
-    phone: doc.phone ?? '',
-    active: doc.active !== false,
-    isDefault: Boolean(doc.isDefault),
+    address: String(raw.address ?? ''),
+    manager: String(raw.manager ?? ''),
+    phone: String(raw.phone ?? ''),
+    active,
+    isDefault: Boolean(raw.isDefault ?? code === 'WH001'),
   };
 }
