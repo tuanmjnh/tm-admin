@@ -482,14 +482,6 @@ export const PROVIDER_CATALOG: ProviderDefinition[] = [
         placeholder: '••••••••',
         envVar: 'CLOUDINARY_API_SECRET',
       },
-      {
-        key: 'cloudinaryUrl',
-        label: 'CLOUDINARY_URL (Optional)',
-        labelVi: 'CLOUDINARY_URL (Tùy chọn)',
-        type: 'password',
-        placeholder: 'cloudinary://api_key:api_secret@cloud_name',
-        envVar: 'CLOUDINARY_URL',
-      },
     ],
   },
   {

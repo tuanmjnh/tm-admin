@@ -803,8 +803,18 @@ export const INITIAL_MEDIA_ASSETS: MediaAssetItem[] = [
   },
 ];
 
+export interface MenuGroupItem {
+  id: string;
+  title: LocalizedText;
+  slug: LocalizedText;
+  position: string;
+  sort: number;
+  active: boolean;
+}
+
 export interface MenuNavItem {
   id: string;
+  menuId?: string | null;
   location: 'header' | 'footer' | 'quick';
   label: LocalizedText;
   href: LocalizedText;

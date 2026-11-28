@@ -5,6 +5,7 @@ import {
   serializeMenuItem,
   type MenuItemDoc,
 } from '@/server/models/MenuItem';
+import { mapToRecord } from '@/server/models/Post';
 import { requireWorkspacePermission } from '@/server/auth/guard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { createMenuItemSchema } from '@/server/validation/schemas';
@@ -27,12 +28,37 @@ export async function GET(req: NextRequest) {
 
   try {
     const MenuItem = getMenuItemModel(conn);
-    const docs = await MenuItem.find({}).sort({ location: 1, sortOrder: 1, createdAt: 1 }).lean();
+    const [docs, rawMenus] = await Promise.all([
+      MenuItem.find({}).sort({ location: 1, sortOrder: 1, sort: 1, createdAt: 1 }).lean(),
+      conn.db
+        ? conn.db.collection('menus').find({ isDeleted: { $ne: true } }).sort({ sort: 1 }).toArray()
+        : Promise.resolve([]),
+    ]);
+
+    const menuPositionById = new Map<string, string>();
+    const menuGroups = rawMenus.map((m) => {
+      const id = m._id.toString();
+      const pos = typeof m.position === 'string' ? m.position : 'header';
+      menuPositionById.set(id, pos);
+      return {
+        id,
+        title: mapToRecord(m.title as Map<string, string>),
+        slug: mapToRecord(m.slug as Map<string, string>),
+        position: pos,
+        sort: Number(m.sort ?? 0) || 0,
+        active: typeof m.isActive === 'boolean' ? m.isActive : true,
+      };
+    });
+
     return NextResponse.json(
       {
         connected: true,
+        menuGroups,
         items: docs.map((d) =>
-          serializeMenuItem(d as unknown as MenuItemDoc & { _id: { toString: () => string } })
+          serializeMenuItem(
+            d as unknown as MenuItemDoc & { _id: { toString: () => string } },
+            menuPositionById
+          )
         ),
       },
       { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
@@ -81,7 +107,10 @@ export async function POST(req: NextRequest) {
 
   try {
     const MenuItem = getMenuItemModel(conn);
-    const created = await MenuItem.create(parsed.data);
+    const created = await MenuItem.create({
+      ...parsed.data,
+      menu: parsed.data.menuId ?? null,
+    });
     return NextResponse.json(
       {
         connected: true,

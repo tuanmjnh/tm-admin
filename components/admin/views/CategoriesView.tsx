@@ -37,7 +37,7 @@ export function CategoriesView({
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'product' | 'post'>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
-  const [treeMode, setTreeMode] = useState(false);
+  const [treeMode, setTreeMode] = useState(true);
 
   // Slideover state
   const [slideoverOpen, setSlideoverOpen] = useState(false);

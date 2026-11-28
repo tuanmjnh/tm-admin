@@ -2391,6 +2391,9 @@ export function AdminWorkspace() {
           <MenusView
             menus={menus}
             setMenus={setMenus}
+            staticPages={staticPages}
+            posts={posts}
+            categories={categories}
             dbConnected={dbConnected}
             showToast={showToast}
             onRecordAudit={(action, summary, targetCode) =>

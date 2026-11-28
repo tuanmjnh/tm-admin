@@ -6,6 +6,8 @@ export type MenuLocation = 'header' | 'footer' | 'quick';
 export type MenuLinkType = 'internal' | 'category' | 'external';
 
 export interface MenuItemDoc {
+  menuId?: string | null;
+  menu?: string | null;
   location: MenuLocation;
   label: Map<string, string>;
   href: Map<string, string>;
@@ -20,6 +22,8 @@ export interface MenuItemDoc {
 
 const menuItemSchema = new Schema<MenuItemDoc>(
   {
+    menuId: { type: String, default: null, index: true },
+    menu: { type: String, default: null, index: true },
     location: {
       type: String,
       enum: ['header', 'footer', 'quick'],
@@ -54,15 +58,19 @@ export function getMenuItemModel(conn: Connection): Model<MenuItemDoc> {
 }
 
 export function serializeMenuItem(
-  doc: MenuItemDoc & { _id: { toString: () => string } }
+  doc: MenuItemDoc & { _id: { toString: () => string } },
+  menuPositionById?: Map<string, string>
 ) {
   const raw = doc as unknown as Record<string, unknown>;
   const labelRec = mapToRecord(doc.label);
   const label = Object.keys(labelRec).length > 0 ? labelRec : mapToRecord(raw.title as Map<string, string>);
   const hrefRec = mapToRecord(doc.href);
   const href = Object.keys(hrefRec).length > 0 ? hrefRec : mapToRecord(raw.url as Map<string, string>);
+  const menuId = raw.menuId ? String(raw.menuId) : raw.menu ? String(raw.menu) : null;
+  const posFromGroup = menuId && menuPositionById ? menuPositionById.get(menuId) : undefined;
+  const rawLoc = raw.location ?? posFromGroup;
   const location: MenuLocation =
-    raw.location === 'footer' || raw.location === 'quick' ? raw.location : 'header';
+    rawLoc === 'footer' || rawLoc === 'quick' ? rawLoc : 'header';
   const linkType: MenuLinkType =
     raw.linkType === 'category' || raw.linkType === 'external' || raw.linkType === 'internal'
       ? raw.linkType
@@ -74,6 +82,7 @@ export function serializeMenuItem(
 
   return {
     id: doc._id.toString(),
+    menuId,
     location,
     label,
     href,

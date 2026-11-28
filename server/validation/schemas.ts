@@ -394,6 +394,7 @@ export const localizedMenuHrefRecordSchema = z
   .default({});
 
 export const createMenuItemSchema = z.object({
+  menuId: z.string().trim().nullable().optional().default(null),
   location: menuLocationSchema.default('header'),
   label: localizedStringRecordSchema,
   href: localizedMenuHrefRecordSchema.optional().default({}),
