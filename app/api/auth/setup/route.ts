@@ -48,9 +48,13 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  if (isAdminPasscodeConfigured() || getTmHubStatus().configured) {
+  if (
+    process.env.ALLOW_ADMIN_BOOTSTRAP !== 'true' ||
+    isAdminPasscodeConfigured() ||
+    getTmHubStatus().configured
+  ) {
     return NextResponse.json(
-      { error: 'Initial setup is disabled because server authentication is already configured.' },
+      { error: 'Initial admin setup is disabled. Please sign in with an existing administrator account.' },
       { status: 403, headers: baseHeaders }
     );
   }

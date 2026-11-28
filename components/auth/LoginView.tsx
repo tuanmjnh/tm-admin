@@ -9,7 +9,6 @@ import {
   Eye,
   EyeOff,
   Globe,
-  KeyRound,
   LogIn,
   Moon,
   ShieldCheck,
@@ -32,16 +31,13 @@ export function LoginView() {
     user,
     authenticated,
     loading,
-    setupRequired,
     hubConfigured,
     login,
     verifyTotp,
-    setupAdmin,
     logout,
   } = useAuth();
 
   const [email, setEmail] = useState('');
-  const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
   const [pendingTotpToken, setPendingTotpToken] = useState<string | null>(null);
   const [totpCode, setTotpCode] = useState('');
@@ -56,20 +52,6 @@ export function LoginView() {
     staff: t('accountRoleStaff'),
     customer: t('accountRoleCustomer'),
     supplier: t('accountRoleSupplier'),
-  };
-
-  const handleSetupAdmin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!email.trim() || !displayName.trim() || password.length < 8) return;
-    setSubmitting(true);
-    setError('');
-    const result = await setupAdmin(email.trim(), displayName.trim(), password);
-    setSubmitting(false);
-    if (!result.ok) {
-      setError(result.error ?? 'Setup failed');
-      return;
-    }
-    router.push(result.homeRoute ?? '/');
   };
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -184,11 +166,7 @@ export function LoginView() {
 
               <div className="flex items-center gap-2">
                 <h2 className="font-display text-xl font-semibold tracking-tight text-slate-900 dark:text-white">
-                  {setupRequired
-                    ? t('authSetupTitle')
-                    : isVi
-                      ? 'Chào mừng trở lại'
-                      : 'Welcome back'}
+                  {isVi ? 'Đăng nhập quản trị' : 'Admin Sign In'}
                 </h2>
                 <span className="rounded border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-slate-500 dark:text-slate-400">
                   v0.1.0
@@ -196,11 +174,9 @@ export function LoginView() {
               </div>
 
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                {setupRequired
-                  ? t('authSetupDesc')
-                  : isVi
-                    ? 'Đăng nhập vào tài khoản của bạn'
-                    : 'Sign in to your account'}
+                {isVi
+                  ? 'Đăng nhập bằng tài khoản quản trị để truy cập hệ thống'
+                  : 'Sign in with your administrator account'}
               </p>
             </div>
 
@@ -252,70 +228,6 @@ export function LoginView() {
                   </button>
                 </div>
               </div>
-            ) : setupRequired ? (
-              <form onSubmit={(e) => void handleSetupAdmin(e)} className="space-y-3.5">
-                <label className="block space-y-1.5">
-                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                    {t('fieldFullName')}
-                  </span>
-                  <AppInput
-                    type="text"
-                    required
-                    value={displayName}
-                    onChange={(e) => setDisplayName(e.target.value)}
-                    placeholder="Nguyễn Minh Tuấn"
-                    className="h-10 w-full rounded-lg border border-[var(--tm-hairline-strong)] bg-white/75 px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:bg-white/[0.04] dark:text-slate-100"
-                  />
-                </label>
-
-                <label className="block space-y-1.5">
-                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                    {t('authFieldEmail')}
-                  </span>
-                  <AppInput
-                    type="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="admin@company.vn"
-                    className="h-10 w-full rounded-lg border border-[var(--tm-hairline-strong)] bg-white/75 px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:bg-white/[0.04] dark:text-slate-100"
-                  />
-                </label>
-
-                <label className="block space-y-1.5">
-                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                    {t('authFieldPassword')} ({t('authFieldPasswordHint')})
-                  </span>
-                  <div className="relative">
-                    <AppInput
-                      type={showPassword ? 'text' : 'password'}
-                      required
-                      minLength={8}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      className="h-10 w-full rounded-lg border border-[var(--tm-hairline-strong)] bg-white/75 pr-9 pl-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:bg-white/[0.04] dark:text-slate-100"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((s) => !s)}
-                      className="absolute inset-y-0 right-2.5 flex items-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-                    >
-                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
-                  </div>
-                </label>
-
-                {error && <p className="text-xs text-rose-500">{error}</p>}
-
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="mt-1 inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 text-xs font-medium text-white transition-colors hover:bg-indigo-500 disabled:opacity-50"
-                >
-                  <KeyRound className="h-3.5 w-3.5" />
-                  <span>{t('authBtnSetupAdmin')}</span>
-                </button>
-              </form>
             ) : pendingTotpToken ? (
               <form onSubmit={(e) => void handleVerifyTotp(e)} className="space-y-3.5">
                 <label className="block space-y-1.5">
@@ -419,8 +331,8 @@ export function LoginView() {
 
                 <p className="pt-1 text-center text-[11px] text-slate-500 dark:text-slate-400">
                   {isVi
-                    ? 'Tài khoản nhân sự, đối tác và khách hàng do Quản trị viên cấp.'
-                    : 'Staff, partner, and customer accounts are provisioned by Admin.'}
+                    ? 'Chỉ dành cho tài khoản quản trị được cấp phép.'
+                    : 'Authorized administrator accounts only.'}
                 </p>
               </form>
             )}

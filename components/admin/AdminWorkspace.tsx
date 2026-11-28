@@ -351,7 +351,6 @@ export function AdminWorkspace() {
     user: authUser,
     authenticated: isAuthSignedIn,
     loading: authLoading,
-    setupRequired,
     refreshStatus,
     logout: authLogout,
   } = useAuth();

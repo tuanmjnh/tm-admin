@@ -2,9 +2,9 @@ import type { Metadata } from 'next';
 import { LoginView } from '@/components/auth/LoginView';
 
 export const metadata: Metadata = {
-  title: 'Đăng nhập · TM-Admin',
+  title: 'Đăng nhập quản trị · TM-Admin',
   description:
-    'Đăng nhập tài khoản Quản trị, Khách hàng hoặc Nhà cung cấp để truy cập không gian làm việc phù hợp.',
+    'Đăng nhập tài khoản quản trị để truy cập không gian điều hành TM-Admin.',
 };
 
 export default function LoginPage() {

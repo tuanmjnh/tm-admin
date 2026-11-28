@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'tm-admin-pwa-v2';
+const CACHE_VERSION = 'tm-admin-pwa-v3';
 const STATIC_ASSETS = [
   '/manifest.webmanifest',
   '/tenants/default/logo.svg',
@@ -42,20 +42,25 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Never intercept API routes or Next.js HMR / webpack dev endpoints
+  // Never intercept API routes or Next.js internal bundles/HMR/RSC requests.
+  // Next.js manages immutable production chunk caching via HTTP headers natively;
+  // intercepting /_next/ in a Service Worker causes stale chunk factory mismatches.
   if (
     url.pathname.startsWith('/api/') ||
-    url.pathname.startsWith('/_next/webpack-hmr') ||
-    url.pathname.startsWith('/_next/hmr')
+    url.pathname.startsWith('/_next/') ||
+    url.searchParams.has('_rsc')
   ) {
     return;
   }
 
-  const isLocalDev =
-    self.location.hostname === 'localhost' || self.location.hostname === '127.0.0.1';
+  const isDevHost =
+    self.location.hostname === 'localhost' ||
+    self.location.hostname === '127.0.0.1' ||
+    self.location.hostname.startsWith('ais-dev-');
 
-  // Navigation requests: network-first with cache fallback
+  // Navigation requests: network-first with offline fallback (never cache HTML on dev hosts)
   if (request.mode === 'navigate') {
+    if (isDevHost) return;
     event.respondWith(
       fetch(request)
         .then((response) => {
@@ -75,9 +80,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Icons, manifest, tenant assets, and static Next assets (skip _next/static on localhost dev)
+  // Tenant branding icons & PWA manifest assets only
   if (
-    (!isLocalDev && url.pathname.startsWith('/_next/static/')) ||
     url.pathname.startsWith('/tenants/') ||
     url.pathname.endsWith('.png') ||
     url.pathname.endsWith('.svg') ||
