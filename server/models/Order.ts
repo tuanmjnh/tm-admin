@@ -20,7 +20,8 @@ export interface OrderDoc {
   subtotal: number;
   discount: number;
   total: number;
-  paymentStatus: 'unpaid' | 'paid' | 'refunded';
+  paidAmount: number;
+  paymentStatus: 'unpaid' | 'partial' | 'paid' | 'refunded';
   status: 'pending' | 'confirmed' | 'shipping' | 'completed' | 'cancelled';
   note: string;
   idempotencyKey?: string;
@@ -51,9 +52,10 @@ const orderSchema = new Schema<OrderDoc>(
     subtotal: { type: Number, required: true, min: 0, default: 0 },
     discount: { type: Number, min: 0, default: 0 },
     total: { type: Number, required: true, min: 0, default: 0 },
+    paidAmount: { type: Number, min: 0, default: 0 },
     paymentStatus: {
       type: String,
-      enum: ['unpaid', 'paid', 'refunded'],
+      enum: ['unpaid', 'partial', 'paid', 'refunded'],
       default: 'unpaid',
       index: true,
     },

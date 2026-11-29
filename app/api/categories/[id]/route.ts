@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { Types } from 'mongoose';
 import { getMongoConnection } from '@/server/db/mongodb';
+import { normalizeLocalizedRecord } from '@/server/db/legacyCompat';
 import { getCategoryModel, type CategoryDoc } from '@/server/models/Category';
-import { buildSlugIndex, mapToRecord } from '@/server/models/Post';
+import { buildSlugIndex } from '@/server/models/Post';
 import { requireWorkspacePermission } from '@/server/auth/guard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { updateCategorySchema } from '@/server/validation/schemas';
@@ -91,8 +92,8 @@ export async function PATCH(
         connected: true,
         item: {
           id: doc._id.toString(),
-          name: mapToRecord(doc.name),
-          slug: mapToRecord(doc.slug),
+          name: normalizeLocalizedRecord(doc.name),
+          slug: normalizeLocalizedRecord(doc.slug),
           type: doc.type,
           parentId: doc.parentId ?? null,
           sortOrder: doc.sortOrder ?? 0,

@@ -101,6 +101,10 @@ export function sanitizeRichHtml(input: string): string {
         const safeHref = href.replace(/"/g, '&quot;');
         return `<a href="${safeHref}" rel="noopener noreferrer" target="_blank">`;
       }
+      if (/^mailto:[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:\?[^\s"'<>]*)?$/i.test(href) || /^tel:[+\d().\-\s]{3,28}$/i.test(href)) {
+        const safeHref = href.replace(/"/g, '&quot;');
+        return `<a href="${safeHref}">`;
+      }
       return '<a>';
     }
 

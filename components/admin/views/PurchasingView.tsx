@@ -8,6 +8,7 @@ import {
   Edit3,
   Eye,
   FileJson,
+  PackagePlus,
   Plus,
   Trash2,
   XCircle,
@@ -26,9 +27,11 @@ import {
   type ProductItem,
   type PurchaseOrderItem,
   type SupplierItem,
+  type WarehouseItem,
 } from '../types';
 import { AppSelect } from '@/components/ui/select';
 import { AppInput } from '@/components/ui/input';
+import { Button } from '@/components/ui/button';
 
 interface PurchasingViewProps {
   purchaseOrders: PurchaseOrderItem[];
@@ -37,6 +40,7 @@ interface PurchasingViewProps {
   setSuppliers: React.Dispatch<React.SetStateAction<SupplierItem[]>>;
   products: ProductItem[];
   setProducts: React.Dispatch<React.SetStateAction<ProductItem[]>>;
+  warehouses?: WarehouseItem[];
   dbConnected: boolean;
   showToast: (msg: string) => void;
 }
@@ -48,6 +52,7 @@ export function PurchasingView({
   setSuppliers,
   products,
   setProducts,
+  warehouses = [],
   dbConnected,
   showToast,
 }: PurchasingViewProps) {
@@ -60,10 +65,19 @@ export function PurchasingView({
   const [detailPO, setDetailPO] = useState<PurchaseOrderItem | null>(null);
   const [createPOOpen, setCreatePOOpen] = useState(false);
   const [poSupplierId, setPoSupplierId] = useState('');
+  const [poWarehouseId, setPoWarehouseId] = useState('');
   const [poNote, setPoNote] = useState('');
   const [poLines, setPoLines] = useState<
     Array<{ productId: string; quantity: number; unitCost: number }>
   >([]);
+
+  // Partial receipt modal
+  const [receivePO, setReceivePO] = useState<PurchaseOrderItem | null>(null);
+  const [receiveWarehouseId, setReceiveWarehouseId] = useState('');
+  const [receiveQuantities, setReceiveQuantities] = useState<number[]>([]);
+  const [receiveNote, setReceiveNote] = useState('');
+  const [receivingBatch, setReceivingBatch] = useState(false);
+  const [receiveError, setReceiveError] = useState<string | null>(null);
 
   // Supplier create/edit/delete
   const [supplierFormOpen, setSupplierFormOpen] = useState(false);
@@ -80,15 +94,27 @@ export function PurchasingView({
   const poStatusMeta: Record<PurchaseOrderItem['status'], { text: string; color: string }> = {
     draft: { text: t('poStatusDraft'), color: 'text-slate-500 dark:text-slate-400' },
     ordered: { text: t('poStatusOrdered'), color: 'text-amber-600 dark:text-amber-400' },
+    partial: { text: t('poStatusPartial'), color: 'text-indigo-600 dark:text-indigo-400' },
     received: { text: t('poStatusReceived'), color: 'text-emerald-600 dark:text-emerald-400' },
     cancelled: { text: t('poStatusCancelled'), color: 'text-slate-400' },
   };
   const getPoStatusMeta = (st: unknown) =>
     poStatusMeta[st as PurchaseOrderItem['status']] ?? poStatusMeta.draft;
 
+  const getPoProgress = (po: PurchaseOrderItem) => {
+    const ordered = po.items.reduce((s, l) => s + l.quantity, 0);
+    const received = po.items.reduce(
+      (s, l) => s + (po.status === 'received' ? l.quantity : (l.receivedQuantity ?? 0)),
+      0
+    );
+    return { received, ordered };
+  };
+
   const openCreatePO = () => {
     const firstProd = products[0];
+    const defaultWh = warehouses.find((w) => w.isDefault) ?? warehouses[0];
     setPoSupplierId(suppliers[0]?.id ?? '');
+    setPoWarehouseId(defaultWh?.id ?? '');
     setPoNote('');
     setPoLines(
       firstProd
@@ -96,6 +122,102 @@ export function PurchasingView({
         : []
     );
     setCreatePOOpen(true);
+  };
+
+  const openPartialReceive = (po: PurchaseOrderItem) => {
+    const defaultWh =
+      warehouses.find((w) => w.id === po.warehouseId) ??
+      warehouses.find((w) => w.isDefault) ??
+      warehouses[0];
+    setReceivePO(po);
+    setReceiveWarehouseId(defaultWh?.id ?? '');
+    setReceiveQuantities(
+      po.items.map((l) => Math.max(0, l.quantity - (l.receivedQuantity ?? 0)))
+    );
+    setReceiveNote('');
+    setReceiveError(null);
+  };
+
+  const handleConfirmPartialReceive = async () => {
+    if (!receivePO || receivingBatch) return;
+    const batchItems = receivePO.items
+      .map((line, index) => ({
+        index,
+        lineIndex: index,
+        productId: line.productId,
+        sku: line.sku,
+        receiveQty: Math.max(0, Math.round(receiveQuantities[index] ?? 0)),
+      }))
+      .filter((x) => x.receiveQty > 0);
+
+    if (batchItems.length === 0) return;
+
+    const selectedWh = warehouses.find((w) => w.id === receiveWarehouseId);
+    setReceivingBatch(true);
+    setReceiveError(null);
+    try {
+      const res = await apiFetch(`/api/purchasing/${encodeURIComponent(receivePO.id)}/receive`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          warehouseId: selectedWh?.id ?? '',
+          warehouseName: selectedWh?.name ?? '',
+          note: receiveNote.trim(),
+          items: batchItems,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.item) {
+        setReceiveError(data?.error || t('portalApiError'));
+        setReceivingBatch(false);
+        return;
+      }
+      const updatedPo = data.item as PurchaseOrderItem;
+      setPurchaseOrders((prev) => prev.map((p) => (p.id === updatedPo.id ? updatedPo : p)));
+      if (detailPO?.id === updatedPo.id) setDetailPO(updatedPo);
+
+      // Update product stock locally for received batch
+      const addedByProduct = new Map<string, number>();
+      let batchCost = 0;
+      for (const b of batchItems) {
+        const line = receivePO.items[b.lineIndex];
+        if (!line) continue;
+        batchCost += b.receiveQty * line.unitCost;
+        if (line.productId) {
+          addedByProduct.set(
+            line.productId,
+            (addedByProduct.get(line.productId) ?? 0) + b.receiveQty
+          );
+        }
+      }
+      if (addedByProduct.size > 0) {
+        setProducts((prev) =>
+          prev.map((p) => {
+            const add = addedByProduct.get(p.id);
+            if (!add) return p;
+            const nextStock = p.stock + add;
+            return {
+              ...p,
+              stock: nextStock,
+              status: nextStock > 0 && p.status === 'out_of_stock' ? 'active' : p.status,
+            };
+          })
+        );
+      }
+      if (batchCost > 0 && receivePO.supplierId) {
+        setSuppliers((prev) =>
+          prev.map((s) =>
+            s.id === receivePO.supplierId ? { ...s, debtBalance: s.debtBalance + batchCost } : s
+          )
+        );
+      }
+      showToast(t('toastPartialReceivedPO'));
+      setReceivePO(null);
+    } catch {
+      setReceiveError(t('portalApiError'));
+    } finally {
+      setReceivingBatch(false);
+    }
   };
 
   const openCreateSupplier = () => {
@@ -147,9 +269,12 @@ export function PurchasingView({
     const matchedSup = suppliers.find((s) => s.id === poSupplierId);
     if (!matchedSup || resolvedPoLines.length === 0) return;
 
+    const selectedWh = warehouses.find((w) => w.id === poWarehouseId);
     const payload = {
       supplierId: matchedSup.id,
       supplierName: matchedSup.name,
+      warehouseId: selectedWh?.id ?? '',
+      warehouseName: selectedWh?.name ?? '',
       items: resolvedPoLines.map((l) => ({
         productId: l.productId,
         sku: l.sku,
@@ -202,6 +327,7 @@ export function PurchasingView({
   const handleReceivePO = async (po: PurchaseOrderItem) => {
     if (po.status === 'received' || po.status === 'cancelled') return;
 
+    let serverItem: PurchaseOrderItem | null = null;
     if (dbConnected) {
       try {
         const res = await apiFetch(`/api/purchasing/${encodeURIComponent(po.id)}`, {
@@ -210,33 +336,39 @@ export function PurchasingView({
           body: JSON.stringify({ status: 'received' }),
         });
         if (!res.ok) return;
+        const data = await res.json().catch(() => null);
+        if (data?.item) serverItem = data.item as PurchaseOrderItem;
       } catch {
         // Fall through locally
       }
     }
 
+    const updatedPo: PurchaseOrderItem = serverItem ?? {
+      ...po,
+      status: 'received',
+      receivedAt: new Date().toLocaleDateString(locale === 'vi' ? 'vi-VN' : 'en-US'),
+      items: po.items.map((l) => ({ ...l, receivedQuantity: l.quantity })),
+    };
+
     setPurchaseOrders((prev) =>
-      prev.map((item) =>
-        item.id === po.id ? { ...item, status: 'received', receivedAt: '25/11/2026' } : item
-      )
+      prev.map((item) => (item.id === po.id ? updatedPo : item))
     );
     if (detailPO?.id === po.id) {
-      setDetailPO({ ...po, status: 'received', receivedAt: '25/11/2026' });
+      setDetailPO(updatedPo);
     }
 
-    // Increment product stock locally to reflect goods receipt
+    // Increment product stock only for the unreceived remainder
     setProducts((prev) =>
       prev.map((p) => {
         const addedQty = po.items
           .filter((l) => l.productId === p.id)
-          .reduce((sum, l) => sum + l.quantity, 0);
+          .reduce((sum, l) => sum + Math.max(0, l.quantity - (l.receivedQuantity ?? 0)), 0);
         if (!addedQty) return p;
         const nextStock = p.stock + addedQty;
         return {
           ...p,
           stock: nextStock,
           status: nextStock > 0 && p.status === 'out_of_stock' ? 'active' : p.status,
-          updatedAt: '25/11/2026',
         };
       })
     );
@@ -490,12 +622,22 @@ export function PurchasingView({
     {
       key: 'status',
       label: t('colStatus'),
-      widthClass: 'w-32',
-      render: (item) => (
-        <span className={cn('text-xs font-medium', getPoStatusMeta(item.status).color)}>
-          {getPoStatusMeta(item.status).text}
-        </span>
-      ),
+      widthClass: 'w-36',
+      render: (item) => {
+        const prog = getPoProgress(item);
+        return (
+          <div className="flex flex-col">
+            <span className={cn('text-xs font-medium', getPoStatusMeta(item.status).color)}>
+              {getPoStatusMeta(item.status).text}
+            </span>
+            {prog.ordered > 0 && (
+              <span className="font-mono text-[10px] tabular-nums text-slate-500 dark:text-slate-400">
+                {t('poReceivedProgress')}: {prog.received}/{prog.ordered}
+              </span>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: 'total',
@@ -632,20 +774,28 @@ export function PurchasingView({
                 onSelect: () => setDetailPO(item),
               },
             ];
-            if (item.status === 'ordered' || item.status === 'draft') {
+            if (item.status === 'ordered' || item.status === 'draft' || item.status === 'partial') {
+              acts.push({
+                id: 'receive-partial',
+                label: t('poReceivePartialAction'),
+                icon: PackagePlus,
+                onSelect: () => openPartialReceive(item),
+              });
               acts.push({
                 id: 'receive',
                 label: t('poReceiveAction'),
                 icon: CheckCircle2,
                 onSelect: () => void handleReceivePO(item),
               });
-              acts.push({
-                id: 'cancel',
-                label: t('poCancelAction'),
-                icon: XCircle,
-                tone: 'danger',
-                onSelect: () => void handleCancelPO(item),
-              });
+              if (item.status !== 'partial') {
+                acts.push({
+                  id: 'cancel',
+                  label: t('poCancelAction'),
+                  icon: XCircle,
+                  tone: 'danger',
+                  onSelect: () => void handleCancelPO(item),
+                });
+              }
             }
             return acts;
           }}
@@ -745,14 +895,25 @@ export function PurchasingView({
         size="md"
         footer={
           detailPO &&
-          (detailPO.status === 'ordered' || detailPO.status === 'draft') && (
+          (detailPO.status === 'ordered' ||
+            detailPO.status === 'draft' ||
+            detailPO.status === 'partial') && (
             <>
+              {detailPO.status !== 'partial' && (
+                <button
+                  type="button"
+                  onClick={() => void handleCancelPO(detailPO)}
+                  className="min-h-[40px] rounded-md border border-slate-200 px-3.5 text-xs font-normal text-red-600 hover:bg-red-50 dark:border-white/10 dark:text-red-400 dark:hover:bg-red-500/10"
+                >
+                  {t('poCancelAction')}
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => void handleCancelPO(detailPO)}
-                className="min-h-[40px] rounded-md border border-slate-200 px-3.5 text-xs font-normal text-red-600 hover:bg-red-50 dark:border-white/10 dark:text-red-400 dark:hover:bg-red-500/10"
+                onClick={() => openPartialReceive(detailPO)}
+                className="min-h-[40px] rounded-md border border-indigo-500/40 bg-indigo-500/10 px-3.5 text-xs font-normal text-indigo-600 hover:bg-indigo-500/20 dark:text-indigo-300"
               >
-                {t('poCancelAction')}
+                {t('poReceivePartialAction')}
               </button>
               <button
                 type="button"
@@ -767,25 +928,49 @@ export function PurchasingView({
       >
         {detailPO && (
           <div className="space-y-4">
+            {detailPO.warehouseName && (
+              <div className="flex items-center justify-between rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] px-3.5 py-2 text-xs">
+                <span className="text-slate-500 dark:text-slate-400">{t('poFieldWarehouse')}</span>
+                <span className="font-medium text-slate-900 dark:text-slate-100">
+                  {detailPO.warehouseName}
+                </span>
+              </div>
+            )}
+
             <div className="divide-y divide-slate-200/70 rounded-xl border border-slate-200/80 dark:divide-white/[0.06] dark:border-white/10">
-              {detailPO.items.map((line, i) => (
-                <div
-                  key={`${line.sku}-${i}`}
-                  className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
-                >
-                  <div className="min-w-0">
-                    <p className="truncate font-medium text-slate-900 dark:text-slate-100">
-                      {line.productName}
-                    </p>
-                    <p className="mt-0.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                      {line.quantity} × {formatVnd(line.unitCost, locale)}
-                    </p>
+              {detailPO.items.map((line, i) => {
+                const rcv =
+                  detailPO.status === 'received' ? line.quantity : (line.receivedQuantity ?? 0);
+                return (
+                  <div
+                    key={`${line.sku}-${i}`}
+                    className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-slate-900 dark:text-slate-100">
+                        {line.productName}
+                      </p>
+                      <p className="mt-0.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                        {line.quantity} × {formatVnd(line.unitCost, locale)} ·{' '}
+                        <span
+                          className={cn(
+                            rcv >= line.quantity
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : rcv > 0
+                                ? 'text-indigo-600 dark:text-indigo-400'
+                                : 'text-slate-500 dark:text-slate-400'
+                          )}
+                        >
+                          {t('poReceivedProgress')}: {rcv}/{line.quantity}
+                        </span>
+                      </p>
+                    </div>
+                    <span className="shrink-0 font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
+                      {formatVnd(line.lineTotal, locale)}
+                    </span>
                   </div>
-                  <span className="shrink-0 font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
-                    {formatVnd(line.lineTotal, locale)}
-                  </span>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             <div className="flex items-center justify-between rounded-xl border border-slate-200/80 bg-slate-50/70 px-4 py-3 dark:border-white/10 dark:bg-white/[0.025]">
@@ -832,7 +1017,7 @@ export function PurchasingView({
         }
       >
         <div className="space-y-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <label className="block">
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldSupplier')}
@@ -849,6 +1034,24 @@ export function PurchasingView({
                 ))}
               </AppSelect>
             </label>
+            {warehouses.length > 0 && (
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  {t('poFieldWarehouse')}
+                </span>
+                <AppSelect
+                  value={poWarehouseId}
+                  onChange={(e) => setPoWarehouseId(e.target.value)}
+                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+                >
+                  {warehouses.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.code} · {w.name}
+                    </option>
+                  ))}
+                </AppSelect>
+              </label>
+            )}
             <label className="block">
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldOrderNote')}
@@ -962,6 +1165,141 @@ export function PurchasingView({
             </span>
           </div>
         </div>
+      </ResponsiveModal>
+
+      {/* Partial Goods Receipt Modal */}
+      <ResponsiveModal
+        open={Boolean(receivePO)}
+        onClose={() => {
+          if (!receivingBatch) setReceivePO(null);
+        }}
+        title={receivePO ? `${t('poReceiveModalTitle')} · ${receivePO.poCode}` : ''}
+        description={receivePO?.supplierName}
+        size="lg"
+        footer={
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setReceivePO(null)}
+              className="h-9 rounded-md font-normal"
+            >
+              {t('cancel')}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={
+                receivingBatch ||
+                receiveQuantities.reduce((sum, q) => sum + Math.max(0, q), 0) <= 0
+              }
+              onClick={() => void handleConfirmPartialReceive()}
+              className="h-9 rounded-md bg-emerald-600 font-normal text-white hover:bg-emerald-500"
+            >
+              {t('poConfirmReceivePartialBtn')}
+            </Button>
+          </>
+        }
+      >
+        {receivePO && (
+          <div className="space-y-4">
+            {receiveError && (
+              <div className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-600 dark:text-red-400">
+                {receiveError}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {warehouses.length > 0 && (
+                <label className="block">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    {t('poFieldWarehouse')}
+                  </span>
+                  <AppSelect
+                    value={receiveWarehouseId}
+                    onChange={(e) => setReceiveWarehouseId(e.target.value)}
+                    className="mt-1.5"
+                  >
+                    {warehouses.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.code} · {w.name}
+                      </option>
+                    ))}
+                  </AppSelect>
+                </label>
+              )}
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  {t('fieldOrderNote')}
+                </span>
+                <AppInput
+                  type="text"
+                  maxLength={300}
+                  value={receiveNote}
+                  onChange={(e) => setReceiveNote(e.target.value)}
+                  className="mt-1.5"
+                />
+              </label>
+            </div>
+
+            <div className="overflow-x-auto rounded-lg border border-[var(--tm-hairline)]">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    <th className="px-3 py-2">{t('colProduct')}</th>
+                    <th className="px-3 py-2 text-right">{t('poReceivedProgress')}</th>
+                    <th className="px-3 py-2 text-right">{t('poFieldRemaining')}</th>
+                    <th className="px-3 py-2 text-right">{t('poFieldReceiveNow')}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--tm-hairline)]">
+                  {receivePO.items.map((line, idx) => {
+                    const already = line.receivedQuantity ?? 0;
+                    const remaining = Math.max(0, line.quantity - already);
+                    return (
+                      <tr key={`${line.sku}-${idx}`}>
+                        <td className="px-3 py-2">
+                          <div className="font-medium text-slate-900 dark:text-slate-100">
+                            {line.productName}
+                          </div>
+                          <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                            {line.sku}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                          {already}/{line.quantity}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono tabular-nums text-amber-600 dark:text-amber-400">
+                          {remaining}
+                        </td>
+                        <td className="w-28 px-3 py-2 text-right">
+                          <AppInput
+                            type="number"
+                            min={0}
+                            max={remaining}
+                            disabled={remaining === 0}
+                            value={receiveQuantities[idx] ?? 0}
+                            onChange={(e) => {
+                              const val = Math.min(
+                                remaining,
+                                Math.max(0, Math.round(Number(e.target.value) || 0))
+                              );
+                              setReceiveQuantities((prev) =>
+                                prev.map((x, i) => (i === idx ? val : x))
+                              );
+                            }}
+                            className="h-8 text-right font-mono tabular-nums"
+                          />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
       </ResponsiveModal>
 
       {/* Supplier Slideover */}

@@ -10,9 +10,12 @@ export interface AuthUser {
   email: string;
   displayName: string;
   role: ClientAccountRole;
+  hubRoles?: string[];
   linkedEntityCode: string;
-  provider: 'local' | 'passcode' | 'tm-hub';
+  provider: 'tm-hub';
 }
+
+export type ClientPermissionMatrix = Record<string, string[]>;
 
 interface AuthResult {
   ok: boolean;
@@ -24,6 +27,8 @@ interface AuthResult {
 
 interface AuthContextValue {
   user: AuthUser | null;
+  permissions: ClientPermissionMatrix;
+  can: (moduleName: string, action: string) => boolean;
   authenticated: boolean;
   loading: boolean;
   setupRequired: boolean;
@@ -109,6 +114,7 @@ function writePersistedToken(nextToken: string | null): void {
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [permissions, setPermissions] = useState<ClientPermissionMatrix>({});
   const [loading, setLoading] = useState<boolean>(true);
   const [setupRequired, setSetupRequired] = useState<boolean>(false);
   const [passcodeConfigured, setPasscodeConfigured] = useState<boolean>(false);
@@ -144,9 +150,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setHubLoginUrl(typeof data.hubLoginUrl === 'string' ? data.hubLoginUrl : null);
       if (data.authenticated && data.user) {
         setUser(data.user as AuthUser);
+        setPermissions(
+          data.permissions && typeof data.permissions === 'object'
+            ? (data.permissions as ClientPermissionMatrix)
+            : {}
+        );
       } else {
         updateSessionToken(null);
         setUser(null);
+        setPermissions({});
       }
     } catch {
       // Ignore transient offline status
@@ -180,9 +192,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             setToken(persistedToken);
           }
           setUser(data.user as AuthUser);
+          setPermissions(
+            data.permissions && typeof data.permissions === 'object'
+              ? (data.permissions as ClientPermissionMatrix)
+              : {}
+          );
         } else if (persistedToken) {
           updateSessionToken(null);
           setUser(null);
+          setPermissions({});
         }
       } catch {
         // Ignore transient offline status
@@ -220,6 +238,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
         updateSessionToken(data.token as string);
         setUser(data.user as AuthUser);
+        setPermissions(
+          data.permissions && typeof data.permissions === 'object'
+            ? (data.permissions as ClientPermissionMatrix)
+            : {}
+        );
         setSetupRequired(false);
         return { ok: true, homeRoute: data.homeRoute as '/' | '/portal' | '/supplier' };
       } catch {
@@ -244,6 +267,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
         updateSessionToken(data.token as string);
         setUser(data.user as AuthUser);
+        setPermissions(
+          data.permissions && typeof data.permissions === 'object'
+            ? (data.permissions as ClientPermissionMatrix)
+            : {}
+        );
         setSetupRequired(false);
         return { ok: true, homeRoute: data.homeRoute as '/' | '/portal' | '/supplier' };
       } catch {
@@ -316,6 +344,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (res.status === 401) {
           updateSessionToken(null);
           setUser(null);
+          setPermissions({});
         }
         return false;
       }
@@ -323,6 +352,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (data?.ok && data.token && data.user) {
         updateSessionToken(data.token as string);
         setUser(data.user as AuthUser);
+        if (data.permissions && typeof data.permissions === 'object') {
+          setPermissions(data.permissions as ClientPermissionMatrix);
+        }
         return true;
       }
       return false;
@@ -335,6 +367,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const activeToken = token;
     updateSessionToken(null);
     setUser(null);
+    setPermissions({});
     try {
       await fetch('/api/auth/logout', {
         method: 'POST',
@@ -346,9 +379,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [token, updateSessionToken]);
 
+  const can = useCallback(
+    (moduleName: string, action: string): boolean => {
+      if (!user) return false;
+      if (user.role === 'admin') return true;
+      return Boolean(permissions[moduleName]?.includes(action));
+    },
+    [permissions, user]
+  );
+
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
+      permissions,
+      can,
       authenticated: Boolean(user),
       loading,
       setupRequired,
@@ -366,6 +410,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }),
     [
       user,
+      permissions,
+      can,
       loading,
       setupRequired,
       passcodeConfigured,

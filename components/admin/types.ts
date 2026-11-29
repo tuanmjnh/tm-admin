@@ -11,9 +11,42 @@ export interface CategoryItem {
   active: boolean;
 }
 
+export interface ProductAttributeItem {
+  k: string;
+  v: string;
+  g?: string;
+}
+
+export interface ProductOptionItem {
+  title: string;
+  code: string;
+  values: string[];
+}
+
+export interface ProductVariantItem {
+  sku: string;
+  barcode?: string;
+  label: string;
+  attributes: Array<{ k: string; v: string }>;
+  price: number;
+  compareAtPrice: number;
+  costPrice: number;
+  stock: number;
+  thumbnail?: string;
+}
+
+export interface ProductSeoData {
+  metaTitle: LocalizedText;
+  metaDescription: LocalizedText;
+  keywords: string[];
+}
+
 export interface ProductItem {
   id: string;
   sku: string;
+  barcode?: string;
+  uom?: string;
+  productType?: 'simple' | 'variable';
   name: LocalizedText;
   slug: LocalizedText;
   description: LocalizedText;
@@ -21,8 +54,16 @@ export interface ProductItem {
   categoryName: string;
   price: number;
   compareAtPrice: number;
+  costPrice?: number;
   stock: number;
   lowStockThreshold: number;
+  thumbnail?: string;
+  gallery?: string[];
+  tags?: string[];
+  attributes?: ProductAttributeItem[];
+  options?: ProductOptionItem[];
+  variants?: ProductVariantItem[];
+  seo?: ProductSeoData;
   status: 'active' | 'draft' | 'out_of_stock';
   editorPreference: EditorEngine;
   updatedAt: string;
@@ -48,10 +89,76 @@ export interface OrderItem {
   subtotal: number;
   discount: number;
   total: number;
-  paymentStatus: 'unpaid' | 'paid' | 'refunded';
+  paidAmount?: number;
+  paymentStatus: 'unpaid' | 'partial' | 'paid' | 'refunded';
   status: 'pending' | 'confirmed' | 'shipping' | 'completed' | 'cancelled';
   note: string;
   createdAt: string;
+}
+
+export interface QuotationLineItem {
+  productId: string;
+  sku: string;
+  productName: string;
+  uom?: string;
+  thumbnail?: string;
+  quantity: number;
+  unitPrice: number;
+  costPrice?: number;
+  lineTotal: number;
+}
+
+export type QuotationStatus =
+  | 'draft'
+  | 'sent'
+  | 'accepted'
+  | 'rejected'
+  | 'expired'
+  | 'converted';
+
+export interface QuotationItem {
+  id: string;
+  quotationCode: string;
+  title: string;
+  customerId: string;
+  customerName: string;
+  customerPhone: string;
+  customerEmail: string;
+  hubUserId?: string;
+  items: QuotationLineItem[];
+  subtotal: number;
+  discount: number;
+  shippingFee: number;
+  total: number;
+  estimatedCost?: number;
+  estimatedProfit?: number;
+  status: QuotationStatus;
+  validUntil: string | null;
+  convertedOrderId: string;
+  convertedOrderCode: string;
+  convertedAt: string | null;
+  note: string;
+  internalNote?: string;
+  version: number;
+  createdBy?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface CustomerSegmentItem {
+  id: string;
+  code: string;
+  title: string;
+  description: string;
+  defaultDiscountPercent: number;
+  freeShipping: boolean;
+  autoJoinCriteria: {
+    minSpent: number;
+    minOrders: number;
+  };
+  sort: number;
+  active: boolean;
+  createdAt?: string;
 }
 
 export interface CustomerItem {
@@ -61,6 +168,9 @@ export interface CustomerItem {
   phone: string;
   email: string;
   segment: 'retail' | 'vip' | 'wholesale';
+  segmentCode?: string;
+  hubUserId?: string;
+  loyaltyPoints?: number;
   address: string;
   totalOrders: number;
   totalSpent: number;
@@ -88,6 +198,7 @@ export interface PurchaseOrderLineItem {
   sku: string;
   productName: string;
   quantity: number;
+  receivedQuantity?: number;
   unitCost: number;
   lineTotal: number;
 }
@@ -97,12 +208,34 @@ export interface PurchaseOrderItem {
   poCode: string;
   supplierId: string;
   supplierName: string;
+  warehouseId?: string;
+  warehouseName?: string;
   items: PurchaseOrderLineItem[];
   total: number;
-  status: 'draft' | 'ordered' | 'received' | 'cancelled';
+  status: 'draft' | 'ordered' | 'partial' | 'received' | 'cancelled';
   receivedAt: string | null;
   note: string;
   createdAt: string;
+}
+
+export interface WarehouseSummaryItem {
+  warehouseId: string;
+  warehouseCode: string;
+  warehouseName: string;
+  isDefault: boolean;
+  skuCount: number;
+  totalUnits: number;
+  lowStockCount: number;
+}
+
+export interface WarehouseProductBalanceItem {
+  productId: string;
+  sku: string;
+  productName: string;
+  totalStock: number;
+  lowStockThreshold: number;
+  status: 'active' | 'draft' | 'out_of_stock';
+  byWarehouse: Record<string, number>;
 }
 
 export interface FinanceTxItem {
@@ -119,6 +252,11 @@ export interface FinanceTxItem {
   txDate: string;
 }
 
+export interface StaffAllowanceItem {
+  title: string;
+  amount: number;
+}
+
 export interface StaffItem {
   id: string;
   staffCode: string;
@@ -127,8 +265,12 @@ export interface StaffItem {
   position: string;
   phone: string;
   email: string;
+  hubUserId?: string;
+  workStatus?: 'probation' | 'official' | 'resigned';
+  jobDescription?: string;
   baseSalary: number;
   allowance: number;
+  allowances?: StaffAllowanceItem[];
   workDays: number;
   status: 'active' | 'on_leave' | 'inactive';
   joinedAt: string;
@@ -683,15 +825,48 @@ export const INITIAL_NOTIFICATIONS: NotificationItem[] = [
   },
 ];
 
+export type MediaFolderKey =
+  | 'products'
+  | 'posts'
+  | 'branding'
+  | 'banners'
+  | 'documents'
+  | 'general';
+
+export type MediaProviderKey = 'local' | 'link' | 'cloudinary' | 's3' | 'external';
+
+export type MediaResourceTypeKey = 'image' | 'video' | 'audio' | 'document' | 'other';
+
+export interface MediaProviderStatusDTO {
+  key: MediaProviderKey;
+  label: string;
+  labelVi: string;
+  configured: boolean;
+  canUpload: boolean;
+  canSync: boolean;
+  detail: string;
+  providerSettingsKey?: string;
+}
+
 export interface MediaAssetItem {
   id: string;
   name: string;
   url: string;
-  folder: 'products' | 'posts' | 'branding' | 'general';
+  provider?: MediaProviderKey;
+  storageKey?: string;
+  folder: MediaFolderKey;
+  resourceType?: MediaResourceTypeKey;
   mimeType: string;
   sizeKb: number;
   width: number;
   height: number;
+  checksum?: string;
+  originHost?: string;
+  sourceNote?: string;
+  isFavorite?: boolean;
+  usageCount?: number;
+  lastUsedAt?: string | null;
+  providerMeta?: Record<string, unknown>;
   alt: LocalizedText;
   tags: string[];
   uploadedBy: string;
@@ -1359,6 +1534,7 @@ export type PermissionAction = 'view' | 'create' | 'edit' | 'delete' | 'export';
 
 export const PERMISSION_MODULES = [
   'orders',
+  'shipping',
   'pos',
   'products',
   'inventory',
@@ -1555,6 +1731,205 @@ export const INITIAL_INQUIRIES: InquiryItem[] = [
     createdAt: '23/11/2026 · 09:15',
   },
 ];
+
+// --- Phase 5: Shipping, Dashboard Analytics, Finance Debts & HR Attendance/Payroll ---
+
+export interface ShippingCarrierItem {
+  id: string;
+  code: string;
+  title: string;
+  logo: string;
+  environment: 'sandbox' | 'production';
+  isConnected: boolean;
+  isActive: boolean;
+  isDefault: boolean;
+  rateCard: {
+    baseFee: number;
+    perKgFee: number;
+    codFeePercent: number;
+    freeShipThreshold: number;
+    estimatedDaysMin: number;
+    estimatedDaysMax: number;
+  };
+  settings: {
+    defaultServiceCode: string;
+    payer: 'shop' | 'customer';
+    autoCompleteOrderOnDelivered: boolean;
+    defaultNote: string;
+  };
+  credentialsMeta: {
+    username: string;
+    appId: string;
+    customerCode: string;
+    hasPassword: boolean;
+    hasAppSecret: boolean;
+    hasAccessToken: boolean;
+    hasWebhookSecret: boolean;
+    accessTokenMasked: string;
+    webhookSecretMasked: string;
+  };
+  webhookUrlPath: string;
+  updatedAt: string;
+}
+
+export interface ShippingFeeQuoteItem {
+  carrierId: string;
+  carrierCode: string;
+  carrierTitle: string;
+  isDefault: boolean;
+  freightFee: number;
+  codFee: number;
+  totalFee: number;
+  freeShipApplied: boolean;
+  estimatedDaysMin: number;
+  estimatedDaysMax: number;
+}
+
+export type ShipmentStatus =
+  | 'draft'
+  | 'ready_to_pick'
+  | 'picking'
+  | 'picked'
+  | 'delivering'
+  | 'delivered'
+  | 'delivery_failed'
+  | 'returning'
+  | 'returned'
+  | 'cancelled';
+
+export interface ShipmentTrackingLogItem {
+  timestamp: string;
+  timeLabel: string;
+  status: ShipmentStatus;
+  rawStatus: string;
+  location: string;
+  description: string;
+  source: 'manual' | 'webhook';
+}
+
+export interface ShipmentItem {
+  id: string;
+  code: string;
+  orderId: string;
+  orderCode: string;
+  carrierCode: string;
+  carrierName: string;
+  trackingNumber: string;
+  status: ShipmentStatus;
+  customerName: string;
+  customerPhone: string;
+  shippingAddress: string;
+  weight: number;
+  codAmount: number;
+  shippingFee: number;
+  payer: 'shop' | 'customer';
+  note: string;
+  trackingLogs: ShipmentTrackingLogItem[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DashboardAnalyticsSeriesPoint {
+  label: string;
+  revenue: number;
+  revenueMillions: number;
+  orders: number;
+}
+
+export interface DashboardAnalyticsData {
+  connected: boolean;
+  series7d: DashboardAnalyticsSeriesPoint[];
+  series30d: DashboardAnalyticsSeriesPoint[];
+  summary: {
+    revenue7d: number;
+    revenue30d: number;
+    orders7d: number;
+    orders30d: number;
+    income30d: number;
+    expense30d: number;
+    netCashflow30d: number;
+    receivablesTotal: number;
+    payablesTotal: number;
+    activeShipments: number;
+  };
+}
+
+export interface FinanceReceivableItem {
+  id: string;
+  orderCode: string;
+  customerName: string;
+  customerPhone: string;
+  total: number;
+  paidAmount: number;
+  remaining: number;
+  paymentStatus: 'unpaid' | 'partial' | 'paid' | 'refunded';
+  status: string;
+  createdAt: string;
+}
+
+export interface FinancePayableItem {
+  id: string;
+  supplierCode: string;
+  name: string;
+  contactName: string;
+  phone: string;
+  debtBalance: number;
+}
+
+export interface FinanceDebtsData {
+  connected: boolean;
+  receivables: FinanceReceivableItem[];
+  payables: FinancePayableItem[];
+  summary: {
+    totalReceivables: number;
+    totalPayables: number;
+    netPosition: number;
+    receivableCount: number;
+    payableCount: number;
+  };
+}
+
+export interface AttendanceItem {
+  id: string;
+  staffId: string;
+  staffCode: string;
+  staffName: string;
+  department: string;
+  warehouseId: string;
+  warehouseName: string;
+  date: string;
+  shift: 'morning' | 'afternoon' | 'full';
+  checkIn: string;
+  checkOut: string;
+  status: 'present' | 'late' | 'half_day' | 'leave_paid' | 'leave_unpaid' | 'absent';
+  workUnits: number;
+  note: string;
+}
+
+export interface PayrollItem {
+  id: string;
+  code: string;
+  staffId: string;
+  staffCode: string;
+  staffName: string;
+  department: string;
+  position: string;
+  month: number;
+  year: number;
+  baseSalary: number;
+  standardWorkDays: number;
+  actualWorkDays: number;
+  allowancesTotal: number;
+  bonus: number;
+  deduction: number;
+  netSalary: number;
+  status: 'draft' | 'locked' | 'paid';
+  paidAt: string;
+  financeTxId: string;
+  financeTxCode: string;
+  note: string;
+}
+
 
 
 

@@ -2,10 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { resolveLocalized } from '@/lib/i18n/messages';
 import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
 import { getMongoConnection } from '@/server/db/mongodb';
-import { getLanguageModel } from '@/server/models/Language';
-import { mapToRecord } from '@/server/models/Post';
+import {
+  loadCompatLanguages,
+  loadCompatSystemConfig,
+  normalizeLocalizedRecord,
+} from '@/server/db/legacyCompat';
 import { getStaticPageModel, type StaticPageDoc } from '@/server/models/StaticPage';
-import { getSystemConfigModel } from '@/server/models/SystemConfig';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { checkRateLimit } from '@/server/security/rateLimit';
 import { localeCodeSchema } from '@/server/validation/schemas';
@@ -56,8 +58,10 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const SystemConfig = getSystemConfigModel(conn);
-    const configDoc = await SystemConfig.findOne({ key: 'primary' }).lean();
+    const [{ config: configDoc }, languages] = await Promise.all([
+      loadCompatSystemConfig(conn),
+      loadCompatLanguages(conn, true),
+    ]);
     if (configDoc && configDoc.publishToWebsite === false) {
       return NextResponse.json(
         { error: 'Public API disabled' },
@@ -65,12 +69,13 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const Language = getLanguageModel(conn);
-    const defaultLang = await Language.findOne({ isDefault: true }).lean();
-    const defaultLocale = defaultLang?.code ?? 'vi';
+    const defaultLocale =
+      configDoc?.localization?.defaultSiteLocale ??
+      languages.find((l) => l.isDefault)?.code ??
+      'vi';
 
     const StaticPage = getStaticPageModel(conn);
-    const query: Record<string, unknown> = { status: 'published' };
+    const query: Record<string, unknown> = { status: 'published', isDeleted: { $ne: true } };
     if (slugFilter) {
       query.slugIndex = { $elemMatch: { value: slugFilter } };
     }
@@ -83,18 +88,29 @@ export async function GET(req: NextRequest) {
         total: docs.length,
         items: docs.map((d) => {
           const doc = d as unknown as StaticPageDoc & { _id: { toString: () => string } };
-          const title = resolveLocalized(mapToRecord(doc.title), locale, defaultLocale);
-          const seoTitle = resolveLocalized(mapToRecord(doc.seoTitle), locale, defaultLocale, title);
+          const title = resolveLocalized(normalizeLocalizedRecord(doc.title), locale, defaultLocale);
+          const seoTitle = resolveLocalized(
+            normalizeLocalizedRecord(doc.seoTitle),
+            locale,
+            defaultLocale,
+            title
+          );
           return {
             id: doc._id.toString(),
             title,
-            slug: resolveLocalized(mapToRecord(doc.slug), locale, defaultLocale),
-            body: sanitizeRichHtml(resolveLocalized(mapToRecord(doc.body), locale, defaultLocale)),
+            slug: resolveLocalized(normalizeLocalizedRecord(doc.slug), locale, defaultLocale),
+            body: sanitizeRichHtml(
+              resolveLocalized(normalizeLocalizedRecord(doc.body), locale, defaultLocale)
+            ),
             template: doc.template ?? 'standard',
             showInSitemap: doc.showInSitemap !== false,
             seo: {
               title: seoTitle,
-              description: resolveLocalized(mapToRecord(doc.seoDescription), locale, defaultLocale),
+              description: resolveLocalized(
+                normalizeLocalizedRecord(doc.seoDescription),
+                locale,
+                defaultLocale
+              ),
             },
             updatedAt: doc.updatedAt,
           };

@@ -2,9 +2,15 @@ import { NextRequest, NextResponse } from 'next/server';
 import mongoose from 'mongoose';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { getAuditLogModel } from '@/server/models/AuditLog';
-import { getRoleModel, serializeRole, type RoleDoc } from '@/server/models/Role';
+import {
+  getRoleModel,
+  loadSystemRouteLookup,
+  serializeRole,
+  type RoleDoc,
+} from '@/server/models/Role';
 import { requireWorkspacePermission } from '@/server/auth/guard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
+import { invalidateRbacCache } from '@/server/policies/permissions';
 import { updateRoleSchema } from '@/server/validation/schemas';
 
 export const runtime = 'nodejs';
@@ -89,6 +95,8 @@ export async function PATCH(
       );
     }
 
+    invalidateRbacCache();
+
     await getAuditLogModel(conn)
       .create({
         module: 'settings',
@@ -100,11 +108,13 @@ export async function PATCH(
       })
       .catch(() => {});
 
+    const routeLookup = await loadSystemRouteLookup(conn);
     return NextResponse.json(
       {
         connected: true,
         item: serializeRole(
-          updated as unknown as RoleDoc & { _id: { toString: () => string } }
+          updated as unknown as RoleDoc & { _id: { toString: () => string } },
+          routeLookup
         ),
       },
       { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
@@ -168,6 +178,7 @@ export async function DELETE(
       );
     }
     await Role.findByIdAndDelete(id);
+    invalidateRbacCache();
     await getAuditLogModel(conn)
       .create({
         module: 'settings',

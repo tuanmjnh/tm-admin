@@ -1,0 +1,122 @@
+[
+  {
+    "name": "customer",
+    "label": "Customer Portal",
+    "path": "/customer",
+    "icon": "i-lucide-user",
+    "sort": 11,
+    "isVisible": false,
+    "permissions": [
+      "GET:/api/v1/customer/dashboard"
+    ],
+    "children": [
+      {
+        "name": "customer-orders",
+        "label": "My Orders",
+        "path": "/customer/orders",
+        "icon": "i-lucide-shopping-bag",
+        "sort": 1,
+        "isVisible": false,
+        "permissions": [
+          "GET:/api/v1/customer/orders",
+          "POST:/api/v1/customer/orders",
+          "POST:/api/v1/customer/orders/cancel"
+        ],
+        "children": [
+          {
+            "name": "customer-orders-detail",
+            "label": "Order Detail",
+            "icon": "i-lucide-receipt",
+            "sort": 1,
+            "path": "/customer/orders/:id",
+            "isVisible": false,
+            "permissions": [
+              "GET:/api/v1/customer/orders/:id",
+              "GET:/api/v1/customer/orders/:id/tracking"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "customer-quotations",
+        "label": "Quotations",
+        "path": "/customer/quotations",
+        "icon": "i-lucide-file-text",
+        "sort": 2,
+        "isVisible": false,
+        "permissions": [
+          "GET:/api/v1/customer/quotations",
+          "POST:/api/v1/customer/quotations"
+        ],
+        "children": [
+          {
+            "name": "customer-quotations-create",
+            "label": "Request Quotation",
+            "icon": "i-lucide-plus",
+            "sort": 1,
+            "path": "/customer/quotations/create",
+            "isVisible": false,
+            "permissions": [
+              "POST:/api/v1/customer/quotations",
+              "GET:/api/v1/customer/items",
+              "POST:/api/v1/admin/products/categories/list"
+            ]
+          },
+          {
+            "name": "customer-quotations-detail",
+            "label": "Quotation Detail",
+            "icon": "i-lucide-edit-3",
+            "sort": 2,
+            "path": "/customer/quotations/:id",
+            "isVisible": false,
+            "permissions": [
+              "GET:/api/v1/customer/quotations/:id",
+              "PUT:/api/v1/customer/quotations/:id"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "customer-items",
+        "label": "Browse Items",
+        "path": "/customer/items",
+        "icon": "i-lucide-package",
+        "sort": 3,
+        "isVisible": false,
+        "permissions": [
+          "GET:/api/v1/customer/items",
+          "GET:/api/v1/customer/items/:id",
+          "POST:/api/v1/admin/products/categories/list",
+          "POST:/api/v1/admin/products/options/list",
+          "POST:/api/v1/admin/keywords/list",
+          "POST:/api/v1/admin/attributes/list"
+        ]
+      },
+      {
+        "name": "customer-cart",
+        "label": "My Cart",
+        "path": "/customer/cart",
+        "icon": "i-lucide-shopping-cart",
+        "sort": 4,
+        "isVisible": false,
+        "permissions": [
+          "GET:/api/v1/customer/cart",
+          "POST:/api/v1/customer/cart",
+          "PUT:/api/v1/customer/cart",
+          "DELETE:/api/v1/customer/cart"
+        ]
+      },
+      {
+        "name": "customer-checkout",
+        "label": "Checkout",
+        "path": "/customer/checkout",
+        "icon": "i-lucide-credit-card",
+        "sort": 5,
+        "isVisible": false,
+        "permissions": [
+          "POST:/api/v1/customer/checkout"
+        ]
+      }
+    ]
+  }
+]

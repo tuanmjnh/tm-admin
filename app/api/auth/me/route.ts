@@ -1,11 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import {
-  getAuthenticatedUser,
-  isAdminPasscodeConfigured,
-} from '@/server/auth/session';
-import { getTmHubStatus, resolveTmHubConfig } from '@/server/auth/tmHub';
+import { getAuthenticatedUserVerified } from '@/server/auth/session';
+import { resolveTmHubConfig } from '@/server/auth/tmHub';
 import { getRequestId } from '@/server/observability/logger';
-import { getHomeRouteForRole } from '@/server/policies/permissions';
+import { getHomeRouteForRole, resolveUserPermissions } from '@/server/policies/permissions';
 import { checkRateLimit } from '@/server/security/rateLimit';
 
 export const runtime = 'nodejs';
@@ -23,19 +20,23 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const user = getAuthenticatedUser(req);
-  const hub = getTmHubStatus();
-  const hubRuntime = await resolveTmHubConfig();
+  const [user, hubRuntime] = await Promise.all([
+    getAuthenticatedUserVerified(req),
+    resolveTmHubConfig(),
+  ]);
+
+  const permissions = user ? await resolveUserPermissions(user) : {};
 
   return NextResponse.json(
     {
       authenticated: Boolean(user),
       user,
+      permissions,
       homeRoute: user ? getHomeRouteForRole(user.role) : null,
       setupRequired: false,
-      passcodeConfigured: isAdminPasscodeConfigured(),
+      passcodeConfigured: false,
       hubConfigured: hubRuntime.configured,
-      hubLoginUrl: hub.loginUrl,
+      hubLoginUrl: null,
     },
     { headers: baseHeaders }
   );

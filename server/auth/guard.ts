@@ -2,17 +2,12 @@ import 'server-only';
 import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import {
-  extractBearerToken,
-  getAuthenticatedUser,
-  getFallbackAccounts,
-  isAdminPasscodeConfigured,
+  getAuthenticatedUserVerified,
   type SessionUser,
 } from '@/server/auth/session';
-import { getTmHubStatus } from '@/server/auth/tmHub';
-import { getMongoConnection } from '@/server/db/mongodb';
-import { getAccountModel } from '@/server/models/Account';
 import {
-  canPerform,
+  canUserPerform,
+  invalidateRbacCache,
   type PolicyAction,
   type PolicyModule,
 } from '@/server/policies/permissions';
@@ -23,7 +18,6 @@ export type GuardResult =
 
 export type WorkspaceGuardResult =
   | { ok: true; user: SessionUser; mode: 'authenticated' }
-  | { ok: true; user: null; mode: 'bootstrap-preview' }
   | { ok: false; response: NextResponse };
 
 export type ServiceGuardResult =
@@ -32,69 +26,22 @@ export type ServiceGuardResult =
   | { ok: false; response: NextResponse };
 
 const NO_STORE_HEADERS = { 'Cache-Control': 'no-store' };
-const AUTH_STATUS_CACHE_TTL_MS = 5_000;
-
-declare global {
-  var __tmWorkspaceAuthCache: { enforced: boolean; expiresAt: number } | undefined;
-}
 
 export function invalidateWorkspaceAuthCache(): void {
-  global.__tmWorkspaceAuthCache = undefined;
+  invalidateRbacCache();
 }
 
-/**
- * Determines whether strict workspace authentication is active.
- * True whenever ENFORCE_WORKSPACE_AUTH=true, ADMIN_PASSCODE is set, TM-Hub SSO is configured,
- * or at least one active administrator account exists.
- */
 export async function isWorkspaceAuthEnforced(): Promise<boolean> {
-  if (
-    process.env.ENFORCE_WORKSPACE_AUTH?.trim().toLowerCase() === 'true' ||
-    isAdminPasscodeConfigured() ||
-    getTmHubStatus().configured
-  ) {
-    return true;
-  }
-
-  const now = Date.now();
-  const cached = global.__tmWorkspaceAuthCache;
-  if (cached && cached.expiresAt > now) {
-    return cached.enforced;
-  }
-
-  let hasAdmin = false;
-  const conn = await getMongoConnection();
-  if (conn) {
-    try {
-      const Account = getAccountModel(conn);
-      hasAdmin = Boolean(await Account.exists({ role: 'admin', active: true }));
-    } catch {
-      // Fail closed if DB check fails while DB connection exists
-      hasAdmin = true;
-    }
-  }
-
-  if (!hasAdmin) {
-    for (const acc of getFallbackAccounts().values()) {
-      if (acc.role === 'admin') {
-        hasAdmin = true;
-        break;
-      }
-    }
-  }
-
-  global.__tmWorkspaceAuthCache = {
-    enforced: hasAdmin,
-    expiresAt: now + AUTH_STATUS_CACHE_TTL_MS,
-  };
-  return hasAdmin;
+  // TM-Admin enforces authenticated TM-Hub sessions on all workspace endpoints (fail-closed)
+  return true;
 }
 
 /**
- * Verifies a Bearer session token and returns the authenticated user or a 401 response.
+ * Verifies a Bearer/cookie session token (including persistent MongoDB revocation)
+ * and returns the authenticated user or a 401 response.
  */
-export function requireAuthenticatedUser(req: NextRequest): GuardResult {
-  const user = getAuthenticatedUser(req);
+export async function requireAuthenticatedUser(req: NextRequest): Promise<GuardResult> {
+  const user = await getAuthenticatedUserVerified(req);
   if (!user) {
     return {
       ok: false,
@@ -108,17 +55,18 @@ export function requireAuthenticatedUser(req: NextRequest): GuardResult {
 }
 
 /**
- * Verifies authentication and module/action RBAC policy on server-side routes.
+ * Verifies authentication and DB-backed module/action RBAC policy on server-side routes.
  */
-export function requirePermission(
+export async function requirePermission(
   req: NextRequest,
   moduleName: PolicyModule,
   action: PolicyAction
-): GuardResult {
-  const auth = requireAuthenticatedUser(req);
+): Promise<GuardResult> {
+  const auth = await requireAuthenticatedUser(req);
   if (!auth.ok) return auth;
 
-  if (!canPerform(auth.user.role, moduleName, action)) {
+  const allowed = await canUserPerform(auth.user, moduleName, action);
+  if (!allowed) {
     return {
       ok: false,
       response: NextResponse.json(
@@ -131,12 +79,8 @@ export function requirePermission(
 }
 
 /**
- * Enforces RBAC on Admin Workspace APIs:
- * - If an Authorization header is present, ALWAYS verifies the Bearer token (401)
- *   and enforces module/action RBAC (403) even during initial setup preview.
- * - If no Authorization header is present, fails closed with 401 whenever an admin
- *   account, ADMIN_PASSCODE, TM-Hub SSO, or ENFORCE_WORKSPACE_AUTH=true is configured;
- *   only allows first-run preview access prior to initial admin setup.
+ * Enforces TM-Hub session authentication (401) and DB-backed RBAC (403) on Admin Workspace APIs.
+ * Strictly fail-closed with no unauthenticated preview bypass.
  */
 export async function requireWorkspacePermission(
   req: NextRequest,
@@ -148,32 +92,8 @@ export async function requireWorkspacePermission(
     ? { ...NO_STORE_HEADERS, 'X-Request-Id': requestId }
     : NO_STORE_HEADERS;
 
-  const token = extractBearerToken(req);
-  if (token) {
-    const user = getAuthenticatedUser(req);
-    if (!user) {
-      return {
-        ok: false,
-        response: NextResponse.json(
-          { error: 'Authentication required' },
-          { status: 401, headers }
-        ),
-      };
-    }
-    if (!canPerform(user.role, moduleName, action)) {
-      return {
-        ok: false,
-        response: NextResponse.json(
-          { error: 'Forbidden: insufficient permissions' },
-          { status: 403, headers }
-        ),
-      };
-    }
-    return { ok: true, user, mode: 'authenticated' };
-  }
-
-  const enforced = await isWorkspaceAuthEnforced();
-  if (enforced) {
+  const user = await getAuthenticatedUserVerified(req);
+  if (!user) {
     return {
       ok: false,
       response: NextResponse.json(
@@ -183,7 +103,18 @@ export async function requireWorkspacePermission(
     };
   }
 
-  return { ok: true, user: null, mode: 'bootstrap-preview' };
+  const allowed = await canUserPerform(user, moduleName, action);
+  if (!allowed) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: 'Forbidden: insufficient permissions' },
+        { status: 403, headers }
+      ),
+    };
+  }
+
+  return { ok: true, user, mode: 'authenticated' };
 }
 
 /**
@@ -205,14 +136,14 @@ export function verifyServiceKey(req: NextRequest): boolean {
 /**
  * Protects /api/v1/service/* endpoints. Accepts either:
  * 1) Server-to-server `X-Service-Key` matching `process.env.TM_ADMIN_SERVICE_KEY`, OR
- * 2) Authenticated `admin` Bearer session token.
+ * 2) Authenticated `admin` Bearer/cookie session token.
  */
-export function requireAdminOrServiceKey(req: NextRequest): ServiceGuardResult {
+export async function requireAdminOrServiceKey(req: NextRequest): Promise<ServiceGuardResult> {
   if (verifyServiceKey(req)) {
     return { ok: true, mode: 'service-key' };
   }
 
-  const user = getAuthenticatedUser(req);
+  const user = await getAuthenticatedUserVerified(req);
   if (!user) {
     return {
       ok: false,

@@ -1,12 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { resolveLocalized } from '@/lib/i18n/messages';
 import { getMongoConnection } from '@/server/db/mongodb';
+import {
+  loadCompatCompany,
+  loadCompatLanguages,
+  loadCompatSystemConfig,
+  normalizeLocalizedRecord,
+} from '@/server/db/legacyCompat';
 import { getCategoryModel, type CategoryDoc } from '@/server/models/Category';
-import { getCompanyModel, type CompanyDoc } from '@/server/models/Company';
-import { getLanguageModel } from '@/server/models/Language';
-import { getMenuItemModel, type MenuItemDoc } from '@/server/models/MenuItem';
-import { mapToRecord } from '@/server/models/Post';
-import { getSystemConfigModel } from '@/server/models/SystemConfig';
+import {
+  getMenuItemModel,
+  serializeMenuItem,
+  type MenuItemDoc,
+} from '@/server/models/MenuItem';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { checkRateLimit } from '@/server/security/rateLimit';
 import { localeCodeSchema } from '@/server/validation/schemas';
@@ -26,6 +32,10 @@ function sanitizePublicHref(raw: string): string {
     /^tel:/i.test(trimmed)
   ) {
     return trimmed;
+  }
+  // Clean relative slug without protocol (common in legacy nuxt4-cms menu items)
+  if (/^[a-zA-Z0-9][a-zA-Z0-9/_\-.?=&%#]*$/.test(trimmed) && !trimmed.includes(':')) {
+    return `/${trimmed}`;
   }
   return '/';
 }
@@ -64,8 +74,7 @@ export async function GET(req: NextRequest) {
   const locale = parsedLocale.success ? parsedLocale.data : 'vi';
 
   try {
-    const SystemConfig = getSystemConfigModel(conn);
-    const configDoc = await SystemConfig.findOne({ key: 'primary' }).lean();
+    const { config: configDoc } = await loadCompatSystemConfig(conn);
     if (configDoc && configDoc.publishToWebsite === false) {
       return NextResponse.json(
         { error: 'Public API disabled' },
@@ -73,23 +82,37 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const Company = getCompanyModel(conn);
-    const Language = getLanguageModel(conn);
     const Category = getCategoryModel(conn);
     const MenuItem = getMenuItemModel(conn);
 
-    const [companyDoc, languageDocs, categoryDocs, menuDocs] = await Promise.all([
-      Company.findOne({ key: 'primary' }).lean(),
-      Language.find({ enabled: true }).sort({ isDefault: -1, code: 1 }).lean(),
-      Category.find({ active: true }).sort({ sortOrder: 1 }).lean(),
-      MenuItem.find({ active: true }).sort({ sortOrder: 1, createdAt: 1 }).lean(),
+    const [{ company }, languages, categoryDocs, menuItemDocs, rawMenus] = await Promise.all([
+      loadCompatCompany(conn),
+      loadCompatLanguages(conn, true),
+      Category.find({ isDeleted: { $ne: true } })
+        .sort({ sortOrder: 1, sort: 1, createdAt: 1 })
+        .limit(300)
+        .lean(),
+      MenuItem.find({ isDeleted: { $ne: true } })
+        .sort({ location: 1, sortOrder: 1, sort: 1, createdAt: 1 })
+        .limit(500)
+        .lean(),
+      conn.db
+        ? conn.db.collection('menus').find({ isDeleted: { $ne: true } }).sort({ sort: 1 }).toArray()
+        : Promise.resolve([]),
     ]);
+
+    const menuPositionById = new Map<string, string>();
+    for (const m of rawMenus) {
+      const id = m._id.toString();
+      const pos = typeof m.position === 'string' ? m.position : 'header';
+      menuPositionById.set(id, pos);
+    }
 
     const defaultLocale =
       configDoc?.localization?.defaultSiteLocale ??
-      languageDocs.find((l) => l.isDefault)?.code ??
+      languages.find((l) => l.isDefault)?.code ??
       'vi';
-    const company = companyDoc as unknown as CompanyDoc | null;
+
     const enabledCurrencies = (configDoc?.finance?.currencies ?? [])
       .filter((c) => c.enabled)
       .map((c) => ({
@@ -100,25 +123,67 @@ export async function GET(req: NextRequest) {
         decimalPlaces: c.decimalPlaces,
       }));
 
-    const resolvedMenus = menuDocs.map((m) => {
-      const doc = m as unknown as MenuItemDoc & { _id: { toString: () => string } };
-      return {
-        id: doc._id.toString(),
-        location: doc.location,
-        label: resolveLocalized(mapToRecord(doc.label), locale, defaultLocale),
-        href: sanitizePublicHref(resolveLocalized(mapToRecord(doc.href), locale, defaultLocale, '/')),
-        linkType: doc.linkType ?? 'internal',
-        parentId: doc.parentId ?? null,
-        openInNewTab: Boolean(doc.openInNewTab),
-        sortOrder: doc.sortOrder ?? 0,
-      };
-    });
+    const resolvedMenus = menuItemDocs
+      .map((m) =>
+        serializeMenuItem(
+          m as unknown as MenuItemDoc & { _id: { toString: () => string } },
+          menuPositionById
+        )
+      )
+      .filter((item) => item.active)
+      .map((item) => ({
+        id: item.id,
+        menuId: item.menuId,
+        location: item.location,
+        label: resolveLocalized(normalizeLocalizedRecord(item.label), locale, defaultLocale),
+        href: sanitizePublicHref(
+          resolveLocalized(normalizeLocalizedRecord(item.href), locale, defaultLocale, '/')
+        ),
+        linkType: item.linkType,
+        parentId: item.parentId,
+        openInNewTab: item.openInNewTab,
+        sortOrder: item.sortOrder,
+      }));
+
+    const resolvedCategories = categoryDocs
+      .filter((c) => {
+        const raw = c as unknown as Record<string, unknown>;
+        if (raw.active === false || raw.isActive === false) return false;
+        return true;
+      })
+      .map((c) => {
+        const doc = c as unknown as CategoryDoc & { _id: { toString: () => string } };
+        const raw = c as unknown as Record<string, unknown>;
+        let nameRec = normalizeLocalizedRecord(raw.name ?? raw.title);
+        let slugRec = normalizeLocalizedRecord(raw.slug);
+        if (Object.keys(nameRec).length === 0 && raw.locales && typeof raw.locales === 'object') {
+          const locs = raw.locales as Record<string, Record<string, unknown>>;
+          const nextName: Record<string, string> = {};
+          const nextSlug: Record<string, string> = {};
+          for (const [lang, val] of Object.entries(locs)) {
+            if (val && typeof val === 'object') {
+              if (typeof val.title === 'string') nextName[lang] = val.title;
+              else if (typeof val.name === 'string') nextName[lang] = val.name;
+              if (typeof val.slug === 'string') nextSlug[lang] = val.slug;
+            }
+          }
+          nameRec = normalizeLocalizedRecord(nextName);
+          slugRec = normalizeLocalizedRecord(nextSlug);
+        }
+        return {
+          id: doc._id.toString(),
+          type: raw.type === 'product' ? 'product' : 'post',
+          parentId: raw.parentId ? String(raw.parentId) : raw.parent ? String(raw.parent) : null,
+          name: resolveLocalized(nameRec, locale, defaultLocale),
+          slug: resolveLocalized(slugRec, locale, defaultLocale),
+        };
+      });
 
     return NextResponse.json(
       {
         locale,
         defaultLocale,
-        languages: languageDocs.map((l) => ({
+        languages: languages.map((l) => ({
           code: l.code,
           name: l.name,
           nativeName: l.nativeName,
@@ -126,12 +191,15 @@ export async function GET(req: NextRequest) {
         })),
         company: company
           ? {
-              companyName: resolveLocalized(mapToRecord(company.companyName), locale, defaultLocale),
+              companyName: resolveLocalized(company.companyName, locale, defaultLocale),
               brandName: company.brandName,
               email: company.email,
               phone: company.phone,
               address: company.address,
-              about: resolveLocalized(mapToRecord(company.about), locale, defaultLocale),
+              about: resolveLocalized(company.about, locale, defaultLocale),
+              ...(company.website ? { website: company.website } : {}),
+              ...(company.hotline ? { hotline: company.hotline } : {}),
+              ...(company.logo ? { logo: company.logo } : {}),
             }
           : null,
         seo: {
@@ -167,16 +235,7 @@ export async function GET(req: NextRequest) {
           footer: resolvedMenus.filter((m) => m.location === 'footer'),
           quick: resolvedMenus.filter((m) => m.location === 'quick'),
         },
-        categories: categoryDocs.map((c) => {
-          const doc = c as unknown as CategoryDoc & { _id: { toString: () => string } };
-          return {
-            id: doc._id.toString(),
-            type: doc.type,
-            parentId: doc.parentId ?? null,
-            name: resolveLocalized(mapToRecord(doc.name), locale, defaultLocale),
-            slug: resolveLocalized(mapToRecord(doc.slug), locale, defaultLocale),
-          };
-        }),
+        categories: resolvedCategories,
       },
       {
         headers: {

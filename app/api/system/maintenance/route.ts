@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getMongoConnection } from '@/server/db/mongodb';
+import {
+  loadCompatCompany,
+  loadCompatLanguages,
+  loadCompatSystemConfig,
+} from '@/server/db/legacyCompat';
 import { getAccountModel } from '@/server/models/Account';
 import { getAuditLogModel } from '@/server/models/AuditLog';
 import { getCategoryModel } from '@/server/models/Category';
@@ -35,15 +40,44 @@ const maintenanceActionSchema = z.object({
   action: z.enum(['dry_run_check', 'recalc_stock_status', 'ensure_base_docs']),
 });
 
+const MAPPED_COLLECTION_NAMES = new Set([
+  'products',
+  'orders',
+  'customers',
+  'suppliers',
+  'purchase_orders',
+  'warehouses',
+  'stock_movements',
+  'finance_transactions',
+  'promotions',
+  'staff',
+  'roles',
+  'accounts',
+  'posts',
+  'static_pages',
+  'categories',
+  'menus',
+  'menu_items',
+  'media_assets',
+  'inquiries',
+  'notifications',
+  'audit_logs',
+  'companies',
+  'system_configs',
+  'languages',
+  'revoked_sessions',
+  'app_providers',
+]);
+
 /**
  * GET /api/system/maintenance
- * Admin-authenticated database collection counts & integrity diagnostics (non-destructive).
+ * Admin-authenticated database collection counts, full live collection inspector & integrity diagnostics.
  */
 export async function GET(req: NextRequest) {
   const requestId = getRequestId(req);
   const baseHeaders = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
 
-  const auth = requirePermission(req, 'settings', 'view');
+  const auth = await requirePermission(req, 'settings', 'view');
   if (!auth.ok) {
     auth.response.headers.set('X-Request-Id', requestId);
     auth.response.headers.set('Cache-Control', 'no-store');
@@ -60,18 +94,16 @@ export async function GET(req: NextRequest) {
 
   try {
     const Product = getProductModel(conn);
-    const Company = getCompanyModel(conn);
-    const SystemConfig = getSystemConfigModel(conn);
-    const Language = getLanguageModel(conn);
 
     const [
       counts,
       zeroStockActiveCount,
       restockedOutCount,
       negativeStockCount,
-      hasCompany,
-      hasConfig,
-      hasDefaultLang,
+      compatCompany,
+      compatConfig,
+      compatLanguages,
+      rawDbCollections,
     ] = await Promise.all([
       Promise.all([
         Product.countDocuments({}),
@@ -98,9 +130,28 @@ export async function GET(req: NextRequest) {
       Product.countDocuments({ stock: { $lte: 0 }, status: 'active' }),
       Product.countDocuments({ stock: { $gt: 0 }, status: 'out_of_stock' }),
       Product.countDocuments({ stock: { $lt: 0 } }),
-      Company.exists({ key: 'primary' }),
-      SystemConfig.exists({ key: 'primary' }),
-      Language.exists({ isDefault: true }),
+      loadCompatCompany(conn),
+      loadCompatSystemConfig(conn),
+      loadCompatLanguages(conn, false),
+      conn.db
+        ? conn.db
+            .listCollections({}, { nameOnly: true })
+            .toArray()
+            .then(async (cols) => {
+              const sorted = cols
+                .map((c) => c.name)
+                .filter((name) => !name.startsWith('system.'))
+                .sort((a, b) => a.localeCompare(b));
+              const entries = await Promise.all(
+                sorted.map(async (name) => ({
+                  name,
+                  count: await conn.db!.collection(name).estimatedDocumentCount(),
+                  mapped: MAPPED_COLLECTION_NAMES.has(name),
+                }))
+              );
+              return entries;
+            })
+        : Promise.resolve([]),
     ]);
 
     const collections = [
@@ -119,7 +170,7 @@ export async function GET(req: NextRequest) {
       { key: 'posts', count: counts[12] },
       { key: 'static_pages', count: counts[13] },
       { key: 'categories', count: counts[14] },
-      { key: 'menus', count: counts[15] },
+      { key: 'menu_items', count: counts[15] },
       { key: 'media_assets', count: counts[16] },
       { key: 'inquiries', count: counts[17] },
       { key: 'notifications', count: counts[18] },
@@ -127,6 +178,7 @@ export async function GET(req: NextRequest) {
     ];
 
     const totalDocuments = collections.reduce((acc, c) => acc + c.count, 0);
+    const totalDatabaseDocuments = rawDbCollections.reduce((acc, c) => acc + c.count, 0);
 
     return NextResponse.json(
       {
@@ -134,14 +186,18 @@ export async function GET(req: NextRequest) {
         checkedAt: new Date().toISOString(),
         totalCollections: collections.length,
         totalDocuments,
+        totalDatabaseCollections: rawDbCollections.length,
+        totalDatabaseDocuments,
         collections,
+        allDatabaseCollections: rawDbCollections,
         diagnostics: {
           zeroStockActiveCount,
           restockedOutCount,
           negativeStockCount,
-          hasPrimaryCompany: Boolean(hasCompany),
-          hasPrimaryConfig: Boolean(hasConfig),
-          hasDefaultLanguage: Boolean(hasDefaultLang),
+          hasPrimaryCompany: Boolean(compatCompany.company),
+          hasPrimaryConfig: compatConfig.hasConfig,
+          configSchemaMode: compatConfig.mode,
+          hasDefaultLanguage: compatLanguages.some((l) => l.isDefault),
         },
       },
       { headers: baseHeaders }
@@ -160,7 +216,7 @@ export async function GET(req: NextRequest) {
 /**
  * POST /api/system/maintenance
  * Admin-authenticated idempotent maintenance & dry-run reconciliation operations.
- * Never drops collections or resets production data.
+ * Never drops collections or overwrites legacy nuxt4-cms documents.
  */
 export async function POST(req: NextRequest) {
   const requestId = getRequestId(req);
@@ -174,7 +230,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const auth = requirePermission(req, 'settings', 'edit');
+  const auth = await requirePermission(req, 'settings', 'edit');
   if (!auth.ok) {
     auth.response.headers.set('X-Request-Id', requestId);
     auth.response.headers.set('Cache-Control', 'no-store');
@@ -212,13 +268,14 @@ export async function POST(req: NextRequest) {
     const AuditLog = getAuditLogModel(conn);
 
     if (parsed.data.action === 'dry_run_check') {
-      const [toOutOfStock, toActive, missingCompany, missingConfig, missingLang] = await Promise.all([
-        Product.countDocuments({ stock: { $lte: 0 }, status: 'active' }),
-        Product.countDocuments({ stock: { $gt: 0 }, status: 'out_of_stock' }),
-        Company.exists({ key: 'primary' }).then((v) => !v),
-        SystemConfig.exists({ key: 'primary' }).then((v) => !v),
-        Language.exists({ isDefault: true }).then((v) => !v),
-      ]);
+      const [toOutOfStock, toActive, compatCompany, compatConfig, compatLanguages] =
+        await Promise.all([
+          Product.countDocuments({ stock: { $lte: 0 }, status: 'active' }),
+          Product.countDocuments({ stock: { $gt: 0 }, status: 'out_of_stock' }),
+          loadCompatCompany(conn),
+          loadCompatSystemConfig(conn),
+          loadCompatLanguages(conn, false),
+        ]);
 
       return NextResponse.json(
         {
@@ -228,9 +285,9 @@ export async function POST(req: NextRequest) {
           wouldUpdate: {
             markOutOfStock: toOutOfStock,
             restoreActive: toActive,
-            createPrimaryCompany: missingCompany,
-            createPrimaryConfig: missingConfig,
-            createDefaultLanguage: missingLang,
+            createPrimaryCompany: !compatCompany.company,
+            createPrimaryConfig: !compatConfig.hasConfig,
+            createDefaultLanguage: !compatLanguages.some((l) => l.isDefault),
           },
           executedAt: new Date().toISOString(),
         },
@@ -279,16 +336,21 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // ensure_base_docs (strictly idempotent upserts; never overwrites existing records)
+    // ensure_base_docs (legacy-safe: never inserts fake key:'primary' docs if legacy docs exist!)
     let createdCompany = false;
     let createdConfig = false;
     let createdLanguages = 0;
 
-    if (!(await Company.exists({ key: 'primary' }))) {
+    const [compatCompany, compatConfig] = await Promise.all([
+      loadCompatCompany(conn),
+      loadCompatSystemConfig(conn),
+    ]);
+
+    if (!compatCompany.company) {
       await Company.create({ key: 'primary', brandName: 'TM-Admin Commerce' });
       createdCompany = true;
     }
-    if (!(await SystemConfig.exists({ key: 'primary' }))) {
+    if (!compatConfig.hasConfig) {
       await SystemConfig.create({ key: 'primary' });
       createdConfig = true;
     }

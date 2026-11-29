@@ -2,11 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { Types } from 'mongoose';
 import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
 import { getMongoConnection } from '@/server/db/mongodb';
-import { buildSlugIndex, mapToRecord } from '@/server/models/Post';
-import { getProductModel, type ProductDoc } from '@/server/models/Product';
+import { buildSlugIndex } from '@/server/models/Post';
+import { getProductModel, serializeProduct } from '@/server/models/Product';
 import { requireWorkspacePermission } from '@/server/auth/guard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { updateProductSchema } from '@/server/validation/schemas';
+import { validateExternalMediaUrl } from '@/server/media/storage';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -19,12 +20,11 @@ function sanitizeLocalizedHtmlMap(input: Record<string, string>): Record<string,
   return clean;
 }
 
-function formatDate(d: Date | string | undefined): string {
-  const date = d ? new Date(d) : new Date();
-  const dd = String(date.getDate()).padStart(2, '0');
-  const mm = String(date.getMonth() + 1).padStart(2, '0');
-  const yyyy = date.getFullYear();
-  return `${dd}/${mm}/${yyyy}`;
+function sanitizeImageUrlField(raw: string | undefined): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  const validated = validateExternalMediaUrl(trimmed);
+  return validated ? validated.url : '';
 }
 
 export async function PATCH(
@@ -32,6 +32,7 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   const requestId = getRequestId(req);
+  const baseHeaders = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
   const auth = await requireWorkspacePermission(req, 'products', 'edit', requestId);
   if (!auth.ok) return auth.response;
 
@@ -39,7 +40,7 @@ export async function PATCH(
   if (!Types.ObjectId.isValid(id)) {
     return NextResponse.json(
       { error: 'Invalid product identifier' },
-      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
+      { status: 400, headers: baseHeaders }
     );
   }
 
@@ -47,7 +48,7 @@ export async function PATCH(
   if (!conn) {
     return NextResponse.json(
       { connected: false, error: 'Database not configured' },
-      { status: 503, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
+      { status: 503, headers: baseHeaders }
     );
   }
 
@@ -55,17 +56,14 @@ export async function PATCH(
   try {
     body = await req.json();
   } catch {
-    return NextResponse.json(
-      { error: 'Invalid JSON payload' },
-      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
-    );
+    return NextResponse.json({ error: 'Invalid JSON payload' }, { status: 400, headers: baseHeaders });
   }
 
   const parsed = updateProductSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
       { error: 'Invalid product update payload' },
-      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
+      { status: 400, headers: baseHeaders }
     );
   }
 
@@ -89,7 +87,7 @@ export async function PATCH(
       if (!adjusted) {
         return NextResponse.json(
           { error: 'Insufficient stock or product not found' },
-          { status: 409, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
+          { status: 409, headers: baseHeaders }
         );
       }
 
@@ -101,55 +99,70 @@ export async function PATCH(
         await adjusted.save();
       }
 
-      const doc = adjusted.toObject() as unknown as ProductDoc & { _id: { toString: () => string } };
       return NextResponse.json(
         {
           connected: true,
-          item: {
-            id: doc._id.toString(),
-            sku: doc.sku,
-            name: mapToRecord(doc.name),
-            slug: mapToRecord(doc.slug),
-            description: mapToRecord(doc.description),
-            categoryId: doc.categoryId ?? '',
-            categoryName: doc.categoryName ?? '',
-            price: doc.price ?? 0,
-            compareAtPrice: doc.compareAtPrice ?? 0,
-            stock: doc.stock ?? 0,
-            lowStockThreshold: doc.lowStockThreshold ?? 10,
-            status: doc.status,
-            editorPreference: doc.editorPreference ?? 'tiptap',
-            updatedAt: formatDate(doc.updatedAt),
-          },
+          item: serializeProduct(
+            adjusted.toObject() as unknown as Record<string, unknown> & { _id: { toString: () => string } }
+          ),
         },
-        { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
+        { headers: baseHeaders }
       );
     }
 
+    const d = parsed.data;
     const updateDoc: Record<string, unknown> = {};
-    if (parsed.data.sku !== undefined) updateDoc.sku = parsed.data.sku;
-    if (parsed.data.name !== undefined) updateDoc.name = parsed.data.name;
-    if (parsed.data.slug !== undefined) {
-      updateDoc.slug = parsed.data.slug;
-      updateDoc.slugIndex = buildSlugIndex(parsed.data.slug);
+    if (d.sku !== undefined) updateDoc.sku = d.sku;
+    if (d.barcode !== undefined) updateDoc.barcode = d.barcode;
+    if (d.uom !== undefined) updateDoc.uom = d.uom;
+    if (d.productType !== undefined) updateDoc.productType = d.productType;
+    if (d.name !== undefined) updateDoc.name = d.name;
+    if (d.slug !== undefined) {
+      updateDoc.slug = d.slug;
+      updateDoc.slugIndex = buildSlugIndex(d.slug);
     }
-    if (parsed.data.description !== undefined) {
-      updateDoc.description = sanitizeLocalizedHtmlMap(parsed.data.description);
+    if (d.description !== undefined) {
+      updateDoc.description = sanitizeLocalizedHtmlMap(d.description);
     }
-    if (parsed.data.categoryId !== undefined) updateDoc.categoryId = parsed.data.categoryId;
-    if (parsed.data.categoryName !== undefined) updateDoc.categoryName = parsed.data.categoryName;
-    if (parsed.data.price !== undefined) updateDoc.price = parsed.data.price;
-    if (parsed.data.compareAtPrice !== undefined) {
-      updateDoc.compareAtPrice = parsed.data.compareAtPrice;
+    if (d.categoryId !== undefined) updateDoc.categoryId = d.categoryId;
+    if (d.categoryName !== undefined) updateDoc.categoryName = d.categoryName;
+    if (d.price !== undefined) updateDoc.price = d.price;
+    if (d.compareAtPrice !== undefined) updateDoc.compareAtPrice = d.compareAtPrice;
+    if (d.costPrice !== undefined) updateDoc.costPrice = d.costPrice;
+    if (d.lowStockThreshold !== undefined) updateDoc.lowStockThreshold = d.lowStockThreshold;
+    if (d.thumbnail !== undefined) updateDoc.thumbnail = sanitizeImageUrlField(d.thumbnail);
+    if (d.gallery !== undefined) {
+      updateDoc.gallery = d.gallery.map(sanitizeImageUrlField).filter(Boolean);
     }
-    if (parsed.data.stock !== undefined) updateDoc.stock = parsed.data.stock;
-    if (parsed.data.lowStockThreshold !== undefined) {
-      updateDoc.lowStockThreshold = parsed.data.lowStockThreshold;
+    if (d.tags !== undefined) updateDoc.tags = d.tags;
+    if (d.attributes !== undefined) updateDoc.attributes = d.attributes;
+    if (d.options !== undefined) updateDoc.options = d.options;
+    if (d.variants !== undefined) {
+      const cleanVariants = d.variants.map((v) => ({
+        ...v,
+        thumbnail: sanitizeImageUrlField(v.thumbnail),
+      }));
+      const skuSet = new Set<string>();
+      for (const v of cleanVariants) {
+        if (skuSet.has(v.sku)) {
+          return NextResponse.json(
+            { error: `Mã SKU biến thể bị trùng: ${v.sku}` },
+            { status: 400, headers: baseHeaders }
+          );
+        }
+        skuSet.add(v.sku);
+      }
+      updateDoc.variants = cleanVariants;
+      if (d.productType === 'variable' && cleanVariants.length > 0) {
+        updateDoc.stock = cleanVariants.reduce((sum, v) => sum + (v.stock || 0), 0);
+      }
     }
-    if (parsed.data.status !== undefined) updateDoc.status = parsed.data.status;
-    if (parsed.data.editorPreference !== undefined) {
-      updateDoc.editorPreference = parsed.data.editorPreference;
+    if (d.stock !== undefined && updateDoc.stock === undefined) {
+      updateDoc.stock = d.stock;
     }
+    if (d.seo !== undefined) updateDoc.seo = d.seo;
+    if (d.status !== undefined) updateDoc.status = d.status;
+    if (d.editorPreference !== undefined) updateDoc.editorPreference = d.editorPreference;
 
     const updated = await Product.findByIdAndUpdate(
       id,
@@ -158,41 +171,24 @@ export async function PATCH(
     ).lean();
 
     if (!updated) {
-      return NextResponse.json(
-        { error: 'Product not found' },
-        { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
-      );
+      return NextResponse.json({ error: 'Product not found' }, { status: 404, headers: baseHeaders });
     }
 
-    const doc = updated as unknown as ProductDoc & { _id: { toString: () => string } };
     return NextResponse.json(
       {
         connected: true,
-        item: {
-          id: doc._id.toString(),
-          sku: doc.sku,
-          name: mapToRecord(doc.name),
-          slug: mapToRecord(doc.slug),
-          description: mapToRecord(doc.description),
-          categoryId: doc.categoryId ?? '',
-          categoryName: doc.categoryName ?? '',
-          price: doc.price ?? 0,
-          compareAtPrice: doc.compareAtPrice ?? 0,
-          stock: doc.stock ?? 0,
-          lowStockThreshold: doc.lowStockThreshold ?? 10,
-          status: doc.status,
-          editorPreference: doc.editorPreference ?? 'tiptap',
-          updatedAt: formatDate(doc.updatedAt),
-        },
+        item: serializeProduct(
+          updated as unknown as Record<string, unknown> & { _id: { toString: () => string } }
+        ),
       },
-      { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
+      { headers: baseHeaders }
     );
   } catch (err: unknown) {
     const mongoErr = err as { code?: number };
     if (mongoErr?.code === 11000) {
       return NextResponse.json(
         { error: 'Duplicate SKU or product slug' },
-        { status: 409, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
+        { status: 409, headers: baseHeaders }
       );
     }
     logServerEvent('error', 'products.update_failed', requestId, {
@@ -201,7 +197,7 @@ export async function PATCH(
     });
     return NextResponse.json(
       { error: 'Unable to update product' },
-      { status: 500, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
+      { status: 500, headers: baseHeaders }
     );
   }
 }
@@ -211,6 +207,7 @@ export async function DELETE(
   context: { params: Promise<{ id: string }> }
 ) {
   const requestId = getRequestId(req);
+  const baseHeaders = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
   const auth = await requireWorkspacePermission(req, 'products', 'delete', requestId);
   if (!auth.ok) return auth.response;
 
@@ -218,7 +215,7 @@ export async function DELETE(
   if (!Types.ObjectId.isValid(id)) {
     return NextResponse.json(
       { error: 'Invalid product identifier' },
-      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
+      { status: 400, headers: baseHeaders }
     );
   }
 
@@ -226,7 +223,7 @@ export async function DELETE(
   if (!conn) {
     return NextResponse.json(
       { connected: false, error: 'Database not configured' },
-      { status: 503, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
+      { status: 503, headers: baseHeaders }
     );
   }
 
@@ -234,14 +231,11 @@ export async function DELETE(
     const Product = getProductModel(conn);
     const deleted = await Product.findByIdAndDelete(id).lean();
     if (!deleted) {
-      return NextResponse.json(
-        { error: 'Product not found' },
-        { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
-      );
+      return NextResponse.json({ error: 'Product not found' }, { status: 404, headers: baseHeaders });
     }
     return NextResponse.json(
       { connected: true, deletedId: id },
-      { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
+      { headers: baseHeaders }
     );
   } catch (err) {
     logServerEvent('error', 'products.delete_failed', requestId, {
@@ -250,7 +244,7 @@ export async function DELETE(
     });
     return NextResponse.json(
       { error: 'Unable to delete product' },
-      { status: 500, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
+      { status: 500, headers: baseHeaders }
     );
   }
 }

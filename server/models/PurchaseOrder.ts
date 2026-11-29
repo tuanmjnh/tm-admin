@@ -1,13 +1,14 @@
 import 'server-only';
 import { Schema, type Connection, type Model } from 'mongoose';
 
-export type PurchaseOrderStatus = 'draft' | 'ordered' | 'received' | 'cancelled';
+export type PurchaseOrderStatus = 'draft' | 'ordered' | 'partial' | 'received' | 'cancelled';
 
 export interface PurchaseOrderLine {
   productId: string;
   sku: string;
   productName: string;
   quantity: number;
+  receivedQuantity: number;
   unitCost: number;
   lineTotal: number;
 }
@@ -17,6 +18,8 @@ export interface PurchaseOrderDoc {
   poCode: string;
   supplierId: string;
   supplierName: string;
+  warehouseId: string;
+  warehouseName: string;
   items: PurchaseOrderLine[];
   total: number;
   status: PurchaseOrderStatus;
@@ -32,6 +35,7 @@ const poLineSchema = new Schema<PurchaseOrderLine>(
     sku: { type: String, default: '' },
     productName: { type: String, required: true },
     quantity: { type: Number, required: true, min: 1 },
+    receivedQuantity: { type: Number, default: 0, min: 0 },
     unitCost: { type: Number, required: true, min: 0 },
     lineTotal: { type: Number, required: true, min: 0 },
   },
@@ -43,11 +47,13 @@ const purchaseOrderSchema = new Schema<PurchaseOrderDoc>(
     poCode: { type: String, required: true, unique: true, trim: true, uppercase: true },
     supplierId: { type: String, default: '' },
     supplierName: { type: String, required: true, trim: true },
+    warehouseId: { type: String, default: '' },
+    warehouseName: { type: String, default: '' },
     items: { type: [poLineSchema], default: [] },
     total: { type: Number, required: true, min: 0 },
     status: {
       type: String,
-      enum: ['draft', 'ordered', 'received', 'cancelled'],
+      enum: ['draft', 'ordered', 'partial', 'received', 'cancelled'],
       default: 'ordered',
     },
     receivedAt: { type: Date, default: null },

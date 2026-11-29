@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getMongoConnection } from '@/server/db/mongodb';
+import { loadCompatLanguages } from '@/server/db/legacyCompat';
 import { getLanguageModel } from '@/server/models/Language';
 import { requireWorkspacePermission } from '@/server/auth/guard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
@@ -18,18 +19,11 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const Language = getLanguageModel(conn);
-    const docs = await Language.find().sort({ isDefault: -1, code: 1 }).lean();
+    const items = await loadCompatLanguages(conn, false);
     return NextResponse.json(
       {
         connected: true,
-        items: docs.map((d) => ({
-          code: d.code,
-          name: d.name,
-          nativeName: d.nativeName,
-          enabled: d.enabled,
-          isDefault: d.isDefault,
-        })),
+        items,
       },
       { headers: baseHeaders }
     );

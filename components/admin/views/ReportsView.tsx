@@ -96,12 +96,16 @@ export function ReportsView({
   );
 
   const unpaidOrders = useMemo(
-    () => validOrders.filter((o) => o.paymentStatus === 'unpaid'),
+    () => validOrders.filter((o) => o.paymentStatus === 'unpaid' || o.paymentStatus === 'partial'),
     [validOrders]
   );
 
   const unpaidTotal = useMemo(
-    () => unpaidOrders.reduce((sum, o) => sum + o.total, 0),
+    () =>
+      unpaidOrders.reduce(
+        (sum, o) => sum + Math.max(0, o.total - (o.paidAmount ?? 0)),
+        0
+      ),
     [unpaidOrders]
   );
 

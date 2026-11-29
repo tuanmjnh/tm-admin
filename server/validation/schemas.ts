@@ -180,6 +180,67 @@ export const createCategorySchema = z.object({
 export const updateCategorySchema = createCategorySchema.partial();
 
 export const productStatusSchema = z.enum(['active', 'draft', 'out_of_stock']);
+export const productTypeSchema = z.enum(['simple', 'variable']);
+
+const optionalSafeUrlSchema = z
+  .string()
+  .trim()
+  .max(2048)
+  .refine(
+    (val) =>
+      val === '' ||
+      val.startsWith('https://') ||
+      val.startsWith('http://') ||
+      (val.startsWith('/') && !val.startsWith('//')),
+    'Invalid image URL'
+  );
+
+export const productAttributeSchema = z.object({
+  k: z.string().trim().min(1).max(80),
+  v: z.string().trim().max(240),
+  g: z.string().trim().max(80).optional().default(''),
+});
+
+export const productOptionSchema = z.object({
+  title: z.string().trim().min(1).max(80),
+  code: z.string().trim().min(1).max(60),
+  values: z.array(z.string().trim().min(1).max(80)).max(30).default([]),
+});
+
+export const productVariantSchema = z.object({
+  sku: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .transform((v) => v.toUpperCase()),
+  barcode: z.string().trim().max(80).optional().default(''),
+  label: z.string().trim().max(160).optional().default(''),
+  attributes: z
+    .array(
+      z.object({
+        k: z.string().trim().min(1).max(80),
+        v: z.string().trim().max(120),
+      })
+    )
+    .max(10)
+    .optional()
+    .default([]),
+  price: z.number().int().min(0).max(9_999_999_999).default(0),
+  compareAtPrice: z.number().int().min(0).max(9_999_999_999).optional().default(0),
+  costPrice: z.number().int().min(0).max(9_999_999_999).optional().default(0),
+  stock: z.number().int().min(0).max(9_999_999).optional().default(0),
+  thumbnail: optionalSafeUrlSchema.optional().default(''),
+});
+
+export const productSeoSchema = z
+  .object({
+    metaTitle: localizedStringRecordSchema.optional().default({}),
+    metaDescription: localizedStringRecordSchema.optional().default({}),
+    keywords: z.array(z.string().trim().max(60)).max(25).optional().default([]),
+  })
+  .optional()
+  .default({ metaTitle: {}, metaDescription: {}, keywords: [] });
 
 export const createProductSchema = z.object({
   sku: z
@@ -188,6 +249,9 @@ export const createProductSchema = z.object({
     .min(1)
     .max(64)
     .transform((v) => v.toUpperCase()),
+  barcode: z.string().trim().max(80).optional().default(''),
+  uom: z.string().trim().max(40).optional().default(''),
+  productType: productTypeSchema.optional().default('simple'),
   name: localizedStringRecordSchema,
   slug: localizedStringRecordSchema.optional().default({}),
   description: localizedHtmlRecordSchema.optional().default({}),
@@ -195,18 +259,61 @@ export const createProductSchema = z.object({
   categoryName: z.string().trim().max(120).optional().default(''),
   price: z.number().int().min(0).max(9_999_999_999),
   compareAtPrice: z.number().int().min(0).max(9_999_999_999).optional().default(0),
+  costPrice: z.number().int().min(0).max(9_999_999_999).optional().default(0),
   stock: z.number().int().min(0).max(9_999_999).default(0),
   lowStockThreshold: z.number().int().min(0).max(999_999).optional().default(10),
+  thumbnail: optionalSafeUrlSchema.optional().default(''),
+  gallery: z.array(optionalSafeUrlSchema).max(20).optional().default([]),
+  tags: z.array(z.string().trim().max(50)).max(25).optional().default([]),
+  attributes: z.array(productAttributeSchema).max(40).optional().default([]),
+  options: z.array(productOptionSchema).max(5).optional().default([]),
+  variants: z.array(productVariantSchema).max(80).optional().default([]),
+  seo: productSeoSchema,
   status: productStatusSchema.default('active'),
   editorPreference: editorEngineSchema.optional().default('tiptap'),
 });
 
-export const updateProductSchema = createProductSchema.partial().extend({
+export const updateProductSchema = z.object({
+  sku: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .transform((v) => v.toUpperCase())
+    .optional(),
+  barcode: z.string().trim().max(80).optional(),
+  uom: z.string().trim().max(40).optional(),
+  productType: productTypeSchema.optional(),
+  name: localizedStringRecordSchema.optional(),
+  slug: localizedStringRecordSchema.optional(),
+  description: localizedHtmlRecordSchema.optional(),
+  categoryId: z.string().trim().max(64).optional(),
+  categoryName: z.string().trim().max(120).optional(),
+  price: z.number().int().min(0).max(9_999_999_999).optional(),
+  compareAtPrice: z.number().int().min(0).max(9_999_999_999).optional(),
+  costPrice: z.number().int().min(0).max(9_999_999_999).optional(),
+  stock: z.number().int().min(0).max(9_999_999).optional(),
+  lowStockThreshold: z.number().int().min(0).max(999_999).optional(),
+  thumbnail: optionalSafeUrlSchema.optional(),
+  gallery: z.array(optionalSafeUrlSchema).max(20).optional(),
+  tags: z.array(z.string().trim().max(50)).max(25).optional(),
+  attributes: z.array(productAttributeSchema).max(40).optional(),
+  options: z.array(productOptionSchema).max(5).optional(),
+  variants: z.array(productVariantSchema).max(80).optional(),
+  seo: z
+    .object({
+      metaTitle: localizedStringRecordSchema.optional().default({}),
+      metaDescription: localizedStringRecordSchema.optional().default({}),
+      keywords: z.array(z.string().trim().max(60)).max(25).optional().default([]),
+    })
+    .optional(),
+  status: productStatusSchema.optional(),
+  editorPreference: editorEngineSchema.optional(),
   stockDelta: z.number().int().min(-100_000).max(100_000).optional(),
 });
 
 export const orderChannelSchema = z.enum(['pos', 'website', 'wholesale']);
-export const orderPaymentStatusSchema = z.enum(['unpaid', 'paid', 'refunded']);
+export const orderPaymentStatusSchema = z.enum(['unpaid', 'partial', 'paid', 'refunded']);
 export const orderStatusSchema = z.enum([
   'pending',
   'confirmed',
@@ -248,12 +355,141 @@ export const createCustomerSchema = z.object({
   phone: z.string().trim().max(40).optional().default(''),
   email: z.string().trim().max(180).optional().default(''),
   segment: customerSegmentSchema.optional().default('retail'),
+  segmentCode: z.string().trim().max(40).optional().default(''),
+  hubUserId: z.string().trim().max(120).optional().default(''),
+  loyaltyPoints: z.number().int().min(0).max(100_000_000).optional().default(0),
   address: z.string().trim().max(400).optional().default(''),
   note: z.string().trim().max(1000).optional().default(''),
   active: z.boolean().optional().default(true),
 });
 
-export const updateCustomerSchema = createCustomerSchema.partial();
+export const updateCustomerSchema = z.object({
+  name: z.string().trim().min(1).max(180).optional(),
+  phone: z.string().trim().max(40).optional(),
+  email: z.string().trim().max(180).optional(),
+  segment: customerSegmentSchema.optional(),
+  segmentCode: z.string().trim().max(40).optional(),
+  hubUserId: z.string().trim().max(120).optional(),
+  loyaltyPoints: z.number().int().min(0).max(100_000_000).optional(),
+  address: z.string().trim().max(400).optional(),
+  note: z.string().trim().max(1000).optional(),
+  active: z.boolean().optional(),
+});
+
+export const createCustomerSegmentSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .min(2)
+    .max(32)
+    .regex(/^[A-Za-z0-9_-]+$/, 'Invalid segment code')
+    .transform((v) => v.toUpperCase()),
+  title: z.string().trim().min(1).max(120),
+  description: z.string().trim().max(500).optional().default(''),
+  defaultDiscountPercent: z.number().min(0).max(100).optional().default(0),
+  freeShipping: z.boolean().optional().default(false),
+  autoJoinCriteria: z
+    .object({
+      minSpent: z.number().int().min(0).max(9_999_999_999).optional().default(0),
+      minOrders: z.number().int().min(0).max(100_000).optional().default(0),
+    })
+    .optional(),
+  minSpent: z.number().int().min(0).max(9_999_999_999).optional().default(0),
+  minOrders: z.number().int().min(0).max(100_000).optional().default(0),
+  sort: z.number().int().min(0).max(9999).optional().default(0),
+  active: z.boolean().optional().default(true),
+});
+
+export const updateCustomerSegmentSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .min(2)
+    .max(32)
+    .regex(/^[A-Za-z0-9_-]+$/, 'Invalid segment code')
+    .transform((v) => v.toUpperCase())
+    .optional(),
+  title: z.string().trim().min(1).max(120).optional(),
+  description: z.string().trim().max(500).optional(),
+  defaultDiscountPercent: z.number().min(0).max(100).optional(),
+  freeShipping: z.boolean().optional(),
+  autoJoinCriteria: z
+    .object({
+      minSpent: z.number().int().min(0).max(9_999_999_999).optional(),
+      minOrders: z.number().int().min(0).max(100_000).optional(),
+    })
+    .optional(),
+  minSpent: z.number().int().min(0).max(9_999_999_999).optional(),
+  minOrders: z.number().int().min(0).max(100_000).optional(),
+  sort: z.number().int().min(0).max(9999).optional(),
+  active: z.boolean().optional(),
+});
+
+export const quotationStatusSchema = z.enum([
+  'draft',
+  'sent',
+  'accepted',
+  'rejected',
+  'expired',
+  'converted',
+]);
+
+export const quotationItemInputSchema = z.object({
+  productId: z.string().trim().max(64).optional().default(''),
+  sku: z.string().trim().max(64).optional().default(''),
+  productName: z.string().trim().min(1).max(200),
+  uom: z.string().trim().max(40).optional().default(''),
+  thumbnail: optionalSafeUrlSchema.optional().default(''),
+  costPrice: z.number().int().min(0).max(9_999_999_999).optional().default(0),
+  unitPrice: z.number().int().min(0).max(9_999_999_999),
+  quantity: z.number().int().min(1).max(100_000),
+  note: z.string().trim().max(300).optional().default(''),
+});
+
+export const createQuotationSchema = z.object({
+  title: z.string().trim().max(200).optional().default(''),
+  customerId: z.string().trim().max(64).optional().default(''),
+  customerName: z.string().trim().min(1).max(180),
+  customerPhone: z.string().trim().max(40).optional().default(''),
+  customerEmail: z.string().trim().max(180).optional().default(''),
+  hubUserId: z.string().trim().max(120).optional().default(''),
+  channel: z.enum(['admin', 'portal']).optional().default('admin'),
+  status: z.enum(['draft', 'sent', 'accepted', 'rejected', 'expired']).optional().default('draft'),
+  validUntil: z.union([z.string().trim().max(40), z.null()]).optional().default(''),
+  warehouseId: z.string().trim().max(64).optional().default(''),
+  items: z.array(quotationItemInputSchema).min(1).max(100),
+  discount: z.number().int().min(0).max(9_999_999_999).optional().default(0),
+  shippingFee: z.number().int().min(0).max(9_999_999_999).optional().default(0),
+  note: z.string().trim().max(1000).optional().default(''),
+  customerNote: z.string().trim().max(1000).optional().default(''),
+  adminNote: z.string().trim().max(1000).optional().default(''),
+  internalNote: z.string().trim().max(1000).optional().default(''),
+});
+
+export const updateQuotationSchema = z.object({
+  title: z.string().trim().max(200).optional(),
+  customerId: z.string().trim().max(64).optional(),
+  customerName: z.string().trim().min(1).max(180).optional(),
+  customerPhone: z.string().trim().max(40).optional(),
+  customerEmail: z.string().trim().max(180).optional(),
+  hubUserId: z.string().trim().max(120).optional(),
+  status: z.enum(['draft', 'sent', 'accepted', 'rejected', 'expired']).optional(),
+  validUntil: z.union([z.string().trim().max(40), z.null()]).optional(),
+  warehouseId: z.string().trim().max(64).optional(),
+  items: z.array(quotationItemInputSchema).min(1).max(100).optional(),
+  discount: z.number().int().min(0).max(9_999_999_999).optional(),
+  shippingFee: z.number().int().min(0).max(9_999_999_999).optional(),
+  note: z.string().trim().max(1000).optional(),
+  customerNote: z.string().trim().max(1000).optional(),
+  adminNote: z.string().trim().max(1000).optional(),
+  internalNote: z.string().trim().max(1000).optional(),
+});
+
+export const portalQuotationActionSchema = z.object({
+  quotationId: z.string().trim().min(1).max(64),
+  action: z.enum(['accept', 'reject']),
+  customerNote: z.string().trim().max(600).optional(),
+});
 
 export const createSupplierSchema = z.object({
   name: z.string().trim().min(1).max(180),
@@ -269,7 +505,13 @@ export const createSupplierSchema = z.object({
 
 export const updateSupplierSchema = createSupplierSchema.partial();
 
-export const purchaseOrderStatusSchema = z.enum(['draft', 'ordered', 'received', 'cancelled']);
+export const purchaseOrderStatusSchema = z.enum([
+  'draft',
+  'ordered',
+  'partial',
+  'received',
+  'cancelled',
+]);
 
 export const purchaseOrderItemInputSchema = z.object({
   productId: z.string().trim().max(64).optional().default(''),
@@ -282,14 +524,38 @@ export const purchaseOrderItemInputSchema = z.object({
 export const createPurchaseOrderSchema = z.object({
   supplierId: z.string().trim().max(64).optional().default(''),
   supplierName: z.string().trim().min(1).max(180),
+  warehouseId: z.string().trim().max(64).optional().default(''),
+  warehouseName: z.string().trim().max(160).optional().default(''),
   items: z.array(purchaseOrderItemInputSchema).min(1).max(100),
-  status: purchaseOrderStatusSchema.optional().default('ordered'),
+  status: z.enum(['draft', 'ordered', 'received', 'cancelled']).optional().default('ordered'),
   note: z.string().trim().max(1000).optional().default(''),
 });
 
 export const updatePurchaseOrderSchema = z.object({
   status: purchaseOrderStatusSchema.optional(),
+  warehouseId: z.string().trim().max(64).optional(),
+  warehouseName: z.string().trim().max(160).optional(),
   note: z.string().trim().max(1000).optional(),
+});
+
+export const receivePurchaseOrderSchema = z.object({
+  warehouseId: z.string().trim().max(64).optional().default(''),
+  warehouseName: z.string().trim().max(160).optional().default(''),
+  note: z.string().trim().max(600).optional().default(''),
+  items: z
+    .array(
+      z
+        .object({
+          index: z.number().int().min(0).max(200).optional(),
+          lineIndex: z.number().int().min(0).max(200).optional(),
+          receiveQty: z.number().int().min(1).max(100_000),
+        })
+        .refine((v) => v.index !== undefined || v.lineIndex !== undefined, {
+          message: 'Line index is required',
+        })
+    )
+    .min(1)
+    .max(100),
 });
 
 export const financeTxTypeSchema = z.enum(['income', 'expense']);
@@ -311,14 +577,25 @@ export const updateFinanceTxSchema = createFinanceTxSchema.partial();
 
 export const staffStatusSchema = z.enum(['active', 'on_leave', 'inactive']);
 
+export const staffWorkStatusSchema = z.enum(['probation', 'official', 'resigned']);
+
+export const staffAllowanceItemSchema = z.object({
+  title: z.string().trim().min(1).max(120),
+  amount: z.number().int().min(0).max(9_999_999_999),
+});
+
 export const createStaffSchema = z.object({
   fullName: z.string().trim().min(1).max(180),
   department: z.string().trim().min(1).max(120),
   position: z.string().trim().min(1).max(120),
   phone: z.string().trim().max(40).optional().default(''),
   email: z.string().trim().max(180).optional().default(''),
+  hubUserId: z.string().trim().max(120).optional().default(''),
+  workStatus: staffWorkStatusSchema.optional().default('official'),
+  jobDescription: z.string().trim().max(2000).optional().default(''),
   baseSalary: z.number().int().min(0).max(9_999_999_999),
   allowance: z.number().int().min(0).max(9_999_999_999).optional().default(0),
+  allowances: z.array(staffAllowanceItemSchema).max(20).optional().default([]),
   workDays: z.number().int().min(0).max(31).optional().default(26),
   status: staffStatusSchema.optional().default('active'),
   joinedAt: z.string().trim().max(32).optional().default(''),
@@ -342,36 +619,81 @@ export const updateNotificationSchema = z.object({
   read: z.boolean(),
 });
 
-export const mediaFolderSchema = z.enum(['products', 'posts', 'branding', 'general']);
+export const mediaFolderSchema = z.enum([
+  'products',
+  'posts',
+  'branding',
+  'banners',
+  'documents',
+  'general',
+]);
+
+export const mediaProviderSchema = z.enum([
+  'local',
+  'link',
+  'cloudinary',
+  's3',
+  'external',
+]);
+
+export const mediaResourceTypeSchema = z.enum([
+  'image',
+  'video',
+  'audio',
+  'document',
+  'other',
+]);
 
 const safeMediaUrlSchema = z
   .string()
   .trim()
   .min(1)
-  .max(2_000_000)
+  .max(2048)
   .refine(
     (val) =>
       val.startsWith('https://') ||
       val.startsWith('http://') ||
-      val.startsWith('/') ||
-      /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(val),
-    'Invalid image URL'
+      (val.startsWith('/') && !val.startsWith('//')),
+    'Invalid media URL'
   );
 
 export const createMediaSchema = z.object({
-  name: z.string().trim().min(1).max(200),
+  name: z.string().trim().min(1).max(200).optional(),
   url: safeMediaUrlSchema,
+  provider: mediaProviderSchema.optional(),
   folder: mediaFolderSchema.optional().default('general'),
-  mimeType: z.string().trim().max(64).optional().default('image/jpeg'),
-  sizeKb: z.number().int().min(0).max(500_000).optional().default(120),
-  width: z.number().int().min(0).max(20_000).optional().default(1200),
-  height: z.number().int().min(0).max(20_000).optional().default(800),
+  resourceType: mediaResourceTypeSchema.optional(),
+  mimeType: z.string().trim().max(80).optional(),
+  sizeKb: z.number().int().min(0).max(500_000).optional().default(0),
+  width: z.number().int().min(0).max(20_000).optional().default(0),
+  height: z.number().int().min(0).max(20_000).optional().default(0),
   alt: localizedStringRecordSchema.optional().default({}),
-  tags: z.array(z.string().trim().max(40)).max(20).optional().default([]),
-  uploadedBy: z.string().trim().max(120).optional().default('Minh Tuấn'),
+  tags: z.array(z.string().trim().max(40)).max(25).optional().default([]),
+  sourceNote: z.string().trim().max(300).optional().default(''),
+  isFavorite: z.boolean().optional().default(false),
+  uploadedBy: z.string().trim().max(120).optional(),
 });
 
-export const updateMediaSchema = createMediaSchema.partial();
+export const bulkMediaLinksSchema = z.object({
+  urls: z.array(safeMediaUrlSchema).min(1).max(30),
+  folder: mediaFolderSchema.optional().default('general'),
+  tags: z.array(z.string().trim().max(40)).max(25).optional().default([]),
+  sourceNote: z.string().trim().max(300).optional().default(''),
+});
+
+export const updateMediaSchema = z.object({
+  name: z.string().trim().min(1).max(200).optional(),
+  url: safeMediaUrlSchema.optional(),
+  folder: mediaFolderSchema.optional(),
+  alt: localizedStringRecordSchema.optional(),
+  tags: z.array(z.string().trim().max(40)).max(25).optional(),
+  sourceNote: z.string().trim().max(300).optional(),
+  isFavorite: z.boolean().optional(),
+  width: z.number().int().min(0).max(20_000).optional(),
+  height: z.number().int().min(0).max(20_000).optional(),
+  sizeKb: z.number().int().min(0).max(500_000).optional(),
+  trackUsage: z.boolean().optional(),
+});
 
 export const menuLocationSchema = z.enum(['header', 'footer', 'quick']);
 export const menuLinkTypeSchema = z.enum(['internal', 'category', 'external']);
@@ -534,6 +856,175 @@ export const createInquirySchema = z.object({
 });
 
 export const updateInquirySchema = createInquirySchema.partial();
+
+// --- Phase 5: Shipping, Finance Debts/Payments, HR Attendance & Payroll ---
+
+export const shippingEnvironmentSchema = z.enum(['sandbox', 'production']);
+export const shippingPayerSchema = z.enum(['shop', 'customer']);
+export const shipmentStatusSchema = z.enum([
+  'draft',
+  'ready_to_pick',
+  'picking',
+  'picked',
+  'delivering',
+  'delivered',
+  'delivery_failed',
+  'returning',
+  'returned',
+  'cancelled',
+]);
+
+export const shippingRateCardSchema = z.object({
+  baseFee: z.number().int().min(0).max(99_999_999).optional().default(30000),
+  perKgFee: z.number().int().min(0).max(99_999_999).optional().default(5000),
+  codFeePercent: z.number().min(0).max(20).optional().default(1),
+  freeShipThreshold: z.number().int().min(0).max(9_999_999_999).optional().default(0),
+  estimatedDaysMin: z.number().int().min(1).max(30).optional().default(1),
+  estimatedDaysMax: z.number().int().min(1).max(45).optional().default(3),
+});
+
+export const shippingCarrierSettingsSchema = z.object({
+  defaultServiceCode: z.string().trim().max(64).optional().default('STANDARD'),
+  payer: shippingPayerSchema.optional().default('shop'),
+  autoCompleteOrderOnDelivered: z.boolean().optional().default(true),
+  defaultNote: z.string().trim().max(400).optional().default(''),
+});
+
+export const shippingCarrierCredentialsSchema = z.object({
+  username: z.string().trim().max(180).optional(),
+  password: z.string().max(400).optional(),
+  appId: z.string().trim().max(180).optional(),
+  appSecret: z.string().max(400).optional(),
+  customerCode: z.string().trim().max(120).optional(),
+  accessToken: z.string().max(1000).optional(),
+  webhookSecret: z.string().max(400).optional(),
+});
+
+export const createShippingCarrierSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .min(2)
+    .max(40)
+    .regex(/^[a-zA-Z0-9_-]+$/, 'Invalid carrier code')
+    .transform((v) => v.toLowerCase()),
+  title: z.string().trim().min(1).max(160),
+  logo: optionalSafeUrlSchema.optional().default(''),
+  environment: shippingEnvironmentSchema.optional().default('sandbox'),
+  isConnected: z.boolean().optional().default(false),
+  isActive: z.boolean().optional().default(true),
+  isDefault: z.boolean().optional().default(false),
+  rateCard: shippingRateCardSchema.optional().default({
+    baseFee: 30000,
+    perKgFee: 5000,
+    codFeePercent: 1,
+    freeShipThreshold: 0,
+    estimatedDaysMin: 1,
+    estimatedDaysMax: 3,
+  }),
+  settings: shippingCarrierSettingsSchema.optional().default({
+    defaultServiceCode: 'STANDARD',
+    payer: 'shop',
+    autoCompleteOrderOnDelivered: true,
+    defaultNote: '',
+  }),
+  credentials: shippingCarrierCredentialsSchema.optional(),
+});
+
+export const updateShippingCarrierSchema = createShippingCarrierSchema.partial().omit({ code: true });
+
+export const calculateShippingFeeSchema = z.object({
+  carrierCode: z.string().trim().max(40).optional(),
+  weightGrams: z.number().int().min(1).max(500_000).default(500),
+  orderValue: z.number().int().min(0).max(9_999_999_999).default(0),
+  codAmount: z.number().int().min(0).max(9_999_999_999).default(0),
+  zone: z.enum(['inner_city', 'provincial', 'remote']).optional().default('inner_city'),
+  serviceTier: z.enum(['standard', 'express']).optional().default('standard'),
+});
+
+export const createShipmentSchema = z.object({
+  orderId: z.string().trim().max(64).optional().default(''),
+  orderCode: z.string().trim().min(1).max(64),
+  carrierCode: z
+    .string()
+    .trim()
+    .min(2)
+    .max(40)
+    .transform((v) => v.toLowerCase()),
+  carrierName: z.string().trim().max(160).optional().default(''),
+  trackingNumber: z.string().trim().max(120).optional().default(''),
+  status: shipmentStatusSchema.optional().default('ready_to_pick'),
+  customerName: z.string().trim().min(1).max(180),
+  customerPhone: z.string().trim().max(40).optional().default(''),
+  shippingAddress: z.string().trim().max(400).optional().default(''),
+  weight: z.number().int().min(1).max(500_000).optional().default(500),
+  codAmount: z.number().int().min(0).max(9_999_999_999).optional().default(0),
+  shippingFee: z.number().int().min(0).max(99_999_999).optional().default(0),
+  payer: shippingPayerSchema.optional().default('shop'),
+  note: z.string().trim().max(600).optional().default(''),
+});
+
+export const updateShipmentSchema = z.object({
+  status: shipmentStatusSchema.optional(),
+  trackingNumber: z.string().trim().max(120).optional(),
+  location: z.string().trim().max(240).optional().default(''),
+  description: z.string().trim().max(500).optional().default(''),
+  shippingFee: z.number().int().min(0).max(99_999_999).optional(),
+  codAmount: z.number().int().min(0).max(9_999_999_999).optional(),
+  note: z.string().trim().max(600).optional(),
+});
+
+export const recordFinancePaymentSchema = z.object({
+  targetType: z.enum(['order', 'supplier']),
+  targetId: z.string().trim().min(1).max(64),
+  amount: z.number().int().min(1).max(9_999_999_999),
+  paymentMethod: z.enum(['cash', 'bank_transfer', 'card']).optional().default('bank_transfer'),
+  note: z.string().trim().max(600).optional().default(''),
+});
+
+export const attendanceShiftSchema = z.enum(['morning', 'afternoon', 'full']);
+export const attendanceStatusSchema = z.enum([
+  'present',
+  'late',
+  'half_day',
+  'leave_paid',
+  'leave_unpaid',
+  'absent',
+]);
+
+export const upsertAttendanceSchema = z.object({
+  staffId: z.string().trim().min(1).max(64),
+  date: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Invalid date format (YYYY-MM-DD)'),
+  shift: attendanceShiftSchema.optional().default('full'),
+  warehouseId: z.string().trim().max(64).optional().default(''),
+  warehouseName: z.string().trim().max(160).optional().default(''),
+  checkIn: z.string().trim().max(16).optional().default(''),
+  checkOut: z.string().trim().max(16).optional().default(''),
+  status: attendanceStatusSchema.optional().default('present'),
+  workUnits: z.number().min(0).max(2).optional(),
+  note: z.string().trim().max(500).optional().default(''),
+});
+
+export const generatePayrollSchema = z.object({
+  month: z.number().int().min(1).max(12),
+  year: z.number().int().min(2020).max(2100),
+  standardWorkDays: z.number().int().min(1).max(31).optional().default(26),
+});
+
+export const updatePayrollSchema = z.object({
+  actualWorkDays: z.number().min(0).max(62).optional(),
+  standardWorkDays: z.number().int().min(1).max(31).optional(),
+  allowancesTotal: z.number().int().min(0).max(9_999_999_999).optional(),
+  bonus: z.number().int().min(0).max(9_999_999_999).optional(),
+  deduction: z.number().int().min(0).max(9_999_999_999).optional(),
+  status: z.enum(['draft', 'locked', 'paid']).optional(),
+  paymentMethod: z.enum(['cash', 'bank_transfer', 'card']).optional().default('bank_transfer'),
+  note: z.string().trim().max(600).optional(),
+});
+
 
 
 

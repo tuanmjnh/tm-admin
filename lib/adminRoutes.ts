@@ -2,6 +2,8 @@ export type NavTab =
   | 'dashboard'
   | 'pos'
   | 'orders'
+  | 'shipping'
+  | 'quotations'
   | 'products'
   | 'inventory'
   | 'customers'
@@ -28,6 +30,8 @@ export const ADMIN_TAB_TO_PATH: Record<NavTab, string> = {
   dashboard: '/',
   pos: '/pos',
   orders: '/orders',
+  shipping: '/shipping',
+  quotations: '/quotations',
   products: '/products',
   inventory: '/inventory',
   customers: '/customers',

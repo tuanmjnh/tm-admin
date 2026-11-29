@@ -1,0 +1,743 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Image from 'next/image';
+import {
+  Check,
+  FileText,
+  Film,
+  HardDrive,
+  Link2,
+  Loader2,
+  Music,
+  RefreshCw,
+  Search,
+  Star,
+  Upload,
+} from 'lucide-react';
+import { apiFetch } from '@/lib/apiClient';
+import { cn } from '@/lib/utils';
+import { useI18n } from '@/components/tm-ui/I18nProvider';
+import { ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
+import { StatusBadge, type StatusTone } from '@/components/tm-ui/StatusBadge';
+import { Button } from '@/components/ui/button';
+import { AppInput } from '@/components/ui/input';
+import { AppSelect } from '@/components/ui/select';
+import type {
+  MediaAssetItem,
+  MediaFolderKey,
+  MediaProviderKey,
+  MediaProviderStatusDTO,
+} from '@/components/admin/types';
+
+export interface MediaPickerModalProps {
+  open: boolean;
+  onClose: () => void;
+  onSelect: (assets: MediaAssetItem[]) => void;
+  multiple?: boolean;
+  defaultFolder?: MediaFolderKey;
+  selectedUrls?: string[];
+  title?: string;
+}
+
+const PROVIDER_TONE: Record<MediaProviderKey, StatusTone> = {
+  local: 'success',
+  link: 'info',
+  cloudinary: 'accent',
+  s3: 'warning',
+  external: 'neutral',
+};
+
+function isNextImageCompatible(url: string): boolean {
+  return (
+    url.startsWith('https://picsum.photos/') ||
+    url.startsWith('https://res.cloudinary.com/')
+  );
+}
+
+function PickerThumb({ item }: { item: MediaAssetItem }) {
+  const type = item.resourceType || 'image';
+  if (type === 'document') {
+    return (
+      <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-slate-100 text-slate-500 dark:bg-white/[0.04] dark:text-slate-400">
+        <FileText className="h-6 w-6" />
+        <span className="font-mono text-[10px] uppercase">PDF</span>
+      </div>
+    );
+  }
+  if (type === 'video') {
+    return (
+      <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-slate-900/80 text-slate-200">
+        <Film className="h-6 w-6" />
+        <span className="font-mono text-[10px] uppercase">VIDEO</span>
+      </div>
+    );
+  }
+  if (type === 'audio') {
+    return (
+      <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-indigo-950/50 text-indigo-200">
+        <Music className="h-6 w-6" />
+        <span className="font-mono text-[10px] uppercase">AUDIO</span>
+      </div>
+    );
+  }
+  if (isNextImageCompatible(item.url)) {
+    return (
+      <Image
+        src={item.url}
+        alt={item.name}
+        fill
+        sizes="(max-width: 640px) 50vw, 200px"
+        referrerPolicy="no-referrer"
+        className="object-cover"
+      />
+    );
+  }
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={item.url}
+      alt={item.name}
+      referrerPolicy="no-referrer"
+      className="h-full w-full object-cover"
+    />
+  );
+}
+
+export function MediaPickerModal({
+  open,
+  onClose,
+  onSelect,
+  multiple = false,
+  defaultFolder = 'products',
+  selectedUrls = [],
+  title,
+}: MediaPickerModalProps) {
+  const { locale, t } = useI18n();
+
+  const [activeTab, setActiveTab] = useState<'library' | 'upload' | 'link'>('library');
+  const [loading, setLoading] = useState(false);
+  const [assets, setAssets] = useState<MediaAssetItem[]>([]);
+  const [providers, setProviders] = useState<MediaProviderStatusDTO[]>([]);
+  const [sourceFilter, setSourceFilter] = useState<'all' | MediaProviderKey | 'favorite'>('all');
+  const [folderFilter, setFolderFilter] = useState<'all' | MediaFolderKey>('all');
+  const [search, setSearch] = useState('');
+  const [pickedIds, setPickedIds] = useState<string[]>([]);
+
+  // Upload state
+  const [uploadProvider, setUploadProvider] = useState<'local' | 'cloudinary' | 's3'>('local');
+  const [uploadFolder, setUploadFolder] = useState<MediaFolderKey>(defaultFolder);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState('');
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  // Link history quick add
+  const [linkUrl, setLinkUrl] = useState('');
+  const [linkName, setLinkName] = useState('');
+  const [linkNote, setLinkNote] = useState('');
+  const [savingLink, setSavingLink] = useState(false);
+  const [linkError, setLinkError] = useState('');
+
+  const folderOptions = useMemo<Array<{ value: MediaFolderKey; label: string }>>(
+    () => [
+      { value: 'products', label: t('mediaFolderProducts') },
+      { value: 'posts', label: t('mediaFolderPosts') },
+      { value: 'branding', label: t('mediaFolderBranding') },
+      { value: 'banners', label: t('mediaFolderBanners') },
+      { value: 'documents', label: t('mediaFolderDocuments') },
+      { value: 'general', label: t('mediaFolderGeneral') },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [locale]
+  );
+
+  const providerLabel = useMemo<Record<MediaProviderKey, string>>(
+    () => ({
+      local: t('mediaProviderLocal'),
+      link: t('mediaProviderLink'),
+      cloudinary: t('mediaProviderCloudinary'),
+      s3: t('mediaProviderS3'),
+      external: t('mediaProviderExternal'),
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [locale]
+  );
+
+  const loadLibrary = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await apiFetch('/api/media?limit=300', { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.items)) setAssets(data.items);
+        if (Array.isArray(data.providers)) setProviders(data.providers);
+      }
+    } catch {
+      // Soft fail
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const selectedUrlsKey = selectedUrls.join('\n');
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    apiFetch('/api/media?limit=300', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data) return;
+        const nextAssets: MediaAssetItem[] = Array.isArray(data.items) ? data.items : [];
+        setAssets(nextAssets);
+        if (Array.isArray(data.providers)) setProviders(data.providers);
+        setUploadFolder(defaultFolder);
+        setUploadError('');
+        setLinkError('');
+        const urls = selectedUrlsKey ? selectedUrlsKey.split('\n').filter(Boolean) : [];
+        if (urls.length === 0) {
+          setPickedIds([]);
+        } else {
+          const urlSet = new Set(urls);
+          setPickedIds(nextAssets.filter((a) => urlSet.has(a.url)).map((a) => a.id));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [open, defaultFolder, selectedUrlsKey]);
+
+  const cloudinaryReady = Boolean(providers.find((p) => p.key === 'cloudinary')?.configured);
+  const s3Ready = Boolean(providers.find((p) => p.key === 's3')?.configured);
+
+  const counts = useMemo(() => {
+    let cloudinary = 0;
+    let s3 = 0;
+    let pinned = 0;
+    for (const a of assets) {
+      if (a.provider === 'cloudinary') cloudinary++;
+      if (a.provider === 's3') s3++;
+      if (a.isFavorite) pinned++;
+    }
+    return { cloudinary, s3, pinned };
+  }, [assets]);
+
+  const sourceTabs = useMemo(() => {
+    const list: Array<{ id: 'all' | MediaProviderKey | 'favorite'; label: string }> = [
+      { id: 'all', label: t('mediaFilterAll') },
+      { id: 'local', label: t('mediaProviderLocal') },
+      { id: 'link', label: t('mediaProviderLink') },
+    ];
+    if (cloudinaryReady || counts.cloudinary > 0) {
+      list.push({ id: 'cloudinary', label: t('mediaProviderCloudinary') });
+    }
+    if (s3Ready || counts.s3 > 0) {
+      list.push({ id: 's3', label: t('mediaProviderS3') });
+    }
+    if (counts.pinned > 0 || sourceFilter === 'favorite') {
+      list.push({ id: 'favorite', label: t('mediaFilterPinned') });
+    }
+    return list;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cloudinaryReady, s3Ready, counts, sourceFilter, locale]);
+
+  const readyUploadProviders = useMemo(() => {
+    const list: Array<{ key: 'local' | 'cloudinary' | 's3'; label: string }> = [
+      { key: 'local', label: t('mediaProviderLocal') },
+    ];
+    if (cloudinaryReady) list.push({ key: 'cloudinary', label: t('mediaProviderCloudinary') });
+    if (s3Ready) list.push({ key: 's3', label: t('mediaProviderS3') });
+    return list;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cloudinaryReady, s3Ready, locale]);
+
+  const filteredAssets = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return assets.filter((a) => {
+      if (sourceFilter === 'favorite' && !a.isFavorite) return false;
+      if (sourceFilter !== 'all' && sourceFilter !== 'favorite') {
+        const p = a.provider || 'link';
+        if (p !== sourceFilter) return false;
+      }
+      if (folderFilter !== 'all' && a.folder !== folderFilter) return false;
+      if (!q) return true;
+      return (
+        a.name.toLowerCase().includes(q) ||
+        a.url.toLowerCase().includes(q) ||
+        (a.originHost || '').toLowerCase().includes(q) ||
+        a.tags.some((tg) => tg.toLowerCase().includes(q))
+      );
+    });
+  }, [assets, sourceFilter, folderFilter, search]);
+
+  const togglePick = (asset: MediaAssetItem) => {
+    if (!multiple) {
+      setPickedIds([asset.id]);
+      return;
+    }
+    setPickedIds((prev) =>
+      prev.includes(asset.id) ? prev.filter((id) => id !== asset.id) : [...prev, asset.id]
+    );
+  };
+
+  const trackAndEmit = (chosen: MediaAssetItem[]) => {
+    for (const item of chosen) {
+      void apiFetch(`/api/media/${encodeURIComponent(item.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ trackUsage: true }),
+      }).catch(() => {});
+    }
+    onSelect(chosen);
+    onClose();
+  };
+
+  const handleConfirmSelection = () => {
+    const chosen = assets.filter((a) => pickedIds.includes(a.id));
+    if (chosen.length === 0) return;
+    trackAndEmit(chosen);
+  };
+
+  const handleFileUpload = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    setUploading(true);
+    setUploadError('');
+    try {
+      const form = new FormData();
+      form.append('provider', uploadProvider);
+      form.append('folder', uploadFolder);
+      Array.from(fileList)
+        .slice(0, multiple ? 10 : 1)
+        .forEach((f) => form.append('files', f));
+
+      const res = await apiFetch('/api/media', { method: 'POST', body: form });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setUploadError(data.error || t('mediaErrUploadFailed'));
+        return;
+      }
+      const createdList: MediaAssetItem[] = Array.isArray(data.items)
+        ? data.items
+        : data.item
+          ? [data.item]
+          : [];
+      if (createdList.length > 0) {
+        setAssets((prev) => [...createdList, ...prev]);
+        trackAndEmit(multiple ? createdList : [createdList[0]]);
+      }
+    } catch {
+      setUploadError(t('mediaErrServerConnect'));
+    } finally {
+      setUploading(false);
+      if (fileRef.current) fileRef.current.value = '';
+    }
+  };
+
+  const handleSaveLink = async () => {
+    const cleanUrl = linkUrl.trim();
+    if (!cleanUrl) return;
+    setSavingLink(true);
+    setLinkError('');
+    try {
+      const res = await apiFetch('/api/media', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          url: cleanUrl,
+          name: linkName.trim() || undefined,
+          folder: uploadFolder,
+          sourceNote: linkNote.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.item) {
+        setLinkError(data.error || t('mediaErrInvalidUrl'));
+        return;
+      }
+      const saved: MediaAssetItem = data.item;
+      setAssets((prev) => [saved, ...prev.filter((a) => a.id !== saved.id)]);
+      setLinkUrl('');
+      setLinkName('');
+      setLinkNote('');
+      onSelect([saved]);
+      onClose();
+    } catch {
+      setLinkError(t('mediaErrSaveLinkFailed'));
+    } finally {
+      setSavingLink(false);
+    }
+  };
+
+  return (
+    <ResponsiveModal
+      open={open}
+      onClose={onClose}
+      title={title || t('mediaPickerTitle')}
+      description={multiple ? t('mediaPickerDescMulti') : t('mediaPickerDescSingle')}
+      size="xl"
+      headerRight={
+        <Button
+          type="button"
+          variant="outline"
+          size="md"
+          onClick={() => void loadLibrary()}
+          disabled={loading}
+        >
+          <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
+        </Button>
+      }
+      footer={
+        activeTab === 'library' ? (
+          <div className="flex w-full items-center justify-between gap-3">
+            <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">
+              {t('mediaPickerSelectedCount')}: {pickedIds.length}
+            </span>
+            <div className="flex items-center gap-2">
+              <Button type="button" variant="outline" size="md" onClick={onClose}>
+                {t('cancel')}
+              </Button>
+              <Button
+                type="button"
+                size="md"
+                disabled={pickedIds.length === 0}
+                onClick={handleConfirmSelection}
+              >
+                {t('mediaPickerUseSelected')}
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <Button type="button" variant="outline" size="md" onClick={onClose}>
+            {t('close')}
+          </Button>
+        )
+      }
+    >
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--tm-hairline)] pb-3">
+          <Button
+            type="button"
+            size="md"
+            variant={activeTab === 'library' ? 'default' : 'outline'}
+            onClick={() => setActiveTab('library')}
+          >
+            <HardDrive className="h-3.5 w-3.5" />
+            <span>
+              {t('mediaPickerTabLibrary')} ({assets.length})
+            </span>
+          </Button>
+          <Button
+            type="button"
+            size="md"
+            variant={activeTab === 'upload' ? 'default' : 'outline'}
+            onClick={() => setActiveTab('upload')}
+          >
+            <Upload className="h-3.5 w-3.5" />
+            <span>{t('mediaActionUpload')}</span>
+          </Button>
+          <Button
+            type="button"
+            size="md"
+            variant={activeTab === 'link' ? 'default' : 'outline'}
+            onClick={() => setActiveTab('link')}
+          >
+            <Link2 className="h-3.5 w-3.5" />
+            <span>{t('mediaActionSaveLink')}</span>
+          </Button>
+        </div>
+
+        {/* TAB 1: LIBRARY */}
+        {activeTab === 'library' && (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative min-w-[200px] flex-1">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <AppInput
+                  type="text"
+                  showCount={false}
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder={t('mediaSearchPlaceholder')}
+                  className="h-8 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-white pl-8 pr-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:bg-[#0d1017] dark:text-slate-100"
+                />
+              </div>
+
+              <div className="w-40">
+                <AppSelect
+                  value={folderFilter}
+                  onChange={(e) => setFolderFilter(e.target.value as 'all' | MediaFolderKey)}
+                  className="h-8 rounded-md text-xs"
+                >
+                  <option value="all">{t('mediaFolderAll')}</option>
+                  {folderOptions.map((f) => (
+                    <option key={f.value} value={f.value}>
+                      {f.label}
+                    </option>
+                  ))}
+                </AppSelect>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {sourceTabs.map((tab) => (
+                <Button
+                  key={tab.id}
+                  type="button"
+                  size="sm"
+                  variant={sourceFilter === tab.id ? 'default' : 'outline'}
+                  onClick={() => setSourceFilter(tab.id)}
+                >
+                  {tab.label}
+                </Button>
+              ))}
+            </div>
+
+            {loading ? (
+              <div className="flex h-48 items-center justify-center text-slate-500">
+                <Loader2 className="h-5 w-5 animate-spin" />
+              </div>
+            ) : filteredAssets.length === 0 ? (
+              <div className="flex h-44 flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-[var(--tm-hairline-strong)] text-center">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {t('mediaPickerEmpty')}
+                </p>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="md"
+                    variant="outline"
+                    onClick={() => setActiveTab('upload')}
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>{t('mediaActionUpload')}</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    size="md"
+                    variant="outline"
+                    onClick={() => setActiveTab('link')}
+                  >
+                    <Link2 className="h-3.5 w-3.5" />
+                    <span>{t('mediaActionSaveLink')}</span>
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4">
+                {filteredAssets.map((item) => {
+                  const selected = pickedIds.includes(item.id);
+                  const providerKey = item.provider || 'link';
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => togglePick(item)}
+                      onDoubleClick={() => trackAndEmit([item])}
+                      className={cn(
+                        'group relative overflow-hidden rounded-lg border text-left transition-colors',
+                        selected
+                          ? 'border-indigo-500 ring-2 ring-indigo-500/35'
+                          : 'border-[var(--tm-hairline)] hover:border-indigo-500/50'
+                      )}
+                    >
+                      <div className="relative aspect-[4/3] w-full overflow-hidden bg-slate-100 dark:bg-white/[0.04]">
+                        <PickerThumb item={item} />
+                        {selected && (
+                          <span className="absolute top-1.5 right-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-indigo-600 text-white shadow">
+                            <Check className="h-3 w-3" />
+                          </span>
+                        )}
+                        {item.isFavorite && (
+                          <span className="absolute top-1.5 left-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-amber-500/90 text-white">
+                            <Star className="h-3 w-3 fill-current" />
+                          </span>
+                        )}
+                      </div>
+                      <div className="space-y-1 p-2">
+                        <p className="truncate text-[11px] font-medium text-slate-900 dark:text-slate-100">
+                          {item.name}
+                        </p>
+                        <div className="flex items-center justify-between gap-1">
+                          <StatusBadge
+                            label={providerLabel[providerKey]}
+                            tone={PROVIDER_TONE[providerKey]}
+                          />
+                          <span className="font-mono text-[10px] tabular-nums text-slate-500 dark:text-slate-400">
+                            {item.usageCount ? `×${item.usageCount}` : ''}
+                          </span>
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 2: DIRECT UPLOAD */}
+        {activeTab === 'upload' && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {readyUploadProviders.length > 1 && (
+                <div>
+                  <p className="mb-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
+                    {t('mediaStorageTarget')}
+                  </p>
+                  <div
+                    className={cn(
+                      'grid gap-1.5',
+                      readyUploadProviders.length === 2 ? 'grid-cols-2' : 'grid-cols-3'
+                    )}
+                  >
+                    {readyUploadProviders.map((p) => (
+                      <Button
+                        key={p.key}
+                        type="button"
+                        size="md"
+                        variant={uploadProvider === p.key ? 'default' : 'outline'}
+                        onClick={() => setUploadProvider(p.key)}
+                      >
+                        {p.label}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <p className="mb-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
+                  {t('mediaFieldFolder')}
+                </p>
+                <AppSelect
+                  value={uploadFolder}
+                  onChange={(e) => setUploadFolder(e.target.value as MediaFolderKey)}
+                  className="h-9 rounded-md text-xs"
+                >
+                  {folderOptions.map((f) => (
+                    <option key={f.value} value={f.value}>
+                      {f.label}
+                    </option>
+                  ))}
+                </AppSelect>
+              </div>
+            </div>
+
+            <input
+              ref={fileRef}
+              type="file"
+              multiple={multiple}
+              accept="image/jpeg,image/png,image/webp,image/gif,image/avif,application/pdf,video/mp4,video/webm"
+              onChange={(e) => void handleFileUpload(e.target.files)}
+              className="hidden"
+            />
+            <button
+              type="button"
+              disabled={uploading}
+              onClick={() => fileRef.current?.click()}
+              className="flex min-h-[140px] w-full flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-subtle)]/40 px-4 text-center transition-colors hover:border-indigo-500"
+            >
+              {uploading ? (
+                <Loader2 className="h-6 w-6 animate-spin text-indigo-500" />
+              ) : (
+                <Upload className="h-6 w-6 text-slate-400" />
+              )}
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-200">
+                {uploading ? t('mediaPickerUploading') : t('mediaPickerUploadPrompt')}
+              </span>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                {t('mediaDropzoneHint')}
+              </span>
+            </button>
+
+            {uploadError && (
+              <p className="text-xs text-rose-600 dark:text-rose-400">{uploadError}</p>
+            )}
+          </div>
+        )}
+
+        {/* TAB 3: QUICK SAVE EXTERNAL LINK */}
+        {activeTab === 'link' && (
+          <div className="space-y-3">
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {t('mediaSingleUrlLabel')}
+              </span>
+              <AppInput
+                type="url"
+                value={linkUrl}
+                onChange={(e) => setLinkUrl(e.target.value)}
+                placeholder={t('mediaUrlPlaceholder')}
+                className="mt-1.5 h-9 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-white px-3 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:bg-[#0d1017] dark:text-slate-100"
+              />
+            </label>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  {t('mediaPickerLinkNameOptional')}
+                </span>
+                <AppInput
+                  type="text"
+                  value={linkName}
+                  onChange={(e) => setLinkName(e.target.value)}
+                  placeholder={t('mediaPickerLinkNamePlaceholder')}
+                  className="mt-1.5 h-9 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:bg-[#0d1017] dark:text-slate-100"
+                />
+              </label>
+
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  {t('mediaFieldFolder')}
+                </span>
+                <AppSelect
+                  value={uploadFolder}
+                  onChange={(e) => setUploadFolder(e.target.value as MediaFolderKey)}
+                  className="mt-1.5 h-9 rounded-md text-xs"
+                >
+                  {folderOptions.map((f) => (
+                    <option key={f.value} value={f.value}>
+                      {f.label}
+                    </option>
+                  ))}
+                </AppSelect>
+              </label>
+            </div>
+
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {t('mediaFieldSourceNote')}
+              </span>
+              <AppInput
+                type="text"
+                value={linkNote}
+                onChange={(e) => setLinkNote(e.target.value)}
+                placeholder={t('mediaFieldSourceNotePlaceholder')}
+                className="mt-1.5 h-9 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:bg-[#0d1017] dark:text-slate-100"
+              />
+            </label>
+
+            {linkError && <p className="text-xs text-rose-600 dark:text-rose-400">{linkError}</p>}
+
+            <div className="flex justify-end pt-1">
+              <Button
+                type="button"
+                size="md"
+                disabled={!linkUrl.trim() || savingLink}
+                onClick={() => void handleSaveLink()}
+              >
+                {savingLink ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Link2 className="h-3.5 w-3.5" />
+                )}
+                <span>{t('mediaPickerSaveAndSelect')}</span>
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+    </ResponsiveModal>
+  );
+}

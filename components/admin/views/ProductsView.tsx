@@ -11,11 +11,17 @@ import {
   Eye,
   FileJson,
   Filter,
+  Globe,
+  Image as ImageIcon,
+  Layers,
   PackagePlus,
   Plus,
   Printer,
+  Sparkles,
+  Star,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { encodeCode39Bars } from '@/lib/barcode';
@@ -26,17 +32,23 @@ import { resolveLocalized, type LocalizedText } from '@/lib/i18n/messages';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
+import { MediaPickerModal } from '@/components/tm-ui/MediaPickerModal';
 import { Page } from '@/components/tm-ui/Page';
 import { ConfirmModal, ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import { RichTextEditor } from '@/components/tm-ui/RichTextEditor';
+import { StatusBadge } from '@/components/tm-ui/StatusBadge';
 import type { EditorEngine, GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import {
   formatVnd,
   slugifyText,
   type CategoryItem,
+  type ProductAttributeItem,
   type ProductItem,
+  type ProductOptionItem,
+  type ProductVariantItem,
 } from '../types';
+import { Button } from '@/components/ui/button';
 import { AppSelect } from '@/components/ui/select';
 import { AppInput } from '@/components/ui/input';
 import { AppTextarea } from '@/components/ui/textarea';
@@ -83,20 +95,39 @@ export function ProductsView({
 
   // Full Create/Edit Modal
   const [modalOpen, setModalOpen] = useState(false);
+  const [modalTab, setModalTab] = useState<'general' | 'media' | 'variants' | 'seo'>('general');
   const [editing, setEditing] = useState<ProductItem | null>(null);
   const [editLocale, setEditLocale] = useState<string>(defaultContentLocale);
   const [draftSku, setDraftSku] = useState('');
+  const [draftBarcode, setDraftBarcode] = useState('');
+  const [draftUom, setDraftUom] = useState('');
+  const [draftProductType, setDraftProductType] = useState<'simple' | 'variable'>('simple');
   const [draftName, setDraftName] = useState<LocalizedText>({});
   const [draftSlug, setDraftSlug] = useState<LocalizedText>({});
   const [draftDesc, setDraftDesc] = useState<LocalizedText>({});
   const [draftCategoryId, setDraftCategoryId] = useState('');
   const [draftPrice, setDraftPrice] = useState<number>(0);
   const [draftComparePrice, setDraftComparePrice] = useState<number>(0);
+  const [draftCostPrice, setDraftCostPrice] = useState<number>(0);
   const [draftStock, setDraftStock] = useState<number>(0);
   const [draftLowStock, setDraftLowStock] = useState<number>(10);
+  const [draftThumbnail, setDraftThumbnail] = useState('');
+  const [draftGallery, setDraftGallery] = useState<string[]>([]);
+  const [draftTags, setDraftTags] = useState('');
+  const [draftAttributes, setDraftAttributes] = useState<ProductAttributeItem[]>([]);
+  const [draftOptions, setDraftOptions] = useState<ProductOptionItem[]>([]);
+  const [draftVariants, setDraftVariants] = useState<ProductVariantItem[]>([]);
+  const [draftSeoTitle, setDraftSeoTitle] = useState<LocalizedText>({});
+  const [draftSeoDesc, setDraftSeoDesc] = useState<LocalizedText>({});
+  const [draftSeoKeywords, setDraftSeoKeywords] = useState('');
   const [draftStatus, setDraftStatus] = useState<ProductItem['status']>('active');
   const [draftEngine, setDraftEngine] = useState<EditorEngine>(defaultEditor);
   const [deleteTarget, setDeleteTarget] = useState<ProductItem | null>(null);
+
+  // Media Picker target
+  const [mediaPickerTarget, setMediaPickerTarget] = useState<
+    null | { mode: 'thumbnail' } | { mode: 'gallery' } | { mode: 'variant'; index: number }
+  >(null);
 
   // Bulk CSV Import Modal
   const [importOpen, setImportOpen] = useState(false);
@@ -220,16 +251,30 @@ export function ProductsView({
 
   const openCreate = () => {
     setEditing(null);
+    setModalTab('general');
     setEditLocale(defaultContentLocale);
     setDraftSku(`ST-${String(Math.floor(100 + Math.random() * 900))}`);
+    setDraftBarcode('');
+    setDraftUom('');
+    setDraftProductType('simple');
     setDraftName({ [defaultContentLocale]: '' });
     setDraftSlug({ [defaultContentLocale]: '' });
     setDraftDesc({ [defaultContentLocale]: '' });
     setDraftCategoryId(productCategories[0]?.id ?? '');
     setDraftPrice(0);
     setDraftComparePrice(0);
+    setDraftCostPrice(0);
     setDraftStock(10);
     setDraftLowStock(5);
+    setDraftThumbnail('');
+    setDraftGallery([]);
+    setDraftTags('');
+    setDraftAttributes([]);
+    setDraftOptions([]);
+    setDraftVariants([]);
+    setDraftSeoTitle({});
+    setDraftSeoDesc({});
+    setDraftSeoKeywords('');
     setDraftStatus('active');
     setDraftEngine(defaultEditor);
     setModalOpen(true);
@@ -238,21 +283,113 @@ export function ProductsView({
   const openEdit = (item: ProductItem) => {
     setPreviewProduct(null);
     setEditing(item);
+    setModalTab('general');
     setEditLocale(
       enabledLanguages.some((l) => l.code === locale) ? locale : defaultContentLocale
     );
     setDraftSku(item.sku);
+    setDraftBarcode(item.barcode ?? '');
+    setDraftUom(item.uom ?? '');
+    setDraftProductType(
+      item.productType === 'variable' || (item.variants && item.variants.length > 0)
+        ? 'variable'
+        : 'simple'
+    );
     setDraftName({ ...item.name });
     setDraftSlug({ ...item.slug });
     setDraftDesc({ ...item.description });
     setDraftCategoryId(item.categoryId);
     setDraftPrice(item.price);
     setDraftComparePrice(item.compareAtPrice);
+    setDraftCostPrice(item.costPrice ?? 0);
     setDraftStock(item.stock);
     setDraftLowStock(item.lowStockThreshold);
+    setDraftThumbnail(item.thumbnail ?? '');
+    setDraftGallery(Array.isArray(item.gallery) ? [...item.gallery] : []);
+    setDraftTags(Array.isArray(item.tags) ? item.tags.join(', ') : '');
+    setDraftAttributes(Array.isArray(item.attributes) ? item.attributes.map((a) => ({ ...a })) : []);
+    setDraftOptions(
+      Array.isArray(item.options)
+        ? item.options.map((o) => ({ ...o, values: [...o.values] }))
+        : []
+    );
+    setDraftVariants(
+      Array.isArray(item.variants)
+        ? item.variants.map((v) => ({
+            ...v,
+            attributes: v.attributes.map((a) => ({ ...a })),
+          }))
+        : []
+    );
+    setDraftSeoTitle({ ...(item.seo?.metaTitle ?? {}) });
+    setDraftSeoDesc({ ...(item.seo?.metaDescription ?? {}) });
+    setDraftSeoKeywords(Array.isArray(item.seo?.keywords) ? item.seo!.keywords.join(', ') : '');
     setDraftStatus(item.status);
     setDraftEngine(item.editorPreference);
     setModalOpen(true);
+  };
+
+  const handleGenerateVariantMatrix = () => {
+    const validOpts = draftOptions
+      .map((o) => ({
+        title: o.title.trim(),
+        code: slugifyText(o.code || o.title) || 'opt',
+        values: o.values.map((v) => v.trim()).filter(Boolean),
+      }))
+      .filter((o) => o.title && o.values.length > 0);
+
+    if (validOpts.length === 0) {
+      showToast(
+        locale === 'vi'
+          ? 'Hãy thêm ít nhất 1 nhóm tùy chọn (VD: Kích thước, Màu sắc) kèm giá trị'
+          : 'Add at least one option group with values first'
+      );
+      return;
+    }
+
+    let combos: Array<Array<{ k: string; v: string }>> = [[]];
+    for (const opt of validOpts) {
+      const next: Array<Array<{ k: string; v: string }>> = [];
+      for (const prefix of combos) {
+        for (const val of opt.values) {
+          next.push([...prefix, { k: opt.title, v: val }]);
+        }
+      }
+      combos = next;
+      if (combos.length > 80) break;
+    }
+
+    const baseSku = draftSku.trim().toUpperCase() || 'SKU';
+    const existingByLabel = new Map(draftVariants.map((v) => [v.label.toLowerCase(), v]));
+
+    const generated: ProductVariantItem[] = combos.slice(0, 80).map((attrs, idx) => {
+      const label = attrs.map((a) => a.v).join(' / ');
+      const existing = existingByLabel.get(label.toLowerCase());
+      if (existing) return existing;
+      const suffix = attrs
+        .map((a) => slugifyText(a.v).replace(/-/g, '').slice(0, 4).toUpperCase())
+        .filter(Boolean)
+        .join('-');
+      return {
+        sku: `${baseSku}-${suffix || String(idx + 1)}`,
+        barcode: '',
+        label,
+        attributes: attrs,
+        price: draftPrice,
+        compareAtPrice: draftComparePrice,
+        costPrice: draftCostPrice,
+        stock: Math.max(0, Math.round(draftStock / Math.max(1, combos.length))),
+        thumbnail: draftThumbnail,
+      };
+    });
+
+    setDraftProductType('variable');
+    setDraftVariants(generated);
+    showToast(
+      locale === 'vi'
+        ? `Đã tạo ${generated.length} tổ hợp biến thể`
+        : `Generated ${generated.length} variant combinations`
+    );
   };
 
   const handleSave = async () => {
@@ -274,11 +411,58 @@ export function ProductsView({
       ? resolveLocalized(matchedCat.name, defaultContentLocale, defaultContentLocale)
       : '';
 
+    const cleanAttributes = draftAttributes
+      .map((a) => ({ k: a.k.trim(), v: a.v.trim(), g: (a.g || '').trim() }))
+      .filter((a) => a.k);
+
+    const cleanOptions = draftOptions
+      .map((o) => ({
+        title: o.title.trim(),
+        code: slugifyText(o.code || o.title) || 'opt',
+        values: o.values.map((v) => v.trim()).filter(Boolean),
+      }))
+      .filter((o) => o.title && o.values.length > 0);
+
+    const cleanVariants =
+      draftProductType === 'variable'
+        ? draftVariants
+            .map((v) => ({
+              ...v,
+              sku: v.sku.trim().toUpperCase(),
+              barcode: (v.barcode || '').trim(),
+              label: v.label.trim() || v.sku.trim().toUpperCase(),
+              price: Math.max(0, Math.round(v.price)),
+              compareAtPrice: Math.max(0, Math.round(v.compareAtPrice)),
+              costPrice: Math.max(0, Math.round(v.costPrice)),
+              stock: Math.max(0, Math.round(v.stock)),
+              thumbnail: (v.thumbnail || '').trim(),
+            }))
+            .filter((v) => v.sku)
+        : [];
+
+    const effectiveStock =
+      draftProductType === 'variable' && cleanVariants.length > 0
+        ? cleanVariants.reduce((sum, v) => sum + v.stock, 0)
+        : Math.max(0, Math.round(draftStock));
+
     const computedStatus: ProductItem['status'] =
-      draftStock <= 0 && draftStatus === 'active' ? 'out_of_stock' : draftStatus;
+      effectiveStock <= 0 && draftStatus === 'active' ? 'out_of_stock' : draftStatus;
+
+    const tags = draftTags
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const seoKeywords = draftSeoKeywords
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
 
     const payload = {
       sku: draftSku.trim().toUpperCase() || `ST-${Date.now().toString().slice(-4)}`,
+      barcode: draftBarcode.trim(),
+      uom: draftUom.trim(),
+      productType: draftProductType,
       name: nextName,
       slug: nextSlug,
       description: nextDesc,
@@ -286,8 +470,20 @@ export function ProductsView({
       categoryName,
       price: Math.max(0, Math.round(draftPrice)),
       compareAtPrice: Math.max(0, Math.round(draftComparePrice)),
-      stock: Math.max(0, Math.round(draftStock)),
+      costPrice: Math.max(0, Math.round(draftCostPrice)),
+      stock: effectiveStock,
       lowStockThreshold: Math.max(0, Math.round(draftLowStock)),
+      thumbnail: draftThumbnail.trim(),
+      gallery: draftGallery.map((g) => g.trim()).filter(Boolean),
+      tags,
+      attributes: cleanAttributes,
+      options: cleanOptions,
+      variants: cleanVariants,
+      seo: {
+        metaTitle: draftSeoTitle,
+        metaDescription: draftSeoDesc,
+        keywords: seoKeywords,
+      },
       status: computedStatus,
       editorPreference: draftEngine,
     };
@@ -509,18 +705,38 @@ export function ProductsView({
       key: 'name',
       label: t('colProduct'),
       render: (item) => (
-        <div className="min-w-0">
-          <div className="truncate font-medium text-slate-900 dark:text-slate-100">
-            {resolveLocalized(item.name, locale, defaultContentLocale)}
-          </div>
-          <div className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-            <span className="font-mono text-[11px]">{item.sku}</span>
-            {item.categoryName && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="truncate">{item.categoryName}</span>
-              </>
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-md border border-[var(--tm-hairline)] bg-slate-100 dark:bg-white/[0.04]">
+            {item.thumbnail ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={item.thumbnail}
+                alt={resolveLocalized(item.name, locale, defaultContentLocale)}
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <ImageIcon className="h-4 w-4 text-slate-400" />
             )}
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="truncate font-medium text-slate-900 dark:text-slate-100">
+                {resolveLocalized(item.name, locale, defaultContentLocale)}
+              </span>
+              {item.variants && item.variants.length > 0 && (
+                <StatusBadge label={`${item.variants.length} BT`} tone="accent" />
+              )}
+            </div>
+            <div className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+              <span className="font-mono text-[11px]">{item.sku}</span>
+              {item.categoryName && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="truncate">{item.categoryName}</span>
+                </>
+              )}
+            </div>
           </div>
         </div>
       ),
@@ -687,39 +903,66 @@ export function ProductsView({
         renderCard={(item, actionsMenu) => {
           const isLow = item.stock > 0 && item.stock <= item.lowStockThreshold;
           return (
-            <article className="glass-panel flex h-full flex-col justify-between p-4">
-              <div className="flex items-start justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPreviewProduct(item)}
-                  className="min-w-0 flex-1 text-left"
-                >
-                  <h3 className="font-display line-clamp-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    {resolveLocalized(item.name, locale, defaultContentLocale)}
-                  </h3>
-                  <p className="mt-1 font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                    {item.sku} · {item.categoryName}
-                  </p>
-                </button>
-                <div className="shrink-0">{actionsMenu}</div>
-              </div>
+            <article className="glass-panel flex h-full flex-col justify-between overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setPreviewProduct(item)}
+                className="relative flex aspect-[16/10] w-full items-center justify-center overflow-hidden bg-slate-100 dark:bg-white/[0.04]"
+              >
+                {item.thumbnail ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={item.thumbnail}
+                    alt={resolveLocalized(item.name, locale, defaultContentLocale)}
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <ImageIcon className="h-7 w-7 text-slate-300 dark:text-slate-600" />
+                )}
+                {item.variants && item.variants.length > 0 && (
+                  <span className="absolute top-2 left-2">
+                    <StatusBadge
+                      label={`${item.variants.length} ${locale === 'vi' ? 'biến thể' : 'variants'}`}
+                      tone="accent"
+                    />
+                  </span>
+                )}
+              </button>
+              <div className="flex flex-1 flex-col justify-between p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewProduct(item)}
+                    className="min-w-0 flex-1 text-left"
+                  >
+                    <h3 className="line-clamp-2 text-xs font-medium text-slate-900 dark:text-slate-100">
+                      {resolveLocalized(item.name, locale, defaultContentLocale)}
+                    </h3>
+                    <p className="mt-1 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                      {item.sku} · {item.categoryName}
+                    </p>
+                  </button>
+                  <div className="shrink-0">{actionsMenu}</div>
+                </div>
 
-              <div className="mt-3 flex items-center justify-between border-t border-slate-200/70 pt-2.5 text-xs dark:border-white/[0.06]">
-                <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                  {formatVnd(item.price, locale)}
-                </span>
-                <span
-                  className={cn(
-                    'font-mono tabular-nums',
-                    item.stock === 0
-                      ? 'text-red-600 dark:text-red-400'
-                      : isLow
-                        ? 'text-amber-600 dark:text-amber-400'
-                        : 'text-slate-500 dark:text-slate-400'
-                  )}
-                >
-                  {t('colStock')}: {item.stock}
-                </span>
+                <div className="mt-3 flex items-center justify-between border-t border-[var(--tm-hairline)] pt-2.5 text-xs">
+                  <span className="font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
+                    {formatVnd(item.price, locale)}
+                  </span>
+                  <span
+                    className={cn(
+                      'font-mono tabular-nums',
+                      item.stock === 0
+                        ? 'text-red-600 dark:text-red-400'
+                        : isLow
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : 'text-slate-500 dark:text-slate-400'
+                    )}
+                  >
+                    {t('colStock')}: {item.stock}
+                  </span>
+                </div>
               </div>
             </article>
           );
@@ -784,27 +1027,111 @@ export function ProductsView({
       >
         {previewProduct && (
           <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200/80 bg-slate-50/60 p-3.5 dark:border-white/10 dark:bg-white/[0.02]">
+            {previewProduct.thumbnail && (
+              <div className="space-y-2">
+                <div className="relative aspect-[16/10] w-full overflow-hidden rounded-lg border border-[var(--tm-hairline)] bg-slate-100 dark:bg-white/[0.03]">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={previewProduct.thumbnail}
+                    alt={resolveLocalized(previewProduct.name, locale, defaultContentLocale)}
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover"
+                  />
+                </div>
+                {previewProduct.gallery && previewProduct.gallery.length > 0 && (
+                  <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                    {previewProduct.gallery.map((imgUrl, idx) => (
+                      <div
+                        key={`${imgUrl}-${idx}`}
+                        className="h-14 w-14 shrink-0 overflow-hidden rounded-md border border-[var(--tm-hairline)]"
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={imgUrl}
+                          alt={`Gallery ${idx + 1}`}
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-cover"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="grid grid-cols-3 gap-3 rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 p-3.5">
               <div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">{t('colPrice')}</p>
-                <p className="mt-1 font-mono text-base font-semibold tabular-nums text-slate-900 dark:text-white">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">{t('colPrice')}</p>
+                <p className="mt-1 font-mono text-sm font-medium tabular-nums text-slate-900 dark:text-white">
                   {formatVnd(previewProduct.price, locale)}
                 </p>
               </div>
               <div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">{t('colStock')}</p>
-                <p className="mt-1 font-mono text-base font-semibold tabular-nums text-slate-900 dark:text-white">
-                  {previewProduct.stock}
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {locale === 'vi' ? 'Giá vốn' : 'Cost'}
+                </p>
+                <p className="mt-1 font-mono text-sm font-medium tabular-nums text-slate-700 dark:text-slate-200">
+                  {previewProduct.costPrice ? formatVnd(previewProduct.costPrice, locale) : '—'}
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">{t('colStock')}</p>
+                <p className="mt-1 font-mono text-sm font-medium tabular-nums text-slate-900 dark:text-white">
+                  {previewProduct.stock} {previewProduct.uom || ''}
                 </p>
               </div>
             </div>
+
+            {previewProduct.variants && previewProduct.variants.length > 0 && (
+              <div>
+                <h4 className="mb-2 text-xs font-medium text-slate-600 dark:text-slate-300">
+                  {locale === 'vi' ? 'Biến thể sản phẩm' : 'Variants'} ({previewProduct.variants.length})
+                </h4>
+                <div className="divide-y divide-[var(--tm-hairline)] rounded-lg border border-[var(--tm-hairline)]">
+                  {previewProduct.variants.map((v) => (
+                    <div key={v.sku} className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
+                      <div className="min-w-0">
+                        <p className="truncate font-medium text-slate-900 dark:text-slate-100">
+                          {v.label}
+                        </p>
+                        <p className="font-mono text-[11px] text-slate-500">{v.sku}</p>
+                      </div>
+                      <div className="shrink-0 text-right font-mono tabular-nums">
+                        <p className="text-slate-900 dark:text-slate-100">
+                          {formatVnd(v.price, locale)}
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          {t('colStock')}: {v.stock}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {previewProduct.attributes && previewProduct.attributes.length > 0 && (
+              <div>
+                <h4 className="mb-2 text-xs font-medium text-slate-600 dark:text-slate-300">
+                  {locale === 'vi' ? 'Thông số kỹ thuật' : 'Specifications'}
+                </h4>
+                <div className="divide-y divide-[var(--tm-hairline)] rounded-lg border border-[var(--tm-hairline)] text-xs">
+                  {previewProduct.attributes.map((a, idx) => (
+                    <div key={`${a.k}-${idx}`} className="flex items-center justify-between gap-3 px-3 py-2">
+                      <span className="text-slate-500 dark:text-slate-400">{a.k}</span>
+                      <span className="font-medium text-slate-900 dark:text-slate-100">{a.v}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div>
               <h4 className="mb-2 text-xs font-medium text-slate-500 dark:text-slate-400">
                 {t('fieldDescription')} ({locale.toUpperCase()})
               </h4>
               <div
-                className="tm-editor-prose rounded-xl border border-slate-200/80 bg-slate-50/40 p-4 text-sm text-slate-700 dark:border-white/10 dark:bg-white/[0.02] dark:text-slate-200"
+                className="tm-editor-prose rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/30 p-4 text-sm text-slate-700 dark:text-slate-200"
                 dangerouslySetInnerHTML={{
                   __html: sanitizeRichHtml(
                     resolveLocalized(
@@ -918,151 +1245,895 @@ export function ProductsView({
         }
       >
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200/80 bg-slate-50/70 px-3 py-2 dark:border-white/10 dark:bg-white/[0.025]">
-            <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
-              {t('editingLocaleHint')}
-            </span>
-            <div className="flex flex-wrap items-center gap-1">
-              {enabledLanguages.map((lang) => (
-                <button
-                  key={lang.code}
-                  type="button"
-                  onClick={() => setEditLocale(lang.code)}
-                  className={cn(
-                    'inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors',
-                    editLocale === lang.code
-                      ? 'bg-indigo-600 text-white'
-                      : 'bg-white text-slate-700 hover:bg-slate-100 dark:bg-white/[0.06] dark:text-slate-300 dark:hover:bg-white/12'
-                  )}
-                >
-                  <span>{lang.nativeName}</span>
-                  <span className="font-mono text-[10px] opacity-80">
-                    {draftName[lang.code]?.trim() ? '✓' : '—'}
-                  </span>
-                </button>
-              ))}
+          {/* Modal Section Tabs */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--tm-hairline)] pb-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'general', label: locale === 'vi' ? 'Thông tin & Giá' : 'General', icon: Edit3 },
+                  {
+                    id: 'media',
+                    label: `${locale === 'vi' ? 'Hình ảnh' : 'Media'} (${(draftThumbnail ? 1 : 0) + draftGallery.length})`,
+                    icon: ImageIcon,
+                  },
+                  {
+                    id: 'variants',
+                    label: `${locale === 'vi' ? 'Biến thể & Thông số' : 'Variants & Specs'} (${draftVariants.length})`,
+                    icon: Layers,
+                  },
+                  { id: 'seo', label: 'SEO', icon: Globe },
+                ] as const
+              ).map((tab) => {
+                const Icon = tab.icon;
+                return (
+                  <Button
+                    key={tab.id}
+                    type="button"
+                    size="sm"
+                    variant={modalTab === tab.id ? 'default' : 'outline'}
+                    onClick={() => setModalTab(tab.id)}
+                    className="h-8 rounded-md font-normal"
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    <span>{tab.label}</span>
+                  </Button>
+                );
+              })}
             </div>
-          </div>
 
-          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
-            <label className="block sm:col-span-2">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('fieldProductName')} ({editLocale.toUpperCase()})
-              </span>
-              <AppInput
-                type="text"
-                value={draftName[editLocale] ?? ''}
-                onChange={(e) =>
-                  setDraftName((prev) => ({ ...prev, [editLocale]: e.target.value }))
-                }
-                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-              />
-            </label>
-            <label className="block">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('fieldSku')}
-              </span>
-              <AppInput
-                type="text"
-                value={draftSku}
-                onChange={(e) => setDraftSku(e.target.value.toUpperCase())}
-                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-              />
-            </label>
-
-            <label className="block">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('fieldPrice')}
-              </span>
-              <AppInput
-                type="number"
-                min={0}
-                value={draftPrice}
-                onChange={(e) => setDraftPrice(Number(e.target.value) || 0)}
-                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-sm tabular-nums text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-              />
-            </label>
-            <label className="block">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('fieldComparePrice')}
-              </span>
-              <AppInput
-                type="number"
-                min={0}
-                value={draftComparePrice}
-                onChange={(e) => setDraftComparePrice(Number(e.target.value) || 0)}
-                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-sm tabular-nums text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-              />
-            </label>
-            <label className="block">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('fieldCategory')}
-              </span>
-              <AppSelect
-                value={draftCategoryId}
-                onChange={(e) => setDraftCategoryId(e.target.value)}
-                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-              >
-                <option value="">—</option>
-                {productCategories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {resolveLocalized(c.name, locale, defaultContentLocale)}
-                  </option>
+            {(modalTab === 'general' || modalTab === 'seo') && (
+              <div className="flex flex-wrap items-center gap-1">
+                {enabledLanguages.map((lang) => (
+                  <button
+                    key={lang.code}
+                    type="button"
+                    onClick={() => setEditLocale(lang.code)}
+                    className={cn(
+                      'inline-flex h-7 items-center gap-1 rounded-md border px-2 text-xs font-normal transition-colors',
+                      editLocale === lang.code
+                        ? 'border-indigo-500 bg-indigo-600 text-white'
+                        : 'border-[var(--tm-hairline)] text-slate-600 hover:bg-[var(--tm-surface-subtle)] dark:text-slate-300'
+                    )}
+                  >
+                    <span>{lang.nativeName}</span>
+                    <span className="font-mono text-[10px] opacity-80">
+                      {draftName[lang.code]?.trim() ? '✓' : '—'}
+                    </span>
+                  </button>
                 ))}
-              </AppSelect>
-            </label>
-
-            <label className="block">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('fieldStock')}
-              </span>
-              <AppInput
-                type="number"
-                min={0}
-                value={draftStock}
-                onChange={(e) => setDraftStock(Number(e.target.value) || 0)}
-                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-sm tabular-nums text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-              />
-            </label>
-            <label className="block">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('fieldLowStock')}
-              </span>
-              <AppInput
-                type="number"
-                min={0}
-                value={draftLowStock}
-                onChange={(e) => setDraftLowStock(Number(e.target.value) || 0)}
-                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-sm tabular-nums text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-              />
-            </label>
-            <label className="block">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('fieldStatus')}
-              </span>
-              <AppSelect
-                value={draftStatus}
-                onChange={(e) => setDraftStatus(e.target.value as ProductItem['status'])}
-                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-              >
-                <option value="active">{t('productStatusActive')}</option>
-                <option value="draft">{t('productStatusDraft')}</option>
-                <option value="out_of_stock">{t('productStatusOut')}</option>
-              </AppSelect>
-            </label>
+              </div>
+            )}
           </div>
 
-          <RichTextEditor
-            key={editLocale}
-            value={draftDesc[editLocale] ?? ''}
-            onChange={(html) => setDraftDesc((prev) => ({ ...prev, [editLocale]: html }))}
-            engine={draftEngine}
-            onEngineChange={setDraftEngine}
-            allowEngineSwitch={allowEditorSwitch}
-            minHeightClass="min-h-[190px]"
-          />
+          {/* TAB 1: GENERAL & PRICING */}
+          {modalTab === 'general' && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+                <label className="block sm:col-span-2">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    {t('fieldProductName')} ({editLocale.toUpperCase()})
+                  </span>
+                  <AppInput
+                    type="text"
+                    value={draftName[editLocale] ?? ''}
+                    onChange={(e) =>
+                      setDraftName((prev) => ({ ...prev, [editLocale]: e.target.value }))
+                    }
+                    className="mt-1.5 h-9 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:bg-[#0d1017] dark:text-slate-100"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    {t('fieldSku')}
+                  </span>
+                  <AppInput
+                    type="text"
+                    value={draftSku}
+                    onChange={(e) => setDraftSku(e.target.value.toUpperCase())}
+                    className="mt-1.5 h-9 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-white px-3 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:bg-[#0d1017] dark:text-slate-100"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    {t('fieldPrice')}
+                  </span>
+                  <AppInput
+                    type="number"
+                    min={0}
+                    value={draftPrice}
+                    onChange={(e) => setDraftPrice(Number(e.target.value) || 0)}
+                    className="mt-1.5 h-9 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-white px-3 font-mono text-xs tabular-nums text-slate-900 focus:border-indigo-500 focus:outline-none dark:bg-[#0d1017] dark:text-slate-100"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    {t('fieldComparePrice')}
+                  </span>
+                  <AppInput
+                    type="number"
+                    min={0}
+                    value={draftComparePrice}
+                    onChange={(e) => setDraftComparePrice(Number(e.target.value) || 0)}
+                    className="mt-1.5 h-9 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-white px-3 font-mono text-xs tabular-nums text-slate-900 focus:border-indigo-500 focus:outline-none dark:bg-[#0d1017] dark:text-slate-100"
+                  />
+                </label>
+                <label className="block">
+                  <span className="flex items-center justify-between text-xs font-medium text-slate-700 dark:text-slate-300">
+                    <span>{locale === 'vi' ? 'Giá vốn nhập' : 'Cost Price'}</span>
+                    {draftPrice > 0 && draftCostPrice > 0 && (
+                      <span className="font-mono text-[10px] text-emerald-600 dark:text-emerald-400">
+                        {Math.round(((draftPrice - draftCostPrice) / draftPrice) * 100)}% biên LN
+                      </span>
+                    )}
+                  </span>
+                  <AppInput
+                    type="number"
+                    min={0}
+                    value={draftCostPrice}
+                    onChange={(e) => setDraftCostPrice(Number(e.target.value) || 0)}
+                    className="mt-1.5 h-9 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-white px-3 font-mono text-xs tabular-nums text-slate-900 focus:border-indigo-500 focus:outline-none dark:bg-[#0d1017] dark:text-slate-100"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    {t('fieldCategory')}
+                  </span>
+                  <AppSelect
+                    value={draftCategoryId}
+                    onChange={(e) => setDraftCategoryId(e.target.value)}
+                    className="mt-1.5 h-9 w-full rounded-md text-xs"
+                  >
+                    <option value="">—</option>
+                    {productCategories.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {resolveLocalized(c.name, locale, defaultContentLocale)}
+                      </option>
+                    ))}
+                  </AppSelect>
+                </label>
+                <label className="block">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Barcode / EAN
+                  </span>
+                  <AppInput
+                    type="text"
+                    value={draftBarcode}
+                    onChange={(e) => setDraftBarcode(e.target.value)}
+                    placeholder="8934567890123"
+                    className="mt-1.5 h-9 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-white px-3 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:bg-[#0d1017] dark:text-slate-100"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    {locale === 'vi' ? 'Đơn vị tính' : 'Unit (UOM)'}
+                  </span>
+                  <AppInput
+                    type="text"
+                    value={draftUom}
+                    onChange={(e) => setDraftUom(e.target.value)}
+                    placeholder="cái, bộ, chiếc..."
+                    className="mt-1.5 h-9 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:bg-[#0d1017] dark:text-slate-100"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    {t('fieldStock')}
+                    {draftProductType === 'variable' && draftVariants.length > 0 && (
+                      <span className="ml-1 font-normal text-slate-400">(tổng biến thể)</span>
+                    )}
+                  </span>
+                  <AppInput
+                    type="number"
+                    min={0}
+                    disabled={draftProductType === 'variable' && draftVariants.length > 0}
+                    value={
+                      draftProductType === 'variable' && draftVariants.length > 0
+                        ? draftVariants.reduce((sum, v) => sum + (v.stock || 0), 0)
+                        : draftStock
+                    }
+                    onChange={(e) => setDraftStock(Number(e.target.value) || 0)}
+                    className="mt-1.5 h-9 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-white px-3 font-mono text-xs tabular-nums text-slate-900 focus:border-indigo-500 focus:outline-none disabled:opacity-60 dark:bg-[#0d1017] dark:text-slate-100"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    {t('fieldLowStock')}
+                  </span>
+                  <AppInput
+                    type="number"
+                    min={0}
+                    value={draftLowStock}
+                    onChange={(e) => setDraftLowStock(Number(e.target.value) || 0)}
+                    className="mt-1.5 h-9 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-white px-3 font-mono text-xs tabular-nums text-slate-900 focus:border-indigo-500 focus:outline-none dark:bg-[#0d1017] dark:text-slate-100"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    {t('fieldStatus')}
+                  </span>
+                  <AppSelect
+                    value={draftStatus}
+                    onChange={(e) => setDraftStatus(e.target.value as ProductItem['status'])}
+                    className="mt-1.5 h-9 w-full rounded-md text-xs"
+                  >
+                    <option value="active">{t('productStatusActive')}</option>
+                    <option value="draft">{t('productStatusDraft')}</option>
+                    <option value="out_of_stock">{t('productStatusOut')}</option>
+                  </AppSelect>
+                </label>
+              </div>
+
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Tags (phân cách bằng dấu phẩy)
+                </span>
+                <AppInput
+                  type="text"
+                  value={draftTags}
+                  onChange={(e) => setDraftTags(e.target.value)}
+                  placeholder="hanvico, chan-ga, ban-chay"
+                  className="mt-1.5 h-9 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:bg-[#0d1017] dark:text-slate-100"
+                />
+              </label>
+
+              <RichTextEditor
+                key={editLocale}
+                value={draftDesc[editLocale] ?? ''}
+                onChange={(html) => setDraftDesc((prev) => ({ ...prev, [editLocale]: html }))}
+                engine={draftEngine}
+                onEngineChange={setDraftEngine}
+                allowEngineSwitch={allowEditorSwitch}
+                minHeightClass="min-h-[180px]"
+              />
+            </div>
+          )}
+
+          {/* TAB 2: MEDIA (THUMBNAIL + GALLERY VIA MEDIAPICKERMODAL) */}
+          {modalTab === 'media' && (
+            <div className="space-y-5">
+              <div className="rounded-lg border border-[var(--tm-hairline)] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-medium text-slate-900 dark:text-slate-100">
+                      {locale === 'vi' ? 'Ảnh đại diện sản phẩm (Thumbnail)' : 'Product Thumbnail'}
+                    </h3>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {locale === 'vi'
+                        ? 'Chọn từ Local, Lịch sử Link, Cloudinary hoặc tải trực tiếp từ máy'
+                        : 'Pick from Local, Link History, Cloudinary or upload directly'}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setMediaPickerTarget({ mode: 'thumbnail' })}
+                      className="h-8 rounded-md font-normal"
+                    >
+                      <ImageIcon className="h-3.5 w-3.5" />
+                      <span>{locale === 'vi' ? 'Chọn từ Media' : 'Pick Media'}</span>
+                    </Button>
+                    {draftThumbnail && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setDraftThumbnail('')}
+                        className="h-8 rounded-md font-normal text-rose-600"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                        <span>{locale === 'vi' ? 'Gỡ' : 'Clear'}</span>
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center">
+                  <div className="flex h-28 w-40 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[var(--tm-hairline)] bg-slate-100 dark:bg-white/[0.04]">
+                    {draftThumbnail ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={draftThumbnail}
+                        alt="Thumbnail preview"
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <ImageIcon className="h-6 w-6 text-slate-400" />
+                    )}
+                  </div>
+                  <div className="flex-1">
+                    <AppInput
+                      type="text"
+                      value={draftThumbnail}
+                      onChange={(e) => setDraftThumbnail(e.target.value)}
+                      placeholder="https://... hoặc /api/media/file/..."
+                      className="h-9 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-white px-3 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:bg-[#0d1017] dark:text-slate-100"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-[var(--tm-hairline)] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-medium text-slate-900 dark:text-slate-100">
+                      {locale === 'vi' ? 'Thư viện ảnh sản phẩm (Gallery)' : 'Product Gallery'} ({draftGallery.length}/20)
+                    </h3>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {locale === 'vi'
+                        ? 'Bấm ngôi sao trên ảnh để đặt làm ảnh đại diện chính'
+                        : 'Click star on any image to promote as primary thumbnail'}
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setMediaPickerTarget({ mode: 'gallery' })}
+                    className="h-8 rounded-md font-normal"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>{locale === 'vi' ? 'Thêm ảnh từ Media' : 'Add from Media'}</span>
+                  </Button>
+                </div>
+
+                {draftGallery.length === 0 ? (
+                  <p className="mt-3 rounded-md border border-dashed border-[var(--tm-hairline-strong)] py-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                    {locale === 'vi' ? 'Chưa có ảnh trong bộ sưu tập.' : 'No gallery images yet.'}
+                  </p>
+                ) : (
+                  <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                    {draftGallery.map((imgUrl, idx) => (
+                      <div
+                        key={`${imgUrl}-${idx}`}
+                        className="group relative aspect-square overflow-hidden rounded-lg border border-[var(--tm-hairline)] bg-slate-100 dark:bg-white/[0.04]"
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={imgUrl}
+                          alt={`Gallery ${idx + 1}`}
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-cover"
+                        />
+                        <div className="absolute top-1.5 right-1.5 flex items-center gap-1">
+                          <button
+                            type="button"
+                            title={locale === 'vi' ? 'Đặt làm ảnh đại diện' : 'Set as thumbnail'}
+                            onClick={() => setDraftThumbnail(imgUrl)}
+                            className="flex h-6 w-6 items-center justify-center rounded-md bg-slate-900/70 text-amber-300 hover:bg-slate-900"
+                          >
+                            <Star className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            title={locale === 'vi' ? 'Xóa ảnh' : 'Remove'}
+                            onClick={() =>
+                              setDraftGallery((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className="flex h-6 w-6 items-center justify-center rounded-md bg-slate-900/70 text-rose-300 hover:bg-rose-600 hover:text-white"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: VARIANTS, OPTIONS & TECHNICAL ATTRIBUTES */}
+          {modalTab === 'variants' && (
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--tm-hairline)] p-3">
+                <div>
+                  <h3 className="text-xs font-medium text-slate-900 dark:text-slate-100">
+                    {locale === 'vi' ? 'Loại sản phẩm & Biến thể' : 'Product Type & Variants'}
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {locale === 'vi'
+                      ? 'Dùng cho sản phẩm nhiều kích thước, màu sắc, chất liệu có SKU/giá/tồn kho riêng'
+                      : 'Enable per-SKU pricing, barcode & stock for size/color combinations'}
+                  </p>
+                </div>
+                <div className="inline-flex items-center gap-1 rounded-md border border-[var(--tm-hairline)] p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setDraftProductType('simple')}
+                    className={cn(
+                      'h-7 rounded px-2.5 text-xs font-normal',
+                      draftProductType === 'simple'
+                        ? 'bg-indigo-600 text-white'
+                        : 'text-slate-600 dark:text-slate-300'
+                    )}
+                  >
+                    {locale === 'vi' ? 'Sản phẩm đơn' : 'Simple'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDraftProductType('variable')}
+                    className={cn(
+                      'h-7 rounded px-2.5 text-xs font-normal',
+                      draftProductType === 'variable'
+                        ? 'bg-indigo-600 text-white'
+                        : 'text-slate-600 dark:text-slate-300'
+                    )}
+                  >
+                    {locale === 'vi' ? 'Có biến thể' : 'Variable'}
+                  </button>
+                </div>
+              </div>
+
+              {draftProductType === 'variable' && (
+                <div className="space-y-4 rounded-lg border border-[var(--tm-hairline)] p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-xs font-medium text-slate-800 dark:text-slate-200">
+                      {locale === 'vi' ? '1. Nhóm tùy chọn (Options)' : '1. Variant Options'}
+                    </h4>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          setDraftOptions((prev) => [
+                            ...prev,
+                            { title: '', code: '', values: [] },
+                          ])
+                        }
+                        className="h-7 rounded-md text-xs font-normal"
+                      >
+                        <Plus className="h-3 w-3" />
+                        <span>{locale === 'vi' ? 'Thêm nhóm' : 'Add Option'}</span>
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={handleGenerateVariantMatrix}
+                        className="h-7 rounded-md text-xs font-normal"
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        <span>{locale === 'vi' ? 'Tạo tổ hợp biến thể' : 'Generate Variants'}</span>
+                      </Button>
+                    </div>
+                  </div>
+
+                  {draftOptions.map((opt, idx) => (
+                    <div key={idx} className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                      <div className="sm:col-span-4">
+                        <AppInput
+                          type="text"
+                          showCount={false}
+                          value={opt.title}
+                          onChange={(e) =>
+                            setDraftOptions((prev) =>
+                              prev.map((item, i) =>
+                                i === idx
+                                  ? { ...item, title: e.target.value, code: slugifyText(e.target.value) }
+                                  : item
+                              )
+                            )
+                          }
+                          placeholder="VD: Kích thước / Màu sắc"
+                          className="h-8 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-white px-2.5 text-xs dark:bg-[#0d1017]"
+                        />
+                      </div>
+                      <div className="sm:col-span-7">
+                        <AppInput
+                          type="text"
+                          showCount={false}
+                          value={opt.values.join(', ')}
+                          onChange={(e) =>
+                            setDraftOptions((prev) =>
+                              prev.map((item, i) =>
+                                i === idx
+                                  ? {
+                                      ...item,
+                                      values: e.target.value
+                                        .split(',')
+                                        .map((s) => s.trim()),
+                                    }
+                                  : item
+                              )
+                            )
+                          }
+                          placeholder="Giá trị cách nhau bằng dấu phẩy (VD: 1m6x2m, 1m8x2m, 2mx2m2)"
+                          className="h-8 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-white px-2.5 text-xs dark:bg-[#0d1017]"
+                        />
+                      </div>
+                      <div className="flex items-center justify-end sm:col-span-1">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            setDraftOptions((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          className="h-8 w-8 rounded-md p-0 text-rose-500"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+
+                  {/* Variant Table */}
+                  <div className="pt-2">
+                    <div className="mb-2 flex items-center justify-between">
+                      <h4 className="text-xs font-medium text-slate-800 dark:text-slate-200">
+                        {locale === 'vi' ? '2. Danh sách biến thể' : '2. Variants'} ({draftVariants.length})
+                      </h4>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          setDraftVariants((prev) => [
+                            ...prev,
+                            {
+                              sku: `${draftSku || 'SKU'}-V${prev.length + 1}`,
+                              barcode: '',
+                              label: `Biến thể ${prev.length + 1}`,
+                              attributes: [],
+                              price: draftPrice,
+                              compareAtPrice: draftComparePrice,
+                              costPrice: draftCostPrice,
+                              stock: 0,
+                              thumbnail: draftThumbnail,
+                            },
+                          ])
+                        }
+                        className="h-7 rounded-md text-xs font-normal"
+                      >
+                        <Plus className="h-3 w-3" />
+                        <span>{locale === 'vi' ? 'Thêm dòng biến thể' : 'Add Variant'}</span>
+                      </Button>
+                    </div>
+
+                    {draftVariants.length > 0 && (
+                      <div className="overflow-x-auto rounded-lg border border-[var(--tm-hairline)]">
+                        <table className="w-full border-collapse text-left text-xs">
+                          <thead>
+                            <tr className="border-b border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/50 text-[11px] font-medium text-slate-500">
+                              <th className="px-2.5 py-2">Ảnh</th>
+                              <th className="px-2.5 py-2">Biến thể</th>
+                              <th className="px-2.5 py-2">SKU</th>
+                              <th className="px-2.5 py-2">Giá bán</th>
+                              <th className="px-2.5 py-2">Giá vốn</th>
+                              <th className="px-2.5 py-2">Tồn kho</th>
+                              <th className="px-2 py-2" />
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[var(--tm-hairline)]">
+                            {draftVariants.map((v, vIdx) => (
+                              <tr key={vIdx}>
+                                <td className="px-2 py-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setMediaPickerTarget({ mode: 'variant', index: vIdx })
+                                    }
+                                    className="flex h-8 w-8 items-center justify-center overflow-hidden rounded border border-[var(--tm-hairline)] bg-slate-100 dark:bg-white/[0.04]"
+                                  >
+                                    {v.thumbnail ? (
+                                      // eslint-disable-next-line @next/next/no-img-element
+                                      <img
+                                        src={v.thumbnail}
+                                        alt={v.label}
+                                        referrerPolicy="no-referrer"
+                                        className="h-full w-full object-cover"
+                                      />
+                                    ) : (
+                                      <ImageIcon className="h-3.5 w-3.5 text-slate-400" />
+                                    )}
+                                  </button>
+                                </td>
+                                <td className="px-2 py-1.5">
+                                  <input
+                                    type="text"
+                                    value={v.label}
+                                    onChange={(e) =>
+                                      setDraftVariants((prev) =>
+                                        prev.map((item, i) =>
+                                          i === vIdx ? { ...item, label: e.target.value } : item
+                                        )
+                                      )
+                                    }
+                                    className="h-7 w-28 rounded border border-[var(--tm-hairline)] bg-transparent px-2 text-xs"
+                                  />
+                                </td>
+                                <td className="px-2 py-1.5">
+                                  <input
+                                    type="text"
+                                    value={v.sku}
+                                    onChange={(e) =>
+                                      setDraftVariants((prev) =>
+                                        prev.map((item, i) =>
+                                          i === vIdx
+                                            ? { ...item, sku: e.target.value.toUpperCase() }
+                                            : item
+                                        )
+                                      )
+                                    }
+                                    className="h-7 w-28 rounded border border-[var(--tm-hairline)] bg-transparent px-2 font-mono text-xs"
+                                  />
+                                </td>
+                                <td className="px-2 py-1.5">
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    value={v.price}
+                                    onChange={(e) =>
+                                      setDraftVariants((prev) =>
+                                        prev.map((item, i) =>
+                                          i === vIdx
+                                            ? { ...item, price: Number(e.target.value) || 0 }
+                                            : item
+                                        )
+                                      )
+                                    }
+                                    className="h-7 w-24 rounded border border-[var(--tm-hairline)] bg-transparent px-2 font-mono text-xs tabular-nums"
+                                  />
+                                </td>
+                                <td className="px-2 py-1.5">
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    value={v.costPrice}
+                                    onChange={(e) =>
+                                      setDraftVariants((prev) =>
+                                        prev.map((item, i) =>
+                                          i === vIdx
+                                            ? { ...item, costPrice: Number(e.target.value) || 0 }
+                                            : item
+                                        )
+                                      )
+                                    }
+                                    className="h-7 w-24 rounded border border-[var(--tm-hairline)] bg-transparent px-2 font-mono text-xs tabular-nums"
+                                  />
+                                </td>
+                                <td className="px-2 py-1.5">
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    value={v.stock}
+                                    onChange={(e) =>
+                                      setDraftVariants((prev) =>
+                                        prev.map((item, i) =>
+                                          i === vIdx
+                                            ? { ...item, stock: Number(e.target.value) || 0 }
+                                            : item
+                                        )
+                                      )
+                                    }
+                                    className="h-7 w-16 rounded border border-[var(--tm-hairline)] bg-transparent px-2 font-mono text-xs tabular-nums"
+                                  />
+                                </td>
+                                <td className="px-2 py-1.5 text-right">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setDraftVariants((prev) => prev.filter((_, i) => i !== vIdx))
+                                    }
+                                    className="text-slate-400 hover:text-rose-500"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* TECHNICAL SPECIFICATIONS (ATTRIBUTES) */}
+              <div className="space-y-3 rounded-lg border border-[var(--tm-hairline)] p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-xs font-medium text-slate-800 dark:text-slate-200">
+                    {locale === 'vi' ? 'Thông số kỹ thuật (Attributes)' : 'Technical Specifications'}
+                  </h4>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      setDraftAttributes((prev) => [...prev, { k: '', v: '', g: '' }])
+                    }
+                    className="h-7 rounded-md text-xs font-normal"
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>{locale === 'vi' ? 'Thêm thông số' : 'Add Spec'}</span>
+                  </Button>
+                </div>
+
+                {draftAttributes.length === 0 ? (
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {locale === 'vi'
+                      ? 'VD: Chất liệu: Cotton Tencel 100%, Xuất xứ: Việt Nam, Bảo hành: 12 tháng'
+                      : 'e.g. Material: 100% Cotton, Origin: Vietnam'}
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {draftAttributes.map((attr, idx) => (
+                      <div key={idx} className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                        <div className="sm:col-span-4">
+                          <AppInput
+                            type="text"
+                            showCount={false}
+                            value={attr.k}
+                            onChange={(e) =>
+                              setDraftAttributes((prev) =>
+                                prev.map((a, i) => (i === idx ? { ...a, k: e.target.value } : a))
+                              )
+                            }
+                            placeholder="Tên thông số (VD: Chất liệu)"
+                            className="h-8 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-white px-2.5 text-xs dark:bg-[#0d1017]"
+                          />
+                        </div>
+                        <div className="sm:col-span-7">
+                          <AppInput
+                            type="text"
+                            showCount={false}
+                            value={attr.v}
+                            onChange={(e) =>
+                              setDraftAttributes((prev) =>
+                                prev.map((a, i) => (i === idx ? { ...a, v: e.target.value } : a))
+                              )
+                            }
+                            placeholder="Giá trị (VD: Cotton 100%)"
+                            className="h-8 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-white px-2.5 text-xs dark:bg-[#0d1017]"
+                          />
+                        </div>
+                        <div className="flex items-center justify-end sm:col-span-1">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              setDraftAttributes((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className="h-8 w-8 rounded-md p-0 text-rose-500"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 4: SEO METADATA */}
+          {modalTab === 'seo' && (
+            <div className="space-y-4">
+              <div className="rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/30 p-3.5">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {locale === 'vi' ? 'Xem trước hiển thị tìm kiếm' : 'Search Preview'}
+                </p>
+                <p className="mt-1 truncate text-sm font-medium text-indigo-600 dark:text-indigo-400">
+                  {draftSeoTitle[editLocale] || draftName[editLocale] || 'Tên sản phẩm'}
+                </p>
+                <p className="truncate font-mono text-[11px] text-emerald-700 dark:text-emerald-400">
+                  /products/{draftSlug[editLocale] || slugifyText(draftName[editLocale] || 'san-pham')}
+                </p>
+                <p className="mt-0.5 line-clamp-2 text-xs text-slate-600 dark:text-slate-300">
+                  {draftSeoDesc[editLocale] ||
+                    (locale === 'vi'
+                      ? 'Mô tả ngắn chuẩn SEO giúp tăng tỷ lệ click từ Google...'
+                      : 'SEO meta description preview...')}
+                </p>
+              </div>
+
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Slug URL ({editLocale.toUpperCase()})
+                </span>
+                <AppInput
+                  type="text"
+                  value={draftSlug[editLocale] ?? ''}
+                  onChange={(e) =>
+                    setDraftSlug((prev) => ({ ...prev, [editLocale]: e.target.value }))
+                  }
+                  placeholder="tu-dong-tao-tu-ten-san-pham"
+                  className="mt-1.5 h-9 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-white px-3 font-mono text-xs dark:bg-[#0d1017]"
+                />
+              </label>
+
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Meta Title ({editLocale.toUpperCase()})
+                </span>
+                <AppInput
+                  type="text"
+                  maxLength={120}
+                  value={draftSeoTitle[editLocale] ?? ''}
+                  onChange={(e) =>
+                    setDraftSeoTitle((prev) => ({ ...prev, [editLocale]: e.target.value }))
+                  }
+                  placeholder="Tiêu đề hiển thị trên Google (khuyên dùng 50-60 ký tự)"
+                  className="mt-1.5 h-9 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-white px-3 text-xs dark:bg-[#0d1017]"
+                />
+              </label>
+
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Meta Description ({editLocale.toUpperCase()})
+                </span>
+                <AppTextarea
+                  rows={3}
+                  maxLength={320}
+                  value={draftSeoDesc[editLocale] ?? ''}
+                  onChange={(e) =>
+                    setDraftSeoDesc((prev) => ({ ...prev, [editLocale]: e.target.value }))
+                  }
+                  placeholder="Mô tả tóm tắt nội dung sản phẩm (khuyên dùng 140-160 ký tự)"
+                  className="mt-1.5 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-white p-3 text-xs dark:bg-[#0d1017]"
+                />
+              </label>
+
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Keywords SEO (phân cách bằng dấu phẩy)
+                </span>
+                <AppInput
+                  type="text"
+                  value={draftSeoKeywords}
+                  onChange={(e) => setDraftSeoKeywords(e.target.value)}
+                  placeholder="ruot goi hanvico, chan ga goi dem, sen tuan"
+                  className="mt-1.5 h-9 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-white px-3 text-xs dark:bg-[#0d1017]"
+                />
+              </label>
+            </div>
+          )}
         </div>
       </ResponsiveModal>
+
+      <MediaPickerModal
+        open={Boolean(mediaPickerTarget)}
+        onClose={() => setMediaPickerTarget(null)}
+        multiple={mediaPickerTarget?.mode === 'gallery'}
+        defaultFolder="products"
+        selectedUrls={
+          mediaPickerTarget?.mode === 'thumbnail'
+            ? draftThumbnail
+              ? [draftThumbnail]
+              : []
+            : mediaPickerTarget?.mode === 'gallery'
+              ? draftGallery
+              : mediaPickerTarget?.mode === 'variant'
+                ? draftVariants[mediaPickerTarget.index]?.thumbnail
+                  ? [draftVariants[mediaPickerTarget.index].thumbnail!]
+                  : []
+                : []
+        }
+        onSelect={(picked) => {
+          if (!mediaPickerTarget || picked.length === 0) return;
+          if (mediaPickerTarget.mode === 'thumbnail') {
+            setDraftThumbnail(picked[0].url);
+          } else if (mediaPickerTarget.mode === 'gallery') {
+            const urls = picked.map((p) => p.url);
+            setDraftGallery((prev) => Array.from(new Set([...prev, ...urls])).slice(0, 20));
+          } else if (mediaPickerTarget.mode === 'variant') {
+            const idx = mediaPickerTarget.index;
+            setDraftVariants((prev) =>
+              prev.map((v, i) => (i === idx ? { ...v, thumbnail: picked[0].url } : v))
+            );
+          }
+          setMediaPickerTarget(null);
+        }}
+      />
 
       <ConfirmModal
         open={Boolean(deleteTarget)}

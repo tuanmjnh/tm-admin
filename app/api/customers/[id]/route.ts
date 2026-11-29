@@ -18,18 +18,50 @@ function formatDate(d: Date | string | undefined): string {
 }
 
 function serializeCustomer(doc: CustomerDoc & { _id: { toString: () => string } }) {
+  const raw = doc as unknown as Record<string, unknown>;
+  const addresses = Array.isArray(raw.addresses)
+    ? (raw.addresses as Array<Record<string, unknown>>)
+    : [];
+  const primaryAddr = addresses.find((a) => a && a.isDefault === true) ?? addresses[0];
+  const metrics =
+    raw.metrics && typeof raw.metrics === 'object'
+      ? (raw.metrics as Record<string, unknown>)
+      : {};
+  const customerCode = String(
+    raw.customerCode ?? raw.code ?? doc._id.toString().slice(-6).toUpperCase()
+  );
+  const name =
+    (typeof raw.name === 'string' && raw.name.trim()) ||
+    (typeof primaryAddr?.recipientName === 'string' && primaryAddr.recipientName.trim()) ||
+    (typeof primaryAddr?.fullName === 'string' && primaryAddr.fullName.trim()) ||
+    customerCode;
+
   return {
     id: doc._id.toString(),
-    customerCode: doc.customerCode,
-    name: doc.name,
-    phone: doc.phone ?? '',
-    email: doc.email ?? '',
-    segment: doc.segment,
-    address: doc.address ?? '',
-    totalOrders: doc.totalOrders ?? 0,
-    totalSpent: doc.totalSpent ?? 0,
-    note: doc.note ?? '',
-    active: doc.active ?? true,
+    customerCode,
+    name,
+    phone: String(raw.phone ?? primaryAddr?.phone ?? ''),
+    email: String(raw.email ?? ''),
+    segment: doc.segment ?? 'retail',
+    segmentCode: typeof raw.segmentCode === 'string' ? raw.segmentCode.trim().toUpperCase() : '',
+    hubUserId: typeof raw.hubUserId === 'string' ? raw.hubUserId.trim() : '',
+    loyaltyPoints: Math.max(0, Number(raw.loyaltyPoints ?? metrics.loyaltyPoints ?? 0) || 0),
+    address:
+      (typeof raw.address === 'string' && raw.address.trim()) ||
+      (primaryAddr
+        ? [primaryAddr.street, primaryAddr.ward, primaryAddr.district, primaryAddr.city ?? primaryAddr.province]
+            .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+            .join(', ')
+        : ''),
+    totalOrders: Number(raw.totalOrders ?? metrics.totalOrders ?? 0) || 0,
+    totalSpent: Number(raw.totalSpent ?? metrics.totalSpent ?? 0) || 0,
+    note: String(raw.note ?? ''),
+    active:
+      typeof raw.active === 'boolean'
+        ? raw.active
+        : typeof raw.isActive === 'boolean'
+          ? raw.isActive
+          : true,
     createdAt: formatDate(doc.createdAt),
   };
 }

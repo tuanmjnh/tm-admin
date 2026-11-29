@@ -3,7 +3,11 @@ import { z } from 'zod';
 import { attachSessionCookie, signSessionToken, type SessionUser } from '@/server/auth/session';
 import { verifyTotpWithTmHub } from '@/server/auth/tmHub';
 import { getRequestId } from '@/server/observability/logger';
-import { getHomeRouteForRole } from '@/server/policies/permissions';
+import {
+  getHomeRouteForRole,
+  getKnownDbRoleCodes,
+  resolveUserPermissions,
+} from '@/server/policies/permissions';
 import { checkRateLimit } from '@/server/security/rateLimit';
 
 export const runtime = 'nodejs';
@@ -41,7 +45,8 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const outcome = await verifyTotpWithTmHub(parsed.data);
+  const knownDbRoleCodes = await getKnownDbRoleCodes();
+  const outcome = await verifyTotpWithTmHub({ ...parsed.data, knownDbRoleCodes });
   if (!outcome.ok || outcome.totpRequired) {
     return NextResponse.json(
       { error: outcome.ok ? 'Verification incomplete.' : outcome.error },
@@ -53,6 +58,7 @@ export async function POST(req: NextRequest) {
     ...outcome.user,
     provider: 'tm-hub',
   };
+  const permissions = await resolveUserPermissions(user);
   const session = signSessionToken(user);
 
   return attachSessionCookie(
@@ -60,6 +66,7 @@ export async function POST(req: NextRequest) {
       {
         ok: true,
         user,
+        permissions,
         homeRoute: getHomeRouteForRole(user.role),
         token: session.token,
         expiresAt: session.expiresAt,

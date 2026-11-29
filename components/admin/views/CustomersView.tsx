@@ -23,14 +23,23 @@ import { Page } from '@/components/tm-ui/Page';
 import { ConfirmModal, ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
-import { formatVnd, type CustomerItem, type OrderItem } from '../types';
+import {
+  formatVnd,
+  type CustomerItem,
+  type CustomerSegmentItem,
+  type OrderItem,
+} from '../types';
 import { AppSelect } from '@/components/ui/select';
 import { AppInput } from '@/components/ui/input';
 import { AppTextarea } from '@/components/ui/textarea';
+import { Button } from '@/components/ui/button';
+import { StatusBadge } from '@/components/tm-ui/StatusBadge';
 
 interface CustomersViewProps {
   customers: CustomerItem[];
   setCustomers: React.Dispatch<React.SetStateAction<CustomerItem[]>>;
+  customerSegments: CustomerSegmentItem[];
+  setCustomerSegments: React.Dispatch<React.SetStateAction<CustomerSegmentItem[]>>;
   orders: OrderItem[];
   dbConnected: boolean;
   showToast: (msg: string) => void;
@@ -39,26 +48,47 @@ interface CustomersViewProps {
 export function CustomersView({
   customers,
   setCustomers,
+  customerSegments,
+  setCustomerSegments,
   orders,
   dbConnected,
   showToast,
 }: CustomersViewProps) {
   const { locale, t } = useI18n();
+  const [subTab, setSubTab] = useState<'customers' | 'segments'>('customers');
   const [search, setSearch] = useState('');
   const [segmentFilter, setSegmentFilter] = useState<'all' | CustomerItem['segment']>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [detailCustomer, setDetailCustomer] = useState<CustomerItem | null>(null);
 
-  // Create/Edit Slideover
+  // Create/Edit Customer Slideover
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<CustomerItem | null>(null);
   const [draftName, setDraftName] = useState('');
   const [draftPhone, setDraftPhone] = useState('');
   const [draftEmail, setDraftEmail] = useState('');
   const [draftSegment, setDraftSegment] = useState<CustomerItem['segment']>('retail');
+  const [draftSegmentCode, setDraftSegmentCode] = useState('');
+  const [draftHubUserId, setDraftHubUserId] = useState('');
+  const [draftLoyaltyPoints, setDraftLoyaltyPoints] = useState(0);
   const [draftAddress, setDraftAddress] = useState('');
   const [draftNote, setDraftNote] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<CustomerItem | null>(null);
+
+  // Segment CRUD state
+  const [segFormOpen, setSegFormOpen] = useState(false);
+  const [editingSeg, setEditingSeg] = useState<CustomerSegmentItem | null>(null);
+  const [segCode, setSegCode] = useState('');
+  const [segTitle, setSegTitle] = useState('');
+  const [segDesc, setSegDesc] = useState('');
+  const [segDiscount, setSegDiscount] = useState(0);
+  const [segFreeShip, setSegFreeShip] = useState(false);
+  const [segMinSpent, setSegMinSpent] = useState(0);
+  const [segMinOrders, setSegMinOrders] = useState(0);
+  const [segSort, setSegSort] = useState(0);
+  const [segSaving, setSegSaving] = useState(false);
+  const [segError, setSegError] = useState<string | null>(null);
+  const [deleteSegTarget, setDeleteSegTarget] = useState<CustomerSegmentItem | null>(null);
 
   // Bulk CSV & JSON Import Modal
   const [importOpen, setImportOpen] = useState(false);
@@ -190,6 +220,9 @@ export function CustomersView({
     setDraftPhone('');
     setDraftEmail('');
     setDraftSegment('retail');
+    setDraftSegmentCode('');
+    setDraftHubUserId('');
+    setDraftLoyaltyPoints(0);
     setDraftAddress('');
     setDraftNote('');
     setFormOpen(true);
@@ -202,9 +235,88 @@ export function CustomersView({
     setDraftPhone(item.phone);
     setDraftEmail(item.email);
     setDraftSegment(item.segment);
+    setDraftSegmentCode(item.segmentCode || '');
+    setDraftHubUserId(item.hubUserId || '');
+    setDraftLoyaltyPoints(item.loyaltyPoints ?? 0);
     setDraftAddress(item.address);
     setDraftNote(item.note);
     setFormOpen(true);
+  };
+
+  const openCreateSegment = () => {
+    setEditingSeg(null);
+    setSegError(null);
+    setSegCode('');
+    setSegTitle('');
+    setSegDesc('');
+    setSegDiscount(0);
+    setSegFreeShip(false);
+    setSegMinSpent(0);
+    setSegMinOrders(0);
+    setSegSort(customerSegments.length);
+    setSegFormOpen(true);
+  };
+
+  const openEditSegment = (seg: CustomerSegmentItem) => {
+    setEditingSeg(seg);
+    setSegError(null);
+    setSegCode(seg.code);
+    setSegTitle(seg.title);
+    setSegDesc(seg.description || '');
+    setSegDiscount(seg.defaultDiscountPercent || 0);
+    setSegFreeShip(Boolean(seg.freeShipping));
+    setSegMinSpent(seg.autoJoinCriteria?.minSpent ?? 0);
+    setSegMinOrders(seg.autoJoinCriteria?.minOrders ?? 0);
+    setSegSort(seg.sort ?? 0);
+    setSegFormOpen(true);
+  };
+
+  const handleSaveSegment = async () => {
+    if (!segCode.trim() || !segTitle.trim() || segSaving) return;
+    setSegSaving(true);
+    setSegError(null);
+    const payload = {
+      code: segCode.trim().toUpperCase(),
+      title: segTitle.trim(),
+      description: segDesc.trim(),
+      defaultDiscountPercent: Math.min(100, Math.max(0, Number(segDiscount) || 0)),
+      freeShipping: segFreeShip,
+      autoJoinCriteria: {
+        minSpent: Math.max(0, Math.round(Number(segMinSpent) || 0)),
+        minOrders: Math.max(0, Math.round(Number(segMinOrders) || 0)),
+      },
+      sort: Math.max(0, Math.round(Number(segSort) || 0)),
+      active: true,
+    };
+
+    try {
+      const endpoint = editingSeg
+        ? `/api/customer-segments/${encodeURIComponent(editingSeg.id)}`
+        : '/api/customer-segments';
+      const res = await apiFetch(endpoint, {
+        method: editingSeg ? 'PATCH' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.item) {
+        setSegError(data?.error || t('portalApiError'));
+        setSegSaving(false);
+        return;
+      }
+      const saved = data.item as CustomerSegmentItem;
+      if (editingSeg) {
+        setCustomerSegments((prev) => prev.map((s) => (s.id === saved.id ? saved : s)));
+      } else {
+        setCustomerSegments((prev) => [...prev, saved]);
+      }
+      showToast(t('toastSavedSegment'));
+      setSegFormOpen(false);
+    } catch {
+      setSegError(t('portalApiError'));
+    } finally {
+      setSegSaving(false);
+    }
   };
 
   const handleSave = async () => {
@@ -214,6 +326,9 @@ export function CustomersView({
       phone: draftPhone.trim(),
       email: draftEmail.trim(),
       segment: draftSegment,
+      segmentCode: draftSegmentCode.trim().toUpperCase(),
+      hubUserId: draftHubUserId.trim(),
+      loyaltyPoints: Math.max(0, Math.round(Number(draftLoyaltyPoints) || 0)),
       address: draftAddress.trim(),
       note: draftNote.trim(),
       active: true,
@@ -303,15 +418,37 @@ export function CustomersView({
     });
   }, [detailCustomer, orders]);
 
+  const filteredSegments = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return customerSegments;
+    return customerSegments.filter(
+      (s) =>
+        s.code.toLowerCase().includes(q) ||
+        s.title.toLowerCase().includes(q) ||
+        s.description.toLowerCase().includes(q)
+    );
+  }, [customerSegments, search]);
+
   const pageActions: PageAction[] = useMemo(
-    () => [
-      {
-        id: 'create-customer',
-        label: t('actionCreateCustomer'),
-        icon: Plus,
-        primary: true,
-        onSelect: openCreate,
-      },
+    () =>
+      subTab === 'segments'
+        ? [
+            {
+              id: 'create-segment',
+              label: t('actionCreateSegment'),
+              icon: Plus,
+              primary: true,
+              onSelect: openCreateSegment,
+            },
+          ]
+        : [
+            {
+              id: 'create-customer',
+              label: t('actionCreateCustomer'),
+              icon: Plus,
+              primary: true,
+              onSelect: openCreate,
+            },
       {
         id: 'import-customers',
         label: t('actionImportCsv'),
@@ -365,7 +502,7 @@ export function CustomersView({
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [locale, filtered]
+    [locale, filtered, subTab, customerSegments.length]
   );
 
   const filterActions: PageAction[] = useMemo(
@@ -403,10 +540,28 @@ export function CustomersView({
     {
       key: 'segment',
       label: t('colSegment'),
-      widthClass: 'w-28',
+      widthClass: 'w-32',
       render: (item) => (
-        <span className={cn('text-xs font-medium', getSegmentMeta(item.segment).color)}>
-          {getSegmentMeta(item.segment).text}
+        <div className="flex flex-col">
+          <span className={cn('text-xs font-medium', getSegmentMeta(item.segment).color)}>
+            {getSegmentMeta(item.segment).text}
+          </span>
+          {item.segmentCode && (
+            <span className="font-mono text-[10px] text-indigo-600 dark:text-indigo-400">
+              {item.segmentCode}
+            </span>
+          )}
+        </div>
+      ),
+    },
+    {
+      key: 'loyaltyPoints',
+      label: t('fieldLoyaltyPoints'),
+      align: 'right',
+      widthClass: 'w-24',
+      render: (item) => (
+        <span className="font-mono text-xs tabular-nums text-amber-600 dark:text-amber-400">
+          {(item.loyaltyPoints ?? 0).toLocaleString(locale === 'vi' ? 'vi-VN' : 'en-US')}
         </span>
       ),
     },
@@ -416,7 +571,9 @@ export function CustomersView({
       align: 'right',
       widthClass: 'w-24',
       render: (item) => (
-        <span className="text-xs text-slate-700 dark:text-slate-200">{item.totalOrders}</span>
+        <span className="font-mono text-xs tabular-nums text-slate-700 dark:text-slate-200">
+          {item.totalOrders}
+        </span>
       ),
     },
     {
@@ -425,8 +582,66 @@ export function CustomersView({
       align: 'right',
       widthClass: 'w-36',
       render: (item) => (
-        <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+        <span className="font-mono text-xs font-medium tabular-nums text-slate-900 dark:text-slate-100">
           {formatVnd(item.totalSpent, locale)}
+        </span>
+      ),
+    },
+  ];
+
+  const segmentColumns: GridColumn<CustomerSegmentItem>[] = [
+    {
+      key: 'code',
+      label: t('segmentColCode'),
+      render: (item) => (
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <span className="font-mono text-xs font-medium text-indigo-600 dark:text-indigo-400">
+              {item.code}
+            </span>
+            <span className="truncate text-xs font-medium text-slate-900 dark:text-slate-100">
+              {item.title}
+            </span>
+          </div>
+          {item.description && (
+            <div className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
+              {item.description}
+            </div>
+          )}
+        </div>
+      ),
+    },
+    {
+      key: 'discount',
+      label: t('segmentColDiscount'),
+      align: 'right',
+      widthClass: 'w-32',
+      render: (item) => (
+        <span className="font-mono text-xs font-medium tabular-nums text-emerald-600 dark:text-emerald-400">
+          {item.defaultDiscountPercent}%
+        </span>
+      ),
+    },
+    {
+      key: 'shipping',
+      label: t('segmentColShipping'),
+      widthClass: 'w-36',
+      render: (item) => (
+        <StatusBadge
+          label={item.freeShipping ? t('segmentFreeShipping') : t('segmentStandardShipping')}
+          tone={item.freeShipping ? 'success' : 'neutral'}
+        />
+      ),
+    },
+    {
+      key: 'criteria',
+      label: t('segmentColCriteria'),
+      align: 'right',
+      widthClass: 'w-44',
+      render: (item) => (
+        <span className="font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-300">
+          ≥ {formatVnd(item.autoJoinCriteria?.minSpent ?? 0, locale)} · ≥{' '}
+          {item.autoJoinCriteria?.minOrders ?? 0}
         </span>
       ),
     },
@@ -446,32 +661,130 @@ export function CustomersView({
       viewMode={viewMode}
       onViewModeChange={setViewMode}
       filters={
-        <DropdownMenu
-          actions={filterActions}
-          align="left"
-          sheetTitle={t('colSegment')}
-          widthClass="w-44"
-          trigger={({ toggle }) => (
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            className="inline-flex items-center rounded-lg border border-slate-200/80 bg-slate-100/70 p-0.5 dark:border-white/10 dark:bg-white/[0.04]"
+            role="tablist"
+          >
             <button
               type="button"
-              onClick={toggle}
-              className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-200/90 bg-white/85 px-3 text-xs font-normal text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 sm:h-8 whitespace-nowrap shrink-0"
+              role="tab"
+              aria-selected={subTab === 'customers'}
+              onClick={() => setSubTab('customers')}
+              className={cn(
+                'h-7 rounded-md px-3 text-xs font-normal transition-colors whitespace-nowrap',
+                subTab === 'customers'
+                  ? 'bg-white text-slate-900 shadow-xs dark:bg-white/12 dark:text-white'
+                  : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+              )}
             >
-              <Filter className="h-3.5 w-3.5 text-slate-400" />
-              <span>
-                {t('colSegment')}: {activeSegmentLabel}
-              </span>
-              <ChevronDown className="h-3 w-3 opacity-60" />
+              {t('tabCustomers')}
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subTab === 'segments'}
+              onClick={() => setSubTab('segments')}
+              className={cn(
+                'h-7 rounded-md px-3 text-xs font-normal transition-colors whitespace-nowrap',
+                subTab === 'segments'
+                  ? 'bg-white text-slate-900 shadow-xs dark:bg-white/12 dark:text-white'
+                  : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+              )}
+            >
+              {t('tabCustomerSegments')} ({customerSegments.length})
+            </button>
+          </div>
+
+          {subTab === 'customers' && (
+            <DropdownMenu
+              actions={filterActions}
+              align="left"
+              sheetTitle={t('colSegment')}
+              widthClass="w-44"
+              trigger={({ toggle }) => (
+                <button
+                  type="button"
+                  onClick={toggle}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-200/90 bg-white/85 px-3 text-xs font-normal text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 sm:h-8 whitespace-nowrap shrink-0"
+                >
+                  <Filter className="h-3.5 w-3.5 text-slate-400" />
+                  <span>
+                    {t('colSegment')}: {activeSegmentLabel}
+                  </span>
+                  <ChevronDown className="h-3 w-3 opacity-60" />
+                </button>
+              )}
+            />
           )}
-        />
+        </div>
       }
       footerLeft={
         <span className="font-mono tabular-nums">
-          {filtered.length} / {customers.length} {t('recordsCount')}
+          {subTab === 'customers'
+            ? `${filtered.length} / ${customers.length}`
+            : `${filteredSegments.length} / ${customerSegments.length}`}{' '}
+          {t('recordsCount')}
         </span>
       }
     >
+      {subTab === 'segments' ? (
+        <GridList
+          items={filteredSegments}
+          columns={segmentColumns}
+          viewMode={viewMode}
+          emptyTitle={t('segmentEmpty')}
+          onRowClick={openEditSegment}
+          rowActions={(item) => [
+            {
+              id: 'edit',
+              label: t('actionEdit'),
+              icon: Edit3,
+              onSelect: () => openEditSegment(item),
+            },
+            {
+              id: 'delete',
+              label: t('deleteConfirmBtn'),
+              icon: Trash2,
+              tone: 'danger',
+              onSelect: () => setDeleteSegTarget(item),
+            },
+          ]}
+          renderCard={(item, actionsMenu) => (
+            <article className="glass-panel flex h-full flex-col justify-between p-4 sm:p-5">
+              <div className="flex items-start justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => openEditSegment(item)}
+                  className="min-w-0 flex-1 text-left"
+                >
+                  <div className="font-mono text-xs font-medium text-indigo-600 dark:text-indigo-400">
+                    {item.code}
+                  </div>
+                  <h3 className="mt-0.5 truncate text-xs font-medium text-slate-900 dark:text-slate-100">
+                    {item.title}
+                  </h3>
+                  {item.description && (
+                    <p className="mt-1 line-clamp-2 text-xs text-slate-500 dark:text-slate-400">
+                      {item.description}
+                    </p>
+                  )}
+                </button>
+                <div className="shrink-0">{actionsMenu}</div>
+              </div>
+              <div className="mt-3 flex items-center justify-between border-t border-[var(--tm-hairline)] pt-2.5 text-xs">
+                <StatusBadge
+                  label={item.freeShipping ? t('segmentFreeShipping') : t('segmentStandardShipping')}
+                  tone={item.freeShipping ? 'success' : 'neutral'}
+                />
+                <span className="font-mono font-medium tabular-nums text-emerald-600 dark:text-emerald-400">
+                  -{item.defaultDiscountPercent}%
+                </span>
+              </div>
+            </article>
+          )}
+        />
+      ) : (
       <GridList
         items={filtered}
         columns={columns}
@@ -534,6 +847,7 @@ export function CustomersView({
           </article>
         )}
       />
+      )}
 
       {/* Customer Profile Detail Slideover */}
       <ResponsiveSlideover
@@ -561,17 +875,27 @@ export function CustomersView({
       >
         {detailCustomer && (
           <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200/80 bg-slate-50/60 p-3.5 dark:border-white/10 dark:bg-white/[0.02]">
+            <div className="grid grid-cols-3 gap-3 rounded-xl border border-slate-200/80 bg-slate-50/60 p-3.5 dark:border-white/10 dark:bg-white/[0.02]">
               <div>
                 <p className="text-xs text-slate-500 dark:text-slate-400">{t('colTotalOrders')}</p>
-                <p className="mt-1 font-mono text-base font-semibold tabular-nums text-slate-900 dark:text-white">
+                <p className="mt-1 font-mono text-base font-medium tabular-nums text-slate-900 dark:text-white">
                   {detailCustomer.totalOrders}
                 </p>
               </div>
               <div>
                 <p className="text-xs text-slate-500 dark:text-slate-400">{t('colTotalSpent')}</p>
-                <p className="mt-1 font-mono text-base font-semibold tabular-nums text-slate-900 dark:text-white">
+                <p className="mt-1 font-mono text-base font-medium tabular-nums text-slate-900 dark:text-white">
                   {formatVnd(detailCustomer.totalSpent, locale)}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {t('fieldLoyaltyPoints')}
+                </p>
+                <p className="mt-1 font-mono text-base font-medium tabular-nums text-amber-600 dark:text-amber-400">
+                  {(detailCustomer.loyaltyPoints ?? 0).toLocaleString(
+                    locale === 'vi' ? 'vi-VN' : 'en-US'
+                  )}
                 </p>
               </div>
             </div>
@@ -589,6 +913,24 @@ export function CustomersView({
                   {detailCustomer.email || '—'}
                 </span>
               </div>
+              {detailCustomer.segmentCode && (
+                <div className="flex justify-between py-2.5">
+                  <span className="text-slate-500 dark:text-slate-400">
+                    {t('fieldSegmentCode')}
+                  </span>
+                  <span className="font-mono text-indigo-600 dark:text-indigo-400">
+                    {detailCustomer.segmentCode}
+                  </span>
+                </div>
+              )}
+              {detailCustomer.hubUserId && (
+                <div className="flex justify-between py-2.5">
+                  <span className="text-slate-500 dark:text-slate-400">{t('fieldHubUserId')}</span>
+                  <span className="font-mono text-slate-900 dark:text-slate-100">
+                    {detailCustomer.hubUserId}
+                  </span>
+                </div>
+              )}
               <div className="flex justify-between gap-4 py-2.5">
                 <span className="shrink-0 text-slate-500 dark:text-slate-400">
                   {t('fieldAddress')}
@@ -725,6 +1067,49 @@ export function CustomersView({
               className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
             />
           </label>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {t('fieldSegmentCode')}
+              </span>
+              <AppSelect
+                value={draftSegmentCode}
+                onChange={(e) => setDraftSegmentCode(e.target.value)}
+                className="mt-1.5"
+              >
+                <option value="">{t('fieldSegmentCodeNone')}</option>
+                {customerSegments.map((s) => (
+                  <option key={s.id} value={s.code}>
+                    {s.code} · {s.title} (-{s.defaultDiscountPercent}%)
+                  </option>
+                ))}
+              </AppSelect>
+            </label>
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {t('fieldLoyaltyPoints')}
+              </span>
+              <AppInput
+                type="number"
+                min={0}
+                value={draftLoyaltyPoints}
+                onChange={(e) => setDraftLoyaltyPoints(Math.max(0, Number(e.target.value) || 0))}
+                className="mt-1.5 font-mono tabular-nums"
+              />
+            </label>
+          </div>
+          <label className="block">
+            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              {t('fieldHubUserId')}
+            </span>
+            <AppInput
+              type="text"
+              maxLength={120}
+              value={draftHubUserId}
+              onChange={(e) => setDraftHubUserId(e.target.value)}
+              className="mt-1.5 font-mono"
+            />
+          </label>
           <label className="block">
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('fieldOrderNote')}
@@ -738,6 +1123,170 @@ export function CustomersView({
           </label>
         </div>
       </ResponsiveSlideover>
+
+      {/* Create / Edit Customer Segment Slideover */}
+      <ResponsiveSlideover
+        open={segFormOpen}
+        onClose={() => setSegFormOpen(false)}
+        title={editingSeg ? t('segmentEditTitle') : t('segmentCreateTitle')}
+        size="sm"
+        footer={
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setSegFormOpen(false)}
+              className="h-9 rounded-md font-normal"
+            >
+              {t('cancel')}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={segSaving || !segCode.trim() || !segTitle.trim()}
+              onClick={() => void handleSaveSegment()}
+              className="h-9 rounded-md bg-indigo-600 font-normal text-white hover:bg-indigo-500"
+            >
+              {t('save')}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3.5">
+          {segError && (
+            <div className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-600 dark:text-red-400">
+              {segError}
+            </div>
+          )}
+          <label className="block">
+            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              {t('segmentFieldCode')} *
+            </span>
+            <AppInput
+              type="text"
+              maxLength={40}
+              value={segCode}
+              onChange={(e) => setSegCode(e.target.value.toUpperCase())}
+              className="mt-1.5 font-mono uppercase"
+            />
+          </label>
+          <label className="block">
+            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              {t('segmentFieldTitle')} *
+            </span>
+            <AppInput
+              type="text"
+              maxLength={120}
+              value={segTitle}
+              onChange={(e) => setSegTitle(e.target.value)}
+              className="mt-1.5"
+            />
+          </label>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {t('segmentFieldDiscount')}
+              </span>
+              <AppInput
+                type="number"
+                min={0}
+                max={100}
+                value={segDiscount}
+                onChange={(e) =>
+                  setSegDiscount(Math.min(100, Math.max(0, Number(e.target.value) || 0)))
+                }
+                className="mt-1.5 font-mono tabular-nums"
+              />
+            </label>
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {t('segmentFieldSort')}
+              </span>
+              <AppInput
+                type="number"
+                min={0}
+                value={segSort}
+                onChange={(e) => setSegSort(Math.max(0, Number(e.target.value) || 0))}
+                className="mt-1.5 font-mono tabular-nums"
+              />
+            </label>
+          </div>
+          <label className="flex items-center gap-2 pt-1 text-xs text-slate-700 dark:text-slate-200">
+            <input
+              type="checkbox"
+              checked={segFreeShip}
+              onChange={(e) => setSegFreeShip(e.target.checked)}
+              className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+            />
+            <span>{t('segmentFreeShipping')}</span>
+          </label>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {t('segmentFieldMinSpent')}
+              </span>
+              <AppInput
+                type="number"
+                min={0}
+                value={segMinSpent}
+                onChange={(e) => setSegMinSpent(Math.max(0, Number(e.target.value) || 0))}
+                className="mt-1.5 font-mono tabular-nums"
+              />
+            </label>
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {t('segmentFieldMinOrders')}
+              </span>
+              <AppInput
+                type="number"
+                min={0}
+                value={segMinOrders}
+                onChange={(e) => setSegMinOrders(Math.max(0, Number(e.target.value) || 0))}
+                className="mt-1.5 font-mono tabular-nums"
+              />
+            </label>
+          </div>
+          <label className="block">
+            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              {t('fieldOrderNote')}
+            </span>
+            <AppTextarea
+              rows={2}
+              maxLength={400}
+              value={segDesc}
+              onChange={(e) => setSegDesc(e.target.value)}
+              className="mt-1.5"
+            />
+          </label>
+        </div>
+      </ResponsiveSlideover>
+
+      <ConfirmModal
+        open={Boolean(deleteSegTarget)}
+        onClose={() => setDeleteSegTarget(null)}
+        onConfirm={() => {
+          if (!deleteSegTarget) return;
+          const id = deleteSegTarget.id;
+          void apiFetch(`/api/customer-segments/${encodeURIComponent(id)}`, {
+            method: 'DELETE',
+          }).then((res) => {
+            if (res.ok) {
+              setCustomerSegments((prev) => prev.filter((s) => s.id !== id));
+              showToast(t('toastDeletedSegment'));
+            }
+          });
+          setDeleteSegTarget(null);
+        }}
+        title={t('segmentDeleteConfirmTitle')}
+        message={
+          deleteSegTarget
+            ? `${deleteSegTarget.code} · ${deleteSegTarget.title}. ${t('segmentDeleteConfirmDesc')}`
+            : ''
+        }
+        confirmLabel={t('deleteConfirmBtn')}
+        danger
+      />
 
       <ConfirmModal
         open={Boolean(deleteTarget)}

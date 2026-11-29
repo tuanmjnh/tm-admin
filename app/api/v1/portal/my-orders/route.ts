@@ -28,7 +28,7 @@ function escapeRegex(value: string): string {
  */
 export async function GET(req: NextRequest) {
   const requestId = getRequestId(req);
-  const auth = requireAuthenticatedUser(req);
+  const auth = await requireAuthenticatedUser(req);
   if (!auth.ok) {
     auth.response.headers.set('X-Request-Id', requestId);
     return auth.response;
@@ -75,8 +75,11 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    // Resolve linked Customer record strictly from verified session email/code
+    // Resolve linked Customer record strictly from verified session hubUserId/email/code
     const customerQuery: Record<string, unknown>[] = [];
+    if (auth.user.id) {
+      customerQuery.push({ hubUserId: auth.user.id });
+    }
     if (auth.user.linkedEntityCode) {
       customerQuery.push({ customerCode: auth.user.linkedEntityCode.toUpperCase() });
     }

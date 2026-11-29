@@ -26,12 +26,7 @@ import { BentoCard } from '@/components/tm-ui/BentoGrid';
 import { BrandIcon } from '@/components/tm-ui/BrandIcon';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { useTheme } from '@/components/tm-ui/ThemeProvider';
-import {
-  formatVnd,
-  INITIAL_PURCHASE_ORDERS,
-  INITIAL_SUPPLIERS,
-  type PurchaseOrderItem,
-} from '@/components/admin/types';
+import { formatVnd, type PurchaseOrderItem } from '@/components/admin/types';
 import { AppInput } from '@/components/ui/input';
 import { AppTextarea } from '@/components/ui/textarea';
 
@@ -39,6 +34,7 @@ interface LookupPoResult {
   poCode: string;
   supplierName: string;
   supplierCode: string;
+  warehouseName?: string;
   status: PurchaseOrderItem['status'];
   total: number;
   receivedAt: string | null;
@@ -46,6 +42,7 @@ interface LookupPoResult {
     sku: string;
     productName: string;
     quantity: number;
+    receivedQuantity?: number;
     unitCost: number;
     lineTotal: number;
   }>;
@@ -132,6 +129,7 @@ export function SupplierPortal() {
   }> = [
     { key: 'draft', label: t('poStatusDraft'), icon: FileText },
     { key: 'ordered', label: t('poStatusOrdered'), icon: Truck },
+    { key: 'partial', label: t('poStatusPartial'), icon: ClipboardList },
     { key: 'received', label: t('poStatusReceived'), icon: PackageCheck },
   ];
 
@@ -149,7 +147,6 @@ export function SupplierPortal() {
     setLookupError('');
     setLookupPo(null);
 
-    let fallbackOffline = false;
     try {
       const res = await fetch(
         `/api/v1/public/supplier/orders?code=${encodeURIComponent(code)}&phone=${encodeURIComponent(digits)}`
@@ -161,52 +158,17 @@ export function SupplierPortal() {
           setSearching(false);
           return;
         }
-      } else if (res.status === 404) {
+      }
+      if (res.status === 404) {
         setLookupError(t('supplierTrackNotFound'));
-        setSearching(false);
-        return;
       } else {
-        fallbackOffline = true;
+        setLookupError(t('portalApiError'));
       }
     } catch {
-      fallbackOffline = true;
+      setLookupError(t('portalApiError'));
+    } finally {
+      setSearching(false);
     }
-
-    if (fallbackOffline) {
-      const po = INITIAL_PURCHASE_ORDERS.find((p) => p.poCode.toUpperCase() === code);
-      if (po) {
-        const sup = INITIAL_SUPPLIERS.find(
-          (s) => s.id === po.supplierId || s.name === po.supplierName
-        );
-        const storedDigits = normalizePhone(sup?.phone ?? '');
-        if (
-          storedDigits.length > 0 &&
-          (storedDigits === digits || storedDigits.endsWith(digits.slice(-4)))
-        ) {
-          setLookupPo({
-            poCode: po.poCode,
-            supplierName: po.supplierName,
-            supplierCode: sup?.supplierCode ?? '',
-            status: po.status,
-            total: po.total,
-            receivedAt: po.receivedAt,
-            items: po.items.map((it) => ({
-              sku: it.sku,
-              productName: it.productName,
-              quantity: it.quantity,
-              unitCost: it.unitCost,
-              lineTotal: it.lineTotal,
-            })),
-            createdAt: po.createdAt,
-          });
-          setSearching(false);
-          return;
-        }
-      }
-    }
-
-    setLookupError(t('supplierTrackNotFound'));
-    setSearching(false);
   };
 
   const handleSubmitNotice = async (e: React.FormEvent) => {
@@ -231,7 +193,7 @@ export function SupplierPortal() {
       });
       if (res.ok) {
         const data = await res.json();
-        setTicketCode(data?.ticketCode || `YC-2611-${String(1000 + (new Date().getTime() % 8999))}`);
+        setTicketCode(data?.ticketCode || '');
         setSubject('');
         setMessage('');
         setSubmitting(false);
@@ -243,17 +205,14 @@ export function SupplierPortal() {
             ? 'Vui lòng điền đầy đủ thông tin liên hệ và nội dung.'
             : 'Please fill in all required contact and message fields.'
         );
-        setSubmitting(false);
-        return;
+      } else {
+        setSubmitError(t('portalApiError'));
       }
     } catch {
-      // Offline fallback
+      setSubmitError(t('portalApiError'));
+    } finally {
+      setSubmitting(false);
     }
-
-    setTicketCode(`YC-2611-${String(1000 + (new Date().getTime() % 8999))}`);
-    setSubject('');
-    setMessage('');
-    setSubmitting(false);
   };
 
   const currentStepIdx = lookupPo ? poSteps.findIndex((s) => s.key === lookupPo.status) : -1;
@@ -416,11 +375,13 @@ export function SupplierPortal() {
                           <div className="mt-0.5 text-[11px] font-medium text-indigo-600 dark:text-indigo-400">
                             {po.status === 'received'
                               ? t('poStatusReceived')
-                              : po.status === 'ordered'
-                                ? t('poStatusOrdered')
-                                : po.status === 'cancelled'
-                                  ? t('poStatusCancelled')
-                                  : t('poStatusDraft')}
+                              : po.status === 'partial'
+                                ? t('poStatusPartial')
+                                : po.status === 'ordered'
+                                  ? t('poStatusOrdered')
+                                  : po.status === 'cancelled'
+                                    ? t('poStatusCancelled')
+                                    : t('poStatusDraft')}
                           </div>
                         </div>
                       </button>
@@ -459,21 +420,7 @@ export function SupplierPortal() {
                   </label>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                    <span>{locale === 'vi' ? 'Mã thử nhanh:' : 'Try sample:'}</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPoCode('PN-2611-3108');
-                        setPhone('4411');
-                      }}
-                      className="font-mono text-indigo-600 underline-offset-2 hover:underline dark:text-indigo-400"
-                    >
-                      PN-2611-3108 (4411)
-                    </button>
-                  </div>
-
+                <div className="flex justify-end">
                   <button
                     type="submit"
                     disabled={searching || !poCode.trim() || !phone.trim()}
@@ -511,6 +458,12 @@ export function SupplierPortal() {
                         )}
                         <span aria-hidden="true">·</span>
                         <span className="font-mono">{lookupPo.createdAt}</span>
+                        {lookupPo.warehouseName && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{lookupPo.warehouseName}</span>
+                          </>
+                        )}
                       </div>
                     </div>
                     <div className="text-right">
@@ -529,7 +482,7 @@ export function SupplierPortal() {
                       <span>{t('poStatusCancelled')}</span>
                     </div>
                   ) : (
-                    <div className="grid grid-cols-3 gap-2.5">
+                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                       {poSteps.map((step, idx) => {
                         const StepIcon = step.icon;
                         const reached = idx <= currentStepIdx;
@@ -570,33 +523,39 @@ export function SupplierPortal() {
                       <thead>
                         <tr className="border-b border-slate-200/80 bg-slate-50/80 text-[11px] font-medium text-slate-500 dark:border-white/[0.07] dark:bg-white/[0.03] dark:text-slate-400">
                           <th className="px-3.5 py-2.5">{t('colProduct')}</th>
-                          <th className="px-3.5 py-2.5 text-right">{t('fieldQuantity')}</th>
+                          <th className="px-3.5 py-2.5 text-right">{t('supplierColReceived')}</th>
                           <th className="px-3.5 py-2.5 text-right">{t('colUnitCost')}</th>
                           <th className="px-3.5 py-2.5 text-right">{t('colTotal')}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200/60 dark:divide-white/[0.05]">
-                        {lookupPo.items.map((item, idx) => (
-                          <tr key={`${item.sku}-${idx}`}>
-                            <td className="px-3.5 py-2.5">
-                              <div className="font-medium text-slate-900 dark:text-slate-100">
-                                {item.productName}
-                              </div>
-                              <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                                {item.sku}
-                              </div>
-                            </td>
-                            <td className="px-3.5 py-2.5 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
-                              {item.quantity}
-                            </td>
-                            <td className="px-3.5 py-2.5 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
-                              {formatVnd(item.unitCost, locale)}
-                            </td>
-                            <td className="px-3.5 py-2.5 text-right font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
-                              {formatVnd(item.lineTotal, locale)}
-                            </td>
-                          </tr>
-                        ))}
+                        {lookupPo.items.map((item, idx) => {
+                          const rcv =
+                            lookupPo.status === 'received'
+                              ? item.quantity
+                              : (item.receivedQuantity ?? 0);
+                          return (
+                            <tr key={`${item.sku}-${idx}`}>
+                              <td className="px-3.5 py-2.5">
+                                <div className="font-medium text-slate-900 dark:text-slate-100">
+                                  {item.productName}
+                                </div>
+                                <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                                  {item.sku}
+                                </div>
+                              </td>
+                              <td className="px-3.5 py-2.5 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                                {rcv}/{item.quantity}
+                              </td>
+                              <td className="px-3.5 py-2.5 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                                {formatVnd(item.unitCost, locale)}
+                              </td>
+                              <td className="px-3.5 py-2.5 text-right font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
+                                {formatVnd(item.lineTotal, locale)}
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>

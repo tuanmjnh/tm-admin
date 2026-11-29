@@ -73,6 +73,7 @@ export function OrdersView({
 
   const paymentMeta: Record<OrderItem['paymentStatus'], { text: string; color: string }> = {
     unpaid: { text: t('paymentUnpaid'), color: 'text-amber-600 dark:text-amber-400' },
+    partial: { text: t('paymentPartial'), color: 'text-sky-600 dark:text-sky-400' },
     paid: { text: t('paymentPaid'), color: 'text-emerald-600 dark:text-emerald-400' },
     refunded: { text: t('paymentRefunded'), color: 'text-slate-500 dark:text-slate-400' },
   };
@@ -401,7 +402,10 @@ export function OrdersView({
         onSelect: () => setDetailOrder(item),
       },
     ];
-    if (item.paymentStatus === 'unpaid' && item.status !== 'cancelled') {
+    if (
+      (item.paymentStatus === 'unpaid' || item.paymentStatus === 'partial') &&
+      item.status !== 'cancelled'
+    ) {
       acts.push({
         id: 'mark-paid',
         label: t('orderMarkPaid'),
@@ -613,15 +617,16 @@ export function OrdersView({
         footer={
           detailOrder && (
             <>
-              {detailOrder.paymentStatus === 'unpaid' && detailOrder.status !== 'cancelled' && (
-                <button
-                  type="button"
-                  onClick={() => void updateOrderPatch(detailOrder, { paymentStatus: 'paid' })}
-                  className="min-h-[40px] rounded-md border border-slate-200 px-3.5 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-200 dark:hover:bg-white/8"
-                >
-                  {t('orderMarkPaid')}
-                </button>
-              )}
+              {(detailOrder.paymentStatus === 'unpaid' || detailOrder.paymentStatus === 'partial') &&
+                detailOrder.status !== 'cancelled' && (
+                  <button
+                    type="button"
+                    onClick={() => void updateOrderPatch(detailOrder, { paymentStatus: 'paid' })}
+                    className="min-h-[40px] rounded-md border border-slate-200 px-3.5 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-200 dark:hover:bg-white/8"
+                  >
+                    {t('orderMarkPaid')}
+                  </button>
+                )}
               {detailOrder.status === 'pending' && (
                 <button
                   type="button"

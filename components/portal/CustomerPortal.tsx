@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import {
   ArrowLeft,
   CheckCircle2,
+  ClipboardList,
   Clock,
   Globe,
   LogIn,
@@ -26,13 +27,17 @@ import { useAuth } from '@/components/tm-ui/AuthProvider';
 import { BentoCard } from '@/components/tm-ui/BentoGrid';
 import { BrandIcon } from '@/components/tm-ui/BrandIcon';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
+import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
+import { StatusBadge } from '@/components/tm-ui/StatusBadge';
 import { useTheme } from '@/components/tm-ui/ThemeProvider';
 import {
   formatVnd,
-  INITIAL_ORDERS,
   type InquiryItem,
   type OrderItem,
+  type QuotationItem,
+  type QuotationStatus,
 } from '@/components/admin/types';
+import { Button } from '@/components/ui/button';
 import { AppSelect } from '@/components/ui/select';
 import { AppInput } from '@/components/ui/input';
 import { AppTextarea } from '@/components/ui/textarea';
@@ -60,18 +65,12 @@ function normalizePhone(raw: string): string {
   return raw.replace(/[^0-9]/g, '');
 }
 
-function maskCustomerName(name: string): string {
-  const parts = name.trim().split(/\s+/);
-  if (parts.length <= 1) return name.slice(0, 2) + '***';
-  return `${parts[0]} *** ${parts[parts.length - 1]}`;
-}
-
 export function CustomerPortal() {
   const router = useRouter();
   const { locale, setLocale, t } = useI18n();
   const { resolvedTheme, toggleTheme } = useTheme();
   const { user, authenticated, loading: authLoading, getAuthHeader, logout } = useAuth();
-  const [activeTab, setActiveTab] = useState<'track' | 'inquiry'>('track');
+  const [activeTab, setActiveTab] = useState<'track' | 'quotations' | 'inquiry'>('track');
 
   useEffect(() => {
     if (authLoading) return;
@@ -84,9 +83,17 @@ export function CustomerPortal() {
     }
   }, [authLoading, authenticated, user, router]);
 
-  // Authenticated customer's own order history (server-scoped)
+  // Authenticated customer's own order history & quotations (server-scoped)
   const [myOrders, setMyOrders] = useState<LookupOrderResult[]>([]);
   const [loadingMyOrders, setLoadingMyOrders] = useState(false);
+  const [myQuotations, setMyQuotations] = useState<QuotationItem[]>([]);
+  const [loadingMyQuotations, setLoadingMyQuotations] = useState(false);
+  const [quotationFeedback, setQuotationFeedback] = useState<string | null>(null);
+  const [quotationActionTarget, setQuotationActionTarget] = useState<{
+    quotation: QuotationItem;
+    action: 'accept' | 'reject';
+  } | null>(null);
+  const [respondingQuotation, setRespondingQuotation] = useState(false);
 
   // Track Order state
   const [orderCode, setOrderCode] = useState('');
@@ -100,25 +107,42 @@ export function CustomerPortal() {
       return;
     }
     let cancelled = false;
-    async function fetchMyOrders() {
+    async function fetchAccountData() {
       setLoadingMyOrders(true);
+      setLoadingMyQuotations(true);
       try {
-        const res = await fetch('/api/v1/portal/my-orders', {
-          headers: getAuthHeader(),
-          cache: 'no-store',
-        });
-        if (!res.ok || cancelled) return;
-        const data = await res.json();
-        if (!cancelled && Array.isArray(data?.items)) {
-          setMyOrders(data.items as LookupOrderResult[]);
+        const [ordersRes, quotesRes] = await Promise.all([
+          fetch('/api/v1/portal/my-orders', {
+            headers: getAuthHeader(),
+            cache: 'no-store',
+          }),
+          fetch('/api/v1/portal/my-quotations', {
+            headers: getAuthHeader(),
+            cache: 'no-store',
+          }),
+        ]);
+        if (!cancelled && ordersRes.ok) {
+          const data = await ordersRes.json();
+          if (Array.isArray(data?.items)) {
+            setMyOrders(data.items as LookupOrderResult[]);
+          }
+        }
+        if (!cancelled && quotesRes.ok) {
+          const data = await quotesRes.json();
+          if (Array.isArray(data?.items)) {
+            setMyQuotations(data.items as QuotationItem[]);
+          }
         }
       } catch {
-        // Ignore transient offline error
+        // Keep current state on transient network failure
       } finally {
-        if (!cancelled) setLoadingMyOrders(false);
+        if (!cancelled) {
+          setLoadingMyOrders(false);
+          setLoadingMyQuotations(false);
+        }
       }
     }
-    void fetchMyOrders();
+    void fetchAccountData();
     return () => {
       cancelled = true;
     };
@@ -155,8 +179,53 @@ export function CustomerPortal() {
 
   const paymentLabel: Record<OrderItem['paymentStatus'], { text: string; color: string }> = {
     unpaid: { text: t('paymentUnpaid'), color: 'text-amber-600 dark:text-amber-400' },
+    partial: { text: t('paymentPartial'), color: 'text-sky-600 dark:text-sky-400' },
     paid: { text: t('paymentPaid'), color: 'text-emerald-600 dark:text-emerald-400' },
     refunded: { text: t('paymentRefunded'), color: 'text-slate-500 dark:text-slate-400' },
+  };
+
+  const quotationStatusMeta: Record<
+    QuotationStatus,
+    { label: string; tone: 'neutral' | 'info' | 'success' | 'warning' | 'danger' }
+  > = {
+    draft: { label: t('quotationStatusDraft'), tone: 'neutral' },
+    sent: { label: t('quotationStatusSent'), tone: 'info' },
+    accepted: { label: t('quotationStatusAccepted'), tone: 'success' },
+    rejected: { label: t('quotationStatusRejected'), tone: 'danger' },
+    expired: { label: t('quotationStatusExpired'), tone: 'warning' },
+    converted: { label: t('quotationStatusConverted'), tone: 'success' },
+  };
+
+  const handleConfirmQuotationAction = async () => {
+    if (!quotationActionTarget || respondingQuotation) return;
+    setRespondingQuotation(true);
+    setQuotationFeedback(null);
+    try {
+      const res = await fetch('/api/v1/portal/my-quotations', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getAuthHeader(),
+        },
+        body: JSON.stringify({
+          quotationId: quotationActionTarget.quotation.id,
+          action: quotationActionTarget.action,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.item) {
+        const updated = data.item as QuotationItem;
+        setMyQuotations((prev) => prev.map((q) => (q.id === updated.id ? updated : q)));
+        setQuotationFeedback(t('portalQuotationUpdated'));
+      } else {
+        setQuotationFeedback(data?.error || t('portalApiError'));
+      }
+    } catch {
+      setQuotationFeedback(t('portalApiError'));
+    } finally {
+      setRespondingQuotation(false);
+      setQuotationActionTarget(null);
+    }
   };
 
   const handleTrackOrder = async (e: React.FormEvent) => {
@@ -173,7 +242,6 @@ export function CustomerPortal() {
     setLookupError('');
     setLookupOrder(null);
 
-    let fallbackOffline = false;
     try {
       const res = await fetch(
         `/api/v1/public/orders/lookup?code=${encodeURIComponent(code)}&phone=${encodeURIComponent(phone)}`
@@ -185,63 +253,17 @@ export function CustomerPortal() {
           setSearching(false);
           return;
         }
-      } else if (res.status === 503) {
-        fallbackOffline = true;
-      } else if (res.status === 404) {
+      }
+      if (res.status === 404) {
         setLookupError(t('portalTrackNotFound'));
-        setSearching(false);
-        return;
       } else {
-        fallbackOffline = true;
+        setLookupError(t('portalApiError'));
       }
     } catch {
-      fallbackOffline = true;
+      setLookupError(t('portalApiError'));
+    } finally {
+      setSearching(false);
     }
-
-    if (fallbackOffline) {
-      const found = INITIAL_ORDERS.find((ord) => {
-        if (ord.orderCode.toUpperCase() !== code) return false;
-        const storedPhone = normalizePhone(ord.customerPhone);
-        if (authLoading || !authenticated || !user) {
-    return (
-      <div className="min-h-screen w-full">
-        <AppLoadingScreen variant="splash" phase="workspace" />
-      </div>
-    );
-  }
-
-  return (
-          storedPhone.length > 0 &&
-          (storedPhone === phone || storedPhone.endsWith(phone.slice(-4)))
-        );
-      });
-
-      if (found) {
-        setLookupOrder({
-          orderCode: found.orderCode,
-          customerLabel: maskCustomerName(found.customerName),
-          channel: found.channel,
-          status: found.status,
-          paymentStatus: found.paymentStatus,
-          subtotal: found.subtotal,
-          discount: found.discount,
-          total: found.total,
-          items: found.items.map((it) => ({
-            sku: it.sku,
-            productName: it.productName,
-            quantity: it.quantity,
-            unitPrice: it.unitPrice,
-            lineTotal: it.lineTotal,
-          })),
-          createdAt: found.createdAt,
-        });
-        setSearching(false);
-        return;
-      }
-    }
-
-    setLookupError(t('portalTrackNotFound'));
-    setSearching(false);
   };
 
   const handleSubmitInquiry = async (e: React.FormEvent) => {
@@ -268,7 +290,7 @@ export function CustomerPortal() {
       });
       if (res.ok) {
         const data = await res.json();
-        setSubmittedTicket(data?.ticketCode || `YC-2611-${String(Math.floor(1000 + Math.random() * 9000))}`);
+        setSubmittedTicket(data?.ticketCode || '');
         setInqSubject('');
         setInqMessage('');
         setSubmittingInq(false);
@@ -280,18 +302,14 @@ export function CustomerPortal() {
             ? 'Vui lòng kiểm tra lại thông tin liên hệ và nội dung yêu cầu.'
             : 'Please check your contact information and inquiry details.'
         );
-        setSubmittingInq(false);
-        return;
+      } else {
+        setInqError(t('portalApiError'));
       }
     } catch {
-      // Offline fallback below
+      setInqError(t('portalApiError'));
+    } finally {
+      setSubmittingInq(false);
     }
-
-    const batchNum = String(1000 + (new Date().getTime() % 8999));
-    setSubmittedTicket(`YC-2611-${batchNum}`);
-    setInqSubject('');
-    setInqMessage('');
-    setSubmittingInq(false);
   };
 
   const currentStepIdx = lookupOrder
@@ -386,12 +404,12 @@ export function CustomerPortal() {
         </div>
 
         {/* Mode Switch Tabs */}
-        <div className="inline-flex rounded-xl border border-slate-200/90 bg-white/75 p-1 backdrop-blur-sm dark:border-white/10 dark:bg-white/[0.03]">
+        <div className="inline-flex flex-wrap rounded-xl border border-slate-200/90 bg-white/75 p-1 backdrop-blur-sm dark:border-white/10 dark:bg-white/[0.03]">
           <button
             type="button"
             onClick={() => setActiveTab('track')}
             className={cn(
-              'inline-flex min-h-[38px] items-center gap-2 rounded-lg px-4 text-xs font-medium transition-colors',
+              'inline-flex min-h-[38px] items-center gap-2 rounded-md px-4 text-xs font-normal transition-colors',
               activeTab === 'track'
                 ? 'bg-indigo-600 text-white shadow-xs'
                 : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
@@ -402,9 +420,24 @@ export function CustomerPortal() {
           </button>
           <button
             type="button"
+            onClick={() => setActiveTab('quotations')}
+            className={cn(
+              'inline-flex min-h-[38px] items-center gap-2 rounded-md px-4 text-xs font-normal transition-colors',
+              activeTab === 'quotations'
+                ? 'bg-indigo-600 text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+            )}
+          >
+            <ClipboardList className="h-3.5 w-3.5" />
+            <span>
+              {t('portalTabQuotations')} ({myQuotations.length})
+            </span>
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab('inquiry')}
             className={cn(
-              'inline-flex min-h-[38px] items-center gap-2 rounded-lg px-4 text-xs font-medium transition-colors',
+              'inline-flex min-h-[38px] items-center gap-2 rounded-md px-4 text-xs font-normal transition-colors',
               activeTab === 'inquiry'
                 ? 'bg-indigo-600 text-white shadow-xs'
                 : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
@@ -502,32 +535,7 @@ export function CustomerPortal() {
                   </label>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                    <span>{locale === 'vi' ? 'Mã thử nhanh:' : 'Try sample:'}</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOrderCode('DH-2611-4821');
-                        setOrderPhone('1890');
-                      }}
-                      className="font-mono text-indigo-600 underline-offset-2 hover:underline dark:text-indigo-400"
-                    >
-                      DH-2611-4821 (1890)
-                    </button>
-                    <span aria-hidden="true">·</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOrderCode('DH-2611-4820');
-                        setOrderPhone('4205');
-                      }}
-                      className="font-mono text-indigo-600 underline-offset-2 hover:underline dark:text-indigo-400"
-                    >
-                      DH-2611-4820 (4205)
-                    </button>
-                  </div>
-
+                <div className="flex justify-end">
                   <button
                     type="submit"
                     disabled={searching || !orderCode.trim() || !orderPhone.trim()}
@@ -685,6 +693,139 @@ export function CustomerPortal() {
               </BentoCard>
             )}
           </div>
+        ) : activeTab === 'quotations' ? (
+          <div className="space-y-4">
+            {quotationFeedback && (
+              <div className="rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-4 py-2.5 text-xs text-indigo-700 dark:text-indigo-300">
+                {quotationFeedback}
+              </div>
+            )}
+
+            {loadingMyQuotations ? (
+              <BentoCard>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {locale === 'vi' ? 'Đang tải danh sách báo giá...' : 'Loading quotations...'}
+                </p>
+              </BentoCard>
+            ) : myQuotations.length === 0 ? (
+              <BentoCard>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {t('portalQuotationEmpty')}
+                </p>
+              </BentoCard>
+            ) : (
+              myQuotations.map((quote) => {
+                const stMeta = quotationStatusMeta[quote.status] ?? quotationStatusMeta.sent;
+                return (
+                  <BentoCard key={quote.id}>
+                    <div className="space-y-4">
+                      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--tm-hairline)] pb-3">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-sm font-medium text-indigo-600 dark:text-indigo-400">
+                              {quote.quotationCode}
+                            </span>
+                            <StatusBadge label={stMeta.label} tone={stMeta.tone} dot />
+                          </div>
+                          {quote.title && (
+                            <h3 className="mt-1 text-xs font-medium text-slate-900 dark:text-white">
+                              {quote.title}
+                            </h3>
+                          )}
+                          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                            {quote.createdAt}
+                            {quote.validUntil
+                              ? ` · ${t('quotationColValidUntil')}: ${quote.validUntil.slice(0, 10)}`
+                              : ''}
+                          </p>
+                        </div>
+                        <div className="text-right">
+                          <div className="font-mono text-base font-medium tabular-nums text-slate-900 dark:text-white">
+                            {formatVnd(quote.total, locale)}
+                          </div>
+                          {quote.convertedOrderCode && (
+                            <div className="mt-0.5 font-mono text-[11px] text-emerald-600 dark:text-emerald-400">
+                              {t('quotationConvertedOrder')}: {quote.convertedOrderCode}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="overflow-x-auto rounded-lg border border-[var(--tm-hairline)]">
+                        <table className="w-full border-collapse text-left text-xs">
+                          <thead>
+                            <tr className="border-b border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                              <th className="px-3 py-2">{t('colProduct')}</th>
+                              <th className="px-3 py-2 text-right">{t('fieldQuantity')}</th>
+                              <th className="px-3 py-2 text-right">{t('colPrice')}</th>
+                              <th className="px-3 py-2 text-right">{t('colTotal')}</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[var(--tm-hairline)]">
+                            {quote.items.map((line, idx) => (
+                              <tr key={`${line.sku}-${idx}`}>
+                                <td className="px-3 py-2">
+                                  <div className="font-medium text-slate-900 dark:text-slate-100">
+                                    {line.productName}
+                                  </div>
+                                  {line.sku && (
+                                    <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                                      {line.sku}
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                                  {line.quantity}
+                                </td>
+                                <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                                  {formatVnd(line.unitPrice, locale)}
+                                </td>
+                                <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                                  {formatVnd(line.lineTotal, locale)}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      {quote.note && (
+                        <p className="text-xs text-slate-500 dark:text-slate-400">{quote.note}</p>
+                      )}
+
+                      {quote.status === 'sent' && (
+                        <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() =>
+                              setQuotationActionTarget({ quotation: quote, action: 'reject' })
+                            }
+                            className="h-8 rounded-md font-normal text-red-600 hover:text-red-700 dark:text-red-400"
+                          >
+                            <XCircle className="h-3.5 w-3.5" />
+                            <span>{t('portalQuotationReject')}</span>
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            onClick={() =>
+                              setQuotationActionTarget({ quotation: quote, action: 'accept' })
+                            }
+                            className="h-8 rounded-md bg-emerald-600 font-normal text-white hover:bg-emerald-500"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            <span>{t('portalQuotationAccept')}</span>
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  </BentoCard>
+                );
+              })
+            )}
+          </div>
         ) : (
           <BentoCard>
             {submittedTicket ? (
@@ -825,6 +966,34 @@ export function CustomerPortal() {
           </BentoCard>
         )}
       </main>
+
+      <ConfirmModal
+        open={Boolean(quotationActionTarget)}
+        onClose={() => {
+          if (!respondingQuotation) setQuotationActionTarget(null);
+        }}
+        onConfirm={() => void handleConfirmQuotationAction()}
+        title={
+          quotationActionTarget?.action === 'accept'
+            ? t('portalQuotationAcceptTitle')
+            : t('portalQuotationRejectTitle')
+        }
+        message={
+          quotationActionTarget
+            ? `${quotationActionTarget.quotation.quotationCode} (${formatVnd(quotationActionTarget.quotation.total, locale)}). ${
+                quotationActionTarget.action === 'accept'
+                  ? t('portalQuotationAcceptDesc')
+                  : t('portalQuotationRejectDesc')
+              }`
+            : ''
+        }
+        confirmLabel={
+          quotationActionTarget?.action === 'accept'
+            ? t('portalQuotationAccept')
+            : t('portalQuotationReject')
+        }
+        danger={quotationActionTarget?.action === 'reject'}
+      />
     </div>
   );
 }

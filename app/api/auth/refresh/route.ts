@@ -1,26 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { Types } from 'mongoose';
-import { getMongoConnection } from '@/server/db/mongodb';
-import { getAccountModel, type AccountDoc } from '@/server/models/Account';
 import {
   attachSessionCookie,
   extractBearerToken,
-  revokeSessionToken,
+  revokeSessionTokenPersistent,
   signSessionToken,
-  verifySessionToken,
-  type SessionUser,
+  verifySessionTokenVerified,
 } from '@/server/auth/session';
-import { getRequestId, logServerEvent } from '@/server/observability/logger';
-import { getHomeRouteForRole } from '@/server/policies/permissions';
+import { getRequestId } from '@/server/observability/logger';
+import { getHomeRouteForRole, resolveUserPermissions } from '@/server/policies/permissions';
 import { checkRateLimit } from '@/server/security/rateLimit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 /**
- * Rotates an active Bearer session token.
- * Verifies the user is still active in MongoDB (for local accounts), revokes the old jti,
- * and issues a fresh 12-hour signed Bearer token.
+ * Rotates an active TM-Hub session token.
+ * Verifies persistent revocation status, revokes the previous jti in MongoDB (TTL),
+ * and issues a fresh 12-hour signed session token with updated DB permissions.
  */
 export async function POST(req: NextRequest) {
   const requestId = getRequestId(req);
@@ -42,7 +38,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const verified = verifySessionToken(currentToken);
+  const verified = await verifySessionTokenVerified(currentToken);
   if (!verified) {
     return NextResponse.json(
       { error: 'Session expired or revoked' },
@@ -50,52 +46,17 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  let nextUser: SessionUser = verified.user;
-
-  if (verified.user.provider === 'local' && Types.ObjectId.isValid(verified.user.id)) {
-    const conn = await getMongoConnection();
-    if (conn) {
-      try {
-        const Account = getAccountModel(conn);
-        const doc = (await Account.findById(verified.user.id).select('-passwordHash').lean()) as
-          | (AccountDoc & { _id: { toString: () => string } })
-          | null;
-        if (!doc || !doc.active) {
-          revokeSessionToken(currentToken);
-          return NextResponse.json(
-            { error: 'Account is disabled or no longer exists' },
-            { status: 401, headers: baseHeaders }
-          );
-        }
-        nextUser = {
-          id: doc._id.toString(),
-          email: doc.email,
-          displayName: doc.displayName,
-          role: doc.role,
-          linkedEntityCode: doc.linkedEntityCode ?? '',
-          provider: 'local',
-        };
-      } catch (err) {
-        logServerEvent('error', 'auth.refresh.failed', requestId, {
-          error: err instanceof Error ? err.message : 'unknown',
-        });
-        return NextResponse.json(
-          { error: 'Unable to refresh session' },
-          { status: 500, headers: baseHeaders }
-        );
-      }
-    }
-  }
-
-  revokeSessionToken(currentToken);
-  const rotated = signSessionToken(nextUser);
+  await revokeSessionTokenPersistent(currentToken, verified.user.email, 'refresh_rotation');
+  const permissions = await resolveUserPermissions(verified.user);
+  const rotated = signSessionToken(verified.user);
 
   return attachSessionCookie(
     NextResponse.json(
       {
         ok: true,
-        user: nextUser,
-        homeRoute: getHomeRouteForRole(nextUser.role),
+        user: verified.user,
+        permissions,
+        homeRoute: getHomeRouteForRole(verified.user.role),
         token: rotated.token,
         expiresAt: rotated.expiresAt,
       },

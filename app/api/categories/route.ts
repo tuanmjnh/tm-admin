@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { Types } from 'mongoose';
 import { getMongoConnection } from '@/server/db/mongodb';
+import { normalizeLocalizedRecord } from '@/server/db/legacyCompat';
 import { getCategoryModel, type CategoryDoc } from '@/server/models/Category';
-import { buildSlugIndex, mapToRecord } from '@/server/models/Post';
+import { buildSlugIndex } from '@/server/models/Post';
 import { requireWorkspacePermission } from '@/server/auth/guard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { createCategorySchema } from '@/server/validation/schemas';
@@ -12,8 +13,8 @@ export const dynamic = 'force-dynamic';
 
 function serializeCategory(doc: CategoryDoc & { _id: { toString: () => string } }) {
   const raw = doc as unknown as Record<string, unknown>;
-  let name = mapToRecord(doc.name);
-  let slug = mapToRecord(doc.slug);
+  let name = normalizeLocalizedRecord(raw.name ?? raw.title);
+  let slug = normalizeLocalizedRecord(raw.slug);
 
   if (Object.keys(name).length === 0 && raw.locales && typeof raw.locales === 'object') {
     const locs = raw.locales as Record<string, Record<string, unknown>>;
@@ -26,8 +27,8 @@ function serializeCategory(doc: CategoryDoc & { _id: { toString: () => string } 
         if (typeof val.slug === 'string') nextSlug[lang] = val.slug;
       }
     }
-    name = nextName;
-    slug = nextSlug;
+    name = normalizeLocalizedRecord(nextName);
+    slug = normalizeLocalizedRecord(nextSlug);
   }
 
   if (Object.keys(name).length === 0 && typeof raw.key === 'string') {
@@ -45,8 +46,13 @@ function serializeCategory(doc: CategoryDoc & { _id: { toString: () => string } 
     slug,
     type: catType,
     parentId: raw.parentId ? String(raw.parentId) : raw.parent ? String(raw.parent) : null,
-    sortOrder: Number(raw.sortOrder ?? raw.order ?? 0) || 0,
-    active: typeof raw.active === 'boolean' ? raw.active : true,
+    sortOrder: Number(raw.sortOrder ?? raw.order ?? raw.sort ?? 0) || 0,
+    active:
+      typeof raw.active === 'boolean'
+        ? raw.active
+        : typeof raw.isActive === 'boolean'
+          ? raw.isActive
+          : true,
   };
 }
 

@@ -1,6 +1,8 @@
 import 'server-only';
 import crypto from 'node:crypto';
 import type { NextRequest, NextResponse } from 'next/server';
+import { getMongoConnection } from '@/server/db/mongodb';
+import { getRevokedSessionModel } from '@/server/models/RevokedSession';
 import type { AccountRole } from '@/server/policies/permissions';
 
 export interface SessionUser {
@@ -8,8 +10,9 @@ export interface SessionUser {
   email: string;
   displayName: string;
   role: AccountRole;
+  hubRoles: string[];
   linkedEntityCode: string;
-  provider: 'local' | 'passcode' | 'tm-hub';
+  provider: 'tm-hub';
 }
 
 interface TokenPayload {
@@ -17,26 +20,17 @@ interface TokenPayload {
   email: string;
   name: string;
   role: AccountRole;
+  roles?: string[];
   code: string;
-  prv: SessionUser['provider'];
+  prv: 'tm-hub';
   jti: string;
   iat: number;
   exp: number;
 }
 
-interface FallbackAccountRecord {
-  id: string;
-  email: string;
-  displayName: string;
-  passwordHash: string;
-  role: AccountRole;
-  linkedEntityCode: string;
-}
-
 declare global {
   var __tmSessionSecret: Buffer | undefined;
   var __tmRevokedJtis: Map<string, number> | undefined;
-  var __tmFallbackAccounts: Map<string, FallbackAccountRecord> | undefined;
 }
 
 export const SESSION_COOKIE_NAME = 'tm_admin_session';
@@ -46,7 +40,6 @@ function getSigningKey(): Buffer {
   const envSecret =
     process.env.AUTH_SESSION_SECRET?.trim() ||
     process.env.TM_HUB_APP_SECRET?.trim() ||
-    process.env.ADMIN_PASSCODE?.trim() ||
     process.env.MONGODB_URI?.trim() ||
     (process.env.NODE_ENV !== 'production' ? `tm-admin-dev:${process.cwd()}` : '');
   if (envSecret && envSecret.length >= 8) {
@@ -65,44 +58,12 @@ function getRevokedStore(): Map<string, number> {
   return global.__tmRevokedJtis;
 }
 
-export function getFallbackAccounts(): Map<string, FallbackAccountRecord> {
-  if (!global.__tmFallbackAccounts) {
-    global.__tmFallbackAccounts = new Map<string, FallbackAccountRecord>();
+function pruneRevokedMemoryStore(): void {
+  const store = getRevokedStore();
+  const nowSec = Math.floor(Date.now() / 1000);
+  for (const [jti, exp] of store.entries()) {
+    if (exp <= nowSec) store.delete(jti);
   }
-  return global.__tmFallbackAccounts;
-}
-
-export function hashPassword(plain: string): string {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const derived = crypto.scryptSync(plain, salt, 64).toString('hex');
-  return `scrypt$${salt}$${derived}`;
-}
-
-export function verifyPassword(plain: string, storedHash: string): boolean {
-  const parts = storedHash.split('$');
-  if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
-  const [, salt, hexDigest] = parts;
-  if (!salt || !hexDigest) return false;
-  try {
-    const derived = crypto.scryptSync(plain, salt, 64);
-    const expected = Buffer.from(hexDigest, 'hex');
-    if (derived.length !== expected.length) return false;
-    return crypto.timingSafeEqual(derived, expected);
-  } catch {
-    return false;
-  }
-}
-
-export function verifyConfiguredAdminPasscode(input: string): boolean {
-  const configured = process.env.ADMIN_PASSCODE?.trim();
-  if (!configured) return false;
-  const a = crypto.createHash('sha256').update(input).digest();
-  const b = crypto.createHash('sha256').update(configured).digest();
-  return crypto.timingSafeEqual(a, b);
-}
-
-export function isAdminPasscodeConfigured(): boolean {
-  return Boolean(process.env.ADMIN_PASSCODE?.trim());
 }
 
 export function signSessionToken(user: SessionUser): { token: string; expiresAt: string } {
@@ -113,8 +74,9 @@ export function signSessionToken(user: SessionUser): { token: string; expiresAt:
     email: user.email,
     name: user.displayName,
     role: user.role,
+    roles: Array.isArray(user.hubRoles) ? user.hubRoles : [],
     code: user.linkedEntityCode,
-    prv: user.provider,
+    prv: 'tm-hub',
     jti: crypto.randomBytes(12).toString('hex'),
     iat: nowSec,
     exp,
@@ -127,7 +89,9 @@ export function signSessionToken(user: SessionUser): { token: string; expiresAt:
   };
 }
 
-export function verifySessionToken(token: string): { user: SessionUser; jti: string; exp: number } | null {
+export function verifySessionToken(
+  token: string
+): { user: SessionUser; jti: string; exp: number } | null {
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [encoded, sig] = parts;
@@ -148,6 +112,7 @@ export function verifySessionToken(token: string): { user: SessionUser; jti: str
     const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as TokenPayload;
     const nowSec = Math.floor(Date.now() / 1000);
     if (!parsed.exp || parsed.exp <= nowSec) return null;
+    if (parsed.prv !== 'tm-hub') return null;
 
     const revoked = getRevokedStore();
     if (revoked.has(parsed.jti)) return null;
@@ -160,8 +125,9 @@ export function verifySessionToken(token: string): { user: SessionUser; jti: str
         email: parsed.email,
         displayName: parsed.name,
         role: parsed.role,
+        hubRoles: Array.isArray(parsed.roles) ? parsed.roles : [],
         linkedEntityCode: parsed.code ?? '',
-        provider: parsed.prv,
+        provider: 'tm-hub',
       },
     };
   } catch {
@@ -169,15 +135,75 @@ export function verifySessionToken(token: string): { user: SessionUser; jti: str
   }
 }
 
+export async function isJtiRevokedPersistent(jti: string): Promise<boolean> {
+  const store = getRevokedStore();
+  if (store.has(jti)) return true;
+
+  const conn = await getMongoConnection();
+  if (!conn) return false;
+  try {
+    const RevokedSession = getRevokedSessionModel(conn);
+    const hit = await RevokedSession.findOne({ jti }).select('expiresAt').lean();
+    if (hit) {
+      const expSec = Math.floor(new Date(hit.expiresAt).getTime() / 1000);
+      store.set(jti, expSec);
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export async function verifySessionTokenVerified(
+  token: string
+): Promise<{ user: SessionUser; jti: string; exp: number } | null> {
+  const verified = verifySessionToken(token);
+  if (!verified) return null;
+  if (await isJtiRevokedPersistent(verified.jti)) {
+    return null;
+  }
+  return verified;
+}
+
 export function revokeSessionToken(token: string): void {
   const verified = verifySessionToken(token);
   if (!verified) return;
   const store = getRevokedStore();
   store.set(verified.jti, verified.exp);
-  // Cleanup expired revocations
-  const nowSec = Math.floor(Date.now() / 1000);
-  for (const [jti, exp] of store.entries()) {
-    if (exp <= nowSec) store.delete(jti);
+  pruneRevokedMemoryStore();
+}
+
+export async function revokeSessionTokenPersistent(
+  token: string,
+  revokedBy = '',
+  reason = 'logout'
+): Promise<void> {
+  const verified = verifySessionToken(token);
+  if (!verified) return;
+
+  const store = getRevokedStore();
+  store.set(verified.jti, verified.exp);
+  pruneRevokedMemoryStore();
+
+  const conn = await getMongoConnection();
+  if (!conn) return;
+  try {
+    const RevokedSession = getRevokedSessionModel(conn);
+    await RevokedSession.updateOne(
+      { jti: verified.jti },
+      {
+        $setOnInsert: {
+          jti: verified.jti,
+          expiresAt: new Date(verified.exp * 1000),
+          revokedBy: revokedBy || verified.user.email,
+          reason,
+        },
+      },
+      { upsert: true }
+    );
+  } catch {
+    // Memory revocation already applied; DB TTL persistence is best-effort if DB momentarily unavailable
   }
 }
 
@@ -244,4 +270,11 @@ export function getAuthenticatedUser(req: NextRequest): SessionUser | null {
   const token = extractBearerToken(req);
   if (!token) return null;
   return verifySessionToken(token)?.user ?? null;
+}
+
+export async function getAuthenticatedUserVerified(req: NextRequest): Promise<SessionUser | null> {
+  const token = extractBearerToken(req);
+  if (!token) return null;
+  const verified = await verifySessionTokenVerified(token);
+  return verified?.user ?? null;
 }

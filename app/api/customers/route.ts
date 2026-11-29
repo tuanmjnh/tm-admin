@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { Types } from 'mongoose';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { getCustomerModel, type CustomerDoc } from '@/server/models/Customer';
 import { requireWorkspacePermission } from '@/server/auth/guard';
@@ -23,40 +24,86 @@ function normalizeSegment(rawSegment: unknown, customerSegment: unknown): 'retai
   return 'retail';
 }
 
-function serializeCustomer(doc: CustomerDoc & { _id: { toString: () => string } }) {
+interface LinkedUserSummary {
+  fullName: string;
+  email: string;
+  phone: string;
+}
+
+function nonEmptyString(val: unknown): string {
+  return typeof val === 'string' && val.trim().length > 0 ? val.trim() : '';
+}
+
+function serializeCustomer(
+  doc: CustomerDoc & { _id: { toString: () => string } },
+  userById?: Map<string, LinkedUserSummary>
+) {
   const raw = doc as unknown as Record<string, unknown>;
-  const addresses = Array.isArray(raw.addresses) ? (raw.addresses as Array<Record<string, unknown>>) : [];
-  const primaryAddr = addresses[0];
-  const metrics = raw.metrics && typeof raw.metrics === 'object' ? (raw.metrics as Record<string, unknown>) : {};
-  const customerCode = String(raw.customerCode ?? raw.code ?? doc._id.toString().slice(-6).toUpperCase());
-  const name = String(
-    raw.name ??
-      primaryAddr?.fullName ??
-      primaryAddr?.name ??
-      customerCode
+  const addresses = Array.isArray(raw.addresses)
+    ? (raw.addresses as Array<Record<string, unknown>>)
+    : [];
+  const primaryAddr =
+    addresses.find((a) => a && a.isDefault === true) ?? addresses[0];
+  const metrics =
+    raw.metrics && typeof raw.metrics === 'object'
+      ? (raw.metrics as Record<string, unknown>)
+      : {};
+  const linkedUser = raw.userId ? userById?.get(String(raw.userId)) : undefined;
+  const customerCode = String(
+    raw.customerCode ?? raw.code ?? doc._id.toString().slice(-6).toUpperCase()
   );
-  const phone = String(raw.phone ?? primaryAddr?.phone ?? '');
-  const address = String(
-    raw.address ??
-      (primaryAddr
-        ? [primaryAddr.street, primaryAddr.ward, primaryAddr.district, primaryAddr.province]
-            .filter(Boolean)
-            .join(', ')
-        : '')
-  );
+
+  const name =
+    nonEmptyString(raw.name) ||
+    nonEmptyString(raw.fullName) ||
+    nonEmptyString(primaryAddr?.recipientName) ||
+    nonEmptyString(primaryAddr?.fullName) ||
+    nonEmptyString(primaryAddr?.name) ||
+    linkedUser?.fullName ||
+    customerCode;
+
+  const phone =
+    nonEmptyString(raw.phone) ||
+    nonEmptyString(primaryAddr?.phone) ||
+    linkedUser?.phone ||
+    '';
+
+  const email = nonEmptyString(raw.email) || linkedUser?.email || '';
+
+  const address =
+    nonEmptyString(raw.address) ||
+    (primaryAddr
+      ? [
+          primaryAddr.street,
+          primaryAddr.ward,
+          primaryAddr.district,
+          primaryAddr.city ?? primaryAddr.province,
+        ]
+          .map((part) => nonEmptyString(part))
+          .filter(Boolean)
+          .join(', ')
+      : '');
 
   return {
     id: doc._id.toString(),
     customerCode,
     name,
     phone,
-    email: String(raw.email ?? ''),
+    email,
     segment: normalizeSegment(raw.segment, raw.customerSegment),
+    segmentCode: nonEmptyString(raw.segmentCode).toUpperCase(),
+    hubUserId: nonEmptyString(raw.hubUserId),
+    loyaltyPoints: Math.max(0, Number(raw.loyaltyPoints ?? metrics.loyaltyPoints ?? 0) || 0),
     address,
     totalOrders: Number(raw.totalOrders ?? metrics.totalOrders ?? 0) || 0,
     totalSpent: Number(raw.totalSpent ?? metrics.totalSpent ?? 0) || 0,
-    note: String(raw.note ?? ''),
-    active: typeof raw.active === 'boolean' ? raw.active : typeof raw.isActive === 'boolean' ? raw.isActive : true,
+    note: nonEmptyString(raw.note),
+    active:
+      typeof raw.active === 'boolean'
+        ? raw.active
+        : typeof raw.isActive === 'boolean'
+          ? raw.isActive
+          : true,
     createdAt: formatDate(doc.createdAt),
   };
 }
@@ -74,12 +121,60 @@ export async function GET(req: NextRequest) {
 
   try {
     const Customer = getCustomerModel(conn);
-    const docs = await Customer.find().sort({ createdAt: -1 }).limit(300).lean();
+    const docs = await Customer.find({ isDeleted: { $ne: true } })
+      .sort({ createdAt: -1 })
+      .limit(300)
+      .lean();
+
+    const userObjectIds = Array.from(
+      new Set(
+        docs
+          .map((d) => {
+            const raw = d as unknown as Record<string, unknown>;
+            return raw.userId ? String(raw.userId) : '';
+          })
+          .filter((id) => Types.ObjectId.isValid(id))
+      )
+    ).map((id) => new Types.ObjectId(id));
+
+    const userById = new Map<string, LinkedUserSummary>();
+    if (userObjectIds.length > 0 && conn.db) {
+      try {
+        const users = await conn.db
+          .collection('users')
+          .find(
+            { _id: { $in: userObjectIds } },
+            { projection: { email: 1, username: 1, fullName: 1, name: 1, phone: 1, profile: 1 } }
+          )
+          .toArray();
+        for (const u of users) {
+          const profile =
+            u.profile && typeof u.profile === 'object'
+              ? (u.profile as Record<string, unknown>)
+              : {};
+          userById.set(String(u._id), {
+            fullName:
+              nonEmptyString(profile.fullName) ||
+              nonEmptyString(u.fullName) ||
+              nonEmptyString(u.name) ||
+              nonEmptyString(u.username),
+            email: nonEmptyString(u.email),
+            phone: nonEmptyString(profile.phone) || nonEmptyString(u.phone),
+          });
+        }
+      } catch {
+        // Legacy users collection is optional
+      }
+    }
+
     return NextResponse.json(
       {
         connected: true,
         items: docs.map((d) =>
-          serializeCustomer(d as unknown as CustomerDoc & { _id: { toString: () => string } })
+          serializeCustomer(
+            d as unknown as CustomerDoc & { _id: { toString: () => string } },
+            userById
+          )
         ),
       },
       { headers: baseHeaders }

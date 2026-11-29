@@ -8,25 +8,27 @@ Mọi AI coding agent và lập trình viên khi làm việc trên `tm-admin` **
 
 ---
 
-## 1. Nguyên tắc Tái sử dụng Component (Component Reuse First — BẮT BUỘC)
+## 1. Kiến trúc Frontend chuẩn (React + Tailwind CSS + shadcn/ui) & Tái sử dụng Component (BẮT BUỘC)
 
-1. **Ưu tiên dùng component sẵn có trước**:
-   - Trước khi viết UI mới, **BẮT BUỘC** kiểm tra và sử dụng các component đã có trong `components/tm-ui/` và `components/ui/`:
-     - **Layout & Shell**: `Page`, `BentoGrid`, `BentoCard`, `AppBackdrop`, `AppLoadingScreen`.
-     - **Danh sách & Thao tác**: `GridList` (`viewMode: 'list' | 'grid'`), `DropdownMenu`.
-     - **Overlays**: `ResponsiveModal`, `ConfirmModal`, `ResponsiveSlideover`, `BottomActionSheet`, `Dialog`, `Popover`.
-     - **Form & Editor**: `AppInput`, `AppPasswordInput`, `AppTextarea`, `AppSelect`, `Button`, `Switch`, `Tabs`, `Badge`, `RichTextEditor`.
-2. **Khi chưa có component phù hợp**:
-   - **Ưu tiên 1**: Convert từ mã nguồn sẵn có trong hệ sinh thái (`D:\Applications\tm-hub\app\components`, `D:\Applications\tm-platform\packages`, `D:\Applications\nuxt4-cms\app\components`) vào `components/tm-ui/`.
-   - **Ưu tiên 2**: Chỉ viết mới vào `components/tm-ui/` (hoặc `components/ui/`) khi cả hệ sinh thái chưa có, thiết kế theo pattern độc lập (`labels` prop + callbacks, không gán cứng `useI18n()` hay `apiFetch` vào UI primitive) để tái sử dụng cho nhiều app (`tm-admin`, `tm-site`, `tm-pos`).
-   - **Cấm** viết lặp lại markup modal, dropdown, password input, toolbar filter, hoặc bảng thủ công bên trong từng view nghiệp vụ.
+1. **Stack giao diện thống nhất cho toàn app (`React + Tailwind CSS + shadcn/ui`)**:
+   - Toàn bộ ứng dụng **BẮT BUỘC** xây dựng trên combo **React 19 + Tailwind CSS v4 + shadcn/ui** (`components.json`, Radix UI primitives, `class-variance-authority`, `cn()` từ `@/lib/utils`, icon từ `lucide-react`).
+   - **Tầng Primitive (`components/ui/`)**: Sử dụng và mở rộng đúng chuẩn **shadcn/ui** (`Card`, `Button`, `Badge`, `Tooltip`, `Dialog`, `DropdownMenu`, `Popover`, `Select`, `Switch`, `Tabs`, `Input`, `Textarea`, `Sonner`). Không viết CSS tùy biến rời rạc hay markup HTML lặp lại khi đã có primitive của shadcn/ui.
+   - **Tầng Composite (`components/tm-ui/`)**: Các component dùng chung theo layout hệ thống (`Page`, `BentoGrid`, `BentoCard`, `GridList`, `ResponsiveModal`, `ConfirmModal`, `ResponsiveSlideover`, `MediaPickerModal`, `RichTextEditor`) phải cấu thành từ các primitive của `components/ui/` (ví dụ `BentoCard` bọc trên `shadcn/ui Card`, luôn giữ padding chuẩn `p-4 sm:p-5` kể cả khi truyền `bodyClassName`).
+2. **Nguyên tắc Tái sử dụng Component (Component Reuse First)**:
+   - Trước khi viết UI mới, **BẮT BUỘC** kiểm tra và sử dụng các component đã có trong `components/ui/` và `components/tm-ui/`.
+   - **Ưu tiên 1**: Thêm component chuẩn từ **shadcn/ui** vào `components/ui/` hoặc tái sử dụng từ hệ sinh thái vào `components/tm-ui/`.
+   - **Ưu tiên 2**: Chỉ viết mới vào `components/tm-ui/` khi chưa có, thiết kế độc lập (`labels` prop hoặc `useI18n()` đồng bộ đầy đủ `vi`/`en`) và không viết cứng văn bản chưa dịch.
+   - **Cấm** viết lặp lại markup card, modal, dropdown, password input, toolbar filter, hoặc bảng thủ công bên trong từng view nghiệp vụ.
+3. **Giao diện gọn sạch, không vẽ vời**:
+   - Chỉ hiển thị thẻ thống kê, bộ lọc hoặc tùy chọn của các **nhà cung cấp / tích hợp đã kết nối hoặc đang có dữ liệu**; ẩn hoàn toàn các nhà cung cấp chưa kết nối để tránh rối giao diện.
+   - Mọi nhãn menu, tiêu đề trang, nút bấm, bộ lọc, hộp thoại và thông báo lỗi **BẮT BUỘC** đi qua từ điển i18n (`lib/i18n/messages.ts`) đầy đủ cả tiếng Việt (`vi`) và tiếng Anh (`en`).
 
 ---
 
 ## 2. Quy chuẩn Danh sách, Actions & Mobile Context Menu
 
 1. **Hiển thị danh sách (`GridList.tsx`)**:
-   - Toàn bộ trang danh sách dữ liệu **BẮT BUỘC** sử dụng `GridList` (`components/tm-ui/GridList.tsx`) hỗ trợ đầy đủ cả 2 chế độ **`viewMode: 'list' | 'grid'`**, kèm nút chuyển đổi trên toolbar `#right`.
+   - Toàn bộ trang danh sách dữ liệu **BẮT BUỘC** sử dụng `GridList` (`components/tm-ui/GridList.tsx`) hỗ trợ đầy đủ cả 2 chế độ **`viewMode: 'list' | 'grid'`**, kèm nút chuyển đổi `ViewModeToggle` dạng **icon + tooltip** (`shadcn/ui Tooltip`) trên toolbar `#right`.
    - Phần chân danh sách hiển thị tổng bản ghi và chỉ hiện spinner khi đang tải (`loading`), không để chữ thừa khi đã tải xong.
 2. **Dropdown Actions & Context Menu (Desktop + Mobile)**:
    - Mọi thao tác trên từng dòng/thẻ **LUÔN** sử dụng **Dropdown Actions** (`DropdownMenu` đặt ở cột cuối bên phải của hàng hoặc góc trên phải của card; ưu tiên icon + tooltip, gọn nhẹ).

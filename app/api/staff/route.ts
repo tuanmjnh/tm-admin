@@ -9,6 +9,11 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 function serializeStaff(doc: StaffDoc & { _id: { toString: () => string } }) {
+  const allowances = Array.isArray(doc.allowances) ? doc.allowances : [];
+  const computedAllowance =
+    allowances.length > 0
+      ? allowances.reduce((sum, item) => sum + (Number(item.amount) || 0), 0)
+      : (doc.allowance ?? 0);
   return {
     id: doc._id.toString(),
     staffCode: doc.staffCode,
@@ -17,8 +22,12 @@ function serializeStaff(doc: StaffDoc & { _id: { toString: () => string } }) {
     position: doc.position,
     phone: doc.phone ?? '',
     email: doc.email ?? '',
+    hubUserId: doc.hubUserId ?? '',
+    workStatus: doc.workStatus ?? 'official',
+    jobDescription: doc.jobDescription ?? '',
     baseSalary: doc.baseSalary ?? 0,
-    allowance: doc.allowance ?? 0,
+    allowance: computedAllowance,
+    allowances,
     workDays: doc.workDays ?? 26,
     status: doc.status,
     joinedAt: doc.joinedAt ?? '',
@@ -97,9 +106,15 @@ export async function POST(req: NextRequest) {
       today.getMonth() + 1
     ).padStart(2, '0')}/${today.getFullYear()}`;
 
+    const allowanceSum =
+      parsed.data.allowances && parsed.data.allowances.length > 0
+        ? parsed.data.allowances.reduce((sum, item) => sum + item.amount, 0)
+        : parsed.data.allowance;
+
     const created = await Staff.create({
       staffCode,
       ...parsed.data,
+      allowance: allowanceSum,
       joinedAt: parsed.data.joinedAt || fallbackJoin,
     });
 

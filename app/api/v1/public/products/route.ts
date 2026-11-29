@@ -2,10 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { resolveLocalized } from '@/lib/i18n/messages';
 import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
 import { getMongoConnection } from '@/server/db/mongodb';
-import { getLanguageModel } from '@/server/models/Language';
-import { mapToRecord } from '@/server/models/Post';
-import { getProductModel, type ProductDoc } from '@/server/models/Product';
-import { getSystemConfigModel } from '@/server/models/SystemConfig';
+import {
+  loadCompatLanguages,
+  loadCompatSystemConfig,
+} from '@/server/db/legacyCompat';
+import { getProductModel, serializeProduct } from '@/server/models/Product';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { checkRateLimit } from '@/server/security/rateLimit';
 import { localeCodeSchema } from '@/server/validation/schemas';
@@ -15,7 +16,9 @@ export const dynamic = 'force-dynamic';
 
 /**
  * Public read-only catalog API for TM-Site.
- * Returns only active products with locale-resolved names/descriptions and public pricing.
+ * Returns only active/out_of_stock products with locale-resolved names, descriptions,
+ * images (thumbnail + gallery), public pricing, variants, options, attributes, and SEO.
+ * Never exposes internal costPrice.
  */
 export async function GET(req: NextRequest) {
   const requestId = getRequestId(req);
@@ -59,8 +62,10 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const SystemConfig = getSystemConfigModel(conn);
-    const configDoc = await SystemConfig.findOne({ key: 'primary' }).lean();
+    const [{ config: configDoc }, languages] = await Promise.all([
+      loadCompatSystemConfig(conn),
+      loadCompatLanguages(conn, true),
+    ]);
     if (configDoc && configDoc.publishToWebsite === false) {
       return NextResponse.json(
         { error: 'Public API disabled' },
@@ -68,12 +73,16 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const Language = getLanguageModel(conn);
-    const defaultLang = await Language.findOne({ isDefault: true }).lean();
-    const defaultLocale = defaultLang?.code ?? 'vi';
+    const defaultLocale =
+      configDoc?.localization?.defaultSiteLocale ??
+      languages.find((l) => l.isDefault)?.code ??
+      'vi';
 
     const Product = getProductModel(conn);
-    const query: Record<string, unknown> = { status: { $in: ['active', 'out_of_stock'] } };
+    const query: Record<string, unknown> = {
+      status: { $in: ['active', 'out_of_stock'] },
+      isDeleted: { $ne: true },
+    };
     if (categoryId) {
       query.categoryId = categoryId;
     }
@@ -94,21 +103,47 @@ export async function GET(req: NextRequest) {
         limit,
         total,
         items: docs.map((d) => {
-          const doc = d as unknown as ProductDoc & { _id: { toString: () => string } };
+          const p = serializeProduct(
+            d as unknown as Record<string, unknown> & { _id: { toString: () => string } }
+          );
+          const resolvedName = resolveLocalized(p.name, locale, defaultLocale);
           return {
-            id: doc._id.toString(),
-            sku: doc.sku,
-            name: resolveLocalized(mapToRecord(doc.name), locale, defaultLocale),
-            slug: resolveLocalized(mapToRecord(doc.slug), locale, defaultLocale),
-            description: sanitizeRichHtml(
-              resolveLocalized(mapToRecord(doc.description), locale, defaultLocale)
-            ),
-            categoryId: doc.categoryId,
-            categoryName: doc.categoryName,
-            price: doc.price,
-            compareAtPrice: doc.compareAtPrice,
-            inStock: doc.stock > 0,
-            status: doc.status,
+            id: p.id,
+            sku: p.sku,
+            barcode: p.barcode,
+            uom: p.uom,
+            productType: p.productType,
+            name: resolvedName,
+            slug: resolveLocalized(p.slug, locale, defaultLocale),
+            description: sanitizeRichHtml(resolveLocalized(p.description, locale, defaultLocale)),
+            categoryId: p.categoryId,
+            categoryName: p.categoryName,
+            price: p.price,
+            compareAtPrice: p.compareAtPrice,
+            inStock: p.stock > 0,
+            stock: p.stock,
+            status: p.status,
+            thumbnail: p.thumbnail,
+            gallery: p.gallery,
+            tags: p.tags,
+            attributes: p.attributes,
+            options: p.options,
+            variants: p.variants.map((v) => ({
+              sku: v.sku,
+              barcode: v.barcode,
+              label: v.label,
+              attributes: v.attributes,
+              price: v.price,
+              compareAtPrice: v.compareAtPrice,
+              inStock: v.stock > 0,
+              stock: v.stock,
+              thumbnail: v.thumbnail,
+            })),
+            seo: {
+              metaTitle: resolveLocalized(p.seo.metaTitle, locale, defaultLocale) || resolvedName,
+              metaDescription: resolveLocalized(p.seo.metaDescription, locale, defaultLocale),
+              keywords: p.seo.keywords,
+            },
           };
         }),
       },

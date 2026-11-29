@@ -162,6 +162,63 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    if (data.type === 'transfer') {
+      const baseCode = buildMovementCode('transfer');
+      const [outEntry, inEntry] = await StockMovement.insertMany([
+        {
+          movementCode: `${baseCode}-OUT`,
+          type: 'transfer',
+          productId: data.productId,
+          productSku: data.productSku,
+          productName: data.productName,
+          warehouseId: data.warehouseId,
+          warehouseName: data.warehouseName,
+          toWarehouseId: data.toWarehouseId,
+          toWarehouseName: data.toWarehouseName,
+          quantityDelta: -data.quantity,
+          balanceAfter,
+          referenceCode: data.referenceCode || baseCode,
+          note: data.note || `Xuất điều chuyển sang ${data.toWarehouseName || data.toWarehouseId}`,
+          actor: data.actor || auth.user.displayName || 'Hệ thống',
+        },
+        {
+          movementCode: `${baseCode}-IN`,
+          type: 'transfer',
+          productId: data.productId,
+          productSku: data.productSku,
+          productName: data.productName,
+          warehouseId: data.toWarehouseId,
+          warehouseName: data.toWarehouseName || data.toWarehouseId,
+          toWarehouseId: data.warehouseId,
+          toWarehouseName: data.warehouseName,
+          quantityDelta: data.quantity,
+          balanceAfter,
+          referenceCode: data.referenceCode || baseCode,
+          note: data.note || `Nhận điều chuyển từ ${data.warehouseName}`,
+          actor: data.actor || auth.user.displayName || 'Hệ thống',
+        },
+      ]);
+
+      return NextResponse.json(
+        {
+          connected: true,
+          item: serializeStockMovement(
+            outEntry as unknown as StockMovementDoc & { _id: { toString: () => string } }
+          ),
+          pairedItems: [
+            serializeStockMovement(
+              outEntry as unknown as StockMovementDoc & { _id: { toString: () => string } }
+            ),
+            serializeStockMovement(
+              inEntry as unknown as StockMovementDoc & { _id: { toString: () => string } }
+            ),
+          ],
+          balanceAfter,
+        },
+        { status: 201, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
+      );
+    }
+
     const created = await StockMovement.create({
       movementCode: buildMovementCode(data.type),
       type: data.type,
@@ -170,13 +227,13 @@ export async function POST(req: NextRequest) {
       productName: data.productName,
       warehouseId: data.warehouseId,
       warehouseName: data.warehouseName,
-      toWarehouseId: data.type === 'transfer' ? data.toWarehouseId : '',
-      toWarehouseName: data.type === 'transfer' ? data.toWarehouseName : '',
+      toWarehouseId: '',
+      toWarehouseName: '',
       quantityDelta,
       balanceAfter,
       referenceCode: data.referenceCode,
       note: data.note,
-      actor: data.actor,
+      actor: data.actor || auth.user.displayName || 'Hệ thống',
     });
 
     return NextResponse.json(

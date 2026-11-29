@@ -1,0 +1,297 @@
+[
+  {
+    "name": "commerce",
+    "label": "Commerce",
+    "path": "/commerce",
+    "icon": "i-lucide-shopping-cart",
+    "sort": 4,
+    "isVisible": true,
+    "permissions": [],
+    "children": [
+      {
+        "name": "commerce-pos",
+        "label": "POS-Cashier",
+        "path": "/commerce/pos",
+        "icon": "i-lucide-monitor-check",
+        "sort": 1,
+        "isVisible": true,
+        "permissions": [
+          "GET:/api/v1/admin/products/items",
+          "POST:/api/v1/admin/products/items/list",
+          "POST:/api/v1/admin/products/categories/list",
+          "GET:/api/v1/admin/commerce/customers",
+          "GET:/api/v1/admin/commerce/pos",
+          "POST:/api/v1/admin/commerce/pos",
+          "GET:/api/v1/admin/system/data",
+          "POST:/api/v1/admin/system/data/list",
+          "POST:/api/v1/admin/commerce/customers/list",
+          "POST:/api/v1/admin/commerce/segments/list"
+        ],
+        "children": []
+      },
+      {
+        "name": "commerce-orders",
+        "label": "Orders",
+        "path": "/commerce/orders",
+        "icon": "i-lucide-receipt",
+        "sort": 2,
+        "isVisible": true,
+        "permissions": [
+          "GET:/api/v1/admin/commerce/orders",
+          "POST:/api/v1/admin/commerce/orders/list",
+          "GET:/api/v1/admin/system/data",
+          "POST:/api/v1/admin/system/data/list",
+          "POST:/api/v1/admin/commerce/customers/list",
+          "POST:/api/v1/admin/commerce/segments/list"
+        ],
+        "children": [
+          {
+            "name": "commerce-orders-create",
+            "label": "Create",
+            "icon": "i-lucide-plus",
+            "sort": 1,
+            "path": "/commerce/orders/create",
+            "isVisible": false,
+            "permissions": [
+              "POST:/api/v1/admin/commerce/orders",
+              "POST:/api/v1/admin/commerce/orders/check"
+            ]
+          },
+          {
+            "name": "commerce-orders-edit",
+            "label": "Edit",
+            "icon": "i-lucide-file-pen",
+            "sort": 2,
+            "path": "/commerce/orders/edit",
+            "isVisible": false,
+            "permissions": [
+              "PUT:/api/v1/admin/commerce/orders",
+              "GET:/api/v1/admin/commerce/orders",
+              "POST:/api/v1/admin/commerce/orders/return",
+              "POST:/api/v1/admin/commerce/orders/ship",
+              "POST:/api/v1/admin/shipping/rates",
+              "GET:/api/v1/admin/shipping/shipments",
+              "GET:/api/v1/admin/shipping/shipments/:id/track",
+              "POST:/api/v1/admin/shipping/shipments/:id/cancel"
+            ]
+          },
+          {
+            "name": "commerce-orders-delete",
+            "label": "Delete",
+            "icon": "i-lucide-trash-2",
+            "sort": 3,
+            "path": "/commerce/orders/delete",
+            "isVisible": false,
+            "permissions": [
+              "DELETE:/api/v1/admin/commerce/orders"
+            ]
+          },
+          {
+            "name": "commerce-orders-history",
+            "label": "History",
+            "path": "/commerce/orders/history",
+            "icon": "i-lucide-history",
+            "sort": 4,
+            "isVisible": false,
+            "permissions": [
+              "GET:/api/v1/admin/commerce/orders"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "commerce-quotations",
+        "label": "Quotations",
+        "path": "/commerce/quotations",
+        "icon": "i-lucide-file-text",
+        "sort": 3,
+        "isVisible": true,
+        "permissions": [
+          "GET:/api/v1/admin/commerce/quotations",
+          "POST:/api/v1/admin/commerce/quotations/list",
+          "POST:/api/v1/admin/commerce/quotations/product-search",
+          "POST:/api/v1/admin/products/categories/list",
+          "GET:/api/v1/admin/commerce/templates",
+          "POST:/api/v1/admin/commerce/templates",
+          "PUT:/api/v1/admin/commerce/templates/:id",
+          "DELETE:/api/v1/admin/commerce/templates/:id",
+          "GET:/api/v1/admin/commerce/customers",
+          "POST:/api/v1/admin/commerce/customers/list",
+          "GET:/api/v1/admin/inventory/warehouses",
+          "POST:/api/v1/admin/inventory/warehouses/list"
+        ],
+        "children": [
+          {
+            "name": "commerce-quotations-create",
+            "label": "Create",
+            "icon": "i-lucide-plus",
+            "sort": 1,
+            "path": "/commerce/quotations/create",
+            "isVisible": false,
+            "permissions": [
+              "POST:/api/v1/admin/commerce/quotations"
+            ]
+          },
+          {
+            "name": "commerce-quotations-detail",
+            "label": "Detail & Edit",
+            "icon": "i-lucide-edit-3",
+            "sort": 2,
+            "path": "/commerce/quotations/:id",
+            "isVisible": false,
+            "permissions": [
+              "GET:/api/v1/admin/commerce/quotations/:id",
+              "PUT:/api/v1/admin/commerce/quotations/:id",
+              "POST:/api/v1/admin/commerce/quotations/:id/convert",
+              "GET:/api/v1/admin/commerce/quotations/:id/history"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "commerce-customers",
+        "label": "Customers",
+        "path": "/commerce/customers",
+        "icon": "i-lucide-users",
+        "sort": 4,
+        "isVisible": true,
+        "permissions": [
+          "GET:/api/v1/admin/commerce/customers",
+          "POST:/api/v1/admin/commerce/customers/list",
+          "GET:/api/v1/admin/system/data",
+          "POST:/api/v1/admin/system/data/list"
+        ],
+        "children": [
+          {
+            "name": "commerce-customers-list-create",
+            "label": "Create",
+            "path": "/commerce/customers/create",
+            "icon": "i-lucide-plus",
+            "sort": 1,
+            "isVisible": false,
+            "permissions": [
+              "POST:/api/v1/admin/commerce/customers",
+              "POST:/api/v1/admin/commerce/customers/check"
+            ]
+          },
+          {
+            "name": "commerce-customers-list-edit",
+            "label": "Edit",
+            "path": "/commerce/customers/list/edit",
+            "icon": "i-lucide-file-pen",
+            "sort": 2,
+            "isVisible": false,
+            "permissions": [
+              "PUT:/api/v1/admin/commerce/customers"
+            ]
+          },
+          {
+            "name": "commerce-customers-list-trash",
+            "label": "Trash",
+            "path": "/commerce/customers/list/trash",
+            "icon": "i-lucide-trash",
+            "sort": 3,
+            "isVisible": false,
+            "permissions": [
+              "PATCH:/api/v1/admin/commerce/customers"
+            ]
+          },
+          {
+            "name": "commerce-customers-list-delete",
+            "label": "Delete",
+            "path": "/commerce/customers/list/delete",
+            "icon": "i-lucide-x",
+            "sort": 4,
+            "isVisible": false,
+            "permissions": [
+              "DELETE:/api/v1/admin/commerce/customers"
+            ]
+          },
+          {
+            "name": "commerce-customers-list-history",
+            "label": "History",
+            "path": "/commerce/customers/list/history",
+            "icon": "i-lucide-history",
+            "sort": 5,
+            "isVisible": false,
+            "permissions": [
+              "GET:/api/v1/admin/commerce/customers"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "commerce-segments",
+        "label": "Segments",
+        "path": "/commerce/segments",
+        "icon": "i-lucide-network",
+        "sort": 5,
+        "isVisible": true,
+        "permissions": [
+          "GET:/api/v1/admin/commerce/segments",
+          "POST:/api/v1/admin/commerce/segments/list",
+          "GET:/api/v1/admin/system/data",
+          "POST:/api/v1/admin/system/data/list"
+        ],
+        "children": [
+          {
+            "name": "commerce-segments-create",
+            "label": "Create",
+            "path": "/commerce/segments/create",
+            "icon": "i-lucide-plus",
+            "sort": 1,
+            "isVisible": false,
+            "permissions": [
+              "POST:/api/v1/admin/commerce/segments",
+              "POST:/api/v1/admin/commerce/segments/check"
+            ]
+          },
+          {
+            "name": "commerce-segments-edit",
+            "label": "Edit",
+            "path": "/commerce/segments/edit",
+            "icon": "i-lucide-file-pen",
+            "sort": 2,
+            "isVisible": false,
+            "permissions": [
+              "PUT:/api/v1/admin/commerce/segments"
+            ]
+          },
+          {
+            "name": "commerce-segments-trash",
+            "label": "Trash",
+            "path": "/commerce/segments/trash",
+            "icon": "i-lucide-trash",
+            "sort": 3,
+            "isVisible": false,
+            "permissions": [
+              "PATCH:/api/v1/admin/commerce/segments"
+            ]
+          },
+          {
+            "name": "commerce-segments-delete",
+            "label": "Delete",
+            "path": "/commerce/segments/delete",
+            "icon": "i-lucide-x",
+            "sort": 4,
+            "isVisible": false,
+            "permissions": [
+              "DELETE:/api/v1/admin/commerce/segments"
+            ]
+          },
+          {
+            "name": "commerce-segments-history",
+            "label": "History",
+            "path": "/commerce/segments/history",
+            "icon": "i-lucide-history",
+            "sort": 5,
+            "isVisible": false,
+            "permissions": [
+              "GET:/api/v1/admin/commerce/segments"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+]

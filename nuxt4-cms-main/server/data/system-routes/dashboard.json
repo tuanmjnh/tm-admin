@@ -1,0 +1,14 @@
+[
+  {
+    "name": "dashboard",
+    "label": "Dashboard",
+    "path": "/",
+    "icon": "i-lucide-layout-dashboard",
+    "sort": 1,
+    "permissions": [
+      "GET:/api/v1/admin/dashboard",
+      "GET:/api/v1/admin/system/data",
+      "POST:/api/v1/admin/system/data/list"
+    ]
+  }
+]

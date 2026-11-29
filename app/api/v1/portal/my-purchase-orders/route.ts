@@ -25,7 +25,7 @@ function formatDate(d: Date | string | null | undefined): string {
  */
 export async function GET(req: NextRequest) {
   const requestId = getRequestId(req);
-  const auth = requireAuthenticatedUser(req);
+  const auth = await requireAuthenticatedUser(req);
   if (!auth.ok) {
     auth.response.headers.set('X-Request-Id', requestId);
     return auth.response;
@@ -111,12 +111,19 @@ export async function GET(req: NextRequest) {
         supplierName: doc.supplierName,
         supplierCode: supplierCodeById.get(doc.supplierId) ?? matchedSuppliers[0]?.supplierCode ?? '',
         status: doc.status,
+        warehouseName: doc.warehouseName ?? '',
         total: doc.total ?? 0,
         receivedAt: doc.receivedAt ? formatDate(doc.receivedAt) : null,
         items: (doc.items ?? []).map((it) => ({
           sku: it.sku ?? '',
           productName: it.productName,
           quantity: it.quantity,
+          receivedQuantity:
+            it.receivedQuantity !== undefined
+              ? Math.min(it.quantity, Math.max(0, Number(it.receivedQuantity) || 0))
+              : doc.status === 'received'
+                ? it.quantity
+                : 0,
           unitCost: it.unitCost,
           lineTotal: it.lineTotal,
         })),

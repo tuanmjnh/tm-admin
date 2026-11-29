@@ -1,8 +1,24 @@
 'use client';
 
 import { apiFetch } from '@/lib/apiClient';
-import React, { useMemo, useState } from 'react';
-import { ChevronDown, Download, Edit3, Eye, FileJson, Filter, Plus, Trash2 } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  CalendarCheck2,
+  CheckCircle2,
+  ChevronDown,
+  Download,
+  Edit3,
+  Eye,
+  FileJson,
+  Filter,
+  Lock,
+  Plus,
+  ReceiptText,
+  RefreshCw,
+  Trash2,
+  Unlock,
+  Users,
+} from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { downloadCsv, downloadJson } from '@/lib/csvExport';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
@@ -10,10 +26,20 @@ import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
-import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
+import { ConfirmModal, ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
-import { computeMonthlyPayroll, formatVnd, type StaffItem } from '../types';
+import {
+  computeMonthlyPayroll,
+  formatVnd,
+  type AttendanceItem,
+  type FinanceTxItem,
+  type PayrollItem,
+  type StaffAllowanceItem,
+  type StaffItem,
+  type WarehouseItem,
+} from '../types';
+import { Button } from '@/components/ui/button';
 import { AppSelect } from '@/components/ui/select';
 import { AppInput } from '@/components/ui/input';
 import { AppTextarea } from '@/components/ui/textarea';
@@ -21,12 +47,22 @@ import { AppTextarea } from '@/components/ui/textarea';
 interface StaffViewProps {
   staff: StaffItem[];
   setStaff: React.Dispatch<React.SetStateAction<StaffItem[]>>;
+  warehouses?: WarehouseItem[];
+  setTransactions?: React.Dispatch<React.SetStateAction<FinanceTxItem[]>>;
   dbConnected: boolean;
   showToast: (msg: string) => void;
 }
 
-export function StaffView({ staff, setStaff, dbConnected, showToast }: StaffViewProps) {
+export function StaffView({
+  staff,
+  setStaff,
+  warehouses = [],
+  setTransactions,
+  dbConnected,
+  showToast,
+}: StaffViewProps) {
   const { locale, t } = useI18n();
+  const [subTab, setSubTab] = useState<'profiles' | 'attendance' | 'payroll'>('profiles');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | StaffItem['status']>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
@@ -40,13 +76,197 @@ export function StaffView({ staff, setStaff, dbConnected, showToast }: StaffView
   const [draftPos, setDraftPos] = useState('');
   const [draftPhone, setDraftPhone] = useState('');
   const [draftEmail, setDraftEmail] = useState('');
+  const [draftHubUserId, setDraftHubUserId] = useState('');
+  const [draftWorkStatus, setDraftWorkStatus] = useState<'probation' | 'official' | 'resigned'>('official');
+  const [draftJobDesc, setDraftJobDesc] = useState('');
   const [draftBaseSalary, setDraftBaseSalary] = useState<number>(12000000);
   const [draftAllowance, setDraftAllowance] = useState<number>(1000000);
+  const [draftAllowances, setDraftAllowances] = useState<StaffAllowanceItem[]>([]);
   const [draftWorkDays, setDraftWorkDays] = useState<number>(26);
   const [draftStatus, setDraftStatus] = useState<StaffItem['status']>('active');
   const [draftJoinedAt, setDraftJoinedAt] = useState('25/11/2026');
   const [draftNote, setDraftNote] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<StaffItem | null>(null);
+
+  // Attendance state
+  const todayIso = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const [attDate, setAttDate] = useState(todayIso);
+  const [attendances, setAttendances] = useState<AttendanceItem[]>([]);
+  const [attLoading, setAttLoading] = useState(false);
+  const [attStaffId, setAttStaffId] = useState('');
+  const [attShift, setAttShift] = useState<'full' | 'morning' | 'afternoon'>('full');
+  const [attStatus, setAttStatus] = useState<AttendanceItem['status']>('present');
+  const [attWarehouseId, setAttWarehouseId] = useState('');
+  const [attNote, setAttNote] = useState('');
+
+  // Payroll state
+  const nowDate = useMemo(() => new Date(), []);
+  const [prMonth, setPrMonth] = useState<number>(nowDate.getMonth() + 1);
+  const [prYear, setPrYear] = useState<number>(nowDate.getFullYear());
+  const [prStdDays, setPrStdDays] = useState<number>(26);
+  const [payrolls, setPayrolls] = useState<PayrollItem[]>([]);
+  const [prLoading, setPrLoading] = useState(false);
+  const [adjustTarget, setAdjustTarget] = useState<PayrollItem | null>(null);
+  const [adjBonus, setAdjBonus] = useState<number>(0);
+  const [adjDeduction, setAdjDeduction] = useState<number>(0);
+  const [adjNote, setAdjNote] = useState('');
+  const [payTarget, setPayTarget] = useState<PayrollItem | null>(null);
+  const [deletePayrollTarget, setDeletePayrollTarget] = useState<PayrollItem | null>(null);
+
+  const loadAttendances = useCallback(async () => {
+    setAttLoading(true);
+    try {
+      const res = await apiFetch(`/api/hr/attendances?date=${encodeURIComponent(attDate)}`);
+      if (res.ok) {
+        const data = await res.json();
+        setAttendances(Array.isArray(data.items) ? data.items : []);
+      }
+    } finally {
+      setAttLoading(false);
+    }
+  }, [attDate]);
+
+  const loadPayrolls = useCallback(async () => {
+    setPrLoading(true);
+    try {
+      const res = await apiFetch(`/api/hr/payrolls?month=${prMonth}&year=${prYear}`);
+      if (res.ok) {
+        const data = await res.json();
+        setPayrolls(Array.isArray(data.items) ? data.items : []);
+      }
+    } finally {
+      setPrLoading(false);
+    }
+  }, [prMonth, prYear]);
+
+  useEffect(() => {
+    if (subTab !== 'attendance') return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await apiFetch(`/api/hr/attendances?date=${encodeURIComponent(attDate)}`);
+        if (!cancelled && res.ok) {
+          const data = await res.json();
+          setAttendances(Array.isArray(data.items) ? data.items : []);
+        }
+      } finally {
+        if (!cancelled) setAttLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [subTab, attDate]);
+
+  useEffect(() => {
+    if (subTab !== 'payroll') return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await apiFetch(`/api/hr/payrolls?month=${prMonth}&year=${prYear}`);
+        if (!cancelled && res.ok) {
+          const data = await res.json();
+          setPayrolls(Array.isArray(data.items) ? data.items : []);
+        }
+      } finally {
+        if (!cancelled) setPrLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [subTab, prMonth, prYear]);
+
+  const handleSaveAttendance = async () => {
+    const targetStaffId = attStaffId || staff[0]?.id || '';
+    if (!targetStaffId) return;
+    const wh = warehouses.find((w) => w.id === attWarehouseId);
+    const res = await apiFetch('/api/hr/attendances', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        staffId: targetStaffId,
+        date: attDate,
+        shift: attShift,
+        status: attStatus,
+        warehouseId: wh?.id ?? '',
+        warehouseName: wh?.name ?? '',
+        note: attNote.trim(),
+      }),
+    });
+    if (res.ok) {
+      setAttNote('');
+      showToast(t('toastSavedAttendance'));
+      void loadAttendances();
+    }
+  };
+
+  const handleGeneratePayroll = async () => {
+    setPrLoading(true);
+    try {
+      const res = await apiFetch('/api/hr/payrolls', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ month: prMonth, year: prYear, standardWorkDays: prStdDays }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setPayrolls(Array.isArray(data.items) ? data.items : []);
+        showToast(t('toastGeneratedPayroll'));
+      }
+    } finally {
+      setPrLoading(false);
+    }
+  };
+
+  const handleSaveAdjustment = async () => {
+    if (!adjustTarget) return;
+    const res = await apiFetch(`/api/hr/payrolls/${adjustTarget.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        bonus: Math.max(0, Math.round(adjBonus)),
+        deduction: Math.max(0, Math.round(adjDeduction)),
+        note: adjNote.trim(),
+      }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.item) {
+        setPayrolls((prev) => prev.map((p) => (p.id === data.item.id ? data.item : p)));
+      }
+      setAdjustTarget(null);
+      showToast(t('toastUpdatedPayroll'));
+    }
+  };
+
+  const handleTransitionPayroll = async (item: PayrollItem, status: 'draft' | 'locked' | 'paid') => {
+    const res = await apiFetch(`/api/hr/payrolls/${item.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.item) {
+        setPayrolls((prev) => prev.map((p) => (p.id === data.item.id ? data.item : p)));
+      }
+      if (data.financeTransaction && setTransactions) {
+        setTransactions((prev) => [data.financeTransaction, ...prev]);
+      }
+      showToast(status === 'paid' ? t('toastPaidPayroll') : t('toastUpdatedPayroll'));
+    }
+  };
+
+  const handleDeletePayroll = async () => {
+    if (!deletePayrollTarget) return;
+    const res = await apiFetch(`/api/hr/payrolls/${deletePayrollTarget.id}`, { method: 'DELETE' });
+    if (res.ok) {
+      setPayrolls((prev) => prev.filter((p) => p.id !== deletePayrollTarget.id));
+      setDeletePayrollTarget(null);
+      showToast(t('toastDeletedPayroll'));
+    }
+  };
 
   const statusMeta: Record<StaffItem['status'], { text: string; color: string }> = {
     active: { text: t('staffStatusActive'), color: 'text-emerald-600 dark:text-emerald-400' },
@@ -61,8 +281,12 @@ export function StaffView({ staff, setStaff, dbConnected, showToast }: StaffView
     setDraftPos('');
     setDraftPhone('');
     setDraftEmail('');
+    setDraftHubUserId('');
+    setDraftWorkStatus('official');
+    setDraftJobDesc('');
     setDraftBaseSalary(12000000);
     setDraftAllowance(1000000);
+    setDraftAllowances([]);
     setDraftWorkDays(26);
     setDraftStatus('active');
     setDraftJoinedAt('25/11/2026');
@@ -78,8 +302,12 @@ export function StaffView({ staff, setStaff, dbConnected, showToast }: StaffView
     setDraftPos(item.position);
     setDraftPhone(item.phone);
     setDraftEmail(item.email);
+    setDraftHubUserId(item.hubUserId ?? '');
+    setDraftWorkStatus(item.workStatus ?? 'official');
+    setDraftJobDesc(item.jobDescription ?? '');
     setDraftBaseSalary(item.baseSalary);
     setDraftAllowance(item.allowance);
+    setDraftAllowances(Array.isArray(item.allowances) ? item.allowances : []);
     setDraftWorkDays(item.workDays);
     setDraftStatus(item.status);
     setDraftJoinedAt(item.joinedAt);
@@ -89,14 +317,25 @@ export function StaffView({ staff, setStaff, dbConnected, showToast }: StaffView
 
   const handleSave = async () => {
     if (!draftName.trim() || !draftDept.trim() || !draftPos.trim()) return;
+    const cleanedAllowances = draftAllowances
+      .filter((a) => a.title.trim())
+      .map((a) => ({ title: a.title.trim(), amount: Math.max(0, Math.round(a.amount)) }));
+    const effectiveAllowance =
+      cleanedAllowances.length > 0
+        ? cleanedAllowances.reduce((s, a) => s + a.amount, 0)
+        : Math.max(0, Math.round(draftAllowance));
     const payload = {
       fullName: draftName.trim(),
       department: draftDept.trim(),
       position: draftPos.trim(),
       phone: draftPhone.trim(),
       email: draftEmail.trim(),
+      hubUserId: draftHubUserId.trim(),
+      workStatus: draftWorkStatus,
+      jobDescription: draftJobDesc.trim(),
       baseSalary: Math.max(0, Math.round(draftBaseSalary)),
-      allowance: Math.max(0, Math.round(draftAllowance)),
+      allowance: effectiveAllowance,
+      allowances: cleanedAllowances,
       workDays: Math.min(31, Math.max(0, Math.round(draftWorkDays))),
       status: draftStatus,
       joinedAt: draftJoinedAt.trim() || '25/11/2026',
@@ -355,6 +594,335 @@ export function StaffView({ staff, setStaff, dbConnected, showToast }: StaffView
       }
     >
       <div className="space-y-4">
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--tm-hairline)] pb-2">
+          <Button
+            type="button"
+            size="sm"
+            variant={subTab === 'profiles' ? 'default' : 'ghost'}
+            onClick={() => setSubTab('profiles')}
+            className="gap-1.5"
+          >
+            <Users className="h-3.5 w-3.5" />
+            {t('hrTabProfiles')}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={subTab === 'attendance' ? 'default' : 'ghost'}
+            onClick={() => setSubTab('attendance')}
+            className="gap-1.5"
+          >
+            <CalendarCheck2 className="h-3.5 w-3.5" />
+            {t('hrTabAttendance')}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={subTab === 'payroll' ? 'default' : 'ghost'}
+            onClick={() => setSubTab('payroll')}
+            className="gap-1.5"
+          >
+            <ReceiptText className="h-3.5 w-3.5" />
+            {t('hrTabPayroll')}
+          </Button>
+        </div>
+
+        {subTab === 'attendance' && (
+          <div className="space-y-4">
+            <BentoGrid>
+              <BentoCard span={12} spanSm={6} title={t('hrTabAttendance')} bodyClassName="space-y-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-5">
+                  <label className="block">
+                    <span className="text-xs text-slate-600 dark:text-slate-300">
+                      {t('hrAttendanceDate')}
+                    </span>
+                    <AppInput
+                      type="date"
+                      value={attDate}
+                      onChange={(e) => setAttDate(e.target.value)}
+                      className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-xs text-slate-600 dark:text-slate-300">{t('colStaff')}</span>
+                    <AppSelect
+                      value={attStaffId || staff[0]?.id || ''}
+                      onValueChange={setAttStaffId}
+                      className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+                    >
+                      {staff.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.staffCode} · {s.fullName}
+                        </option>
+                      ))}
+                    </AppSelect>
+                  </label>
+                  <label className="block">
+                    <span className="text-xs text-slate-600 dark:text-slate-300">
+                      {t('hrAttendanceShift')}
+                    </span>
+                    <AppSelect
+                      value={attShift}
+                      onValueChange={(v) => setAttShift(v as 'full' | 'morning' | 'afternoon')}
+                      className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+                    >
+                      <option value="full">{t('hrShiftFull')}</option>
+                      <option value="morning">{t('hrShiftMorning')}</option>
+                      <option value="afternoon">{t('hrShiftAfternoon')}</option>
+                    </AppSelect>
+                  </label>
+                  <label className="block">
+                    <span className="text-xs text-slate-600 dark:text-slate-300">
+                      {t('hrAttendanceStatus')}
+                    </span>
+                    <AppSelect
+                      value={attStatus}
+                      onValueChange={(v) => setAttStatus(v as AttendanceItem['status'])}
+                      className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+                    >
+                      <option value="present">{t('hrAttPresent')}</option>
+                      <option value="late">{t('hrAttLate')}</option>
+                      <option value="half_day">{t('hrAttHalfDay')}</option>
+                      <option value="leave_paid">{t('hrAttLeavePaid')}</option>
+                      <option value="leave_unpaid">{t('hrAttLeaveUnpaid')}</option>
+                      <option value="absent">{t('hrAttAbsent')}</option>
+                    </AppSelect>
+                  </label>
+                  <label className="block">
+                    <span className="text-xs text-slate-600 dark:text-slate-300">
+                      {t('hrAttendanceBranch')}
+                    </span>
+                    <AppSelect
+                      value={attWarehouseId}
+                      onValueChange={setAttWarehouseId}
+                      className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+                    >
+                      <option value="">—</option>
+                      {warehouses.map((w) => (
+                        <option key={w.id} value={w.id}>
+                          {w.name}
+                        </option>
+                      ))}
+                    </AppSelect>
+                  </label>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <AppInput
+                    value={attNote}
+                    onChange={(e) => setAttNote(e.target.value)}
+                    placeholder={t('fieldOrderNote')}
+                    className="h-8 max-w-sm rounded-lg border border-slate-200 bg-white px-3 text-xs dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+                  />
+                  <Button type="button" size="sm" onClick={() => void handleSaveAttendance()}>
+                    {t('hrAttendanceSave')}
+                  </Button>
+                </div>
+              </BentoCard>
+            </BentoGrid>
+
+            <BentoCard span={12} spanSm={6} bodyClassName="space-y-2">
+              {attLoading ? (
+                <p className="text-xs text-slate-500">{t('loading')}</p>
+              ) : attendances.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {t('hrAttendanceEmpty')}
+                </p>
+              ) : (
+                attendances.map((a) => (
+                  <div
+                    key={a.id}
+                    className="flex items-center justify-between gap-3 rounded-md border border-[var(--tm-hairline)] p-2.5 text-xs"
+                  >
+                    <div>
+                      <div className="font-medium text-slate-900 dark:text-slate-100">
+                        {a.staffName}{' '}
+                        <span className="font-mono text-[11px] text-slate-500">
+                          ({a.staffCode})
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {a.date} · {a.shift} · {a.warehouseName || a.department}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <span className="font-mono tabular-nums text-indigo-600 dark:text-indigo-400">
+                        {a.workUnits} {t('hrAttendanceWorkUnits')}
+                      </span>
+                      <span className="text-slate-600 dark:text-slate-300">{a.status}</span>
+                    </div>
+                  </div>
+                ))
+              )}
+            </BentoCard>
+          </div>
+        )}
+
+        {subTab === 'payroll' && (
+          <div className="space-y-4">
+            <BentoCard span={12} spanSm={6} bodyClassName="flex flex-wrap items-end justify-between gap-3">
+              <div className="flex flex-wrap items-end gap-3">
+                <label className="block">
+                  <span className="text-xs text-slate-600 dark:text-slate-300">
+                    {t('hrPayrollMonth')}
+                  </span>
+                  <AppInput
+                    type="number"
+                    min={1}
+                    max={12}
+                    value={prMonth}
+                    onChange={(e) => setPrMonth(Math.min(12, Math.max(1, Number(e.target.value) || 1)))}
+                    className="mt-1 h-8 w-20 rounded-lg border border-slate-200 bg-white px-2.5 font-mono text-xs dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-xs text-slate-600 dark:text-slate-300">
+                    {t('hrPayrollYear')}
+                  </span>
+                  <AppInput
+                    type="number"
+                    min={2020}
+                    max={2100}
+                    value={prYear}
+                    onChange={(e) => setPrYear(Number(e.target.value) || nowDate.getFullYear())}
+                    className="mt-1 h-8 w-24 rounded-lg border border-slate-200 bg-white px-2.5 font-mono text-xs dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-xs text-slate-600 dark:text-slate-300">
+                    {t('hrPayrollStdDays')}
+                  </span>
+                  <AppInput
+                    type="number"
+                    min={1}
+                    max={31}
+                    value={prStdDays}
+                    onChange={(e) => setPrStdDays(Number(e.target.value) || 26)}
+                    className="mt-1 h-8 w-20 rounded-lg border border-slate-200 bg-white px-2.5 font-mono text-xs dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+                  />
+                </label>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => void handleGeneratePayroll()}
+                disabled={prLoading}
+                className="gap-1.5"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                {t('hrPayrollGenerate')}
+              </Button>
+            </BentoCard>
+
+            <BentoCard span={12} spanSm={6} bodyClassName="space-y-2.5">
+              {prLoading ? (
+                <p className="text-xs text-slate-500">{t('loading')}</p>
+              ) : payrolls.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400">{t('hrPayrollEmpty')}</p>
+              ) : (
+                payrolls.map((p) => (
+                  <div
+                    key={p.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-[var(--tm-hairline)] p-3 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-medium text-slate-900 dark:text-slate-100">
+                        {p.staffName}{' '}
+                        <span className="font-mono text-[11px] text-slate-500">({p.code})</span>
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                        {p.actualWorkDays}/{p.standardWorkDays}d · {t('fieldAllowance')}:{' '}
+                        {formatVnd(p.allowancesTotal, locale)} · +{formatVnd(p.bonus, locale)} / -
+                        {formatVnd(p.deduction, locale)}
+                        {p.financeTxCode ? ` · ${p.financeTxCode}` : ''}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-sm font-medium tabular-nums text-slate-900 dark:text-white">
+                        {formatVnd(p.netSalary, locale)}
+                      </span>
+                      <span
+                        className={cn(
+                          'rounded px-2 py-0.5 text-[11px]',
+                          p.status === 'paid'
+                            ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                            : p.status === 'locked'
+                              ? 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400'
+                              : 'bg-slate-500/10 text-slate-600 dark:text-slate-300'
+                        )}
+                      >
+                        {p.status === 'paid'
+                          ? t('hrPayrollStatusPaid')
+                          : p.status === 'locked'
+                            ? t('hrPayrollStatusLocked')
+                            : t('hrPayrollStatusDraft')}
+                      </span>
+                      {p.status === 'draft' && (
+                        <>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              setAdjustTarget(p);
+                              setAdjBonus(p.bonus);
+                              setAdjDeduction(p.deduction);
+                              setAdjNote(p.note);
+                            }}
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => void handleTransitionPayroll(p, 'locked')}
+                            title={t('hrPayrollLockAction')}
+                          >
+                            <Lock className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant="ghost"
+                            className="h-8 w-8 text-rose-500"
+                            onClick={() => setDeletePayrollTarget(p)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </>
+                      )}
+                      {p.status === 'locked' && (
+                        <>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => void handleTransitionPayroll(p, 'draft')}
+                            title={t('hrPayrollUnlockAction')}
+                          >
+                            <Unlock className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            onClick={() => setPayTarget(p)}
+                            className="gap-1"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            {t('hrPayrollPayAction')}
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </BentoCard>
+          </div>
+        )}
+
+        {subTab === 'profiles' && (
+        <>
         <BentoGrid>
           <BentoCard span={4} spanSm={3} blur>
             <div className="pt-3.5">
@@ -443,6 +1011,8 @@ export function StaffView({ staff, setStaff, dbConnected, showToast }: StaffView
             </article>
           )}
         />
+        </>
+        )}
       </div>
 
       {/* Staff Detail Slideover */}
@@ -678,6 +1248,102 @@ export function StaffView({ staff, setStaff, dbConnected, showToast }: StaffView
               className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
             />
           </label>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {t('hrFieldWorkStatus')}
+              </span>
+              <AppSelect
+                value={draftWorkStatus}
+                onChange={(e) =>
+                  setDraftWorkStatus(e.target.value as 'probation' | 'official' | 'resigned')
+                }
+                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+              >
+                <option value="official">{t('hrWorkOfficial')}</option>
+                <option value="probation">{t('hrWorkProbation')}</option>
+                <option value="resigned">{t('hrWorkResigned')}</option>
+              </AppSelect>
+            </label>
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {t('fieldHubUserId')}
+              </span>
+              <AppInput
+                type="text"
+                value={draftHubUserId}
+                onChange={(e) => setDraftHubUserId(e.target.value)}
+                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+              />
+            </label>
+          </div>
+          <div className="space-y-2 rounded-lg border border-[var(--tm-hairline)] p-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {t('hrFieldAllowancesList')}
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  setDraftAllowances((prev) => [...prev, { title: '', amount: 500000 }])
+                }
+              >
+                <Plus className="mr-1 h-3 w-3" />
+                {t('hrAddAllowance')}
+              </Button>
+            </div>
+            {draftAllowances.map((al, idx) => (
+              <div key={idx} className="flex items-center gap-2">
+                <AppInput
+                  value={al.title}
+                  placeholder={t('hrAllowanceTitle')}
+                  onChange={(e) =>
+                    setDraftAllowances((prev) =>
+                      prev.map((x, i) => (i === idx ? { ...x, title: e.target.value } : x))
+                    )
+                  }
+                  className="h-8 flex-1 rounded-md border border-slate-200 bg-white px-2.5 text-xs dark:border-white/10 dark:bg-[#0d1017]"
+                />
+                <AppInput
+                  type="number"
+                  min={0}
+                  value={al.amount}
+                  onChange={(e) =>
+                    setDraftAllowances((prev) =>
+                      prev.map((x, i) =>
+                        i === idx ? { ...x, amount: Number(e.target.value) || 0 } : x
+                      )
+                    )
+                  }
+                  className="h-8 w-28 rounded-md border border-slate-200 bg-white px-2 font-mono text-xs dark:border-white/10 dark:bg-[#0d1017]"
+                />
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  className="h-8 w-8 shrink-0 text-rose-500"
+                  onClick={() =>
+                    setDraftAllowances((prev) => prev.filter((_, i) => i !== idx))
+                  }
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            ))}
+          </div>
+          <label className="block">
+            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              {t('hrFieldJobDesc')}
+            </span>
+            <AppTextarea
+              rows={2}
+              value={draftJobDesc}
+              onChange={(e) => setDraftJobDesc(e.target.value)}
+              className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white p-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+            />
+          </label>
           <label className="block">
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t('fieldOrderNote')}
@@ -691,6 +1357,80 @@ export function StaffView({ staff, setStaff, dbConnected, showToast }: StaffView
           </label>
         </div>
       </ResponsiveSlideover>
+
+      {/* Adjust Payroll Bonus & Deduction Modal */}
+      <ResponsiveModal
+        open={Boolean(adjustTarget)}
+        onClose={() => setAdjustTarget(null)}
+        title={t('hrPayrollAdjustTitle')}
+        description={adjustTarget ? `${adjustTarget.staffName} (${adjustTarget.code})` : undefined}
+        size="sm"
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => setAdjustTarget(null)}>
+              {t('cancel')}
+            </Button>
+            <Button type="button" size="sm" onClick={() => void handleSaveAdjustment()}>
+              {t('save')}
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-3">
+          <label className="block">
+            <span className="text-xs text-slate-600 dark:text-slate-300">{t('hrPayrollBonus')}</span>
+            <AppInput
+              type="number"
+              min={0}
+              value={adjBonus}
+              onChange={(e) => setAdjBonus(Number(e.target.value) || 0)}
+              className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs dark:border-white/10 dark:bg-[#0d1017]"
+            />
+          </label>
+          <label className="block">
+            <span className="text-xs text-slate-600 dark:text-slate-300">
+              {t('hrPayrollDeduction')}
+            </span>
+            <AppInput
+              type="number"
+              min={0}
+              value={adjDeduction}
+              onChange={(e) => setAdjDeduction(Number(e.target.value) || 0)}
+              className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs dark:border-white/10 dark:bg-[#0d1017]"
+            />
+          </label>
+          <label className="block">
+            <span className="text-xs text-slate-600 dark:text-slate-300">{t('fieldOrderNote')}</span>
+            <AppTextarea
+              rows={2}
+              value={adjNote}
+              onChange={(e) => setAdjNote(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2.5 text-xs dark:border-white/10 dark:bg-[#0d1017]"
+            />
+          </label>
+        </div>
+      </ResponsiveModal>
+
+      <ConfirmModal
+        open={Boolean(payTarget)}
+        onClose={() => setPayTarget(null)}
+        onConfirm={() => {
+          if (payTarget) void handleTransitionPayroll(payTarget, 'paid');
+        }}
+        title={t('hrPayrollPayConfirmTitle')}
+        message={t('hrPayrollPayConfirmDesc')}
+        confirmLabel={t('hrPayrollPayAction')}
+      />
+
+      <ConfirmModal
+        open={Boolean(deletePayrollTarget)}
+        onClose={() => setDeletePayrollTarget(null)}
+        onConfirm={() => void handleDeletePayroll()}
+        title={t('hrPayrollDeleteConfirmTitle')}
+        message={t('hrPayrollDeleteConfirmDesc')}
+        confirmLabel={t('deleteConfirmBtn')}
+        danger
+      />
 
       <ConfirmModal
         open={Boolean(deleteTarget)}

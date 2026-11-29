@@ -1,17 +1,19 @@
 'use client';
 
 import { apiFetch } from '@/lib/apiClient';
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
   CheckCircle2,
   ChevronDown,
+  CreditCard,
   Download,
   Edit3,
   FileJson,
   Filter,
   Trash2,
+  Wallet,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { downloadCsv, downloadJson } from '@/lib/csvExport';
@@ -20,10 +22,17 @@ import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
-import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
+import { ConfirmModal, ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
-import { formatVnd, type FinanceTxItem } from '../types';
+import {
+  formatVnd,
+  type FinanceDebtsData,
+  type FinanceTxItem,
+  type OrderItem,
+  type SupplierItem,
+} from '../types';
+import { Button } from '@/components/ui/button';
 import { AppSelect } from '@/components/ui/select';
 import { AppInput } from '@/components/ui/input';
 import { AppTextarea } from '@/components/ui/textarea';
@@ -31,6 +40,10 @@ import { AppTextarea } from '@/components/ui/textarea';
 interface FinanceViewProps {
   transactions: FinanceTxItem[];
   setTransactions: React.Dispatch<React.SetStateAction<FinanceTxItem[]>>;
+  orders?: OrderItem[];
+  setOrders?: React.Dispatch<React.SetStateAction<OrderItem[]>>;
+  suppliers?: SupplierItem[];
+  setSuppliers?: React.Dispatch<React.SetStateAction<SupplierItem[]>>;
   dbConnected: boolean;
   showToast: (msg: string) => void;
 }
@@ -38,13 +51,123 @@ interface FinanceViewProps {
 export function FinanceView({
   transactions,
   setTransactions,
+  setOrders,
+  setSuppliers,
   dbConnected,
   showToast,
 }: FinanceViewProps) {
   const { locale, t } = useI18n();
+  const [subTab, setSubTab] = useState<'cashbook' | 'debts'>('cashbook');
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'income' | 'expense'>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
+
+  // Debts & partial payment state
+  const [debts, setDebts] = useState<FinanceDebtsData | null>(null);
+  const [debtsLoading, setDebtsLoading] = useState(false);
+  const [payModal, setPayModal] = useState<{
+    targetType: 'order' | 'supplier';
+    targetId: string;
+    label: string;
+    maxAmount: number;
+  } | null>(null);
+  const [payAmount, setPayAmount] = useState<number>(0);
+  const [payMethod, setPayMethod] = useState<FinanceTxItem['paymentMethod']>('bank_transfer');
+  const [payNote, setPayNote] = useState('');
+  const [paySubmitting, setPaySubmitting] = useState(false);
+
+  const loadDebts = useCallback(async () => {
+    setDebtsLoading(true);
+    try {
+      const res = await apiFetch('/api/finance/debts');
+      if (res.ok) {
+        const data = (await res.json()) as FinanceDebtsData;
+        setDebts(data);
+      }
+    } finally {
+      setDebtsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (subTab !== 'debts') return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await apiFetch('/api/finance/debts');
+        if (!cancelled && res.ok) {
+          const data = (await res.json()) as FinanceDebtsData;
+          setDebts(data);
+        }
+      } finally {
+        if (!cancelled) setDebtsLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [subTab]);
+
+  const openPaymentModal = (
+    targetType: 'order' | 'supplier',
+    targetId: string,
+    label: string,
+    maxAmount: number
+  ) => {
+    setPayModal({ targetType, targetId, label, maxAmount });
+    setPayAmount(maxAmount);
+    setPayMethod('bank_transfer');
+    setPayNote('');
+  };
+
+  const handleRecordPayment = async () => {
+    if (!payModal || payAmount <= 0) return;
+    setPaySubmitting(true);
+    try {
+      const res = await apiFetch('/api/finance/payments', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          targetType: payModal.targetType,
+          targetId: payModal.targetId,
+          amount: Math.min(Math.round(payAmount), payModal.maxAmount),
+          paymentMethod: payMethod,
+          note: payNote.trim(),
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.transaction) {
+          setTransactions((prev) => [data.transaction, ...prev]);
+        }
+        if (data.order && setOrders) {
+          setOrders((prev) =>
+            prev.map((o) =>
+              o.id === data.order.id
+                ? {
+                    ...o,
+                    paidAmount: data.order.paidAmount,
+                    paymentStatus: data.order.paymentStatus,
+                  }
+                : o
+            )
+          );
+        }
+        if (data.supplier && setSuppliers) {
+          setSuppliers((prev) =>
+            prev.map((s) =>
+              s.id === data.supplier.id ? { ...s, debtBalance: data.supplier.debtBalance } : s
+            )
+          );
+        }
+        setPayModal(null);
+        showToast(t('toastRecordedPayment'));
+        void loadDebts();
+      }
+    } finally {
+      setPaySubmitting(false);
+    }
+  };
 
   // Form Slideover
   const [formOpen, setFormOpen] = useState(false);
@@ -414,6 +537,153 @@ export function FinanceView({
       }
     >
       <div className="space-y-4">
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--tm-hairline)] pb-2">
+          <Button
+            type="button"
+            size="sm"
+            variant={subTab === 'cashbook' ? 'default' : 'ghost'}
+            onClick={() => setSubTab('cashbook')}
+            className="gap-1.5"
+          >
+            <Wallet className="h-3.5 w-3.5" />
+            {t('financeTabCashbook')}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={subTab === 'debts' ? 'default' : 'ghost'}
+            onClick={() => setSubTab('debts')}
+            className="gap-1.5"
+          >
+            <CreditCard className="h-3.5 w-3.5" />
+            {t('financeTabDebts')}
+          </Button>
+        </div>
+
+        {subTab === 'debts' ? (
+          <div className="space-y-4">
+            <BentoGrid>
+              <BentoCard span={4} spanSm={3} blur>
+                <div className="pt-2">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {t('financeDebtKpiReceivable')}
+                  </p>
+                  <p className="mt-1 font-mono text-xl font-medium tabular-nums text-emerald-600 dark:text-emerald-400">
+                    {formatVnd(debts?.summary.totalReceivables ?? 0, locale)}
+                  </p>
+                </div>
+              </BentoCard>
+              <BentoCard span={4} spanSm={3} blur>
+                <div className="pt-2">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {t('financeDebtKpiPayable')}
+                  </p>
+                  <p className="mt-1 font-mono text-xl font-medium tabular-nums text-rose-600 dark:text-rose-400">
+                    {formatVnd(debts?.summary.totalPayables ?? 0, locale)}
+                  </p>
+                </div>
+              </BentoCard>
+              <BentoCard span={4} spanSm={6} blur>
+                <div className="pt-2">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {t('financeDebtKpiNet')}
+                  </p>
+                  <p className="mt-1 font-mono text-xl font-medium tabular-nums text-slate-900 dark:text-white">
+                    {formatVnd(debts?.summary.netPosition ?? 0, locale)}
+                  </p>
+                </div>
+              </BentoCard>
+            </BentoGrid>
+
+            <BentoGrid>
+              <BentoCard span={6} spanSm={6} title={t('financeDebtSectionAR')} bodyClassName="space-y-2.5">
+                {debtsLoading ? (
+                  <p className="text-xs text-slate-500">{t('loading')}</p>
+                ) : !debts || debts.receivables.length === 0 ? (
+                  <p className="text-xs text-slate-500 dark:text-slate-400">{t('financeEmptyAR')}</p>
+                ) : (
+                  debts.receivables.map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex items-center justify-between gap-3 rounded-md border border-[var(--tm-hairline)] p-3 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-mono font-medium text-slate-900 dark:text-slate-100">
+                          {item.orderCode} · {item.customerName}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                          {t('financePaidSoFar')}:{' '}
+                          <span className="font-mono tabular-nums">
+                            {formatVnd(item.paidAmount, locale)}
+                          </span>{' '}
+                          / {formatVnd(item.total, locale)} · {t('financeRemainingBalance')}:{' '}
+                          <span className="font-mono font-medium tabular-nums text-amber-600 dark:text-amber-400">
+                            {formatVnd(item.remaining, locale)}
+                          </span>
+                        </div>
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          openPaymentModal(
+                            'order',
+                            item.id,
+                            `${item.orderCode} · ${item.customerName}`,
+                            item.remaining
+                          )
+                        }
+                      >
+                        {t('financeRecordPayment')}
+                      </Button>
+                    </div>
+                  ))
+                )}
+              </BentoCard>
+
+              <BentoCard span={6} spanSm={6} title={t('financeDebtSectionAP')} bodyClassName="space-y-2.5">
+                {debtsLoading ? (
+                  <p className="text-xs text-slate-500">{t('loading')}</p>
+                ) : !debts || debts.payables.length === 0 ? (
+                  <p className="text-xs text-slate-500 dark:text-slate-400">{t('financeEmptyAP')}</p>
+                ) : (
+                  debts.payables.map((sup) => (
+                    <div
+                      key={sup.id}
+                      className="flex items-center justify-between gap-3 rounded-md border border-[var(--tm-hairline)] p-3 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate font-medium text-slate-900 dark:text-slate-100">
+                          {sup.name}
+                        </div>
+                        <div className="mt-0.5 font-mono text-[11px] text-rose-600 dark:text-rose-400 tabular-nums">
+                          {sup.supplierCode} · {formatVnd(sup.debtBalance, locale)}
+                        </div>
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          openPaymentModal(
+                            'supplier',
+                            sup.id,
+                            `${sup.supplierCode} · ${sup.name}`,
+                            sup.debtBalance
+                          )
+                        }
+                      >
+                        {t('financeSettleDebt')}
+                      </Button>
+                    </div>
+                  ))
+                )}
+              </BentoCard>
+            </BentoGrid>
+          </div>
+        ) : (
+        <>
         <BentoGrid>
           <BentoCard span={3} spanSm={3} blur>
             <div className="pt-3.5">
@@ -535,7 +805,78 @@ export function FinanceView({
             </article>
           )}
         />
+        </>
+        )}
       </div>
+
+      {/* Record Order / Supplier Payment Modal */}
+      <ResponsiveModal
+        open={Boolean(payModal)}
+        onClose={() => setPayModal(null)}
+        title={
+          payModal?.targetType === 'order'
+            ? t('financePaymentModalOrder')
+            : t('financePaymentModalSupplier')
+        }
+        description={payModal?.label}
+        size="sm"
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => setPayModal(null)}>
+              {t('cancel')}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={paySubmitting || payAmount <= 0}
+              onClick={() => void handleRecordPayment()}
+            >
+              {t('confirm')}
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-3">
+          <label className="block">
+            <span className="text-xs text-slate-600 dark:text-slate-300">
+              {t('financePaymentAmount')} (max {formatVnd(payModal?.maxAmount ?? 0, locale)})
+            </span>
+            <AppInput
+              type="number"
+              min={1}
+              max={payModal?.maxAmount ?? undefined}
+              value={payAmount}
+              onChange={(e) => setPayAmount(Number(e.target.value) || 0)}
+              className="mt-1.5 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-sm tabular-nums text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+            />
+          </label>
+          <label className="block">
+            <span className="text-xs text-slate-600 dark:text-slate-300">
+              {t('fieldPaymentMethod')}
+            </span>
+            <AppSelect
+              value={payMethod}
+              onChange={(e) => setPayMethod(e.target.value as FinanceTxItem['paymentMethod'])}
+              className="mt-1.5 h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+            >
+              <option value="bank_transfer">{t('payMethodBank')}</option>
+              <option value="cash">{t('payMethodCash')}</option>
+              <option value="card">{t('payMethodCard')}</option>
+            </AppSelect>
+          </label>
+          <label className="block">
+            <span className="text-xs text-slate-600 dark:text-slate-300">
+              {t('fieldOrderNote')}
+            </span>
+            <AppTextarea
+              rows={2}
+              value={payNote}
+              onChange={(e) => setPayNote(e.target.value)}
+              className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white p-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+            />
+          </label>
+        </div>
+      </ResponsiveModal>
 
       {/* Create / Edit Transaction Slideover */}
       <ResponsiveSlideover

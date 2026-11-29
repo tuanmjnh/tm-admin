@@ -5,7 +5,6 @@ import { getMongoConnection } from '@/server/db/mongodb';
 import { getAccountModel, type AccountDoc } from '@/server/models/Account';
 import { getAuditLogModel } from '@/server/models/AuditLog';
 import { invalidateWorkspaceAuthCache, requirePermission } from '@/server/auth/guard';
-import { hashPassword } from '@/server/auth/session';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { checkRateLimit } from '@/server/security/rateLimit';
 
@@ -24,7 +23,6 @@ const updateAccountSchema = z.object({
   role: z.enum(['admin', 'staff', 'customer', 'supplier']).optional(),
   linkedEntityCode: z.string().trim().max(40).optional(),
   active: z.boolean().optional(),
-  newPassword: z.string().min(8).max(128).optional(),
 });
 
 function toAccountDto(doc: AccountDoc & { _id: { toString: () => string } }) {
@@ -56,7 +54,7 @@ export async function PATCH(
     );
   }
 
-  const auth = requirePermission(req, 'settings', 'edit');
+  const auth = await requirePermission(req, 'settings', 'edit');
   if (!auth.ok) {
     auth.response.headers.set('X-Request-Id', requestId);
     auth.response.headers.set('Cache-Control', 'no-store');
@@ -76,6 +74,13 @@ export async function PATCH(
     body = await req.json();
   } catch {
     return NextResponse.json({ error: 'Invalid JSON payload' }, { status: 400, headers: baseHeaders });
+  }
+
+  if (body && typeof body === 'object' && 'newPassword' in (body as Record<string, unknown>)) {
+    return NextResponse.json(
+      { error: 'Passwords are managed centrally in TM-Hub and cannot be modified here.' },
+      { status: 400, headers: baseHeaders }
+    );
   }
 
   const parsed = updateAccountSchema.safeParse(body);
@@ -103,26 +108,6 @@ export async function PATCH(
       return NextResponse.json({ error: 'Account not found' }, { status: 404, headers: baseHeaders });
     }
 
-    // Prevent locking out the last active administrator
-    const isLosingAdmin =
-      existing.role === 'admin' &&
-      existing.active &&
-      ((parsed.data.role && parsed.data.role !== 'admin') || parsed.data.active === false);
-
-    if (isLosingAdmin) {
-      const otherAdmins = await Account.countDocuments({
-        _id: { $ne: existing._id },
-        role: 'admin',
-        active: true,
-      });
-      if (otherAdmins === 0) {
-        return NextResponse.json(
-          { error: 'Cannot disable or demote the last active administrator.' },
-          { status: 409, headers: baseHeaders }
-        );
-      }
-    }
-
     const updateFields: Record<string, unknown> = {};
     if (parsed.data.displayName !== undefined) updateFields.displayName = parsed.data.displayName;
     if (parsed.data.role !== undefined) updateFields.role = parsed.data.role;
@@ -130,9 +115,6 @@ export async function PATCH(
       updateFields.linkedEntityCode = parsed.data.linkedEntityCode.toUpperCase();
     }
     if (parsed.data.active !== undefined) updateFields.active = parsed.data.active;
-    if (parsed.data.newPassword) {
-      updateFields.passwordHash = hashPassword(parsed.data.newPassword);
-    }
 
     const updated = (await Account.findByIdAndUpdate(
       id,
@@ -152,10 +134,10 @@ export async function PATCH(
       await AuditLog.create({
         actor: auth.user.displayName,
         module: 'settings',
-        action: parsed.data.newPassword ? 'reset_account_password' : 'update_account',
+        action: 'update_account',
         targetCode: updated.linkedEntityCode || updated.email,
         summary: `Updated account ${updated.email} (${updated.role}, active=${updated.active})`,
-        severity: updated.role === 'admin' || Boolean(parsed.data.newPassword) ? 'critical' : 'warning',
+        severity: updated.role === 'admin' ? 'critical' : 'warning',
       });
     } catch {
       // Non-blocking audit log write
@@ -191,7 +173,7 @@ export async function DELETE(
     );
   }
 
-  const auth = requirePermission(req, 'settings', 'delete');
+  const auth = await requirePermission(req, 'settings', 'delete');
   if (!auth.ok) {
     auth.response.headers.set('X-Request-Id', requestId);
     auth.response.headers.set('Cache-Control', 'no-store');
@@ -230,20 +212,6 @@ export async function DELETE(
       return NextResponse.json({ error: 'Account not found' }, { status: 404, headers: baseHeaders });
     }
 
-    if (existing.role === 'admin' && existing.active) {
-      const otherAdmins = await Account.countDocuments({
-        _id: { $ne: existing._id },
-        role: 'admin',
-        active: true,
-      });
-      if (otherAdmins === 0) {
-        return NextResponse.json(
-          { error: 'Cannot delete the last active administrator.' },
-          { status: 409, headers: baseHeaders }
-        );
-      }
-    }
-
     await Account.deleteOne({ _id: existing._id });
     invalidateWorkspaceAuthCache();
 
@@ -254,7 +222,7 @@ export async function DELETE(
         module: 'settings',
         action: 'delete_account',
         targetCode: existing.linkedEntityCode || existing.email,
-        summary: `Deleted account ${existing.email} (${existing.role})`,
+        summary: `Deleted account metadata ${existing.email} (${existing.role})`,
         severity: 'critical',
       });
     } catch {

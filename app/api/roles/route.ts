@@ -1,8 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getMongoConnection } from '@/server/db/mongodb';
-import { getRoleModel, serializeRole, type RoleDoc } from '@/server/models/Role';
+import {
+  getRoleModel,
+  loadSystemRouteLookup,
+  serializeRole,
+  type RoleDoc,
+} from '@/server/models/Role';
 import { requireWorkspacePermission } from '@/server/auth/guard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
+import { invalidateRbacCache } from '@/server/policies/permissions';
 import { createRoleSchema } from '@/server/validation/schemas';
 
 export const runtime = 'nodejs';
@@ -21,12 +27,20 @@ export async function GET(req: NextRequest) {
 
   try {
     const Role = getRoleModel(conn);
-    const docs = await Role.find().sort({ isSystem: -1, createdAt: 1 }).lean();
+    const [docs, routeLookup] = await Promise.all([
+      Role.find({ isDeleted: { $ne: true } })
+        .sort({ isSystem: -1, createdAt: 1 })
+        .lean(),
+      loadSystemRouteLookup(conn),
+    ]);
     return NextResponse.json(
       {
         connected: true,
         items: docs.map((d) =>
-          serializeRole(d as unknown as RoleDoc & { _id: { toString: () => string } })
+          serializeRole(
+            d as unknown as RoleDoc & { _id: { toString: () => string } },
+            routeLookup
+          )
         ),
       },
       { headers: baseHeaders }
@@ -89,6 +103,7 @@ export async function POST(req: NextRequest) {
       code: normalizedCode,
       isSystem: false,
     });
+    invalidateRbacCache();
     return NextResponse.json(
       {
         connected: true,

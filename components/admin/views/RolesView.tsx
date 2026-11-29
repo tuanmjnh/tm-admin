@@ -75,6 +75,7 @@ export function RolesView({
 
   const moduleLabels: Record<PermissionModuleKey, string> = {
     orders: t('rolesModOrders'),
+    shipping: t('rolesModShipping'),
     pos: t('rolesModPos'),
     products: t('rolesModProducts'),
     inventory: t('rolesModInventory'),

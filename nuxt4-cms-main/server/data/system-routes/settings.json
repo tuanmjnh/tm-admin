@@ -1,0 +1,270 @@
+[
+  {
+    "name": "settings",
+    "label": "Settings",
+    "path": "/settings",
+    "icon": "i-lucide-cog",
+    "sort": 8,
+    "isVisible": true,
+    "permissions": ["GET:/api/v1/admin/settings"],
+    "children": [
+      {
+        "name": "settings-menu",
+        "label": "Menu",
+        "path": "/settings/menu",
+        "icon": "i-lucide-menu",
+        "sort": 1,
+        "isVisible": true,
+        "permissions": [
+          "GET:/api/v1/admin/menu",
+          "POST:/api/v1/admin/menu/list",
+           "GET:/api/v1/admin/system/data",
+          "POST:/api/v1/admin/system/data/list"
+        ],
+        "children": [
+          {
+            "name": "settings-menu-create",
+            "label": "Create",
+            "path": "/settings/menu/create",
+            "icon": "i-lucide-plus",
+            "sort": 1,
+            "isVisible": false,
+            "permissions": ["POST:/api/v1/admin/menu"]
+          },
+          {
+            "name": "settings-menu-edit",
+            "label": "Edit",
+            "path": "/settings/menu/edit",
+            "icon": "i-lucide-file-pen",
+            "sort": 2,
+            "isVisible": false,
+            "permissions": ["PUT:/api/v1/admin/menu"]
+          },
+          {
+            "name": "settings-menu-trash",
+            "label": "Trash",
+            "path": "/settings/menu/trash",
+            "icon": "i-lucide-trash",
+            "sort": 3,
+            "isVisible": false,
+            "permissions": ["PATCH:/api/v1/admin/menu"]
+          },
+          {
+            "name": "settings-menu-delete",
+            "label": "Delete",
+            "path": "/settings/menu/delete",
+            "icon": "i-lucide-x",
+            "sort": 4,
+            "isVisible": false,
+            "permissions": ["DELETE:/api/v1/admin/menu"]
+          },
+          {
+            "name": "settings-menu-builder",
+            "label": "Builder",
+            "path": "/settings/menu/builder",
+            "icon": "i-lucide-list-tree",
+            "sort": 5,
+            "isVisible": false,
+            "permissions": ["GET:/api/v1/admin/menu"]
+          },
+          {
+            "name": "settings-menu-history",
+            "label": "History",
+            "path": "/settings/menu/history",
+            "icon": "i-lucide-history",
+            "sort": 6,
+            "isVisible": false,
+            "permissions": ["GET:/api/v1/admin/menu"]
+          }
+        ]
+      },
+      {
+        "name": "settings-media",
+        "label": "Media",
+        "path": "/settings/media",
+        "icon": "i-lucide-image",
+        "sort": 2,
+        "isVisible": true,
+        "permissions": [
+          "GET:/api/v1/admin/media/config",
+          "GET:/api/v1/admin/media/cloudinary/folders",
+          "GET:/api/v1/admin/media/cloudinary/files",
+           "GET:/api/v1/admin/system/data",
+          "POST:/api/v1/admin/system/data/list"
+        ],
+        "children": [
+          {
+            "name": "settings-media-view",
+            "label": "View",
+            "path": "/settings/media/view",
+            "icon": "i-lucide-folder-open",
+            "sort": 1,
+            "isVisible": false,
+            "permissions": [
+              "GET:/api/v1/admin/media/cloudinary/files",
+              "GET:/api/v1/admin/media/cloudinary/folders"
+            ]
+          },
+          {
+            "name": "settings-media-create",
+            "label": "Upload",
+            "path": "/settings/media/upload",
+            "icon": "i-lucide-cloud-upload",
+            "sort": 2,
+            "isVisible": false,
+            "permissions": [
+              "GET:/api/v1/admin/media/cloudinary/signature",
+              "POST:/api/v1/admin/media/cloudinary/folders"
+            ]
+          },
+          {
+            "name": "settings-media-edit",
+            "label": "Edit",
+            "path": "/settings/media/edit",
+            "icon": "i-lucide-file-pen",
+            "sort": 3,
+            "isVisible": false,
+            "permissions": ["PUT:/api/v1/admin/media/cloudinary/files/rename"]
+          },
+          {
+            "name": "settings-media-delete",
+            "label": "Delete",
+            "path": "/settings/media/delete",
+            "icon": "i-lucide-x",
+            "sort": 4,
+            "isVisible": false,
+            "permissions": [
+              "DELETE:/api/v1/admin/media/cloudinary/files",
+              "DELETE:/api/v1/admin/media/cloudinary/folders"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "settings-company",
+        "label": "Company",
+        "path": "/settings/company",
+        "icon": "i-lucide-monitor-cog",
+        "sort": 3,
+        "isVisible": true,
+        "permissions": [
+          "GET:/api/v1/admin/settings/company",
+          "POST:/api/v1/admin/settings/company",
+           "GET:/api/v1/admin/system/data",
+          "POST:/api/v1/admin/system/data/list"
+        ],
+        "children": [
+          {
+            "name": "settings-company-update",
+            "label": "Update",
+            "icon": "i-lucide-file-pen",
+            "sort": 1,
+            "path": "/settings/company/update",
+            "isVisible": false,
+            "permissions": [
+              "PUT:/api/v1/admin/settings/company",
+              "POST:/api/v1/admin/settings/company"
+            ]
+          },
+          {
+            "name": "settings-company-history",
+            "label": "History",
+            "path": "/settings/company/history",
+            "icon": "i-lucide-history",
+            "sort": 2,
+            "isVisible": false,
+            "permissions": ["GET:/api/v1/admin/settings/company"]
+          }
+        ]
+      },
+      {
+        "name": "settings-mail",
+        "label": "Mail",
+        "path": "/settings/mail",
+        "icon": "i-lucide-mail",
+        "sort": 4,
+        "isVisible": true,
+        "permissions": [
+          "GET:/api/v1/admin/settings/mail",
+          "GET:/api/v1/admin/settings/mail/:id",
+          "POST:/api/v1/admin/settings/mail/send",
+          "DELETE:/api/v1/admin/settings/mail/:id"
+        ],
+        "children": [
+          {
+            "name": "settings-mail-send",
+            "label": "Send",
+            "path": "/settings/mail/send",
+            "icon": "i-lucide-send",
+            "sort": 1,
+            "isVisible": false,
+            "permissions": ["POST:/api/v1/admin/settings/mail/send"]
+          },
+          {
+            "name": "settings-mail-delete",
+            "label": "Delete",
+            "path": "/settings/mail/delete",
+            "icon": "i-lucide-trash",
+            "sort": 2,
+            "isVisible": false,
+            "permissions": ["DELETE:/api/v1/admin/settings/mail/:id"]
+          }
+        ]
+      },
+      {
+        "name": "settings-connect",
+        "label": "Connect",
+        "path": "/settings/connect",
+        "icon": "i-lucide-link",
+        "sort": 5,
+        "isVisible": true,
+        "permissions": [
+          "GET:/api/v1/admin/settings/connect",
+          "POST:/api/v1/admin/settings/connect",
+          "GET:/api/v1/admin/settings/connect/:id/auth",
+          "GET:/api/v1/admin/settings/connect/:id/callback",
+          "GET:/api/v1/admin/settings/connect/:id/token"
+        ],
+        "children": [
+          {
+            "name": "settings-connect-status",
+            "label": "Status",
+            "path": "/settings/connect/status",
+            "icon": "i-lucide-toggle-left",
+            "sort": 1,
+            "isVisible": false,
+            "permissions": ["PUT:/api/v1/admin/settings/connect/status"]
+          },
+          {
+            "name": "settings-connect-disconnect",
+            "label": "Disconnect",
+            "path": "/settings/connect/disconnect",
+            "icon": "i-lucide-trash",
+            "sort": 2,
+            "isVisible": false,
+            "permissions": ["POST:/api/v1/admin/settings/connect/disconnect"]
+          }
+        ]
+      },
+      {
+        "name": "settings-shipping",
+        "label": "Shipping",
+        "path": "/settings/shipping",
+        "icon": "i-lucide-truck",
+        "sort": 6,
+        "isVisible": true,
+        "permissions": [
+          "GET:/api/v1/admin/settings/shipping",
+          "POST:/api/v1/admin/settings/shipping",
+          "PUT:/api/v1/admin/settings/shipping/status",
+          "POST:/api/v1/admin/settings/shipping/disconnect",
+          "PUT:/api/v1/admin/settings/shipping/:code",
+          "POST:/api/v1/admin/shipping/rates",
+          "GET:/api/v1/admin/shipping/shipments",
+          "GET:/api/v1/admin/shipping/shipments/:id/track",
+          "POST:/api/v1/admin/shipping/shipments/:id/cancel"
+        ]
+      }
+    ]
+  }
+]

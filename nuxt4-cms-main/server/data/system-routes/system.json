@@ -1,0 +1,471 @@
+[
+  {
+    "name": "system",
+    "label": "System",
+    "path": "/system",
+    "icon": "i-lucide-settings",
+    "sort": 9,
+    "isVisible": true,
+    "permissions": [],
+    "children": [
+      {
+        "name": "system-users",
+        "label": "Users",
+        "path": "/system/users",
+        "icon": "i-lucide-user-cog",
+        "sort": 1,
+        "isVisible": true,
+        "permissions": [
+          "GET:/api/v1/admin/system/users",
+          "POST:/api/v1/admin/system/users/list",
+          "GET:/api/v1/admin/system/data",
+          "POST:/api/v1/admin/system/data/list"
+        ],
+        "children": [
+          {
+            "name": "system-users-create",
+            "label": "Create",
+            "icon": "i-lucide-plus",
+            "sort": 1,
+            "path": "/system/users/create",
+            "isVisible": false,
+            "permissions": [
+              "POST:/api/v1/admin/system/users",
+              "POST:/api/v1/admin/system/users/check"
+            ]
+          },
+          {
+            "name": "system-users-edit",
+            "label": "Edit",
+            "icon": "i-lucide-file-pen",
+            "sort": 2,
+            "path": "/system/users/edit",
+            "isVisible": false,
+            "permissions": [
+              "PUT:/api/v1/admin/system/users",
+              "POST:/api/v1/admin/system/users/check"
+            ]
+          },
+          {
+            "name": "system-users-reset-password",
+            "label": "Reset-Password",
+            "icon": "i-lucide-lock",
+            "sort": 3,
+            "path": "/system/users/reset-password",
+            "isVisible": false,
+            "permissions": [
+              "POST:/api/v1/admin/system/users/reset-password"
+            ]
+          },
+          {
+            "name": "system-users-change-password",
+            "label": "Change-Password",
+            "icon": "i-lucide-lock",
+            "sort": 4,
+            "path": "/system/users/change-password",
+            "isVisible": false,
+            "permissions": [
+              "POST:/api/v1/admin/system/users/change-password"
+            ]
+          },
+          {
+            "name": "system-users-history",
+            "label": "History",
+            "path": "/system/users/history",
+            "icon": "i-lucide-history",
+            "sort": 5,
+            "isVisible": false,
+            "permissions": [
+              "GET:/api/v1/admin/system/users"
+            ]
+          },
+          {
+            "name": "system-users-sessions",
+            "label": "Sessions",
+            "path": "/system/users/sessions",
+            "icon": "i-lucide-monitor",
+            "sort": 6,
+            "isVisible": false,
+            "permissions": [
+              "GET:/api/v1/admin/system/users/sessions"
+            ]
+          },
+          {
+            "name": "system-users-sessions-revoke",
+            "label": "Revoke",
+            "path": "/system/users/sessions/revoke",
+            "icon": "i-lucide-monitor-off",
+            "sort": 7,
+            "isVisible": false,
+            "permissions": [
+              "DELETE:/api/v1/admin/system/users/sessions"
+            ]
+          },
+          {
+            "name": "system-users-lock",
+            "label": "Lock",
+            "icon": "i-lucide-lock",
+            "sort": 8,
+            "path": "/system/users/lock",
+            "isVisible": false,
+            "permissions": [
+              "PATCH:/api/v1/admin/system/users/status"
+            ]
+          },
+          {
+            "name": "system-users-trash",
+            "label": "Trash",
+            "icon": "i-lucide-trash",
+            "sort": 9,
+            "path": "/system/users/trash",
+            "isVisible": false,
+            "permissions": [
+              "PATCH:/api/v1/admin/system/users"
+            ]
+          },
+          {
+            "name": "system-users-delete",
+            "label": "Delete",
+            "icon": "i-lucide-x",
+            "sort": 10,
+            "path": "/system/users/delete",
+            "isVisible": false,
+            "permissions": [
+              "DELETE:/api/v1/admin/system/users"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "system-roles",
+        "label": "Roles",
+        "path": "/system/roles",
+        "icon": "i-lucide-shield",
+        "sort": 2,
+        "isVisible": true,
+        "permissions": [
+          "GET:/api/v1/admin/system/roles",
+          "POST:/api/v1/admin/system/roles/list",
+          "GET:/api/v1/admin/system/data",
+          "POST:/api/v1/admin/system/data/list"
+        ],
+        "children": [
+          {
+            "name": "system-roles-create",
+            "label": "Create",
+            "icon": "i-lucide-plus",
+            "sort": 1,
+            "path": "/system/roles/create",
+            "isVisible": false,
+            "permissions": [
+              "POST:/api/v1/admin/system/roles",
+              "POST:/api/v1/admin/system/roles/check"
+            ]
+          },
+          {
+            "name": "system-roles-edit",
+            "label": "Edit",
+            "icon": "i-lucide-file-pen",
+            "sort": 2,
+            "path": "/system/roles/edit",
+            "isVisible": false,
+            "permissions": [
+              "PUT:/api/v1/admin/system/roles",
+              "POST:/api/v1/admin/system/roles/check"
+            ]
+          },
+          {
+            "name": "system-roles-trash",
+            "label": "Trash",
+            "icon": "i-lucide-trash-2",
+            "sort": 3,
+            "path": "/system/roles/trash",
+            "isVisible": false,
+            "permissions": [
+              "PATCH:/api/v1/admin/system/roles"
+            ]
+          },
+          {
+            "name": "system-roles-delete",
+            "label": "Delete",
+            "icon": "i-lucide-x",
+            "sort": 4,
+            "path": "/system/roles/delete",
+            "isVisible": false,
+            "permissions": [
+              "DELETE:/api/v1/admin/system/roles"
+            ]
+          },
+          {
+            "name": "system-roles-history",
+            "label": "History",
+            "path": "/system/roles/history",
+            "icon": "i-lucide-history",
+            "sort": 5,
+            "isVisible": false,
+            "permissions": [
+              "GET:/api/v1/admin/system/roles"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "system-configs",
+        "label": "Config",
+        "path": "/system/config",
+        "icon": "i-simple-icons-nuxt",
+        "sort": 3,
+        "isVisible": true,
+        "permissions": [
+          "GET:/api/v1/admin/system/config",
+          "POST:/api/v1/admin/system/config/list",
+          "GET:/api/v1/admin/system/data",
+          "POST:/api/v1/admin/system/data/list"
+        ],
+        "children": [
+          {
+            "name": "system-configs-create",
+            "label": "Create",
+            "icon": "i-lucide-plus",
+            "sort": 1,
+            "path": "/system/config/create",
+            "isVisible": false,
+            "permissions": [
+              "POST:/api/v1/admin/system/config"
+            ]
+          },
+          {
+            "name": "system-configs-edit",
+            "label": "Edit",
+            "icon": "i-lucide-file-pen",
+            "sort": 2,
+            "path": "/system/config/edit",
+            "isVisible": false,
+            "permissions": [
+              "PUT:/api/v1/admin/system/config"
+            ]
+          },
+          {
+            "name": "system-configs-history",
+            "label": "History",
+            "path": "/system/config/history",
+            "icon": "i-lucide-history",
+            "sort": 3,
+            "isVisible": false,
+            "permissions": [
+              "GET:/api/v1/admin/system/config"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "system-routes",
+        "label": "Routes",
+        "path": "/system/routes",
+        "icon": "i-lucide-router",
+        "sort": 4,
+        "isVisible": true,
+        "permissions": [
+          "GET:/api/v1/admin/system/routes",
+          "POST:/api/v1/admin/system/routes/list",
+          "GET:/api/v1/admin/system/data",
+          "POST:/api/v1/admin/system/data/list"
+        ],
+        "children": [
+          {
+            "name": "system-routes-create",
+            "label": "Create",
+            "icon": "i-lucide-plus",
+            "sort": 1,
+            "path": "/system/routes/create",
+            "isVisible": false,
+            "permissions": [
+              "POST:/api/v1/admin/system/routes",
+              "POST:/api/v1/admin/system/routes/check"
+            ]
+          },
+          {
+            "name": "system-routes-edit",
+            "label": "Edit",
+            "icon": "i-lucide-file-pen",
+            "sort": 2,
+            "path": "/system/routes/edit",
+            "isVisible": false,
+            "permissions": [
+              "PUT:/api/v1/admin/system/routes",
+              "POST:/api/v1/admin/system/routes/check"
+            ]
+          },
+          {
+            "name": "system-routes-trash",
+            "label": "Trash",
+            "icon": "i-lucide-trash",
+            "sort": 3,
+            "path": "/system/routes/trash",
+            "isVisible": false,
+            "permissions": [
+              "PATCH:/api/v1/admin/system/routes"
+            ]
+          },
+          {
+            "name": "system-routes-delete",
+            "label": "Delete",
+            "icon": "i-lucide-x",
+            "sort": 4,
+            "path": "/system/routes/delete",
+            "isVisible": false,
+            "permissions": [
+              "DELETE:/api/v1/admin/system/routes"
+            ]
+          },
+          {
+            "name": "system-routes-history",
+            "label": "History",
+            "path": "/system/routes/history",
+            "icon": "i-lucide-history",
+            "sort": 5,
+            "isVisible": false,
+            "permissions": [
+              "GET:/api/v1/admin/system/routes"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "system-data",
+        "label": "system-Data",
+        "path": "/system/data",
+        "icon": "i-lucide-database",
+        "sort": 5,
+        "isVisible": true,
+        "permissions": [
+          "GET:/api/v1/admin/system/data",
+          "POST:/api/v1/admin/system/data/list"
+        ],
+        "children": [
+          {
+            "name": "system-data-create",
+            "label": "Create",
+            "icon": "i-lucide-plus",
+            "sort": 1,
+            "path": "/system/data/create",
+            "isVisible": false,
+            "permissions": [
+              "POST:/api/v1/admin/system/data",
+              "POST:/api/v1/admin/system/data/check"
+            ]
+          },
+          {
+            "name": "system-data-edit",
+            "label": "Edit",
+            "icon": "i-lucide-file-pen",
+            "sort": 2,
+            "path": "/system/data/edit",
+            "isVisible": false,
+            "permissions": [
+              "PUT:/api/v1/admin/system/data",
+              "POST:/api/v1/admin/system/data/check"
+            ]
+          },
+          {
+            "name": "system-data-trash",
+            "label": "Trash",
+            "icon": "i-lucide-trash",
+            "sort": 3,
+            "path": "/system/data/trash",
+            "isVisible": false,
+            "permissions": [
+              "PATCH:/api/v1/admin/system/data"
+            ]
+          },
+          {
+            "name": "system-data-delete",
+            "label": "Delete",
+            "icon": "i-lucide-x",
+            "sort": 4,
+            "path": "/system/data/delete",
+            "isVisible": false,
+            "permissions": [
+              "DELETE:/api/v1/admin/system/data"
+            ]
+          },
+          {
+            "name": "system-data-history",
+            "label": "History",
+            "path": "/system/data/history",
+            "icon": "i-lucide-history",
+            "sort": 5,
+            "isVisible": false,
+            "permissions": [
+              "GET:/api/v1/admin/system/data"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "notifications",
+        "label": "Notifications",
+        "path": "/notifications",
+        "icon": "i-lucide-bell",
+        "sort": 6,
+        "isVisible": true,
+        "permissions": [
+          "GET:/api/v1/admin/notifications",
+          "GET:/api/v1/admin/notifications/stats",
+          "GET:/api/v1/admin/system/data",
+          "POST:/api/v1/admin/system/data/list"
+        ],
+        "children": [
+          {
+            "name": "notifications-create",
+            "label": "Create",
+            "path": "/notifications/create",
+            "icon": "i-lucide-megaphone",
+            "sort": 1,
+            "isVisible": false,
+            "permissions": [
+              "POST:/api/v1/admin/notifications"
+            ]
+          },
+          {
+            "name": "notifications-stats",
+            "label": "Statistics",
+            "path": "/notifications/stats",
+            "icon": "i-lucide-bar-chart",
+            "sort": 2,
+            "isVisible": false,
+            "permissions": [
+              "GET:/api/v1/admin/notifications/stats"
+            ]
+          },
+          {
+            "name": "notifications-delete",
+            "label": "Delete",
+            "path": "/notifications/delete",
+            "icon": "i-lucide-trash",
+            "sort": 3,
+            "isVisible": false,
+            "permissions": [
+              "DELETE:/api/v1/admin/notifications/:id",
+              "DELETE:/api/v1/admin/notifications"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "system-import",
+        "label": "Import",
+        "path": "/system/import",
+        "icon": "i-lucide-upload",
+        "sort": 8,
+        "isVisible": true,
+        "permissions": [
+          "POST:/api/v1/admin/system/import",
+          "GET:/api/v1/admin/system/import",
+          "GET:/api/v1/admin/system/data",
+          "POST:/api/v1/admin/system/data/list"
+        ]
+      }
+    ]
+  }
+]

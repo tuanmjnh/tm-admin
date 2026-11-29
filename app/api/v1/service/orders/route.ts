@@ -32,7 +32,7 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const auth = requireAdminOrServiceKey(req);
+  const auth = await requireAdminOrServiceKey(req);
   if (!auth.ok) {
     auth.response.headers.set('X-Request-Id', requestId);
     return auth.response;

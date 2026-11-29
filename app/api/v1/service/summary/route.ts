@@ -1,12 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getMongoConnection } from '@/server/db/mongodb';
-import { getCompanyModel } from '@/server/models/Company';
+import { loadCompatCompany, loadCompatSystemConfig } from '@/server/db/legacyCompat';
 import { getInquiryModel } from '@/server/models/Inquiry';
 import { getOrderModel } from '@/server/models/Order';
 import { getPostModel } from '@/server/models/Post';
 import { getProductModel } from '@/server/models/Product';
 import { getStaticPageModel } from '@/server/models/StaticPage';
-import { getSystemConfigModel } from '@/server/models/SystemConfig';
 import { getWarehouseModel } from '@/server/models/Warehouse';
 import { requireAdminOrServiceKey } from '@/server/auth/guard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
@@ -37,7 +36,7 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const auth = requireAdminOrServiceKey(req);
+  const auth = await requireAdminOrServiceKey(req);
   if (!auth.ok) {
     auth.response.headers.set('X-Request-Id', requestId);
     return auth.response;
@@ -53,8 +52,8 @@ export async function GET(req: NextRequest) {
 
   try {
     const [
-      company,
-      config,
+      { company },
+      { config },
       activeProducts,
       totalProducts,
       publishedPosts,
@@ -63,8 +62,8 @@ export async function GET(req: NextRequest) {
       unreadInquiries,
       activeWarehouses,
     ] = await Promise.all([
-      getCompanyModel(conn).findOne({ key: 'primary' }).lean(),
-      getSystemConfigModel(conn).findOne({ key: 'primary' }).lean(),
+      loadCompatCompany(conn),
+      loadCompatSystemConfig(conn),
       getProductModel(conn).countDocuments({ status: 'active' }),
       getProductModel(conn).countDocuments({}),
       getPostModel(conn).countDocuments({ status: 'published' }),

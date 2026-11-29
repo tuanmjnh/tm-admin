@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { Types } from 'mongoose';
 import { getMongoConnection } from '@/server/db/mongodb';
+import { extractLocalizedString } from '@/server/db/legacyCompat';
 import { getAuditLogModel } from '@/server/models/AuditLog';
 import { getFinanceTransactionModel } from '@/server/models/FinanceTransaction';
 import { getProductModel } from '@/server/models/Product';
@@ -27,37 +28,79 @@ function formatDate(d: Date | string | undefined | null): string {
   return `${dd}/${mm}/${yyyy}`;
 }
 
-function normalizePoStatus(rawStatus: unknown): 'draft' | 'ordered' | 'received' | 'cancelled' {
+function normalizePoStatus(
+  rawStatus: unknown
+): 'draft' | 'ordered' | 'partial' | 'received' | 'cancelled' {
   const s = typeof rawStatus === 'string' ? rawStatus.toLowerCase() : '';
   if (s === 'received' || s === 'completed' || s === 'done') return 'received';
+  if (s === 'partial' || s === 'partially_received') return 'partial';
   if (s === 'ordered' || s === 'pending' || s === 'confirmed' || s === 'shipping') return 'ordered';
   if (s === 'cancelled' || s === 'canceled') return 'cancelled';
   return 'draft';
 }
 
-function serializePO(doc: PurchaseOrderDoc & { _id: { toString: () => string } }) {
+function serializePO(
+  doc: PurchaseOrderDoc & { _id: { toString: () => string } },
+  supplierNameById?: Map<string, string>
+) {
   const raw = doc as unknown as Record<string, unknown>;
   const poCode = String(raw.poCode ?? raw.code ?? doc._id.toString().slice(-6).toUpperCase());
+  const status = normalizePoStatus(raw.status);
   const rawItems = Array.isArray(raw.items) ? (raw.items as Array<Record<string, unknown>>) : [];
-  const items = rawItems.map((it) => ({
-    productId: String(it.productId ?? it.itemId ?? ''),
-    sku: String(it.sku ?? ''),
-    productName: String(it.productName ?? it.title ?? it.sku ?? 'Sản phẩm'),
-    quantity: Number(it.quantity ?? it.orderedQty ?? 0) || 0,
-    unitCost: Number(it.unitCost ?? it.importPrice ?? it.price ?? 0) || 0,
-    lineTotal: Number(it.lineTotal ?? it.total ?? (Number(it.quantity ?? 0) * Number(it.unitCost ?? it.importPrice ?? 0))) || 0,
-  }));
+  const items = rawItems.map((it) => {
+    const sku = String(it.sku ?? it.code ?? '');
+    const productName = extractLocalizedString(
+      it.productName ?? it.title ?? it.name,
+      'vi',
+      sku || 'Sản phẩm'
+    );
+    const quantity =
+      Number(it.quantity ?? it.orderedQuantity ?? it.orderedQty ?? it.receivedQuantity ?? 0) || 0;
+    const rawReceived =
+      it.receivedQuantity !== undefined
+        ? Number(it.receivedQuantity) || 0
+        : status === 'received'
+          ? quantity
+          : 0;
+    const receivedQuantity = Math.min(quantity, Math.max(0, rawReceived));
+    const unitCost =
+      Number(it.unitCost ?? it.purchasePrice ?? it.importPrice ?? it.costPrice ?? it.price ?? 0) ||
+      0;
+    const explicitLineTotal = Number(it.lineTotal ?? it.total ?? it.subtotal ?? 0) || 0;
+    const lineTotal = explicitLineTotal > 0 ? explicitLineTotal : quantity * unitCost;
+    return {
+      productId: String(it.productId ?? it.itemId ?? ''),
+      sku,
+      productName,
+      quantity,
+      receivedQuantity,
+      unitCost,
+      lineTotal,
+    };
+  });
+
+  const supplierId = raw.supplierId ? String(raw.supplierId) : '';
+  const resolvedSupplierName =
+    extractLocalizedString(raw.supplierName ?? raw.supplierTitle) ||
+    (supplierId ? supplierNameById?.get(supplierId) : undefined) ||
+    'Nhà cung cấp';
+
+  const itemsSum = items.reduce((sum, it) => sum + it.lineTotal, 0);
+  const total =
+    Number(raw.total ?? raw.totalAmount ?? raw.orderedTotalAmount ?? 0) || itemsSum;
 
   return {
     id: doc._id.toString(),
     poCode,
-    supplierId: raw.supplierId ? String(raw.supplierId) : '',
-    supplierName: String(raw.supplierName ?? raw.supplierTitle ?? 'Nhà cung cấp'),
+    supplierId,
+    supplierName: resolvedSupplierName,
+    warehouseId: raw.warehouseId ? String(raw.warehouseId) : '',
+    warehouseName: extractLocalizedString(raw.warehouseName),
     items,
-    total: Number(raw.total ?? raw.totalAmount ?? raw.orderedTotalAmount ?? 0) || 0,
-    status: normalizePoStatus(raw.status),
+    total,
+    status,
     receivedAt: doc.receivedAt ? formatDate(doc.receivedAt) : null,
-    note: String(raw.note ?? raw.reconcileNote ?? ''),
+    note: extractLocalizedString(raw.note ?? raw.reconcileNote),
     createdAt: formatDate(doc.createdAt),
   };
 }
@@ -75,12 +118,43 @@ export async function GET(req: NextRequest) {
 
   try {
     const PurchaseOrder = getPurchaseOrderModel(conn);
-    const docs = await PurchaseOrder.find().sort({ createdAt: -1 }).limit(300).lean();
+    const Supplier = getSupplierModel(conn);
+    const docs = await PurchaseOrder.find({ isDeleted: { $ne: true } })
+      .sort({ createdAt: -1 })
+      .limit(300)
+      .lean();
+
+    const supplierObjectIds = Array.from(
+      new Set(
+        docs
+          .map((d) => {
+            const raw = d as unknown as Record<string, unknown>;
+            return raw.supplierId ? String(raw.supplierId) : '';
+          })
+          .filter((id) => Types.ObjectId.isValid(id))
+      )
+    );
+
+    const supplierNameById = new Map<string, string>();
+    if (supplierObjectIds.length > 0) {
+      const supplierDocs = await Supplier.find({ _id: { $in: supplierObjectIds } })
+        .select('name title companyName')
+        .lean();
+      for (const s of supplierDocs) {
+        const sRaw = s as unknown as Record<string, unknown>;
+        const sName = extractLocalizedString(sRaw.name ?? sRaw.title ?? sRaw.companyName);
+        if (sName) supplierNameById.set(String(s._id), sName);
+      }
+    }
+
     return NextResponse.json(
       {
         connected: true,
         items: docs.map((d) =>
-          serializePO(d as unknown as PurchaseOrderDoc & { _id: { toString: () => string } })
+          serializePO(
+            d as unknown as PurchaseOrderDoc & { _id: { toString: () => string } },
+            supplierNameById
+          )
         ),
       },
       { headers: baseHeaders }
@@ -129,12 +203,15 @@ export async function POST(req: NextRequest) {
     const PurchaseOrder = getPurchaseOrderModel(conn);
     const Product = getProductModel(conn);
 
+    const isReceived = parsed.data.status === 'received';
+
     // Server-side integer total computation
     const computedItems = parsed.data.items.map((line) => ({
       productId: line.productId,
       sku: line.sku,
       productName: line.productName,
       quantity: line.quantity,
+      receivedQuantity: isReceived ? line.quantity : 0,
       unitCost: line.unitCost,
       lineTotal: line.quantity * line.unitCost,
     }));
@@ -144,12 +221,24 @@ export async function POST(req: NextRequest) {
       new Date().getMonth() + 1
     ).padStart(2, '0')}-${String(Math.floor(1000 + Math.random() * 9000))}`;
 
-    const isReceived = parsed.data.status === 'received';
+    const Warehouse = getWarehouseModel(conn);
+    let warehouseId = parsed.data.warehouseId || '';
+    let warehouseName = parsed.data.warehouseName || '';
+    if (warehouseId && Types.ObjectId.isValid(warehouseId)) {
+      const wh = await Warehouse.findById(warehouseId).lean();
+      if (wh) warehouseName = wh.name;
+    } else if (!warehouseId) {
+      const defaultWh = await Warehouse.findOne({ isDefault: true, active: true }).lean();
+      warehouseId = defaultWh ? String(defaultWh._id) : 'wh-main';
+      warehouseName = defaultWh?.name || 'Kho chính';
+    }
 
     const created = await PurchaseOrder.create({
       poCode,
       supplierId: parsed.data.supplierId,
       supplierName: parsed.data.supplierName,
+      warehouseId,
+      warehouseName,
       items: computedItems,
       total,
       status: parsed.data.status,
@@ -158,11 +247,7 @@ export async function POST(req: NextRequest) {
     });
 
     if (isReceived) {
-      const Warehouse = getWarehouseModel(conn);
       const StockMovement = getStockMovementModel(conn);
-      const defaultWh = await Warehouse.findOne({ isDefault: true, active: true }).lean();
-      const warehouseId = defaultWh ? String(defaultWh._id) : 'wh-main';
-      const warehouseName = defaultWh?.name || 'Kho chính';
 
       for (let i = 0; i < computedItems.length; i++) {
         const line = computedItems[i];
@@ -189,7 +274,7 @@ export async function POST(req: NextRequest) {
               balanceAfter: Math.max(0, updated.stock),
               referenceCode: poCode,
               note: `Nhập kho theo phiếu mua ${poCode}`,
-              actor: 'Hệ thống',
+              actor: auth.user.displayName || auth.user.email || 'Hệ thống',
             }).catch(() => {});
           }
         }

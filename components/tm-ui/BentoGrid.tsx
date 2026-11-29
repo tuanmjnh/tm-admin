@@ -2,6 +2,14 @@
 
 import React from 'react';
 import { cn } from '@/lib/utils';
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card';
 
 interface BentoGridProps {
   children: React.ReactNode;
@@ -10,7 +18,7 @@ interface BentoGridProps {
 
 export function BentoGrid({ children, className }: BentoGridProps) {
   return (
-    <div className={cn('grid grid-cols-1 sm:grid-cols-6 xl:grid-cols-12 gap-3', className)}>
+    <div className={cn('grid grid-cols-1 gap-3 sm:grid-cols-6 xl:grid-cols-12', className)}>
       {children}
     </div>
   );
@@ -70,10 +78,11 @@ export function BentoCard({
   bodyClassName,
   children,
 }: BentoCardProps) {
+  const hasHeader = Boolean(title || action);
+
   return (
-    <section
+    <Card
       className={cn(
-        'glass-panel flex min-w-0 flex-col overflow-hidden transition-colors duration-150 hover:border-[var(--tm-hairline-strong)]',
         SPAN_XL[span] ?? SPAN_XL[12],
         SPAN_SM[spanSm] ?? SPAN_SM[6],
         solid && 'surface-solid',
@@ -81,33 +90,27 @@ export function BentoCard({
         className
       )}
     >
-      {(title || action) && (
-        <header className="flex shrink-0 items-center justify-between gap-3 px-4 pt-4 pb-2.5 sm:px-5 sm:pt-5">
+      {hasHeader && (
+        <CardHeader>
           <div className="min-w-0">
-            {title && (
-              <h2 className="font-display truncate text-xs font-medium tracking-tight text-slate-900 sm:text-sm dark:text-slate-100">
-                {title}
-              </h2>
-            )}
-            {subtitle && (
-              <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
-                {subtitle}
-              </p>
-            )}
+            {title && <CardTitle>{title}</CardTitle>}
+            {subtitle && <CardDescription>{subtitle}</CardDescription>}
           </div>
-          {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
-        </header>
+          {action && <CardAction>{action}</CardAction>}
+        </CardHeader>
       )}
-      <div
+      <CardContent
         className={cn(
-          'min-h-0 flex-1',
           flush
-            ? ''
-            : bodyClassName || (title || action ? 'px-4 pb-4 sm:px-5 sm:pb-5' : 'flex flex-col justify-center p-4 sm:p-5')
+            ? 'p-0 sm:p-0'
+            : hasHeader
+              ? 'px-4 pt-0 pb-4 sm:px-5 sm:pt-0 sm:pb-5'
+              : 'flex flex-col justify-center p-4 sm:p-5',
+          bodyClassName
         )}
       >
         {children}
-      </div>
-    </section>
+      </CardContent>
+    </Card>
   );
 }

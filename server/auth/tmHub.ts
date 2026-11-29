@@ -34,6 +34,7 @@ export type TmHubLoginOutcome =
         email: string;
         displayName: string;
         role: AccountRole;
+        hubRoles: string[];
         linkedEntityCode: string;
       };
     }
@@ -53,10 +54,36 @@ export type TmHubLoginOutcome =
       error: string;
     };
 
+const ADMIN_ROLE_CODES = new Set([
+  'root',
+  'super_root',
+  'superadmin',
+  'super_admin',
+  'admin',
+  'administrator',
+]);
+
+const SUPPLIER_ROLE_CODES = new Set(['supplier', 'partner', 'vendor']);
+const CUSTOMER_ROLE_CODES = new Set(['customer', 'client', 'buyer']);
+const STAFF_ROLE_CODES = new Set([
+  'staff',
+  'editor',
+  'operator',
+  'manager',
+  'sales',
+  'warehouse',
+  'accountant',
+  'hr',
+  'cashier',
+  'content',
+  'support',
+  'moderator',
+  'employee',
+]);
+
 export function getTmHubStatus(): TmHubStatus {
   const rawBase = process.env.TM_HUB_BASE_URL?.trim();
   const appId = process.env.TM_HUB_APP_ID?.trim();
-  const appUrl = process.env.APP_URL?.trim();
 
   if (!rawBase || !appId) {
     return { configured: false, loginUrl: null };
@@ -67,16 +94,10 @@ export function getTmHubStatus(): TmHubStatus {
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
       return { configured: false, loginUrl: null };
     }
-    const callback = appUrl
-      ? `${appUrl.replace(/\/$/, '')}/api/auth/hub-callback`
-      : '/api/auth/hub-callback';
-    const authorize = new URL('/oauth/authorize', parsed.origin);
-    authorize.searchParams.set('client_id', appId);
-    authorize.searchParams.set('redirect_uri', callback);
-    authorize.searchParams.set('response_type', 'code');
+    // TM-Admin uses TM-Hub Direct API + TOTP exclusively (no OAuth redirect loginUrl)
     return {
       configured: true,
-      loginUrl: authorize.toString(),
+      loginUrl: null,
     };
   } catch {
     return { configured: false, loginUrl: null };
@@ -85,7 +106,9 @@ export function getTmHubStatus(): TmHubStatus {
 
 export async function resolveTmHubConfig(): Promise<TmHubRuntimeConfig> {
   const runtime = await resolveProviderRuntime('infra:tm_hub');
-  const baseUrl = (runtime.config.baseUrl || process.env.TM_HUB_BASE_URL || '').trim().replace(/\/+$/, '');
+  const baseUrl = (runtime.config.baseUrl || process.env.TM_HUB_BASE_URL || '')
+    .trim()
+    .replace(/\/+$/, '');
   const appId = (runtime.config.appId || process.env.TM_HUB_APP_ID || '').trim();
   const appSecret = (runtime.secrets.appSecret || process.env.TM_HUB_APP_SECRET || '').trim();
 
@@ -109,30 +132,49 @@ export async function resolveTmHubConfig(): Promise<TmHubRuntimeConfig> {
   }
 }
 
-export function mapTmHubRole(hubUser: TmHubUserPayload): AccountRole {
-  const roles = [
+export function extractTmHubRoles(hubUser: TmHubUserPayload): string[] {
+  const raw = [
     ...(Array.isArray(hubUser.roles) ? hubUser.roles : []),
     ...(hubUser.role ? [hubUser.role] : []),
-  ].map((r) => String(r).toLowerCase());
+  ]
+    .map((r) => String(r ?? '').trim())
+    .filter((r) => r.length > 0);
+  return Array.from(new Set(raw));
+}
 
-  if (roles.includes('root') || roles.includes('admin') || roles.includes('superadmin')) {
+/**
+ * Maps TM-Hub roles to a TM-Admin AccountRole with strict fail-closed behavior.
+ * Returns null if the user has no recognized role and no matching DB role code.
+ */
+export function mapTmHubRole(
+  hubUser: TmHubUserPayload,
+  knownDbRoleCodes?: Set<string>
+): AccountRole | null {
+  const roles = extractTmHubRoles(hubUser).map((r) => r.toLowerCase());
+  if (roles.length === 0) return null;
+
+  if (roles.some((r) => ADMIN_ROLE_CODES.has(r))) {
     return 'admin';
   }
-  if (roles.includes('supplier') || roles.includes('partner')) {
+  if (roles.some((r) => SUPPLIER_ROLE_CODES.has(r))) {
     return 'supplier';
   }
-  if (roles.includes('customer')) {
+  if (roles.some((r) => CUSTOMER_ROLE_CODES.has(r))) {
     return 'customer';
   }
-  if (roles.includes('staff') || roles.includes('editor') || roles.includes('operator')) {
+  if (roles.some((r) => STAFF_ROLE_CODES.has(r))) {
     return 'staff';
   }
-  return 'staff';
+  if (knownDbRoleCodes && roles.some((r) => knownDbRoleCodes.has(r))) {
+    return 'staff';
+  }
+  return null;
 }
 
 export async function authenticateWithTmHub(params: {
   identifier: string;
   password: string;
+  knownDbRoleCodes?: Set<string>;
 }): Promise<TmHubLoginOutcome> {
   const cfg = await resolveTmHubConfig();
   if (!cfg.configured) {
@@ -192,6 +234,16 @@ export async function authenticateWithTmHub(params: {
       };
     }
 
+    const hubRoles = extractTmHubRoles(hubUser);
+    const mappedRole = mapTmHubRole(hubUser, params.knownDbRoleCodes);
+    if (!mappedRole) {
+      return {
+        ok: false,
+        status: 403,
+        error: 'Account does not have an authorized TM-Admin role.',
+      };
+    }
+
     return {
       ok: true,
       totpRequired: false,
@@ -199,7 +251,8 @@ export async function authenticateWithTmHub(params: {
         id: String(hubUser.id || hubUser.userId || `hub-${Date.now()}`),
         email: String(hubUser.email || params.identifier).toLowerCase(),
         displayName: String(hubUser.name || hubUser.username || params.identifier),
-        role: mapTmHubRole(hubUser),
+        role: mappedRole,
+        hubRoles,
         linkedEntityCode: String(hubUser.linkedEntityCode || ''),
       },
     };
@@ -215,6 +268,7 @@ export async function authenticateWithTmHub(params: {
 export async function verifyTotpWithTmHub(params: {
   code: string;
   pendingTotpToken: string;
+  knownDbRoleCodes?: Set<string>;
 }): Promise<TmHubLoginOutcome> {
   const cfg = await resolveTmHubConfig();
   if (!cfg.configured) {
@@ -253,6 +307,16 @@ export async function verifyTotpWithTmHub(params: {
     }
 
     const hubUser = json.data.user;
+    const hubRoles = extractTmHubRoles(hubUser);
+    const mappedRole = mapTmHubRole(hubUser, params.knownDbRoleCodes);
+    if (!mappedRole) {
+      return {
+        ok: false,
+        status: 403,
+        error: 'Account does not have an authorized TM-Admin role.',
+      };
+    }
+
     return {
       ok: true,
       totpRequired: false,
@@ -260,7 +324,8 @@ export async function verifyTotpWithTmHub(params: {
         id: String(hubUser.id || hubUser.userId || `hub-${Date.now()}`),
         email: String(hubUser.email || 'user@tm-hub').toLowerCase(),
         displayName: String(hubUser.name || hubUser.username || 'TM-Hub User'),
-        role: mapTmHubRole(hubUser),
+        role: mappedRole,
+        hubRoles,
         linkedEntityCode: String(hubUser.linkedEntityCode || ''),
       },
     };

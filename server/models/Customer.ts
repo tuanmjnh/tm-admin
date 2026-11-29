@@ -10,6 +10,9 @@ export interface CustomerDoc {
   phone: string;
   email: string;
   segment: CustomerSegment;
+  segmentCode: string;
+  hubUserId: string;
+  loyaltyPoints: number;
   address: string;
   totalOrders: number;
   totalSpent: number;
@@ -26,6 +29,9 @@ const customerSchema = new Schema<CustomerDoc>(
     phone: { type: String, default: '', trim: true },
     email: { type: String, default: '', trim: true, lowercase: true },
     segment: { type: String, enum: ['retail', 'vip', 'wholesale'], default: 'retail' },
+    segmentCode: { type: String, default: '', trim: true, uppercase: true },
+    hubUserId: { type: String, default: '', trim: true, index: true },
+    loyaltyPoints: { type: Number, default: 0, min: 0 },
     address: { type: String, default: '', trim: true },
     totalOrders: { type: Number, default: 0, min: 0 },
     totalSpent: { type: Number, default: 0, min: 0 },

@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
 import { getMongoConnection } from '@/server/db/mongodb';
-import { buildSlugIndex, mapToRecord } from '@/server/models/Post';
-import { getProductModel, type ProductDoc } from '@/server/models/Product';
+import { buildSlugIndex } from '@/server/models/Post';
+import { getProductModel, serializeProduct } from '@/server/models/Product';
 import { requireWorkspacePermission } from '@/server/auth/guard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { createProductSchema } from '@/server/validation/schemas';
+import { validateExternalMediaUrl } from '@/server/media/storage';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -18,31 +19,11 @@ function sanitizeLocalizedHtmlMap(input: Record<string, string>): Record<string,
   return clean;
 }
 
-function formatDate(d: Date | string | undefined): string {
-  const date = d ? new Date(d) : new Date();
-  const dd = String(date.getDate()).padStart(2, '0');
-  const mm = String(date.getMonth() + 1).padStart(2, '0');
-  const yyyy = date.getFullYear();
-  return `${dd}/${mm}/${yyyy}`;
-}
-
-function serializeProduct(doc: ProductDoc & { _id: { toString: () => string } }) {
-  return {
-    id: doc._id.toString(),
-    sku: doc.sku,
-    name: mapToRecord(doc.name),
-    slug: mapToRecord(doc.slug),
-    description: mapToRecord(doc.description),
-    categoryId: doc.categoryId ?? '',
-    categoryName: doc.categoryName ?? '',
-    price: doc.price ?? 0,
-    compareAtPrice: doc.compareAtPrice ?? 0,
-    stock: doc.stock ?? 0,
-    lowStockThreshold: doc.lowStockThreshold ?? 10,
-    status: doc.status,
-    editorPreference: doc.editorPreference ?? 'tiptap',
-    updatedAt: formatDate(doc.updatedAt),
-  };
+function sanitizeImageUrlField(raw: string | undefined): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  const validated = validateExternalMediaUrl(trimmed);
+  return validated ? validated.url : '';
 }
 
 export async function GET(req: NextRequest) {
@@ -65,7 +46,7 @@ export async function GET(req: NextRequest) {
       {
         connected: true,
         items: docs.map((d) =>
-          serializeProduct(d as unknown as ProductDoc & { _id: { toString: () => string } })
+          serializeProduct(d as unknown as Record<string, unknown> & { _id: { toString: () => string } })
         ),
       },
       { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
@@ -83,6 +64,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   const requestId = getRequestId(req);
+  const baseHeaders = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
   const auth = await requireWorkspacePermission(req, 'products', 'create', requestId);
   if (!auth.ok) return auth.response;
 
@@ -90,7 +72,7 @@ export async function POST(req: NextRequest) {
   if (!conn) {
     return NextResponse.json(
       { connected: false, error: 'Database not configured' },
-      { status: 503, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
+      { status: 503, headers: baseHeaders }
     );
   }
 
@@ -98,58 +80,87 @@ export async function POST(req: NextRequest) {
   try {
     body = await req.json();
   } catch {
-    return NextResponse.json(
-      { error: 'Invalid JSON payload' },
-      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
-    );
+    return NextResponse.json({ error: 'Invalid JSON payload' }, { status: 400, headers: baseHeaders });
   }
 
   const parsed = createProductSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
       { error: 'Invalid product payload' },
-      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
+      { status: 400, headers: baseHeaders }
     );
   }
 
+  const data = parsed.data;
+  const cleanVariants = (data.variants || []).map((v) => ({
+    ...v,
+    thumbnail: sanitizeImageUrlField(v.thumbnail),
+  }));
+
+  // Prevent duplicate variant SKUs inside the same product
+  const variantSkuSet = new Set<string>();
+  for (const v of cleanVariants) {
+    if (variantSkuSet.has(v.sku)) {
+      return NextResponse.json(
+        { error: `Mã SKU biến thể bị trùng: ${v.sku}` },
+        { status: 400, headers: baseHeaders }
+      );
+    }
+    variantSkuSet.add(v.sku);
+  }
+
+  const effectiveStock =
+    data.productType === 'variable' && cleanVariants.length > 0
+      ? cleanVariants.reduce((sum, v) => sum + (v.stock || 0), 0)
+      : data.stock;
+
+  const computedStatus =
+    effectiveStock === 0 && data.status === 'active' ? 'out_of_stock' : data.status;
+
   try {
     const Product = getProductModel(conn);
-    const computedStatus =
-      parsed.data.stock === 0 && parsed.data.status === 'active'
-        ? 'out_of_stock'
-        : parsed.data.status;
-
     const created = await Product.create({
-      sku: parsed.data.sku,
-      name: parsed.data.name,
-      slug: parsed.data.slug,
-      slugIndex: buildSlugIndex(parsed.data.slug),
-      description: sanitizeLocalizedHtmlMap(parsed.data.description),
-      categoryId: parsed.data.categoryId,
-      categoryName: parsed.data.categoryName,
-      price: parsed.data.price,
-      compareAtPrice: parsed.data.compareAtPrice,
-      stock: parsed.data.stock,
-      lowStockThreshold: parsed.data.lowStockThreshold,
+      sku: data.sku,
+      barcode: data.barcode,
+      uom: data.uom,
+      productType: data.productType,
+      name: data.name,
+      slug: data.slug,
+      slugIndex: buildSlugIndex(data.slug),
+      description: sanitizeLocalizedHtmlMap(data.description),
+      categoryId: data.categoryId,
+      categoryName: data.categoryName,
+      price: data.price,
+      compareAtPrice: data.compareAtPrice,
+      costPrice: data.costPrice,
+      stock: effectiveStock,
+      lowStockThreshold: data.lowStockThreshold,
+      thumbnail: sanitizeImageUrlField(data.thumbnail),
+      gallery: (data.gallery || []).map(sanitizeImageUrlField).filter(Boolean),
+      tags: data.tags || [],
+      attributes: data.attributes || [],
+      options: data.options || [],
+      variants: cleanVariants,
+      seo: data.seo,
       status: computedStatus,
-      editorPreference: parsed.data.editorPreference,
+      editorPreference: data.editorPreference,
     });
 
     return NextResponse.json(
       {
         connected: true,
         item: serializeProduct(
-          created.toObject() as unknown as ProductDoc & { _id: { toString: () => string } }
+          created.toObject() as unknown as Record<string, unknown> & { _id: { toString: () => string } }
         ),
       },
-      { status: 201, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
+      { status: 201, headers: baseHeaders }
     );
   } catch (err: unknown) {
     const mongoErr = err as { code?: number };
     if (mongoErr?.code === 11000) {
       return NextResponse.json(
         { error: 'Duplicate SKU or product slug' },
-        { status: 409, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
+        { status: 409, headers: baseHeaders }
       );
     }
     logServerEvent('error', 'products.create_failed', requestId, {
@@ -157,7 +168,7 @@ export async function POST(req: NextRequest) {
     });
     return NextResponse.json(
       { error: 'Unable to create product' },
-      { status: 500, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
+      { status: 500, headers: baseHeaders }
     );
   }
 }

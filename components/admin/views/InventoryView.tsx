@@ -1,7 +1,7 @@
 'use client';
 
 import { apiFetch } from '@/lib/apiClient';
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
   Building2,
@@ -12,6 +12,7 @@ import {
   FileJson,
   Filter,
   Plus,
+  RefreshCw,
   Star,
   Trash2,
   Warehouse,
@@ -29,7 +30,13 @@ import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import { RowActions } from '@/components/tm-ui/RowActions';
 import { StatusBadge } from '@/components/tm-ui/StatusBadge';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
-import type { ProductItem, StockMovementItem, WarehouseItem } from '../types';
+import type {
+  ProductItem,
+  StockMovementItem,
+  WarehouseItem,
+  WarehouseProductBalanceItem,
+  WarehouseSummaryItem,
+} from '../types';
 import { AppSelect } from '@/components/ui/select';
 import { AppInput } from '@/components/ui/input';
 import { AppTextarea } from '@/components/ui/textarea';
@@ -63,11 +70,52 @@ export function InventoryView({
   onRecordAudit,
 }: InventoryViewProps) {
   const { locale, t, defaultContentLocale } = useI18n();
-  const [activeSubTab, setActiveSubTab] = useState<'ledger' | 'warehouses'>('ledger');
+  const [activeSubTab, setActiveSubTab] = useState<'ledger' | 'balances' | 'warehouses'>('ledger');
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | StockMovementItem['type']>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [detailMovement, setDetailMovement] = useState<StockMovementItem | null>(null);
+
+  // Multi-warehouse balances state
+  const [balanceSummaries, setBalanceSummaries] = useState<WarehouseSummaryItem[]>([]);
+  const [balanceItems, setBalanceItems] = useState<WarehouseProductBalanceItem[]>([]);
+  const [loadingBalances, setLoadingBalances] = useState(false);
+
+  const fetchBalances = useCallback(async () => {
+    setLoadingBalances(true);
+    try {
+      const res = await apiFetch('/api/inventory/balances', { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data?.summaries)) setBalanceSummaries(data.summaries);
+        if (Array.isArray(data?.items)) setBalanceItems(data.items);
+      }
+    } catch {
+      // Keep previous balances on transient network error
+    } finally {
+      setLoadingBalances(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeSubTab !== 'balances' || !dbConnected) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await apiFetch('/api/inventory/balances', { cache: 'no-store' });
+        if (!cancelled && res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data?.summaries)) setBalanceSummaries(data.summaries);
+          if (Array.isArray(data?.items)) setBalanceItems(data.items);
+        }
+      } catch {
+        // Keep previous balances on transient network error
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSubTab, dbConnected]);
 
   // New Stock Movement Slideover
   const [movementOpen, setMovementOpen] = useState(false);
@@ -142,11 +190,18 @@ export function InventoryView({
     [products, mvProductId]
   );
 
-  const openNewMovement = () => {
-    setMvType('import');
-    setMvProductId(products[0]?.id ?? '');
-    setMvWarehouseId(warehouses.find((w) => w.isDefault)?.id ?? warehouses[0]?.id ?? '');
-    const secondWh = warehouses.find((w) => !w.isDefault) ?? warehouses[1] ?? warehouses[0];
+  const openNewMovement = (prefill?: {
+    type?: StockMovementItem['type'];
+    productId?: string;
+    warehouseId?: string;
+  }) => {
+    setMvType(prefill?.type ?? 'import');
+    setMvProductId(prefill?.productId ?? products[0]?.id ?? '');
+    const defaultFrom =
+      prefill?.warehouseId ?? warehouses.find((w) => w.isDefault)?.id ?? warehouses[0]?.id ?? '';
+    setMvWarehouseId(defaultFrom);
+    const secondWh =
+      warehouses.find((w) => w.id !== defaultFrom) ?? warehouses[1] ?? warehouses[0];
     setMvToWarehouseId(secondWh?.id ?? '');
     setMvQuantity(5);
     setMvDirection('in');
@@ -223,8 +278,13 @@ export function InventoryView({
         }
         if (res.ok) {
           const data = await res.json();
-          if (data?.item) {
-            setMovements((prev) => [data.item, ...prev]);
+          const createdEntries: StockMovementItem[] = Array.isArray(data?.pairedItems)
+            ? data.pairedItems
+            : data?.item
+              ? [data.item]
+              : [];
+          if (createdEntries.length > 0) {
+            setMovements((prev) => [...createdEntries, ...prev]);
             if (stockChange !== 0) {
               setProducts((prev) =>
                 prev.map((p) =>
@@ -246,11 +306,14 @@ export function InventoryView({
             onRecordAudit?.(
               typeMeta[mvType].text,
               `${productName} (${delta > 0 && mvType !== 'transfer' ? `+${delta}` : delta}) · ${sourceWh.name}`,
-              data.item.movementCode,
+              createdEntries[0].movementCode,
               mvType === 'adjust' ? 'warning' : 'info'
             );
             showToast(t('toastSavedMovement'));
             setMovementOpen(false);
+            if (activeSubTab === 'balances') {
+              void fetchBalances();
+            }
             return;
           }
         }
@@ -488,7 +551,7 @@ export function InventoryView({
         label: t('invActionNewMovement'),
         icon: ArrowLeftRight,
         primary: true,
-        onSelect: openNewMovement,
+        onSelect: () => openNewMovement(),
       },
       {
         id: 'add-warehouse',
@@ -626,6 +689,80 @@ export function InventoryView({
     },
   ];
 
+  const filteredBalances = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return balanceItems;
+    return balanceItems.filter(
+      (b) => b.sku.toLowerCase().includes(q) || b.productName.toLowerCase().includes(q)
+    );
+  }, [balanceItems, search]);
+
+  const balanceGridItems = useMemo(
+    () => filteredBalances.map((b) => ({ ...b, id: b.productId })),
+    [filteredBalances]
+  );
+
+  const balanceColumns: GridColumn<WarehouseProductBalanceItem & { id: string }>[] = useMemo(() => {
+    const baseCols: GridColumn<WarehouseProductBalanceItem & { id: string }>[] = [
+      {
+        key: 'product',
+        label: t('invColProduct'),
+        render: (item) => (
+          <div className="min-w-0">
+            <div className="truncate text-xs font-medium text-slate-900 dark:text-slate-100">
+              {item.productName}
+            </div>
+            <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+              {item.sku}
+            </div>
+          </div>
+        ),
+      },
+      ...warehouses.slice(0, 4).map(
+        (wh): GridColumn<WarehouseProductBalanceItem & { id: string }> => ({
+          key: `wh-${wh.id}`,
+          label: wh.code,
+          align: 'right',
+          widthClass: 'w-24',
+          render: (item) => {
+            const qty = item.byWarehouse[wh.id] ?? 0;
+            return (
+              <span
+                className={cn(
+                  'font-mono text-xs tabular-nums',
+                  qty > 0
+                    ? 'text-slate-900 dark:text-slate-100'
+                    : 'text-slate-400 dark:text-slate-600'
+                )}
+              >
+                {qty}
+              </span>
+            );
+          },
+        })
+      ),
+      {
+        key: 'totalStock',
+        label: t('invColTotalStock'),
+        align: 'right',
+        widthClass: 'w-24',
+        render: (item) => (
+          <span
+            className={cn(
+              'font-mono text-xs font-medium tabular-nums',
+              item.totalStock <= item.lowStockThreshold
+                ? 'text-amber-600 dark:text-amber-400'
+                : 'text-emerald-600 dark:text-emerald-400'
+            )}
+          >
+            {item.totalStock}
+          </span>
+        ),
+      },
+    ];
+    return baseCols;
+  }, [warehouses, t]);
+
   const activeTypeLabel =
     typeFilter === 'all' ? t('invTypeAll') : typeMeta[typeFilter].text;
 
@@ -634,11 +771,11 @@ export function InventoryView({
       title={t('invTitle')}
       subtitle={t('invSubtitle')}
       actions={pageActions}
-      search={activeSubTab === 'ledger' ? search : undefined}
-      onSearchChange={activeSubTab === 'ledger' ? setSearch : undefined}
+      search={activeSubTab !== 'warehouses' ? search : undefined}
+      onSearchChange={activeSubTab !== 'warehouses' ? setSearch : undefined}
       searchPlaceholder={t('invSearchPlaceholder')}
-      viewMode={activeSubTab === 'ledger' ? viewMode : undefined}
-      onViewModeChange={activeSubTab === 'ledger' ? setViewMode : undefined}
+      viewMode={activeSubTab !== 'warehouses' ? viewMode : undefined}
+      onViewModeChange={activeSubTab !== 'warehouses' ? setViewMode : undefined}
       filters={
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex rounded-lg border border-slate-200/90 bg-white/80 p-0.5 dark:border-white/10 dark:bg-white/[0.04]">
@@ -646,7 +783,7 @@ export function InventoryView({
               type="button"
               onClick={() => setActiveSubTab('ledger')}
               className={cn(
-                'h-8 rounded-md px-3 text-xs font-medium transition-colors whitespace-nowrap',
+                'h-8 rounded-md px-3 text-xs font-normal transition-colors whitespace-nowrap',
                 activeSubTab === 'ledger'
                   ? 'bg-indigo-600 text-white'
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
@@ -656,9 +793,21 @@ export function InventoryView({
             </button>
             <button
               type="button"
+              onClick={() => setActiveSubTab('balances')}
+              className={cn(
+                'h-8 rounded-md px-3 text-xs font-normal transition-colors whitespace-nowrap',
+                activeSubTab === 'balances'
+                  ? 'bg-indigo-600 text-white'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+              )}
+            >
+              {t('invTabBalances')}
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveSubTab('warehouses')}
               className={cn(
-                'h-8 rounded-md px-3 text-xs font-medium transition-colors whitespace-nowrap',
+                'h-8 rounded-md px-3 text-xs font-normal transition-colors whitespace-nowrap',
                 activeSubTab === 'warehouses'
                   ? 'bg-indigo-600 text-white'
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
@@ -667,6 +816,17 @@ export function InventoryView({
               {t('invTabWarehouses')} ({warehouses.length})
             </button>
           </div>
+
+          {activeSubTab === 'balances' && (
+            <button
+              type="button"
+              onClick={() => void fetchBalances()}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200/90 bg-white/85 px-2.5 text-xs font-normal text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10"
+            >
+              <RefreshCw className={cn('h-3.5 w-3.5', loadingBalances && 'animate-spin')} />
+              <span>{t('actionRefresh')}</span>
+            </button>
+          )}
 
           {activeSubTab === 'ledger' && (
             <DropdownMenu
@@ -693,7 +853,9 @@ export function InventoryView({
         <span className="font-mono tabular-nums">
           {activeSubTab === 'ledger'
             ? `${filteredMovements.length} / ${movements.length} ${t('recordsCount')}`
-            : `${warehouses.length} ${t('invTabWarehouses').toLowerCase()}`}
+            : activeSubTab === 'balances'
+              ? `${balanceGridItems.length} / ${balanceItems.length} SKU`
+              : `${warehouses.length} ${t('invTabWarehouses').toLowerCase()}`}
         </span>
       }
     >
@@ -800,7 +962,107 @@ export function InventoryView({
           />
         )}
 
-        {/* Sub-tab 2: Warehouses Directory */}
+        {/* Sub-tab 2: Per-Warehouse Stock Balances */}
+        {activeSubTab === 'balances' && (
+          <div className="space-y-4">
+            {balanceSummaries.length > 0 && (
+              <BentoGrid>
+                {balanceSummaries.map((sum) => (
+                  <BentoCard key={sum.warehouseId} span={4} spanSm={3}>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-xs font-medium text-indigo-600 dark:text-indigo-400">
+                        {sum.warehouseCode}
+                      </span>
+                      {sum.isDefault && (
+                        <StatusBadge label={t('invWarehouseDefault')} tone="warning" />
+                      )}
+                    </div>
+                    <h3 className="mt-1 truncate text-xs font-medium text-slate-900 dark:text-white">
+                      {sum.warehouseName}
+                    </h3>
+                    <div className="mt-3 flex items-end justify-between border-t border-[var(--tm-hairline)] pt-2.5 text-xs">
+                      <div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {t('invBalancesSummaryUnits')}
+                        </p>
+                        <p className="font-mono text-lg font-medium tabular-nums text-slate-900 dark:text-white">
+                          {sum.totalUnits.toLocaleString(locale === 'vi' ? 'vi-VN' : 'en-US')}
+                        </p>
+                      </div>
+                      <div className="text-right font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                        <div>
+                          {sum.skuCount} {t('invBalancesSummarySkus')}
+                        </div>
+                        {sum.lowStockCount > 0 && (
+                          <div className="text-amber-600 dark:text-amber-400">
+                            {sum.lowStockCount} {t('invBalancesSummaryLow')}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </BentoCard>
+                ))}
+              </BentoGrid>
+            )}
+
+            <GridList
+              items={balanceGridItems}
+              columns={balanceColumns}
+              viewMode={viewMode}
+              loading={loadingBalances}
+              emptyTitle={t('invBalancesEmpty')}
+              rowActions={(item) => [
+                {
+                  id: 'transfer',
+                  label: t('invTransferQuickAction'),
+                  icon: ArrowLeftRight,
+                  onSelect: () =>
+                    openNewMovement({
+                      type: 'transfer',
+                      productId: item.productId,
+                    }),
+                },
+              ]}
+              renderCard={(item, actionsMenu) => (
+                <article className="glass-panel flex h-full flex-col justify-between p-4 sm:p-5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                        {item.sku}
+                      </div>
+                      <h3 className="mt-0.5 truncate text-xs font-medium text-slate-900 dark:text-slate-100">
+                        {item.productName}
+                      </h3>
+                    </div>
+                    <div className="shrink-0">{actionsMenu}</div>
+                  </div>
+                  <div className="mt-3 space-y-1 border-t border-[var(--tm-hairline)] pt-2.5 text-xs">
+                    {warehouses.map((wh) => (
+                      <div key={wh.id} className="flex items-center justify-between gap-2">
+                        <span className="truncate text-slate-500 dark:text-slate-400">
+                          {wh.code} · {wh.name}
+                        </span>
+                        <span className="font-mono tabular-nums text-slate-800 dark:text-slate-200">
+                          {item.byWarehouse[wh.id] ?? 0}
+                        </span>
+                      </div>
+                    ))}
+                    <div className="flex items-center justify-between border-t border-[var(--tm-hairline)] pt-1.5 font-medium">
+                      <span className="text-slate-600 dark:text-slate-300">
+                        {t('invColTotalStock')}
+                      </span>
+                      <span className="font-mono tabular-nums text-indigo-600 dark:text-indigo-400">
+                        {item.totalStock}
+                      </span>
+                    </div>
+                  </div>
+                </article>
+              )}
+            />
+          </div>
+        )}
+
+        {/* Sub-tab 3: Warehouses Directory */}
         {activeSubTab === 'warehouses' && (
           <BentoGrid>
             {warehouses.map((wh) => {

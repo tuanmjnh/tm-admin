@@ -36,6 +36,12 @@ function serializeOrder(doc: OrderDoc & { _id: { toString: () => string } }) {
     subtotal: doc.subtotal ?? 0,
     discount: doc.discount ?? 0,
     total: doc.total ?? 0,
+    paidAmount:
+      typeof doc.paidAmount === 'number'
+        ? doc.paidAmount
+        : doc.paymentStatus === 'paid'
+          ? (doc.total ?? 0)
+          : 0,
     paymentStatus: doc.paymentStatus,
     status: doc.status,
     note: doc.note ?? '',
@@ -218,6 +224,7 @@ export async function POST(req: NextRequest) {
       subtotal,
       discount,
       total,
+      paidAmount: parsed.data.paymentStatus === 'paid' ? total : 0,
       paymentStatus: parsed.data.paymentStatus,
       status: parsed.data.status,
       note: parsed.data.note,

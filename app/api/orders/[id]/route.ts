@@ -93,6 +93,11 @@ export async function PATCH(
     if (parsed.data.status !== undefined) updateDoc.status = parsed.data.status;
     if (parsed.data.paymentStatus !== undefined) {
       updateDoc.paymentStatus = parsed.data.paymentStatus;
+      if (parsed.data.paymentStatus === 'paid') {
+        updateDoc.paidAmount = existing.total ?? 0;
+      } else if (parsed.data.paymentStatus === 'unpaid' || parsed.data.paymentStatus === 'refunded') {
+        updateDoc.paidAmount = 0;
+      }
     }
     if (parsed.data.note !== undefined) updateDoc.note = parsed.data.note;
 
@@ -177,23 +182,43 @@ export async function PATCH(
     if (becamePaid) {
       try {
         const FinanceTx = getFinanceTransactionModel(conn);
-        const alreadyRecorded = await FinanceTx.exists({
-          type: 'income',
-          referenceCode: doc.orderCode,
-        });
-        if (!alreadyRecorded) {
+        const previouslyPaid =
+          typeof existing.paidAmount === 'number' ? Math.max(0, existing.paidAmount) : 0;
+        const remainingDelta = Math.max(0, (doc.total ?? 0) - previouslyPaid);
+
+        if (existing.paymentStatus === 'partial' && remainingDelta > 0) {
+          const suffix = String(Date.now()).slice(-4);
           await FinanceTx.create({
-            txCode: `PT-${doc.orderCode.replace(/^DH-/, '')}`,
+            txCode: `PT-${doc.orderCode.replace(/^DH-/, '')}-${suffix}`,
             type: 'income',
-            category: doc.channel === 'pos' ? 'Doanh thu POS' : 'Doanh thu bán hàng',
-            amount: doc.total,
+            category: doc.channel === 'pos' ? 'Doanh thu POS' : 'Thu công nợ đơn hàng',
+            amount: remainingDelta,
             paymentMethod: doc.channel === 'pos' ? 'cash' : 'bank_transfer',
             referenceCode: doc.orderCode,
             counterparty: doc.customerName,
             status: 'completed',
-            note: `Thu tự động khi xác nhận thanh toán đơn ${doc.orderCode}`,
+            note: `Tất toán phần còn lại của đơn ${doc.orderCode}`,
             txDate: new Date(),
           });
+        } else {
+          const alreadyRecorded = await FinanceTx.exists({
+            type: 'income',
+            referenceCode: doc.orderCode,
+          });
+          if (!alreadyRecorded) {
+            await FinanceTx.create({
+              txCode: `PT-${doc.orderCode.replace(/^DH-/, '')}`,
+              type: 'income',
+              category: doc.channel === 'pos' ? 'Doanh thu POS' : 'Doanh thu bán hàng',
+              amount: doc.total,
+              paymentMethod: doc.channel === 'pos' ? 'cash' : 'bank_transfer',
+              referenceCode: doc.orderCode,
+              counterparty: doc.customerName,
+              status: 'completed',
+              note: `Thu tự động khi xác nhận thanh toán đơn ${doc.orderCode}`,
+              txDate: new Date(),
+            });
+          }
         }
       } catch (finErr) {
         logServerEvent('warn', 'orders.finance_sync_failed', requestId, {
@@ -218,6 +243,12 @@ export async function PATCH(
           subtotal: doc.subtotal ?? 0,
           discount: doc.discount ?? 0,
           total: doc.total ?? 0,
+          paidAmount:
+            typeof doc.paidAmount === 'number'
+              ? doc.paidAmount
+              : doc.paymentStatus === 'paid'
+                ? (doc.total ?? 0)
+                : 0,
           paymentStatus: doc.paymentStatus,
           status: doc.status,
           note: doc.note ?? '',

@@ -25,13 +25,17 @@ interface MaintenanceReport {
   checkedAt: string;
   totalCollections: number;
   totalDocuments: number;
+  totalDatabaseCollections?: number;
+  totalDatabaseDocuments?: number;
   collections: Array<{ key: string; count: number }>;
+  allDatabaseCollections?: Array<{ name: string; count: number; mapped: boolean }>;
   diagnostics: {
     zeroStockActiveCount: number;
     restockedOutCount: number;
     negativeStockCount: number;
     hasPrimaryCompany: boolean;
     hasPrimaryConfig: boolean;
+    configSchemaMode?: 'primary' | 'kv' | 'none';
     hasDefaultLanguage: boolean;
   };
 }
@@ -53,6 +57,7 @@ export function SystemMaintenancePanel({ showToast }: SystemMaintenancePanelProp
   const isAdmin = authenticated && user?.role === 'admin';
 
   const [report, setReport] = useState<MaintenanceReport | null>(null);
+  const [inventoryScope, setInventoryScope] = useState<'all' | 'mapped'>('all');
   const [loading, setLoading] = useState<boolean>(false);
   const [runningAction, setRunningAction] = useState<string | null>(null);
   const [error, setError] = useState<string>('');
@@ -218,13 +223,15 @@ export function SystemMaintenancePanel({ showToast }: SystemMaintenancePanelProp
         <BentoCard solid>
           <p className="text-xs text-slate-500 dark:text-slate-400">{t('maintTotalCollections')}</p>
           <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">
-            {report ? report.totalCollections : '—'}
+            {report ? (report.totalDatabaseCollections ?? report.totalCollections) : '—'}
           </p>
         </BentoCard>
         <BentoCard solid>
           <p className="text-xs text-slate-500 dark:text-slate-400">{t('maintTotalDocs')}</p>
           <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">
-            {report ? report.totalDocuments.toLocaleString('vi-VN') : '—'}
+            {report
+              ? (report.totalDatabaseDocuments ?? report.totalDocuments).toLocaleString('vi-VN')
+              : '—'}
           </p>
         </BentoCard>
         <BentoCard solid>
@@ -370,11 +377,39 @@ export function SystemMaintenancePanel({ showToast }: SystemMaintenancePanelProp
               ? `${locale === 'vi' ? 'Kiểm tra lúc' : 'Checked at'} ${new Date(report.checkedAt).toLocaleTimeString(locale === 'vi' ? 'vi-VN' : 'en-US')}`
               : undefined
           }
+          action={
+            <div className="inline-flex items-center rounded-md border border-[var(--tm-hairline)] p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setInventoryScope('all')}
+                className={cn(
+                  'h-7 rounded px-2.5 font-normal transition-colors',
+                  inventoryScope === 'all'
+                    ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                )}
+              >
+                {locale === 'vi' ? 'Toàn bộ DB' : 'All DB'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setInventoryScope('mapped')}
+                className={cn(
+                  'h-7 rounded px-2.5 font-normal transition-colors',
+                  inventoryScope === 'mapped'
+                    ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                )}
+              >
+                TM-Admin
+              </button>
+            </div>
+          }
         >
-          <div className="overflow-x-auto">
+          <div className="max-h-[420px] overflow-auto">
             <table className="w-full border-collapse text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-200/80 bg-slate-50/70 text-slate-500 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-slate-400">
+              <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-900">
+                <tr className="border-b border-slate-200/80 text-slate-500 dark:border-white/[0.07] dark:text-slate-400">
                   <th className="px-4 py-2.5 font-medium">{t('maintColName')}</th>
                   <th className="px-4 py-2.5 text-right font-medium">{t('maintColCount')}</th>
                 </tr>
@@ -385,6 +420,30 @@ export function SystemMaintenancePanel({ showToast }: SystemMaintenancePanelProp
                     <tr key={idx} className="h-10">
                       <td colSpan={2} className="px-4 py-2.5">
                         <div className="h-3 w-1/2 animate-pulse rounded bg-slate-200/80 dark:bg-white/10" />
+                      </td>
+                    </tr>
+                  ))
+                ) : inventoryScope === 'all' &&
+                  Array.isArray(report?.allDatabaseCollections) &&
+                  report.allDatabaseCollections.length > 0 ? (
+                  report.allDatabaseCollections.map((col) => (
+                    <tr
+                      key={col.name}
+                      className="h-10 transition-colors hover:bg-slate-50/80 dark:hover:bg-white/[0.02]"
+                    >
+                      <td className="px-4 py-2 font-mono text-xs text-slate-700 dark:text-slate-200">
+                        <span className="inline-flex items-center gap-2">
+                          <Database className="h-3 w-3 text-slate-400" />
+                          <span>{col.name}</span>
+                          {!col.mapped && (
+                            <span className="rounded border border-amber-500/25 bg-amber-500/10 px-1.5 py-0.5 font-sans text-[10px] text-amber-700 dark:text-amber-300">
+                              legacy
+                            </span>
+                          )}
+                        </span>
+                      </td>
+                      <td className="px-4 py-2 text-right font-mono text-xs font-medium tabular-nums text-slate-900 dark:text-white">
+                        {col.count.toLocaleString('vi-VN')}
                       </td>
                     </tr>
                   ))

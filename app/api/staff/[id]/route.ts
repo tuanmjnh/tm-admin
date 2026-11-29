@@ -10,6 +10,11 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 function serializeStaff(doc: StaffDoc & { _id: { toString: () => string } }) {
+  const allowances = Array.isArray(doc.allowances) ? doc.allowances : [];
+  const computedAllowance =
+    allowances.length > 0
+      ? allowances.reduce((sum, item) => sum + (Number(item.amount) || 0), 0)
+      : (doc.allowance ?? 0);
   return {
     id: doc._id.toString(),
     staffCode: doc.staffCode,
@@ -18,8 +23,12 @@ function serializeStaff(doc: StaffDoc & { _id: { toString: () => string } }) {
     position: doc.position,
     phone: doc.phone ?? '',
     email: doc.email ?? '',
+    hubUserId: doc.hubUserId ?? '',
+    workStatus: doc.workStatus ?? 'official',
+    jobDescription: doc.jobDescription ?? '',
     baseSalary: doc.baseSalary ?? 0,
-    allowance: doc.allowance ?? 0,
+    allowance: computedAllowance,
+    allowances,
     workDays: doc.workDays ?? 26,
     status: doc.status,
     joinedAt: doc.joinedAt ?? '',
@@ -71,9 +80,13 @@ export async function PATCH(
 
   try {
     const Staff = getStaffModel(conn);
+    const patchPayload: Record<string, unknown> = { ...parsed.data };
+    if (Array.isArray(parsed.data.allowances)) {
+      patchPayload.allowance = parsed.data.allowances.reduce((sum, item) => sum + item.amount, 0);
+    }
     const updated = await Staff.findByIdAndUpdate(
       id,
-      { $set: parsed.data },
+      { $set: patchPayload },
       { new: true, runValidators: true }
     ).lean();
     if (!updated) {

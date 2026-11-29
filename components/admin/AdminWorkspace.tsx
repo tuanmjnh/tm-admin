@@ -15,6 +15,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ClipboardList,
   Compass,
   Download,
   Edit3,
@@ -90,6 +91,7 @@ import {
   type AuditLogItem,
   type CategoryItem,
   type CustomerItem,
+  type CustomerSegmentItem,
   type FinanceTxItem,
   type InquiryItem,
   type MediaAssetItem,
@@ -99,6 +101,9 @@ import {
   type ProductItem,
   type PromotionItem,
   type PurchaseOrderItem,
+  type QuotationItem,
+  formatVnd,
+  type DashboardAnalyticsData,
   type RoleItem,
   type StaffItem,
   type StaticPageItem,
@@ -123,10 +128,12 @@ import { PosView } from './views/PosView';
 import { ProductsView } from './views/ProductsView';
 import { PromotionsView } from './views/PromotionsView';
 import { PurchasingView } from './views/PurchasingView';
+import { QuotationsView } from './views/QuotationsView';
 import { ReportsView } from './views/ReportsView';
 import { RolesView } from './views/RolesView';
 import { SettingsView, type CompanyFormData } from './views/SettingsView';
 import { ProvidersView } from './views/ProvidersView';
+import { ShippingView } from './views/ShippingView';
 import { StaffView } from './views/StaffView';
 import { Button } from '@/components/ui/button';
 import { AppSelect } from '@/components/ui/select';
@@ -162,23 +169,6 @@ interface ContentPost {
   updatedAt: string;
   author: string;
 }
-
-const REVENUE_7D = [
-  { labelVi: 'T2', labelEn: 'Mon', value: 64, orders: 42 },
-  { labelVi: 'T3', labelEn: 'Tue', value: 78, orders: 56 },
-  { labelVi: 'T4', labelEn: 'Wed', value: 52, orders: 38 },
-  { labelVi: 'T5', labelEn: 'Thu', value: 91, orders: 69 },
-  { labelVi: 'T6', labelEn: 'Fri', value: 84, orders: 63 },
-  { labelVi: 'T7', labelEn: 'Sat', value: 98, orders: 77 },
-  { labelVi: 'CN', labelEn: 'Sun', value: 72, orders: 51 },
-];
-
-const REVENUE_30D = [
-  { labelVi: 'Tuần 1', labelEn: 'Wk 1', value: 68, orders: 215 },
-  { labelVi: 'Tuần 2', labelEn: 'Wk 2', value: 79, orders: 248 },
-  { labelVi: 'Tuần 3', labelEn: 'Wk 3', value: 86, orders: 274 },
-  { labelVi: 'Tuần 4', labelEn: 'Wk 4', value: 95, orders: 312 },
-];
 
 function slugify(text: string): string {
   return text
@@ -275,13 +265,16 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
 
   // Dashboard
   const [chartRange, setChartRange] = useState<'7d' | '30d'>('7d');
+  const [dashAnalytics, setDashAnalytics] = useState<DashboardAnalyticsData | null>(null);
 
   // Domain collections
   const [posts, setPosts] = useState<ContentPost[]>([]);
   const [categories, setCategories] = useState<CategoryItem[]>([]);
   const [products, setProducts] = useState<ProductItem[]>([]);
   const [orders, setOrders] = useState<OrderItem[]>([]);
+  const [quotations, setQuotations] = useState<QuotationItem[]>([]);
   const [customers, setCustomers] = useState<CustomerItem[]>([]);
+  const [customerSegments, setCustomerSegments] = useState<CustomerSegmentItem[]>([]);
   const [suppliers, setSuppliers] = useState<SupplierItem[]>([]);
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrderItem[]>([]);
   const [financeTxs, setFinanceTxs] = useState<FinanceTxItem[]>([]);
@@ -380,6 +373,8 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
         promotionsRes,
         rolesRes,
         inquiriesRes,
+        quotationsRes,
+        segmentsRes,
       ] = await Promise.all([
         apiFetch('/api/posts'),
         apiFetch('/api/settings'),
@@ -401,6 +396,8 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
         apiFetch('/api/promotions'),
         apiFetch('/api/roles'),
         apiFetch('/api/inquiries'),
+        apiFetch('/api/quotations'),
+        apiFetch('/api/customer-segments'),
       ]);
       if (postsRes.ok) {
         const postsData = await postsRes.json();
@@ -545,6 +542,20 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
           setInquiries(inqData.items);
         }
       }
+      if (quotationsRes.ok) {
+        const quotData = await quotationsRes.json();
+        if (quotData.connected && Array.isArray(quotData.items)) {
+          setDbConnected(true);
+          setQuotations(quotData.items);
+        }
+      }
+      if (segmentsRes.ok) {
+        const segData = await segmentsRes.json();
+        if (segData.connected && Array.isArray(segData.items)) {
+          setDbConnected(true);
+          setCustomerSegments(segData.items);
+        }
+      }
     } catch {
       // Fall back softly if server API is unavailable
     } finally {
@@ -588,6 +599,8 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
       apiFetch('/api/promotions', init),
       apiFetch('/api/roles', init),
       apiFetch('/api/inquiries', init),
+      apiFetch('/api/quotations', init),
+      apiFetch('/api/customer-segments', init),
     ])
       .then(
         async ([
@@ -611,6 +624,8 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
           promotionsRes,
           rolesRes,
           inquiriesRes,
+          quotationsRes,
+          segmentsRes,
         ]) => {
           if (cancelled) return;
           if (settingsRes.status === 401 || ordersRes.status === 401) {
@@ -758,6 +773,20 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
               setInquiries(inqData.items);
             }
           }
+          if (quotationsRes.ok) {
+            const quotData = await quotationsRes.json();
+            if (!cancelled && quotData.connected && Array.isArray(quotData.items)) {
+              setDbConnected(true);
+              setQuotations(quotData.items);
+            }
+          }
+          if (segmentsRes.ok) {
+            const segData = await segmentsRes.json();
+            if (!cancelled && segData.connected && Array.isArray(segData.items)) {
+              setDbConnected(true);
+              setCustomerSegments(segData.items);
+            }
+          }
         }
       )
       .catch(() => {
@@ -848,6 +877,8 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
         { id: 'dashboard', label: t('navOverview'), icon: LayoutDashboard },
         { id: 'pos', label: t('navPos'), icon: Store },
         { id: 'orders', label: t('navOrders'), icon: ShoppingBag },
+        { id: 'shipping', label: t('navShipping'), icon: Truck },
+        { id: 'quotations', label: t('navQuotations'), icon: ClipboardList },
         { id: 'products', label: t('navProducts'), icon: Package },
         { id: 'inventory', label: t('navInventory'), icon: Warehouse },
         { id: 'customers', label: t('navCustomers'), icon: Users },
@@ -1590,8 +1621,32 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
     [mobileBarActions]
   );
 
+  useEffect(() => {
+    if (!isAuthSignedIn || activeTab !== 'dashboard') return;
+    let cancelled = false;
+    void apiFetch('/api/analytics/dashboard')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: DashboardAnalyticsData | null) => {
+        if (!cancelled && data) setDashAnalytics(data);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthSignedIn, activeTab]);
+
   const activeNavLabel = navItems.find((n) => n.id === activeTab)?.label ?? t('navOverview');
-  const chartData = chartRange === '7d' ? REVENUE_7D : REVENUE_30D;
+  const rawSeries =
+    chartRange === '7d'
+      ? (dashAnalytics?.series7d ?? [])
+      : (dashAnalytics?.series30d ?? []);
+  const maxSeriesRevenue = Math.max(1, ...rawSeries.map((pt) => pt.revenue));
+  const chartData = rawSeries.map((pt) => ({
+    label: pt.label,
+    orders: pt.orders,
+    revenue: pt.revenue,
+    pct: pt.revenue > 0 ? Math.max(8, Math.round((pt.revenue / maxSeriesRevenue) * 100)) : 4,
+  }));
 
   if (routeTab === null) {
     return <>{children}</>;
@@ -2069,25 +2124,32 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                 }
               >
                 <div className="mt-3 flex h-44 items-end gap-2.5 sm:gap-4">
-                  {chartData.map((bar) => (
-                    <div
-                      key={bar.labelEn}
-                      className="flex flex-1 flex-col items-center gap-2"
-                    >
-                      <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
-                        {bar.orders}
-                      </span>
-                      <div className="flex h-32 w-full items-end rounded-md bg-slate-200/60 p-1 dark:bg-white/[0.04]">
-                        <div
-                          style={{ height: `${bar.value}%` }}
-                          className="w-full rounded-sm bg-indigo-600/85 transition-all duration-200 dark:bg-indigo-500/80"
-                        />
-                      </div>
-                      <span className="text-xs text-slate-600 dark:text-slate-400">
-                        {locale === 'vi' ? bar.labelVi : bar.labelEn}
-                      </span>
+                  {chartData.length === 0 ? (
+                    <div className="flex h-full w-full items-center justify-center text-xs text-slate-500 dark:text-slate-400">
+                      {t('dashAnalyticsRealBadge')}
                     </div>
-                  ))}
+                  ) : (
+                    chartData.map((bar) => (
+                      <div
+                        key={bar.label}
+                        className="flex flex-1 flex-col items-center gap-2"
+                        title={`${bar.label}: ${formatVnd(bar.revenue, locale)}`}
+                      >
+                        <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                          {bar.orders}
+                        </span>
+                        <div className="flex h-32 w-full items-end rounded-md bg-slate-200/60 p-1 dark:bg-white/[0.04]">
+                          <div
+                            style={{ height: `${bar.pct}%` }}
+                            className="w-full rounded-sm bg-indigo-600/85 transition-all duration-200 dark:bg-indigo-500/80"
+                          />
+                        </div>
+                        <span className="truncate text-[11px] text-slate-600 dark:text-slate-400">
+                          {bar.label}
+                        </span>
+                      </div>
+                    ))
+                  )}
                 </div>
               </BentoCard>
 
@@ -2112,6 +2174,18 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                   </button>
                   <button
                     type="button"
+                    onClick={() => setActiveTab('shipping')}
+                    className="flex w-full items-center justify-between py-2.5 text-left transition-colors hover:text-indigo-600 dark:hover:text-indigo-400"
+                  >
+                    <span className="text-slate-600 dark:text-slate-300">
+                      {t('dashOpsActiveShipments')}
+                    </span>
+                    <span className="font-mono font-medium tabular-nums text-sky-600 dark:text-sky-400">
+                      {dashAnalytics?.summary.activeShipments ?? 0}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setActiveTab('products')}
                     className="flex w-full items-center justify-between py-2.5 text-left transition-colors hover:text-indigo-600 dark:hover:text-indigo-400"
                   >
@@ -2122,14 +2196,26 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setActiveTab('content')}
+                    onClick={() => setActiveTab('finance')}
                     className="flex w-full items-center justify-between py-2.5 text-left transition-colors hover:text-indigo-600 dark:hover:text-indigo-400"
                   >
                     <span className="text-slate-600 dark:text-slate-300">
-                      {t('opsScheduledPosts')}
+                      {t('dashOpsNetCashflow30d')}
                     </span>
-                    <span className="font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
-                      {posts.filter((p) => p.status === 'scheduled').length}
+                    <span className="font-mono font-medium tabular-nums text-emerald-600 dark:text-emerald-400">
+                      {formatVnd(dashAnalytics?.summary.netCashflow30d ?? 0, locale)}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('finance')}
+                    className="flex w-full items-center justify-between py-2.5 text-left transition-colors hover:text-indigo-600 dark:hover:text-indigo-400"
+                  >
+                    <span className="text-slate-600 dark:text-slate-300">
+                      {t('dashOpsReceivables')}
+                    </span>
+                    <span className="font-mono font-medium tabular-nums text-amber-600 dark:text-amber-400">
+                      {formatVnd(dashAnalytics?.summary.receivablesTotal ?? 0, locale)}
                     </span>
                   </button>
                   <button
@@ -2246,6 +2332,24 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
           />
         )}
 
+        {/* TAB: SHIPPING */}
+        {activeTab === 'shipping' && (
+          <ShippingView orders={orders} showToast={showToast} />
+        )}
+
+        {/* TAB: QUOTATIONS */}
+        {activeTab === 'quotations' && (
+          <QuotationsView
+            quotations={quotations}
+            setQuotations={setQuotations}
+            customers={customers}
+            products={products}
+            setProducts={setProducts}
+            setOrders={setOrders}
+            showToast={showToast}
+          />
+        )}
+
         {/* TAB: PRODUCTS & INVENTORY */}
         {activeTab === 'products' && (
           <ProductsView
@@ -2281,6 +2385,8 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
           <CustomersView
             customers={customers}
             setCustomers={setCustomers}
+            customerSegments={customerSegments}
+            setCustomerSegments={setCustomerSegments}
             orders={orders}
             dbConnected={dbConnected}
             showToast={showToast}
@@ -2324,6 +2430,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
             setSuppliers={setSuppliers}
             products={products}
             setProducts={setProducts}
+            warehouses={warehouses}
             dbConnected={dbConnected}
             showToast={showToast}
           />
@@ -2334,6 +2441,10 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
           <FinanceView
             transactions={financeTxs}
             setTransactions={setFinanceTxs}
+            orders={orders}
+            setOrders={setOrders}
+            suppliers={suppliers}
+            setSuppliers={setSuppliers}
             dbConnected={dbConnected}
             showToast={showToast}
           />
@@ -2344,6 +2455,8 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
           <StaffView
             staff={staff}
             setStaff={setStaff}
+            warehouses={warehouses}
+            setTransactions={setFinanceTxs}
             dbConnected={dbConnected}
             showToast={showToast}
           />
@@ -2439,6 +2552,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
             setAssets={setMediaAssets}
             dbConnected={dbConnected}
             showToast={showToast}
+            onOpenProviders={() => setActiveTab('infra-providers')}
           />
         )}
 
