@@ -13,3 +13,4 @@ coverage/
 .env*
 !.env.example
 storage/uploads/
+nuxt4-cms-main
