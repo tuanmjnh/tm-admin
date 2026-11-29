@@ -23,5 +23,9 @@ export function apiFetch(input: string, init?: RequestInit): Promise<Response> {
   ) {
     headers.set('Authorization', `Bearer ${activeClientToken}`);
   }
-  return fetch(input, { ...init, headers });
+  return fetch(input, {
+    credentials: init?.credentials ?? 'include',
+    ...init,
+    headers,
+  });
 }

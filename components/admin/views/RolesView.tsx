@@ -6,7 +6,6 @@ import {
   Check,
   Edit3,
   FileJson,
-  MoreHorizontal,
   Plus,
   Save,
   ShieldCheck,
@@ -15,11 +14,13 @@ import {
 import { cn } from '@/lib/utils';
 import { downloadJson } from '@/lib/csvExport';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
-import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
+import { EmptyState } from '@/components/tm-ui/EmptyState';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
 import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
+import { RowActions } from '@/components/tm-ui/RowActions';
+import { StatusBadge } from '@/components/tm-ui/StatusBadge';
 import type { PageAction } from '@/components/tm-ui/types';
 import {
   PERMISSION_MODULES,
@@ -332,90 +333,89 @@ export function RolesView({
         <BentoGrid>
         {/* Left: Roles List */}
         <BentoCard span={4} spanSm={6} solid flush>
-          <div className="divide-y divide-slate-200/70 dark:divide-white/[0.06]">
-            {roles.map((role) => {
-              const active = selectedRole?.id === role.id;
-              const roleActions: PageAction[] = [
-                {
-                  id: 'edit',
-                  label: t('actionEdit'),
-                  icon: Edit3,
-                  onSelect: () => openEdit(role),
-                },
-                {
-                  id: 'delete',
-                  label: t('actionDelete'),
-                  icon: Trash2,
-                  tone: 'danger',
-                  disabled: role.isSystem,
-                  onSelect: () => setDeleteTarget(role),
-                },
-              ];
+          {roles.length === 0 ? (
+            <div className="p-4">
+              <EmptyState
+                icon={ShieldCheck}
+                title={t('rolesTitle')}
+                description={t('rolesSubtitle')}
+                actionLabel={t('rolesActionCreate')}
+                actionIcon={Plus}
+                onAction={openCreate}
+              />
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-200/70 dark:divide-white/[0.06]">
+              {roles.map((role) => {
+                const active = selectedRole?.id === role.id;
+                const roleActions: PageAction[] = [
+                  {
+                    id: 'edit',
+                    label: t('actionEdit'),
+                    icon: Edit3,
+                    onSelect: () => openEdit(role),
+                  },
+                  {
+                    id: 'delete',
+                    label: t('actionDelete'),
+                    icon: Trash2,
+                    tone: 'danger',
+                    disabled: role.isSystem,
+                    onSelect: () => setDeleteTarget(role),
+                  },
+                ];
 
-              return (
-                <div
-                  key={role.id}
-                  className={cn(
-                    'flex items-start justify-between gap-2 p-4 transition-colors',
-                    active
-                      ? 'bg-indigo-600/[0.07] dark:bg-indigo-500/[0.12]'
-                      : 'hover:bg-slate-50/80 dark:hover:bg-white/[0.02]'
-                  )}
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedRoleId(role.id);
-                      setDirty(false);
-                    }}
-                    className="min-w-0 flex-1 text-left"
-                  >
-                    <div className="flex items-center gap-2">
-                      <ShieldCheck
-                        className={cn(
-                          'h-4 w-4 shrink-0',
-                          active
-                            ? 'text-indigo-600 dark:text-indigo-400'
-                            : 'text-slate-400'
-                        )}
-                      />
-                      <span className="truncate text-sm font-semibold text-slate-900 dark:text-white">
-                        {role.name}
-                      </span>
-                    </div>
-                    <p className="mt-1 line-clamp-2 text-xs text-slate-500 dark:text-slate-400">
-                      {role.description}
-                    </p>
-                    <p className="mt-2 flex flex-wrap items-center gap-2 font-mono text-[11px] tabular-nums text-slate-400">
-                      <span>{role.memberCount} {t('rolesMembersUnit')}</span>
-                      {role.isSystem && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="text-indigo-600 dark:text-indigo-400">
-                            {t('rolesSystemBadge')}
-                          </span>
-                        </>
-                      )}
-                    </p>
-                  </button>
-                  <DropdownMenu
-                    actions={roleActions}
-                    sheetTitle={role.name}
-                    trigger={({ toggle }) => (
-                      <button
-                        type="button"
-                        onClick={toggle}
-                        aria-label={t('recordActions')}
-                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-white/8 dark:hover:text-white"
-                      >
-                        <MoreHorizontal className="h-4 w-4" />
-                      </button>
+                return (
+                  <div
+                    key={role.id}
+                    className={cn(
+                      'flex items-start justify-between gap-2 p-4 transition-colors',
+                      active
+                        ? 'bg-indigo-600/[0.07] dark:bg-indigo-500/[0.12]'
+                        : 'hover:bg-slate-50/80 dark:hover:bg-white/[0.02]'
                     )}
-                  />
-                </div>
-              );
-            })}
-          </div>
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedRoleId(role.id);
+                        setDirty(false);
+                      }}
+                      className="min-w-0 flex-1 text-left"
+                    >
+                      <div className="flex items-center gap-2">
+                        <ShieldCheck
+                          className={cn(
+                            'h-4 w-4 shrink-0',
+                            active
+                              ? 'text-indigo-600 dark:text-indigo-400'
+                              : 'text-slate-400'
+                          )}
+                        />
+                        <span className="truncate text-sm font-medium text-slate-900 dark:text-white">
+                          {role.name}
+                        </span>
+                      </div>
+                      <p className="mt-1 line-clamp-2 text-xs text-slate-500 dark:text-slate-400">
+                        {role.description}
+                      </p>
+                      <div className="mt-2 flex flex-wrap items-center gap-2 font-mono text-[11px] tabular-nums text-slate-400">
+                        <span>{role.memberCount} {t('rolesMembersUnit')}</span>
+                        {role.isSystem && (
+                          <StatusBadge label={t('rolesSystemBadge')} tone="accent" />
+                        )}
+                      </div>
+                    </button>
+                    <RowActions
+                      actions={roleActions}
+                      label={t('recordActions')}
+                      sheetTitle={role.name}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </BentoCard>
 
         {/* Right: Granular Permission Matrix */}

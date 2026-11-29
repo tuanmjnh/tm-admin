@@ -37,7 +37,7 @@ export function DropdownMenu({
       <div className="hidden sm:inline-block">
         <RadixDropdownMenu open={desktopOpen} onOpenChange={setDesktopOpen}>
           <RadixDropdownMenuTrigger asChild>
-            {trigger({ open: desktopOpen, toggle: () => setDesktopOpen((o) => !o) })}
+            {trigger({ open: desktopOpen, toggle: () => {} })}
           </RadixDropdownMenuTrigger>
           <RadixDropdownMenuContent align={align === 'right' ? 'end' : 'start'} className={widthClass}>
             {actions.map((act) => {

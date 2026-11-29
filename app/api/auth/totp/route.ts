@@ -66,6 +66,7 @@ export async function POST(req: NextRequest) {
       },
       { headers: baseHeaders }
     ),
-    session.token
+    session.token,
+    req
   );
 }

@@ -1,11 +1,13 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, ArrowUpDown, Inbox, MoreHorizontal } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { DropdownMenu } from './DropdownMenu';
+import { EmptyState } from './EmptyState';
 import { useI18n } from './I18nProvider';
 import { BottomActionSheet } from './ResponsiveModal';
+import { RowActions } from './RowActions';
 import type { GridColumn, PageAction, ViewMode } from './types';
 
 interface GridListProps<T extends { id: string }> {
@@ -128,18 +130,13 @@ export function GridList<T extends { id: string }>({
 
   if (items.length === 0) {
     return (
-      <div className="glass-panel flex flex-col items-center justify-center px-6 py-14 text-center">
-        <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200/80 bg-slate-100/70 text-slate-500 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-400">
-          <Inbox className="h-5 w-5" />
-        </div>
-        <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-          {emptyTitle ?? t('emptyTitle')}
-        </h3>
-        <p className="mt-1 max-w-sm text-xs text-slate-500 dark:text-slate-400">
-          {emptyDescription ?? t('emptyDesc')}
-        </p>
+      <EmptyState
+        title={emptyTitle ?? t('emptyTitle')}
+        description={emptyDescription ?? t('emptyDesc')}
+        className="glass-panel py-14"
+      >
         {emptyAction && <div className="mt-4">{emptyAction}</div>}
-      </div>
+      </EmptyState>
     );
   }
 
@@ -147,22 +144,11 @@ export function GridList<T extends { id: string }>({
     if (!rowActions) return null;
     const list = rowActions(item);
     return (
-      <DropdownMenu
+      <RowActions
         actions={list}
+        label={t('rowActionsLabel')}
         sheetTitle={t('recordActions')}
-        trigger={({ toggle }) => (
-          <button
-            type="button"
-            onClick={toggle}
-            aria-label={t('rowActionsLabel')}
-            className={cn(
-              'inline-flex items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-white/8 dark:hover:text-slate-100',
-              mobileTouch ? 'min-h-[40px] min-w-[40px]' : 'h-8 w-8'
-            )}
-          >
-            <MoreHorizontal className="h-4 w-4" />
-          </button>
-        )}
+        className={mobileTouch ? 'min-h-[36px] min-w-[36px]' : undefined}
       />
     );
   };
@@ -301,47 +287,51 @@ export function GridList<T extends { id: string }>({
         ))}
       </div>
 
-      {/* Desktop Right-Click Context Menu */}
-      {contextMenu && rowActions && (
-        <div
-          style={{
-            top: Math.min(
-              contextMenu.y,
-              typeof window !== 'undefined' ? window.innerHeight - 240 : contextMenu.y
-            ),
-            left: Math.min(
-              contextMenu.x,
-              typeof window !== 'undefined' ? window.innerWidth - 210 : contextMenu.x
-            ),
-          }}
-          onClick={(e) => e.stopPropagation()}
-          className="fixed z-[120] min-w-[184px] rounded-lg border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] p-1 shadow-xl backdrop-blur-xl"
-        >
-          {rowActions(contextMenu.item).map((act) => {
-            const Icon = act.icon;
-            return (
-              <button
-                key={act.id}
-                type="button"
-                disabled={act.disabled}
-                onClick={() => {
-                  act.onSelect();
-                  setContextMenu(null);
-                }}
-                className={cn(
-                  'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-normal transition-colors disabled:opacity-40',
-                  act.tone === 'danger'
-                    ? 'text-rose-600 hover:bg-rose-500/10 dark:text-rose-400'
-                    : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-white/10'
-                )}
-              >
-                {Icon && <Icon className="h-3.5 w-3.5 shrink-0" />}
-                <span className="truncate">{act.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      )}
+      {/* Desktop Right-Click Context Menu via Portal */}
+      {contextMenu &&
+        rowActions &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            style={{
+              top: Math.min(
+                contextMenu.y,
+                typeof window !== 'undefined' ? window.innerHeight - 240 : contextMenu.y
+              ),
+              left: Math.min(
+                contextMenu.x,
+                typeof window !== 'undefined' ? window.innerWidth - 210 : contextMenu.x
+              ),
+            }}
+            onClick={(e) => e.stopPropagation()}
+            className="fixed z-[120] min-w-[184px] rounded-lg border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] p-1 shadow-xl backdrop-blur-xl"
+          >
+            {rowActions(contextMenu.item).map((act) => {
+              const Icon = act.icon;
+              return (
+                <button
+                  key={act.id}
+                  type="button"
+                  disabled={act.disabled}
+                  onClick={() => {
+                    act.onSelect();
+                    setContextMenu(null);
+                  }}
+                  className={cn(
+                    'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-normal transition-colors disabled:opacity-40',
+                    act.tone === 'danger'
+                      ? 'text-rose-600 hover:bg-rose-500/10 dark:text-rose-400'
+                      : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-white/10'
+                  )}
+                >
+                  {Icon && <Icon className="h-3.5 w-3.5 shrink-0" />}
+                  <span className="truncate">{act.label}</span>
+                </button>
+              );
+            })}
+          </div>,
+          document.body
+        )}
 
       {/* Mobile Long-Press / Touch Context Action Sheet */}
       {rowActions && (

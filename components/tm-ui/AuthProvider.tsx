@@ -48,9 +48,63 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+const SESSION_TOKEN_KEY = 'tm-admin-session';
+const IFRAME_TOKEN_KEY = 'tm-admin-iframe-session';
+
+function isEmbeddedIframe(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+function readPersistedToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const fromSession = window.sessionStorage.getItem(SESSION_TOKEN_KEY)?.trim();
+    if (fromSession) return fromSession;
+  } catch {
+    // Ignore storage restriction
+  }
+  if (isEmbeddedIframe()) {
+    try {
+      const fromIframe = window.localStorage.getItem(IFRAME_TOKEN_KEY)?.trim();
+      if (fromIframe) return fromIframe;
+    } catch {
+      // Ignore storage restriction
+    }
+  }
+  return null;
+}
+
+function writePersistedToken(nextToken: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (nextToken) {
+      window.sessionStorage.setItem(SESSION_TOKEN_KEY, nextToken);
+    } else {
+      window.sessionStorage.removeItem(SESSION_TOKEN_KEY);
+    }
+  } catch {
+    // Ignore storage restriction
+  }
+  try {
+    if (nextToken && isEmbeddedIframe()) {
+      window.localStorage.setItem(IFRAME_TOKEN_KEY, nextToken);
+    } else {
+      window.localStorage.removeItem(IFRAME_TOKEN_KEY);
+    }
+  } catch {
+    // Ignore storage restriction
+  }
+}
+
 /**
- * Keeps Bearer session tokens strictly in React memory (never localStorage or sessionStorage).
- * Uses client-side SPA routing so authenticated state persists cleanly across /, /portal, and /supplier.
+ * Restores authenticated sessions via HttpOnly cookie first, with a same-tab
+ * sessionStorage fallback (and iframe-scoped fallback inside embedded previews
+ * where browsers block third-party cookies or recreate the iframe on reload).
  */
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [token, setToken] = useState<string | null>(null);
@@ -63,6 +117,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const updateSessionToken = useCallback((nextToken: string | null) => {
     setClientAuthToken(nextToken);
+    writePersistedToken(nextToken);
     setToken(nextToken);
   }, []);
 
@@ -78,6 +133,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const res = await fetch('/api/auth/me', {
         headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        credentials: 'include',
         cache: 'no-store',
       });
       if (!res.ok) return;
@@ -88,7 +144,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setHubLoginUrl(typeof data.hubLoginUrl === 'string' ? data.hubLoginUrl : null);
       if (data.authenticated && data.user) {
         setUser(data.user as AuthUser);
-      } else if (token) {
+      } else {
         updateSessionToken(null);
         setUser(null);
       }
@@ -102,8 +158,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let cancelled = false;
     async function bootstrapAuthStatus() {
+      const persistedToken = readPersistedToken();
+      if (persistedToken) {
+        setClientAuthToken(persistedToken);
+      }
       try {
-        const res = await fetch('/api/auth/me', { cache: 'no-store' });
+        const res = await fetch('/api/auth/me', {
+          headers: persistedToken ? { Authorization: `Bearer ${persistedToken}` } : undefined,
+          credentials: 'include',
+          cache: 'no-store',
+        });
         if (!res.ok || cancelled) return;
         const data = await res.json();
         if (cancelled) return;
@@ -112,7 +176,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setHubConfigured(Boolean(data.hubConfigured));
         setHubLoginUrl(typeof data.hubLoginUrl === 'string' ? data.hubLoginUrl : null);
         if (data.authenticated && data.user) {
+          if (persistedToken) {
+            setToken(persistedToken);
+          }
           setUser(data.user as AuthUser);
+        } else if (persistedToken) {
+          updateSessionToken(null);
+          setUser(null);
         }
       } catch {
         // Ignore transient offline status
@@ -126,7 +196,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [updateSessionToken]);
 
   const login = useCallback(
     async (identifier: string, password: string): Promise<AuthResult> => {
@@ -134,6 +204,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const res = await fetch('/api/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
           body: JSON.stringify({ identifier, password }),
         });
         const data = await res.json();
@@ -164,6 +235,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const res = await fetch('/api/auth/totp', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
           body: JSON.stringify({ code, pendingTotpToken }),
         });
         const data = await res.json();
@@ -233,11 +305,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const refreshSession = useCallback(async (): Promise<boolean> => {
-    if (!token) return false;
     try {
       const res = await fetch('/api/auth/refresh', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        credentials: 'include',
         cache: 'no-store',
       });
       if (!res.ok) {
@@ -267,6 +339,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       await fetch('/api/auth/logout', {
         method: 'POST',
         headers: activeToken ? { Authorization: `Bearer ${activeToken}` } : undefined,
+        credentials: 'include',
       });
     } catch {
       // Ignore network error on logout

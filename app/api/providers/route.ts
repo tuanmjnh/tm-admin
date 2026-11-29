@@ -11,12 +11,22 @@ import {
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
+const providerModelSchema = z.object({
+  id: z.string().min(1).max(180),
+  name: z.string().max(180).optional(),
+  ownedBy: z.string().max(120).optional(),
+  description: z.string().max(320).optional(),
+  contextWindow: z.number().int().positive().max(100_000_000).optional(),
+});
+
 const putProviderSchema = z.object({
   key: z.string().min(2).max(64),
   enabled: z.boolean(),
   config: z.record(z.string(), z.string()).default({}),
   secrets: z.record(z.string(), z.string()).optional(),
   clearSecrets: z.array(z.string()).optional(),
+  models: z.array(providerModelSchema).max(500).optional(),
+  modelsSyncedAt: z.string().nullable().optional(),
 });
 
 export async function GET(req: NextRequest) {
@@ -74,6 +84,8 @@ export async function PUT(req: NextRequest) {
       config: parsed.data.config,
       secrets: parsed.data.secrets,
       clearSecrets: parsed.data.clearSecrets,
+      models: parsed.data.models,
+      modelsSyncedAt: parsed.data.modelsSyncedAt,
       updatedBy: guard.user?.email || 'bootstrap-admin',
     });
 

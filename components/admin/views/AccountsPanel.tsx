@@ -6,7 +6,6 @@ import {
   Edit3,
   FileJson,
   Lock,
-  MoreHorizontal,
   Plus,
   RefreshCw,
   Search,
@@ -14,15 +13,20 @@ import {
   UserCheck,
   UserX,
 } from 'lucide-react';
+import { apiFetch } from '@/lib/apiClient';
 import { cn } from '@/lib/utils';
 import { downloadJson } from '@/lib/csvExport';
 import { useAuth, type ClientAccountRole } from '@/components/tm-ui/AuthProvider';
 import { BentoCard } from '@/components/tm-ui/BentoGrid';
-import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
+import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
+import { ListFooter } from '@/components/tm-ui/ListFooter';
 import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
-import type { PageAction } from '@/components/tm-ui/types';
+import { StatusBadge, type StatusTone } from '@/components/tm-ui/StatusBadge';
+import { ViewModeToggle } from '@/components/tm-ui/ViewModeToggle';
+import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
+import { Button } from '@/components/ui/button';
 import { AppSelect } from '@/components/ui/select';
 import { AppInput, AppPasswordInput } from '@/components/ui/input';
 
@@ -47,10 +51,17 @@ interface AccountsPanelProps {
   ) => void;
 }
 
+const ROLE_TONE: Record<ClientAccountRole, StatusTone> = {
+  admin: 'accent',
+  staff: 'info',
+  customer: 'success',
+  supplier: 'warning',
+};
+
 export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) {
   const router = useRouter();
   const { locale, t } = useI18n();
-  const { user, authenticated, getAuthHeader } = useAuth();
+  const { user, authenticated } = useAuth();
   const isAdmin = authenticated && user?.role === 'admin';
 
   const [accounts, setAccounts] = useState<SystemAccountItem[]>([]);
@@ -58,6 +69,7 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
   const [loadError, setLoadError] = useState<string>('');
   const [search, setSearch] = useState<string>('');
   const [roleFilter, setRoleFilter] = useState<'all' | ClientAccountRole>('all');
+  const [viewMode, setViewMode] = useState<ViewMode>('list');
 
   // Slideover state
   const [formOpen, setFormOpen] = useState<boolean>(false);
@@ -78,10 +90,7 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
     setLoading(true);
     setLoadError('');
     try {
-      const res = await fetch('/api/accounts', {
-        headers: getAuthHeader(),
-        cache: 'no-store',
-      });
+      const res = await apiFetch('/api/accounts', { cache: 'no-store' });
       const data = await res.json();
       if (!res.ok) {
         setLoadError(data?.error || 'Unable to load accounts');
@@ -96,7 +105,7 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
     } finally {
       setLoading(false);
     }
-  }, [getAuthHeader, isAdmin, locale]);
+  }, [isAdmin, locale]);
 
   useEffect(() => {
     if (!isAdmin) return;
@@ -105,10 +114,7 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
       setLoading(true);
       setLoadError('');
       try {
-        const res = await fetch('/api/accounts', {
-          headers: getAuthHeader(),
-          cache: 'no-store',
-        });
+        const res = await apiFetch('/api/accounts', { cache: 'no-store' });
         const data = await res.json();
         if (cancelled) return;
         if (!res.ok) {
@@ -132,14 +138,17 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
     return () => {
       cancelled = true;
     };
-  }, [isAdmin, getAuthHeader, locale]);
+  }, [isAdmin, locale]);
 
-  const roleLabels: Record<ClientAccountRole, string> = {
-    admin: t('accountRoleAdmin'),
-    staff: t('accountRoleStaff'),
-    customer: t('accountRoleCustomer'),
-    supplier: t('accountRoleSupplier'),
-  };
+  const roleLabels: Record<ClientAccountRole, string> = useMemo(
+    () => ({
+      admin: t('accountRoleAdmin'),
+      staff: t('accountRoleStaff'),
+      customer: t('accountRoleCustomer'),
+      supplier: t('accountRoleSupplier'),
+    }),
+    [t]
+  );
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -154,7 +163,7 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
     });
   }, [accounts, roleFilter, search]);
 
-  const openCreate = () => {
+  const openCreate = useCallback(() => {
     setEditing(null);
     setDraftEmail('');
     setDraftName('');
@@ -164,9 +173,9 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
     setDraftActive(true);
     setFormError('');
     setFormOpen(true);
-  };
+  }, []);
 
-  const openEdit = (acc: SystemAccountItem) => {
+  const openEdit = useCallback((acc: SystemAccountItem) => {
     setEditing(acc);
     setDraftEmail(acc.email);
     setDraftName(acc.displayName);
@@ -176,7 +185,7 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
     setDraftActive(acc.active);
     setFormError('');
     setFormOpen(true);
-  };
+  }, []);
 
   const handleSave = async () => {
     setFormError('');
@@ -192,9 +201,9 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
         if (draftPassword.length > 0) {
           payload.newPassword = draftPassword;
         }
-        const res = await fetch(`/api/accounts/${encodeURIComponent(editing.id)}`, {
+        const res = await apiFetch(`/api/accounts/${encodeURIComponent(editing.id)}`, {
           method: 'PATCH',
-          headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
         });
         const data = await res.json();
@@ -215,9 +224,9 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
         showToast(t('accountsToastUpdated'));
         setFormOpen(false);
       } else {
-        const res = await fetch('/api/accounts', {
+        const res = await apiFetch('/api/accounts', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             email: draftEmail.trim(),
             displayName: draftName.trim(),
@@ -250,35 +259,37 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
     }
   };
 
-  const handleToggleActive = async (acc: SystemAccountItem) => {
-    try {
-      const res = await fetch(`/api/accounts/${encodeURIComponent(acc.id)}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
-        body: JSON.stringify({ active: !acc.active }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data?.item) {
-        showToast(data?.error || 'Unable to update account status');
-        return;
+  const handleToggleActive = useCallback(
+    async (acc: SystemAccountItem) => {
+      try {
+        const res = await apiFetch(`/api/accounts/${encodeURIComponent(acc.id)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ active: !acc.active }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data?.item) {
+          showToast(data?.error || 'Unable to update account status');
+          return;
+        }
+        setAccounts((prev) =>
+          prev.map((a) => (a.id === acc.id ? (data.item as SystemAccountItem) : a))
+        );
+        showToast(t('accountsToastUpdated'));
+      } catch {
+        // Ignore transient error
       }
-      setAccounts((prev) =>
-        prev.map((a) => (a.id === acc.id ? (data.item as SystemAccountItem) : a))
-      );
-      showToast(t('accountsToastUpdated'));
-    } catch {
-      // Ignore transient error
-    }
-  };
+    },
+    [showToast, t]
+  );
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
     const target = deleteTarget;
     setDeleteTarget(null);
     try {
-      const res = await fetch(`/api/accounts/${encodeURIComponent(target.id)}`, {
+      const res = await apiFetch(`/api/accounts/${encodeURIComponent(target.id)}`, {
         method: 'DELETE',
-        headers: getAuthHeader(),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -298,16 +309,112 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
     }
   };
 
+  const columns = useMemo<GridColumn<SystemAccountItem>[]>(
+    () => [
+      {
+        key: 'user',
+        label: t('accountsColUser'),
+        render: (acc) => {
+          const isSelf = user?.id === acc.id;
+          return (
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 font-medium text-slate-900 dark:text-slate-100">
+                <span className="truncate">{acc.displayName}</span>
+                {isSelf && (
+                  <span className="text-[11px] font-normal text-indigo-600 dark:text-indigo-400">
+                    · {locale === 'vi' ? 'Bạn' : 'You'}
+                  </span>
+                )}
+              </div>
+              <div className="truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                {acc.email}
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        key: 'role',
+        label: t('accountsColRole'),
+        render: (acc) => (
+          <StatusBadge label={roleLabels[acc.role]} tone={ROLE_TONE[acc.role]} />
+        ),
+      },
+      {
+        key: 'linkedEntityCode',
+        label: t('accountsColEntity'),
+        render: (acc) => (
+          <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+            {acc.linkedEntityCode || '—'}
+          </span>
+        ),
+      },
+      {
+        key: 'status',
+        label: t('accountsColStatus'),
+        render: (acc) => (
+          <StatusBadge
+            label={acc.active ? t('accountsStatusActive') : t('accountsStatusDisabled')}
+            tone={acc.active ? 'success' : 'danger'}
+            dot
+          />
+        ),
+      },
+      {
+        key: 'lastLoginAt',
+        label: t('accountsColLastLogin'),
+        render: (acc) => (
+          <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+            {acc.lastLoginAt
+              ? new Date(acc.lastLoginAt).toLocaleString(locale === 'vi' ? 'vi-VN' : 'en-US')
+              : '—'}
+          </span>
+        ),
+      },
+    ],
+    [locale, roleLabels, t, user?.id]
+  );
+
+  const buildRowActions = useCallback(
+    (acc: SystemAccountItem): PageAction[] => {
+      const isSelf = user?.id === acc.id;
+      return [
+        {
+          id: 'edit',
+          label: t('actionEdit'),
+          icon: Edit3,
+          onSelect: () => openEdit(acc),
+        },
+        {
+          id: 'toggle',
+          label: acc.active ? t('accountsStatusDisabled') : t('accountsStatusActive'),
+          icon: acc.active ? UserX : UserCheck,
+          disabled: isSelf,
+          onSelect: () => void handleToggleActive(acc),
+        },
+        {
+          id: 'delete',
+          label: t('actionDelete'),
+          icon: Trash2,
+          tone: 'danger',
+          disabled: isSelf,
+          onSelect: () => setDeleteTarget(acc),
+        },
+      ];
+    },
+    [handleToggleActive, openEdit, t, user?.id]
+  );
+
   if (!isAdmin) {
     return (
       <BentoCard solid>
         <div className="flex flex-col items-start justify-between gap-4 py-4 sm:flex-row sm:items-center">
           <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-slate-50 text-slate-600 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-300">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] text-slate-600 dark:text-slate-300">
               <Lock className="h-4 w-4" />
             </div>
             <div className="space-y-1">
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+              <h3 className="text-xs font-medium text-slate-900 dark:text-white">
                 {t('accountsLockedTitle')}
               </h3>
               <p className="max-w-xl text-xs text-slate-500 dark:text-slate-400">
@@ -315,13 +422,9 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => router.push('/login')}
-            className="btn-glass-primary min-h-[40px] shrink-0 gap-2 px-4"
-          >
+          <Button size="md" onClick={() => router.push('/login')} className="shrink-0">
             {t('accountsSignInBtn')}
-          </button>
+          </Button>
         </div>
       </BentoCard>
     );
@@ -329,31 +432,31 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
 
   return (
     <>
-      <BentoCard solid flush>
+      <div className="space-y-3">
         {/* Toolbar */}
-        <div className="flex flex-col gap-3 border-b border-slate-200/80 p-4 dark:border-white/[0.07] sm:flex-row sm:items-center sm:justify-between">
+        <div className="glass-panel surface-solid flex flex-col gap-3 p-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center gap-2">
-            <div className="relative min-w-[220px] flex-1 sm:flex-initial">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <div className="relative min-w-[200px] flex-1 sm:flex-initial">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <AppInput
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Email, tên, mã liên kết..."
-                className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-8 pr-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+                className="h-8 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] pr-3 pl-8 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:text-slate-100"
               />
             </div>
 
-            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50/80 p-0.5 dark:border-white/10 dark:bg-white/[0.03]">
+            <div className="inline-flex rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] p-0.5">
               {(['all', 'admin', 'staff', 'customer', 'supplier'] as const).map((r) => (
                 <button
                   key={r}
                   type="button"
                   onClick={() => setRoleFilter(r)}
                   className={cn(
-                    'whitespace-nowrap rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors',
+                    'whitespace-nowrap rounded-[5px] px-2.5 py-1 text-[11px] font-normal transition-colors',
                     roleFilter === r
-                      ? 'bg-white text-slate-900 shadow-xs dark:bg-white/12 dark:text-white'
+                      ? 'bg-[var(--tm-surface-solid)] text-slate-900 shadow-xs dark:bg-indigo-500/20 dark:text-indigo-200'
                       : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
                   )}
                 >
@@ -363,17 +466,23 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
+          <div className="flex flex-wrap items-center gap-2">
+            <ViewModeToggle
+              value={viewMode}
+              onChange={setViewMode}
+              labels={{ list: t('viewList'), grid: t('viewGrid') }}
+            />
+            <Button
+              variant="outline"
+              size="icon"
               onClick={() => void loadAccounts()}
               aria-label="Reload accounts"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-slate-200 text-slate-600 transition-colors hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
             >
               <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
               onClick={() => {
                 downloadJson('tm-admin-accounts.json', {
                   exportedAt: new Date().toISOString(),
@@ -382,148 +491,101 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
                 });
                 showToast(t('toastJsonDownloaded'));
               }}
-              className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-md border border-slate-200 px-3 text-xs font-normal text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
             >
               <FileJson className="h-3.5 w-3.5" />
               <span>{t('actionExportJson')}</span>
-            </button>
-            <button
-              type="button"
-              onClick={openCreate}
-              className="btn-glass-primary h-9 gap-1.5 px-3.5"
-            >
+            </Button>
+            <Button size="sm" onClick={openCreate}>
               <Plus className="h-3.5 w-3.5" />
               <span>{t('accountsCreateBtn')}</span>
-            </button>
+            </Button>
           </div>
         </div>
 
         {loadError && (
-          <div className="border-b border-rose-200 bg-rose-50/70 px-4 py-2.5 text-xs text-rose-700 dark:border-rose-500/20 dark:bg-rose-500/10 dark:text-rose-300">
+          <div className="rounded-lg border border-rose-200 bg-rose-50/70 px-4 py-2.5 text-xs text-rose-700 dark:border-rose-500/20 dark:bg-rose-500/10 dark:text-rose-300">
             {loadError}
           </div>
         )}
 
-        {/* Table */}
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left text-xs">
-            <thead>
-              <tr className="border-b border-slate-200/80 bg-slate-50/70 text-slate-500 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-slate-400">
-                <th className="px-4 py-2.5 font-medium">{t('accountsColUser')}</th>
-                <th className="px-4 py-2.5 font-medium">{t('accountsColRole')}</th>
-                <th className="px-4 py-2.5 font-medium">{t('accountsColEntity')}</th>
-                <th className="px-4 py-2.5 font-medium">{t('accountsColStatus')}</th>
-                <th className="px-4 py-2.5 font-medium">{t('accountsColLastLogin')}</th>
-                <th className="w-12 px-4 py-2.5 text-right font-medium" />
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200/70 dark:divide-white/[0.06]">
-              {loading && accounts.length === 0 ? (
-                Array.from({ length: 3 }).map((_, idx) => (
-                  <tr key={idx} className="h-12">
-                    <td colSpan={6} className="px-4 py-3">
-                      <div className="h-3.5 w-2/5 animate-pulse rounded bg-slate-200/80 dark:bg-white/10" />
-                    </td>
-                  </tr>
-                ))
-              ) : filtered.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="px-4 py-10 text-center text-xs text-slate-400">
-                    {t('accountsEmpty')}
-                  </td>
-                </tr>
-              ) : (
-                filtered.map((acc) => {
-                  const isSelf = user?.id === acc.id;
-                  const rowActions: PageAction[] = [
-                    {
-                      id: 'edit',
-                      label: t('actionEdit'),
-                      icon: Edit3,
-                      onSelect: () => openEdit(acc),
-                    },
-                    {
-                      id: 'toggle',
-                      label: acc.active ? t('accountsStatusDisabled') : t('accountsStatusActive'),
-                      icon: acc.active ? UserX : UserCheck,
-                      disabled: isSelf,
-                      onSelect: () => void handleToggleActive(acc),
-                    },
-                    {
-                      id: 'delete',
-                      label: t('actionDelete'),
-                      icon: Trash2,
-                      tone: 'danger',
-                      disabled: isSelf,
-                      onSelect: () => setDeleteTarget(acc),
-                    },
-                  ];
-
-                  return (
-                    <tr
-                      key={acc.id}
-                      className="h-12 transition-colors hover:bg-slate-50/80 dark:hover:bg-white/[0.02]"
-                    >
-                      <td className="px-4 py-2.5">
-                        <div className="font-medium text-slate-900 dark:text-slate-100">
-                          {acc.displayName}
-                          {isSelf && (
-                            <span className="ml-1.5 text-[11px] font-normal text-indigo-600 dark:text-indigo-400">
-                              · {locale === 'vi' ? 'Bạn' : 'You'}
-                            </span>
-                          )}
-                        </div>
-                        <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                          {acc.email}
-                        </div>
-                      </td>
-                      <td className="px-4 py-2.5 text-slate-700 dark:text-slate-300">
-                        {roleLabels[acc.role]}
-                      </td>
-                      <td className="px-4 py-2.5 font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
-                        {acc.linkedEntityCode || '—'}
-                      </td>
-                      <td className="px-4 py-2.5">
-                        <span
-                          className={cn(
-                            'font-medium',
-                            acc.active
-                              ? 'text-emerald-600 dark:text-emerald-400'
-                              : 'text-rose-600 dark:text-rose-400'
-                          )}
-                        >
-                          {acc.active ? t('accountsStatusActive') : t('accountsStatusDisabled')}
+        <GridList
+          items={filtered}
+          columns={columns}
+          viewMode={viewMode}
+          loading={loading && accounts.length === 0}
+          onRowClick={openEdit}
+          rowActions={buildRowActions}
+          emptyTitle={t('accountsEmpty')}
+          emptyDescription={
+            locale === 'vi'
+              ? 'Tạo tài khoản mới hoặc thay đổi điều kiện tìm kiếm/bộ lọc.'
+              : 'Create a new account or adjust search and role filters.'
+          }
+          emptyAction={
+            <Button size="sm" onClick={openCreate}>
+              <Plus className="h-3.5 w-3.5" />
+              <span>{t('accountsCreateBtn')}</span>
+            </Button>
+          }
+          renderCard={(acc, actionsMenu) => {
+            const isSelf = user?.id === acc.id;
+            return (
+              <div
+                onClick={() => openEdit(acc)}
+                className="glass-panel surface-solid flex h-full cursor-pointer flex-col justify-between gap-3 p-4 transition-colors hover:border-indigo-500/35"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <h3 className="truncate font-display text-xs font-medium text-slate-900 dark:text-slate-100">
+                        {acc.displayName}
+                      </h3>
+                      {isSelf && (
+                        <span className="text-[11px] font-normal text-indigo-600 dark:text-indigo-400">
+                          · {locale === 'vi' ? 'Bạn' : 'You'}
                         </span>
-                      </td>
-                      <td className="px-4 py-2.5 font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
-                        {acc.lastLoginAt
-                          ? new Date(acc.lastLoginAt).toLocaleString(locale === 'vi' ? 'vi-VN' : 'en-US')
-                          : '—'}
-                      </td>
-                      <td className="px-4 py-2.5 text-right">
-                        <DropdownMenu
-                          actions={rowActions}
-                          sheetTitle={acc.displayName}
-                          trigger={({ toggle }) => (
-                            <button
-                              type="button"
-                              onClick={toggle}
-                              aria-label={t('recordActions')}
-                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-white/8 dark:hover:text-white"
-                            >
-                              <MoreHorizontal className="h-4 w-4" />
-                            </button>
-                          )}
-                        />
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </BentoCard>
+                      )}
+                    </div>
+                    <p className="mt-0.5 truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                      {acc.email}
+                    </p>
+                  </div>
+                  <div onClick={(e) => e.stopPropagation()}>{actionsMenu}</div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <StatusBadge label={roleLabels[acc.role]} tone={ROLE_TONE[acc.role]} />
+                  <StatusBadge
+                    label={acc.active ? t('accountsStatusActive') : t('accountsStatusDisabled')}
+                    tone={acc.active ? 'success' : 'danger'}
+                    dot
+                  />
+                </div>
+
+                <div className="flex items-center justify-between border-t border-[var(--tm-hairline)] pt-2.5 font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                  <span>{acc.linkedEntityCode || '—'}</span>
+                  <span>
+                    {acc.lastLoginAt
+                      ? new Date(acc.lastLoginAt).toLocaleDateString(
+                          locale === 'vi' ? 'vi-VN' : 'en-US'
+                        )
+                      : '—'}
+                  </span>
+                </div>
+              </div>
+            );
+          }}
+        />
+
+        <ListFooter
+          count={filtered.length}
+          loading={loading}
+          labels={{
+            records: t('recordsCount'),
+            loading: locale === 'vi' ? 'Đang tải...' : 'Loading...',
+          }}
+        />
+      </div>
 
       {/* CREATE / EDIT ACCOUNT SLIDEOVER */}
       <ResponsiveSlideover
@@ -533,15 +595,11 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
         size="sm"
         footer={
           <>
-            <button
-              type="button"
-              onClick={() => setFormOpen(false)}
-              className="min-h-[40px] rounded-md border border-slate-200 px-4 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
-            >
+            <Button variant="outline" size="md" onClick={() => setFormOpen(false)}>
               {t('cancel')}
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
+              size="md"
               disabled={
                 submitting ||
                 !draftName.trim() ||
@@ -549,10 +607,9 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
                 (Boolean(editing) && draftPassword.length > 0 && draftPassword.length < 8)
               }
               onClick={() => void handleSave()}
-              className="btn-glass-primary min-h-[40px] px-4 disabled:opacity-45"
             >
               {t('save')}
-            </button>
+            </Button>
           </>
         }
       >
@@ -622,13 +679,12 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {editing ? t('accountsFieldNewPassword') : t('authFieldPassword')}
             </span>
-            <AppInput
-              type="password"
+            <AppPasswordInput
               autoComplete="new-password"
               value={draftPassword}
               onChange={(e) => setDraftPassword(e.target.value)}
               placeholder={editing ? '••••••••' : t('authFieldPasswordHint')}
-              className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+              className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white pl-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
             />
             <span className="mt-1 block text-[11px] text-slate-400">
               {editing ? t('accountsPasswordOptionalHint') : t('authFieldPasswordHint')}

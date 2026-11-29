@@ -9,8 +9,6 @@ import {
   Edit3,
   FileJson,
   Filter,
-  FolderOpen,
-  MoreHorizontal,
   Plus,
   Trash2,
   Upload,
@@ -20,12 +18,15 @@ import { downloadJson } from '@/lib/csvExport';
 import { resolveLocalized, type LocalizedText } from '@/lib/i18n/messages';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
+import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
 import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
-import type { PageAction, ViewMode } from '@/components/tm-ui/types';
+import { StatusBadge, type StatusTone } from '@/components/tm-ui/StatusBadge';
+import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import type { MediaAssetItem } from '../types';
+import { Button } from '@/components/ui/button';
 import { AppSelect } from '@/components/ui/select';
 import { AppInput } from '@/components/ui/input';
 
@@ -91,6 +92,13 @@ export function MediaView({ assets, setAssets, dbConnected, showToast }: MediaVi
     posts: t('mediaFolderPosts'),
     branding: t('mediaFolderBranding'),
     general: t('mediaFolderGeneral'),
+  };
+
+  const folderTone: Record<MediaAssetItem['folder'], StatusTone> = {
+    products: 'accent',
+    posts: 'info',
+    branding: 'warning',
+    general: 'neutral',
   };
 
   const openCreate = () => {
@@ -317,6 +325,62 @@ export function MediaView({ assets, setAssets, dbConnected, showToast }: MediaVi
     },
   ];
 
+  const mediaColumns = useMemo<GridColumn<MediaAssetItem>[]>(
+    () => [
+      {
+        key: 'name',
+        label: t('mediaFieldName'),
+        render: (item) => {
+          const altText =
+            resolveLocalized(item.alt, locale, defaultContentLocale) || item.name;
+          return (
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="relative h-10 w-14 shrink-0 overflow-hidden rounded-md bg-slate-100 dark:bg-white/[0.05]">
+                <MediaThumbnail src={item.url} alt={altText} />
+              </div>
+              <div className="min-w-0">
+                <p className="truncate text-xs font-medium text-slate-900 dark:text-slate-100">
+                  {item.name}
+                </p>
+                <p className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
+                  {altText}
+                </p>
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        key: 'folder',
+        label: t('mediaFieldFolder'),
+        render: (item) => (
+          <StatusBadge label={folderLabel[item.folder]} tone={folderTone[item.folder]} />
+        ),
+      },
+      {
+        key: 'dimensions',
+        label: locale === 'vi' ? 'Kích thước' : 'Dimensions',
+        render: (item) => (
+          <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+            {item.width}×{item.height}
+          </span>
+        ),
+      },
+      {
+        key: 'sizeKb',
+        label: t('mediaSize'),
+        align: 'right',
+        render: (item) => (
+          <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+            {item.sizeKb} KB
+          </span>
+        ),
+      },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [locale, defaultContentLocale]
+  );
+
   return (
     <Page
       title={t('mediaTitle')}
@@ -327,6 +391,8 @@ export function MediaView({ assets, setAssets, dbConnected, showToast }: MediaVi
       searchPlaceholder={t('mediaSearchPlaceholder')}
       viewMode={viewMode}
       onViewModeChange={setViewMode}
+      activeFilterCount={folderFilter === 'all' ? 0 : 1}
+      onResetFilters={() => setFolderFilter('all')}
       filters={
         <DropdownMenu
           actions={folderFilterActions}
@@ -358,7 +424,7 @@ export function MediaView({ assets, setAssets, dbConnected, showToast }: MediaVi
           <BentoCard span={4} spanSm={3} blur>
             <div className="pt-3.5">
               <p className="text-xs text-slate-500 dark:text-slate-400">{t('mediaFolderAll')}</p>
-              <p className="mt-1 font-display text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">
+              <p className="mt-1 font-mono text-2xl font-medium tabular-nums text-slate-900 dark:text-white">
                 {assets.length}
               </p>
             </div>
@@ -368,7 +434,7 @@ export function MediaView({ assets, setAssets, dbConnected, showToast }: MediaVi
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 {t('mediaFolderProducts')}
               </p>
-              <p className="mt-1 font-display text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">
+              <p className="mt-1 font-mono text-2xl font-medium tabular-nums text-slate-900 dark:text-white">
                 {assets.filter((a) => a.folder === 'products').length}
               </p>
             </div>
@@ -376,117 +442,59 @@ export function MediaView({ assets, setAssets, dbConnected, showToast }: MediaVi
           <BentoCard span={4} spanSm={6} blur>
             <div className="pt-3.5">
               <p className="text-xs text-slate-500 dark:text-slate-400">{t('mediaSize')}</p>
-              <p className="mt-1 font-display text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">
+              <p className="mt-1 font-mono text-2xl font-medium tabular-nums text-slate-900 dark:text-white">
                 {totalSizeMb} MB
               </p>
             </div>
           </BentoCard>
         </BentoGrid>
 
-        {viewMode === 'grid' ? (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {filteredAssets.map((item) => {
-              const altText =
-                resolveLocalized(item.alt, locale, defaultContentLocale) || item.name;
-              return (
-                <article
-                  key={item.id}
-                  className="glass-panel group overflow-hidden transition-colors hover:border-indigo-500/40"
+        <GridList
+          items={filteredAssets}
+          columns={mediaColumns}
+          viewMode={viewMode}
+          onRowClick={openEdit}
+          rowActions={rowMenuFor}
+          emptyAction={
+            <Button size="sm" onClick={openCreate}>
+              <Plus className="h-3.5 w-3.5" />
+              <span>{t('actionAddMedia')}</span>
+            </Button>
+          }
+          renderCard={(item, actionsMenu) => {
+            const altText =
+              resolveLocalized(item.alt, locale, defaultContentLocale) || item.name;
+            return (
+              <article className="glass-panel group overflow-hidden transition-colors hover:border-indigo-500/40">
+                <button
+                  type="button"
+                  onClick={() => openEdit(item)}
+                  className="relative block aspect-[16/10] w-full overflow-hidden bg-slate-100 dark:bg-white/[0.04]"
                 >
+                  <MediaThumbnail src={item.url} alt={altText} />
+                </button>
+                <div className="flex items-start justify-between gap-2 p-3.5">
                   <button
                     type="button"
                     onClick={() => openEdit(item)}
-                    className="relative block aspect-[16/10] w-full overflow-hidden bg-slate-100 dark:bg-white/[0.04]"
+                    className="min-w-0 flex-1 text-left"
                   >
-                    <MediaThumbnail src={item.url} alt={altText} />
-                  </button>
-                  <div className="flex items-start justify-between gap-2 p-3.5">
-                    <button
-                      type="button"
-                      onClick={() => openEdit(item)}
-                      className="min-w-0 flex-1 text-left"
-                    >
-                      <p className="truncate text-xs font-medium text-slate-900 dark:text-slate-100">
-                        {item.name}
-                      </p>
-                      <p className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
-                        {folderLabel[item.folder]} · {item.width}×{item.height} · {item.sizeKb} KB
-                      </p>
-                    </button>
-                    <DropdownMenu
-                      actions={rowMenuFor(item)}
-                      sheetTitle={item.name}
-                      widthClass="w-44"
-                      trigger={({ toggle }) => (
-                        <button
-                          type="button"
-                          onClick={toggle}
-                          aria-label={item.name}
-                          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-white/10"
-                        >
-                          <MoreHorizontal className="h-4 w-4" />
-                        </button>
-                      )}
-                    />
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="glass-panel divide-y divide-slate-200/70 overflow-hidden dark:divide-white/[0.06]">
-            {filteredAssets.map((item) => {
-              const altText =
-                resolveLocalized(item.alt, locale, defaultContentLocale) || item.name;
-              return (
-                <div
-                  key={item.id}
-                  className="flex items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-slate-50/70 dark:hover:bg-white/[0.02]"
-                >
-                  <button
-                    type="button"
-                    onClick={() => openEdit(item)}
-                    className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                  >
-                    <div className="relative h-12 w-16 shrink-0 overflow-hidden rounded-lg bg-slate-100 dark:bg-white/[0.05]">
-                      <MediaThumbnail src={item.url} alt={altText} />
-                    </div>
-                    <div className="min-w-0">
-                      <p className="truncate text-xs font-medium text-slate-900 dark:text-slate-100">
-                        {item.name}
-                      </p>
-                      <p className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
-                        {altText}
-                      </p>
+                    <p className="truncate text-xs font-medium text-slate-900 dark:text-slate-100">
+                      {item.name}
+                    </p>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                      <StatusBadge label={folderLabel[item.folder]} tone={folderTone[item.folder]} />
+                      <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                        {item.width}×{item.height} · {item.sizeKb} KB
+                      </span>
                     </div>
                   </button>
-                  <div className="hidden items-center gap-4 text-xs text-slate-500 dark:text-slate-400 sm:flex">
-                    <span className="inline-flex items-center gap-1">
-                      <FolderOpen className="h-3.5 w-3.5" />
-                      {folderLabel[item.folder]}
-                    </span>
-                    <span className="font-mono text-[11px] tabular-nums">{item.sizeKb} KB</span>
-                  </div>
-                  <DropdownMenu
-                    actions={rowMenuFor(item)}
-                    sheetTitle={item.name}
-                    widthClass="w-44"
-                    trigger={({ toggle }) => (
-                      <button
-                        type="button"
-                        onClick={toggle}
-                        aria-label={item.name}
-                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-white/10"
-                      >
-                        <MoreHorizontal className="h-4 w-4" />
-                      </button>
-                    )}
-                  />
+                  <div className="shrink-0">{actionsMenu}</div>
                 </div>
-              );
-            })}
-          </div>
-        )}
+              </article>
+            );
+          }}
+        />
       </div>
 
       {/* ADD / EDIT ASSET SLIDEOVER */}

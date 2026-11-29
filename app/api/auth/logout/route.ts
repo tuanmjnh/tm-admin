@@ -26,5 +26,5 @@ export async function POST(req: NextRequest) {
   if (token) {
     revokeSessionToken(token);
   }
-  return clearSessionCookie(NextResponse.json({ ok: true }, { headers: baseHeaders }));
+  return clearSessionCookie(NextResponse.json({ ok: true }, { headers: baseHeaders }), req);
 }

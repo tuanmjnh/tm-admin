@@ -1,0 +1,97 @@
+export type NavTab =
+  | 'dashboard'
+  | 'pos'
+  | 'orders'
+  | 'products'
+  | 'inventory'
+  | 'customers'
+  | 'inquiries'
+  | 'promotions'
+  | 'purchasing'
+  | 'finance'
+  | 'staff'
+  | 'reports'
+  | 'categories'
+  | 'content'
+  | 'pages'
+  | 'menus'
+  | 'media'
+  | 'notifications'
+  | 'audit'
+  | 'roles'
+  | 'ai-providers'
+  | 'infra-providers'
+  | 'company-config'
+  | 'languages';
+
+export const ADMIN_TAB_TO_PATH: Record<NavTab, string> = {
+  dashboard: '/',
+  pos: '/pos',
+  orders: '/orders',
+  products: '/products',
+  inventory: '/inventory',
+  customers: '/customers',
+  inquiries: '/inquiries',
+  promotions: '/promotions',
+  purchasing: '/purchasing',
+  finance: '/finance',
+  staff: '/staff',
+  reports: '/reports',
+  categories: '/categories',
+  content: '/posts',
+  pages: '/pages',
+  menus: '/menus',
+  media: '/media',
+  notifications: '/notifications',
+  audit: '/audit',
+  roles: '/roles',
+  'ai-providers': '/ai-providers',
+  'infra-providers': '/infra-providers',
+  'company-config': '/settings',
+  languages: '/languages',
+};
+
+export const PATH_ALIAS_REDIRECTS: Record<string, string> = {
+  '/dashboard': '/',
+  '/content': '/posts',
+  '/company-config': '/settings',
+};
+
+export const STAFF_RESTRICTED_TABS = new Set<NavTab>([
+  'staff',
+  'audit',
+  'roles',
+  'ai-providers',
+  'infra-providers',
+  'company-config',
+  'languages',
+]);
+
+const PATH_TO_TAB = new Map<string, NavTab>(
+  (Object.entries(ADMIN_TAB_TO_PATH) as Array<[NavTab, string]>).map(([tab, path]) => [path, tab])
+);
+
+const VALID_TABS = new Set<NavTab>(Object.keys(ADMIN_TAB_TO_PATH) as NavTab[]);
+
+export function isValidNavTab(value: string | null | undefined): value is NavTab {
+  return Boolean(value && VALID_TABS.has(value as NavTab));
+}
+
+export function getPathForTab(tab: NavTab): string {
+  return ADMIN_TAB_TO_PATH[tab] ?? '/';
+}
+
+export function getTabFromPathname(pathname: string | null | undefined): NavTab | null {
+  if (!pathname) return 'dashboard';
+  const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, '').toLowerCase() : '/';
+  const direct = PATH_TO_TAB.get(normalized);
+  if (direct) return direct;
+  const aliasTarget = PATH_ALIAS_REDIRECTS[normalized];
+  if (aliasTarget) return PATH_TO_TAB.get(aliasTarget) ?? null;
+  return null;
+}
+
+export function getTabFromSlug(slug: string): NavTab | null {
+  const normalized = `/${slug.trim().toLowerCase()}`;
+  return PATH_TO_TAB.get(normalized) ?? null;
+}

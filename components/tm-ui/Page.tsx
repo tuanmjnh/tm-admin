@@ -1,66 +1,17 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import {
-  LayoutGrid,
-  List,
-  MoreHorizontal,
-  Search,
-  SlidersHorizontal,
-  X,
-} from 'lucide-react';
+import React, { useEffect } from 'react';
+import { MoreHorizontal, Search } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { DropdownMenu } from './DropdownMenu';
+import { FilterPopover } from './FilterPopover';
 import { useI18n } from './I18nProvider';
+import { ListFooter } from './ListFooter';
 import { useMobileBar } from './MobileBarContext';
+import { ViewModeToggle } from './ViewModeToggle';
 import type { PageAction, ViewMode } from './types';
 
-interface ViewModeToggleProps {
-  value: ViewMode;
-  onChange: (mode: ViewMode) => void;
-}
-
-export function ViewModeToggle({ value, onChange }: ViewModeToggleProps) {
-  const { t } = useI18n();
-
-  return (
-    <div
-      className="inline-flex items-center rounded-md border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-subtle)] p-0.5"
-      role="group"
-      aria-label={t('viewList')}
-    >
-      <button
-        type="button"
-        onClick={() => onChange('list')}
-        title={t('viewList')}
-        aria-label={t('viewList')}
-        className={cn(
-          'inline-flex h-7 w-7 items-center justify-center rounded-[5px] transition-colors',
-          value === 'list'
-            ? 'bg-[var(--tm-surface-solid)] text-slate-900 dark:text-white'
-            : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
-        )}
-      >
-        <List className="h-3.5 w-3.5" />
-      </button>
-      <button
-        type="button"
-        onClick={() => onChange('grid')}
-        title={t('viewGrid')}
-        aria-label={t('viewGrid')}
-        className={cn(
-          'inline-flex h-7 w-7 items-center justify-center rounded-[5px] transition-colors',
-          value === 'grid'
-            ? 'bg-[var(--tm-surface-solid)] text-slate-900 dark:text-white'
-            : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
-        )}
-      >
-        <LayoutGrid className="h-3.5 w-3.5" />
-      </button>
-    </div>
-  );
-}
+export { ViewModeToggle };
 
 interface HeaderActionsProps {
   actions: PageAction[];
@@ -146,23 +97,17 @@ interface PageProps {
   searchPlaceholder?: string;
   filters?: React.ReactNode;
   filterCount?: number;
+  filterPopover?: boolean;
+  activeFilterCount?: number;
+  onResetFilters?: () => void;
   viewMode?: ViewMode;
   onViewModeChange?: (mode: ViewMode) => void;
   toolbarRight?: React.ReactNode;
   footerLeft?: React.ReactNode;
   footerRight?: React.ReactNode;
+  totalCount?: number;
+  loading?: boolean;
   children: React.ReactNode;
-}
-
-function countFilterNodes(node: React.ReactNode): number {
-  const arr = React.Children.toArray(node);
-  if (arr.length === 1 && React.isValidElement<{ children?: React.ReactNode }>(arr[0])) {
-    const child = arr[0];
-    if (child.type === React.Fragment || child.type === 'div') {
-      return React.Children.toArray(child.props.children).length;
-    }
-  }
-  return arr.length;
 }
 
 export function Page({
@@ -174,31 +119,22 @@ export function Page({
   searchPlaceholder,
   filters,
   filterCount,
+  filterPopover,
+  activeFilterCount = 0,
+  onResetFilters,
   viewMode,
   onViewModeChange,
   toolbarRight,
   footerLeft,
   footerRight,
+  totalCount,
+  loading = false,
   children,
 }: PageProps) {
   const { setActions } = useMobileBar();
   const { t, locale } = useI18n();
-  const [filterOpen, setFilterOpen] = useState(false);
-  const filterPopoverRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
-    if (!filterOpen) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (filterPopoverRef.current && !filterPopoverRef.current.contains(e.target as Node)) {
-        setFilterOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    return () => document.removeEventListener('mousedown', onPointerDown);
-  }, [filterOpen]);
-
-  const resolvedFilterCount = filterCount ?? (filters ? countFilterNodes(filters) : 0);
-  const useMobileFilterPopover = Boolean(filters) && resolvedFilterCount >= 2;
+  const usePopover = filterPopover ?? (filterCount !== undefined && filterCount > 1);
 
   useEffect(() => {
     setActions(actions);
@@ -214,7 +150,7 @@ export function Page({
     onViewModeChange !== undefined ||
     Boolean(toolbarRight);
 
-  const hasFooter = Boolean(footerLeft || footerRight);
+  const hasFooter = Boolean(footerLeft || footerRight || totalCount !== undefined || loading);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -252,90 +188,48 @@ export function Page({
                 />
               </div>
             )}
-
-            {filters && (
-              <>
-                {/* Desktop & <=2 mobile filters */}
-                <div
-                  className={cn(
-                    useMobileFilterPopover
-                      ? 'hidden md:flex md:flex-wrap md:items-center md:gap-2'
-                      : 'flex flex-wrap items-center gap-2'
-                  )}
-                >
-                  {filters}
-                </div>
-
-                {/* Mobile (>2 filters) icon popover */}
-                {useMobileFilterPopover && (
-                  <div ref={filterPopoverRef} className="relative md:hidden">
-                    <button
-                      type="button"
-                      onClick={() => setFilterOpen((o) => !o)}
-                      aria-label={locale === 'vi' ? 'Bộ lọc' : 'Filters'}
-                      aria-expanded={filterOpen}
-                      className={cn(
-                        'inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-colors',
-                        filterOpen
-                          ? 'border-indigo-500 bg-[var(--tm-accent-soft)] text-indigo-600 dark:text-indigo-300'
-                          : 'border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] text-slate-600 hover:bg-[var(--tm-surface-subtle)] dark:text-slate-300'
-                      )}
-                    >
-                      <SlidersHorizontal className="h-4 w-4" />
-                    </button>
-
-                    {filterOpen &&
-                      typeof document !== 'undefined' &&
-                      createPortal(
-                        <div className="fixed inset-0 z-50 flex items-end justify-center md:hidden">
-                          <div
-                            onClick={() => setFilterOpen(false)}
-                            className="fixed inset-0 bg-slate-950/50 backdrop-blur-xs"
-                          />
-                          <div className="glass-panel surface-solid relative z-10 w-full rounded-t-2xl border-t border-[var(--tm-hairline-strong)] p-4 pb-safe shadow-xl">
-                            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 dark:bg-white/15" />
-                            <div className="mb-3 flex items-center justify-between border-b border-[var(--tm-hairline)] pb-2.5">
-                              <span className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                                {locale === 'vi' ? 'Bộ lọc nâng cao' : 'Filters'}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => setFilterOpen(false)}
-                                aria-label="Close"
-                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-[var(--tm-surface-subtle)] hover:text-slate-700 dark:hover:text-slate-200"
-                              >
-                                <X className="h-4 w-4" />
-                              </button>
-                            </div>
-                            <div className="flex flex-col gap-2.5 pb-2 [&>*]:w-full [&_button]:w-full [&_select]:w-full">
-                              {filters}
-                            </div>
-                          </div>
-                        </div>,
-                        document.body
-                      )}
-                  </div>
-                )}
-              </>
-            )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            {filters && (
+              <FilterPopover
+                popover={usePopover}
+                label={locale === 'vi' ? 'Bộ lọc' : 'Filters'}
+                activeCount={activeFilterCount}
+                onReset={onResetFilters}
+                resetLabel={locale === 'vi' ? 'Đặt lại' : 'Reset'}
+              >
+                {filters}
+              </FilterPopover>
+            )}
             {toolbarRight}
             {viewMode && onViewModeChange && (
-              <ViewModeToggle value={viewMode} onChange={onViewModeChange} />
+              <ViewModeToggle
+                value={viewMode}
+                onChange={onViewModeChange}
+                labels={{ list: t('viewList'), grid: t('viewGrid') }}
+              />
             )}
           </div>
         </div>
       )}
 
-      <div className="mx-auto min-h-0 w-full max-w-[1600px] flex-1 px-4 py-4 pb-20 sm:px-6 lg:pb-6">{children}</div>
+      <div className="mx-auto min-h-0 w-full max-w-[1600px] flex-1 px-4 py-4 pb-20 sm:px-6 lg:pb-6">
+        {children}
+      </div>
 
       {hasFooter && (
-        <div className="hidden shrink-0 items-center justify-between border-t border-slate-200/70 px-6 py-2.5 text-xs text-slate-500 dark:border-white/[0.06] dark:text-slate-400 sm:flex">
-          <div>{footerLeft}</div>
-          <div>{footerRight}</div>
-        </div>
+        <ListFooter
+          count={totalCount}
+          loading={loading}
+          left={footerLeft}
+          right={footerRight}
+          labels={{
+            records: t('recordsCount'),
+            loading: locale === 'vi' ? 'Đang tải...' : 'Loading...',
+          }}
+          className="hidden shrink-0 px-6 py-2.5 sm:flex"
+        />
       )}
     </div>
   );

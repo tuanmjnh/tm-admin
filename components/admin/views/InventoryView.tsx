@@ -11,7 +11,6 @@ import {
   Eye,
   FileJson,
   Filter,
-  MoreHorizontal,
   Plus,
   Star,
   Trash2,
@@ -27,6 +26,8 @@ import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
 import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
+import { RowActions } from '@/components/tm-ui/RowActions';
+import { StatusBadge } from '@/components/tm-ui/StatusBadge';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import type { ProductItem, StockMovementItem, WarehouseItem } from '../types';
 import { AppSelect } from '@/components/ui/select';
@@ -844,29 +845,18 @@ export function InventoryView({
                             {wh.code}
                           </span>
                           {wh.isDefault && (
-                            <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
-                              · {t('invWarehouseDefault')}
-                            </span>
+                            <StatusBadge label={t('invWarehouseDefault')} tone="warning" />
                           )}
                         </div>
-                        <h3 className="font-display mt-0.5 truncate text-sm font-semibold text-slate-900 dark:text-white">
+                        <h3 className="font-display mt-0.5 truncate text-sm font-medium text-slate-900 dark:text-white">
                           {wh.name}
                         </h3>
                       </div>
                     </div>
-                    <DropdownMenu
+                    <RowActions
                       actions={whActions}
+                      label={t('recordActions')}
                       sheetTitle={wh.name}
-                      trigger={({ toggle }) => (
-                        <button
-                          type="button"
-                          onClick={toggle}
-                          aria-label={t('recordActions')}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-white/8 dark:hover:text-white"
-                        >
-                          <MoreHorizontal className="h-4 w-4" />
-                        </button>
-                      )}
                     />
                   </div>
 
@@ -887,15 +877,11 @@ export function InventoryView({
                   </div>
 
                   <div className="mt-3 flex items-center justify-between border-t border-slate-200/70 pt-2.5 text-xs dark:border-white/[0.06]">
-                    <span
-                      className={
-                        wh.active
-                          ? 'font-medium text-emerald-600 dark:text-emerald-400'
-                          : 'text-slate-400'
-                      }
-                    >
-                      {wh.active ? t('invWarehouseActive') : t('invWarehousePaused')}
-                    </span>
+                    <StatusBadge
+                      label={wh.active ? t('invWarehouseActive') : t('invWarehousePaused')}
+                      tone={wh.active ? 'success' : 'neutral'}
+                      dot
+                    />
                     <button
                       type="button"
                       onClick={() => openEditWh(wh)}

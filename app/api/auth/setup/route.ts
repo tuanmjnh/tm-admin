@@ -129,7 +129,8 @@ export async function POST(req: NextRequest) {
           { ok: true, user, homeRoute: '/', token: session.token, expiresAt: session.expiresAt },
           { status: 201, headers: baseHeaders }
         ),
-        session.token
+        session.token,
+        req
       );
     } catch (err) {
       if ((err as { code?: number })?.code === 11000) {
@@ -180,8 +181,12 @@ export async function POST(req: NextRequest) {
   };
   const session = signSessionToken(user);
 
-  return NextResponse.json(
-    { ok: true, user, homeRoute: '/', token: session.token, expiresAt: session.expiresAt },
-    { status: 201, headers: baseHeaders }
+  return attachSessionCookie(
+    NextResponse.json(
+      { ok: true, user, homeRoute: '/', token: session.token, expiresAt: session.expiresAt },
+      { status: 201, headers: baseHeaders }
+    ),
+    session.token,
+    req
   );
 }

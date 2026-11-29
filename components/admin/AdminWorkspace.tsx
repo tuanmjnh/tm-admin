@@ -1,8 +1,10 @@
 'use client';
 
 import { apiFetch } from '@/lib/apiClient';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import Link from 'next/link';
+import { usePathname, useRouter } from 'next/navigation';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   BarChart3,
@@ -81,6 +83,8 @@ import {
 } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import { RichTextEditor } from '@/components/tm-ui/RichTextEditor';
+import { RowActions } from '@/components/tm-ui/RowActions';
+import { StatusBadge } from '@/components/tm-ui/StatusBadge';
 import type { EditorEngine, GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import {
   type AuditLogItem,
@@ -124,35 +128,17 @@ import { RolesView } from './views/RolesView';
 import { SettingsView, type CompanyFormData } from './views/SettingsView';
 import { ProvidersView } from './views/ProvidersView';
 import { StaffView } from './views/StaffView';
+import { Button } from '@/components/ui/button';
 import { AppSelect } from '@/components/ui/select';
 import { AppInput } from '@/components/ui/input';
 import { AppTextarea } from '@/components/ui/textarea';
-
-type NavTab =
-  | 'dashboard'
-  | 'pos'
-  | 'orders'
-  | 'products'
-  | 'inventory'
-  | 'customers'
-  | 'inquiries'
-  | 'promotions'
-  | 'purchasing'
-  | 'finance'
-  | 'staff'
-  | 'reports'
-  | 'categories'
-  | 'content'
-  | 'pages'
-  | 'menus'
-  | 'media'
-  | 'notifications'
-  | 'audit'
-  | 'roles'
-  | 'ai-providers'
-  | 'infra-providers'
-  | 'company-config'
-  | 'languages';
+import {
+  getPathForTab,
+  getTabFromPathname,
+  isValidNavTab,
+  STAFF_RESTRICTED_TABS,
+  type NavTab,
+} from '@/lib/adminRoutes';
 
 type PostFormatType = 'standard' | 'gallery' | 'video' | 'audio' | 'quote' | 'link' | 'dynamic';
 
@@ -203,45 +189,9 @@ function slugify(text: string): string {
     .replace(/(^-|-$)/g, '');
 }
 
-const STAFF_RESTRICTED_TABS = new Set<NavTab>([
-  'staff',
-  'audit',
-  'roles',
-  'ai-providers',
-  'infra-providers',
-  'company-config',
-  'languages',
-]);
-
-const VALID_NAV_TABS = new Set<NavTab>([
-  'dashboard',
-  'pos',
-  'orders',
-  'products',
-  'inventory',
-  'customers',
-  'inquiries',
-  'promotions',
-  'purchasing',
-  'finance',
-  'staff',
-  'reports',
-  'categories',
-  'content',
-  'pages',
-  'menus',
-  'media',
-  'notifications',
-  'audit',
-  'roles',
-  'ai-providers',
-  'infra-providers',
-  'company-config',
-  'languages',
-]);
-
-export function AdminWorkspace() {
+export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
   const router = useRouter();
+  const pathname = usePathname();
   const {
     user: authUser,
     authenticated: isAuthSignedIn,
@@ -266,34 +216,38 @@ export function AdminWorkspace() {
   const isPortalOnlyRole =
     isAuthSignedIn && (authUser?.role === 'customer' || authUser?.role === 'supplier');
   const requiresWorkspaceSignIn = !authLoading && (!isAuthSignedIn || isPortalOnlyRole);
-  const [rawActiveTab, setRawActiveTab] = useState<NavTab>('dashboard');
+
+  const routeTab = getTabFromPathname(pathname);
+  const rawActiveTab: NavTab = routeTab ?? 'dashboard';
   const activeTab: NavTab =
     isStaffRole && STAFF_RESTRICTED_TABS.has(rawActiveTab) ? 'dashboard' : rawActiveTab;
 
-  const setActiveTab = useCallback((tab: NavTab) => {
-    setRawActiveTab(tab);
-    if (typeof window !== 'undefined') {
-      const targetUrl = tab === 'dashboard' ? '/' : `/?tab=${encodeURIComponent(tab)}`;
-      if (window.location.pathname + window.location.search !== targetUrl) {
-        window.history.pushState(null, '', targetUrl);
+  const setActiveTab = useCallback(
+    (tab: NavTab) => {
+      const targetPath = getPathForTab(tab);
+      if (pathname !== targetPath) {
+        router.push(targetPath);
       }
-    }
-  }, []);
+    },
+    [pathname, router]
+  );
 
+  // Backwards-compatible client redirect if navigated to legacy /?tab=...
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const syncFromUrl = () => {
-      const param = new URLSearchParams(window.location.search).get('tab') as NavTab | null;
-      if (param && VALID_NAV_TABS.has(param)) {
-        setRawActiveTab(param);
-      } else if (!param) {
-        setRawActiveTab('dashboard');
-      }
-    };
-    syncFromUrl();
-    window.addEventListener('popstate', syncFromUrl);
-    return () => window.removeEventListener('popstate', syncFromUrl);
-  }, []);
+    if (typeof window === 'undefined' || pathname !== '/') return;
+    const param = new URLSearchParams(window.location.search).get('tab');
+    if (isValidNavTab(param) && param !== 'dashboard') {
+      router.replace(getPathForTab(param));
+    }
+  }, [pathname, router]);
+
+  // Redirect staff users away from restricted admin-only routes
+  useEffect(() => {
+    if (isStaffRole && routeTab && STAFF_RESTRICTED_TABS.has(routeTab)) {
+      router.replace('/');
+    }
+  }, [isStaffRole, routeTab, router]);
+
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [splashMinDone, setSplashMinDone] = useState(false);
 
@@ -303,7 +257,7 @@ export function AdminWorkspace() {
   }, []);
 
   useEffect(() => {
-    if (authLoading) return;
+    if (authLoading || routeTab === null) return;
     if (!isAuthSignedIn || !authUser) {
       router.replace('/login');
       return;
@@ -313,10 +267,11 @@ export function AdminWorkspace() {
     } else if (authUser.role === 'supplier') {
       router.replace('/supplier');
     }
-  }, [authLoading, isAuthSignedIn, authUser, router]);
+  }, [authLoading, isAuthSignedIn, authUser, routeTab, router]);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [mobileOverflowOpen, setMobileOverflowOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
   // Dashboard
   const [chartRange, setChartRange] = useState<'7d' | '30d'>('7d');
@@ -351,6 +306,7 @@ export function AdminWorkspace() {
   const [sortKey, setSortKey] = useState<string>('updatedAt');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [isLoadingList, setIsLoadingList] = useState(true);
+  const [isSavingPost, setIsSavingPost] = useState(false);
 
   // Quick Preview Slideover
   const [previewPost, setPreviewPost] = useState<ContentPost | null>(null);
@@ -592,7 +548,7 @@ export function AdminWorkspace() {
     } catch {
       // Fall back softly if server API is unavailable
     } finally {
-      if (withSpinner) setIsLoadingList(false);
+      setIsLoadingList(false);
     }
   }, []);
 
@@ -806,18 +762,33 @@ export function AdminWorkspace() {
       )
       .catch(() => {
         // Ignore initial fetch errors
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingList(false);
       });
     return () => {
       cancelled = true;
     };
   }, [authLoading, isAuthSignedIn, requiresWorkspaceSignIn, refreshStatus]);
 
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
-    window.setTimeout(() => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
       setToastMessage((curr) => (curr === msg ? null : curr));
-    }, 2800);
-  };
+      toastTimerRef.current = null;
+    }, 3600);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   const recordAudit = useCallback(
     (
@@ -983,19 +954,29 @@ export function AdminWorkspace() {
   };
 
   const handleSavePost = async () => {
+    if (isSavingPost) return;
     const nextTitle: LocalizedText = { ...draftTitle };
     const nextSlug: LocalizedText = { ...draftSlug };
     const nextBody: LocalizedText = { ...draftBody };
 
+    let wasUntitled = false;
     if (!Object.values(nextTitle).some((v) => v.trim())) {
+      wasUntitled = true;
       nextTitle[defaultContentLocale] =
         locale === 'vi' ? 'Bài viết chưa đặt tiêu đề' : 'Untitled article';
     }
 
     for (const lang of enabledLanguages) {
       const ttl = nextTitle[lang.code]?.trim();
-      if (ttl && !nextSlug[lang.code]?.trim()) {
-        nextSlug[lang.code] = slugify(ttl);
+      const rawSlug = nextSlug[lang.code]?.trim().replace(/^\/+|\/+$/g, '') ?? '';
+      if (rawSlug) {
+        nextSlug[lang.code] = rawSlug;
+      } else if (ttl) {
+        const base = slugify(ttl);
+        nextSlug[lang.code] =
+          wasUntitled && !editingPost
+            ? `${base}-${Date.now().toString(36).slice(-4)}`
+            : base;
       }
     }
 
@@ -1018,7 +999,7 @@ export function AdminWorkspace() {
       slug: nextSlug,
       excerpt: { ...draftExcerpt },
       body: nextBody,
-      category: draftCategory,
+      category: draftCategory.trim() || 'Tin tức',
       format: draftFormat,
       status: draftStatus,
       editorPreference: draftEngine,
@@ -1031,72 +1012,100 @@ export function AdminWorkspace() {
     };
 
     const resolvedTitle = resolveLocalized(nextTitle, locale, defaultContentLocale);
+    const authorName = authUser?.displayName?.trim() || 'Minh Tuấn';
 
-    if (editingPost) {
-      if (dbConnected) {
-        try {
+    const formatApiError = (status: number, rawError?: string) => {
+      if (status === 409) {
+        return locale === 'vi'
+          ? 'Đường dẫn (slug) bài viết đã tồn tại, vui lòng đổi slug khác.'
+          : 'This URL slug already exists for this language.';
+      }
+      if (rawError) return rawError;
+      return locale === 'vi' ? 'Không thể lưu bài viết lên máy chủ.' : 'Unable to save article.';
+    };
+
+    setIsSavingPost(true);
+    try {
+      if (editingPost) {
+        if (dbConnected) {
           const res = await apiFetch(`/api/posts/${encodeURIComponent(editingPost.id)}`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
           });
-          if (res.ok) {
-            const data = await res.json();
-            if (data?.item) {
-              setPosts((prev) => prev.map((p) => (p.id === editingPost.id ? data.item : p)));
-              recordAudit('content', t('editPost'), resolvedTitle, nextSlug[defaultContentLocale] ?? '');
-              showToast(t('toastSavedPost'));
-              setEditorModalOpen(false);
-              return;
-            }
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data?.item) {
+            showToast(formatApiError(res.status, data?.error));
+            return;
           }
-        } catch {
-          // Fall through to local update
+          setPosts((prev) => prev.map((p) => (p.id === editingPost.id ? data.item : p)));
+          recordAudit('content', t('editPost'), resolvedTitle, nextSlug[defaultContentLocale] ?? '');
+          showToast(t('toastSavedPost'));
+          setEditorModalOpen(false);
+          return;
         }
-      }
-      setPosts((prev) =>
-        prev.map((p) =>
-          p.id === editingPost.id
-            ? { ...p, ...payload, updatedAt: '25/11/2026' }
-            : p
-        )
-      );
-      recordAudit('content', t('editPost'), resolvedTitle, nextSlug[defaultContentLocale] ?? '');
-      showToast(t('toastSavedPost'));
-    } else {
-      if (dbConnected) {
-        try {
+        const now = new Date();
+        const todayStr = `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
+        setPosts((prev) =>
+          prev.map((p) =>
+            p.id === editingPost.id
+              ? { ...p, ...payload, updatedAt: todayStr }
+              : p
+          )
+        );
+        recordAudit('content', t('editPost'), resolvedTitle, nextSlug[defaultContentLocale] ?? '');
+        showToast(t('toastSavedPost'));
+        setEditorModalOpen(false);
+      } else {
+        if (dbConnected) {
           const res = await apiFetch('/api/posts', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ...payload, author: 'Minh Tuấn' }),
+            body: JSON.stringify({ ...payload, author: authorName }),
           });
-          if (res.ok) {
-            const data = await res.json();
-            if (data?.item) {
-              setPosts((prev) => [data.item, ...prev]);
-              recordAudit('content', t('createPost'), resolvedTitle, nextSlug[defaultContentLocale] ?? '');
-              showToast(t('toastCreatedPost'));
-              setEditorModalOpen(false);
-              return;
-            }
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data?.item) {
+            showToast(formatApiError(res.status, data?.error));
+            return;
           }
-        } catch {
-          // Fall through to local create
+          setPosts((prev) => [data.item, ...prev]);
+          recordAudit('content', t('createPost'), resolvedTitle, nextSlug[defaultContentLocale] ?? '');
+          showToast(t('toastCreatedPost'));
+          setEditorModalOpen(false);
+          return;
         }
+        const now = new Date();
+        const todayStr = `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
+        const created: ContentPost = {
+          id: `post-${Date.now()}`,
+          ...payload,
+          views: 0,
+          updatedAt: todayStr,
+          author: authorName,
+        };
+        setPosts((prev) => [created, ...prev]);
+        recordAudit('content', t('createPost'), resolvedTitle, nextSlug[defaultContentLocale] ?? '');
+        showToast(t('toastCreatedPost'));
+        setEditorModalOpen(false);
       }
-      const created: ContentPost = {
-        id: `post-${Date.now()}`,
-        ...payload,
-        views: 0,
-        updatedAt: '25/11/2026',
-        author: 'Minh Tuấn',
-      };
-      setPosts((prev) => [created, ...prev]);
-      recordAudit('content', t('createPost'), resolvedTitle, nextSlug[defaultContentLocale] ?? '');
-      showToast(t('toastCreatedPost'));
+    } catch {
+      showToast(locale === 'vi' ? 'Lỗi kết nối máy chủ khi lưu bài viết.' : 'Network error while saving article.');
+    } finally {
+      setIsSavingPost(false);
     }
-    setEditorModalOpen(false);
+  };
+
+  const parseDmyDateValue = (raw?: string): number => {
+    if (!raw) return 0;
+    const parts = raw.split('/');
+    if (parts.length === 3) {
+      const [dd, mm, yyyy] = parts.map((n) => Number.parseInt(n, 10));
+      if (Number.isFinite(dd) && Number.isFinite(mm) && Number.isFinite(yyyy)) {
+        return yyyy * 10000 + mm * 100 + dd;
+      }
+    }
+    const ts = Date.parse(raw);
+    return Number.isNaN(ts) ? 0 : ts;
   };
 
   const filteredPosts = useMemo(() => {
@@ -1104,20 +1113,20 @@ export function AdminWorkspace() {
     const list = posts.filter((p) => {
       if (statusFilter !== 'all' && p.status !== statusFilter) return false;
       if (!q) return true;
-      const inTitles = Object.values(p.title).some((v) => v.toLowerCase().includes(q));
-      const inSlugs = Object.values(p.slug).some((v) => v.toLowerCase().includes(q));
-      return inTitles || inSlugs || p.category.toLowerCase().includes(q);
+      const inTitles = Object.values(p.title ?? {}).some((v) => String(v ?? '').toLowerCase().includes(q));
+      const inSlugs = Object.values(p.slug ?? {}).some((v) => String(v ?? '').toLowerCase().includes(q));
+      return inTitles || inSlugs || (p.category ?? '').toLowerCase().includes(q);
     });
 
     return [...list].sort((a, b) => {
       const dir = sortDir === 'asc' ? 1 : -1;
-      if (sortKey === 'views') return (a.views - b.views) * dir;
+      if (sortKey === 'views') return ((a.views ?? 0) - (b.views ?? 0)) * dir;
       if (sortKey === 'title') {
-        const ta = resolveLocalized(a.title, locale, defaultContentLocale);
-        const tb = resolveLocalized(b.title, locale, defaultContentLocale);
+        const ta = resolveLocalized(a.title ?? {}, locale, defaultContentLocale);
+        const tb = resolveLocalized(b.title ?? {}, locale, defaultContentLocale);
         return ta.localeCompare(tb) * dir;
       }
-      return a.updatedAt.localeCompare(b.updatedAt) * dir;
+      return (parseDmyDateValue(a.updatedAt) - parseDmyDateValue(b.updatedAt)) * dir;
     });
   }, [posts, search, statusFilter, sortKey, sortDir, locale, defaultContentLocale]);
 
@@ -1533,11 +1542,14 @@ export function AdminWorkspace() {
       key: 'status',
       label: t('colStatus'),
       widthClass: 'w-32',
-      render: (item) => (
-        <span className={cn('text-xs font-medium', statusMeta[item.status].color)}>
-          {statusMeta[item.status].text}
-        </span>
-      ),
+      render: (item) => {
+        const meta = statusMeta[item.status] ?? statusMeta.draft;
+        return (
+          <span className={cn('text-xs font-medium', meta.color)}>
+            {meta.text}
+          </span>
+        );
+      },
     },
     {
       key: 'editor',
@@ -1557,7 +1569,7 @@ export function AdminWorkspace() {
       widthClass: 'w-24',
       render: (item) => (
         <span className="text-xs text-slate-700 dark:text-slate-200">
-          {item.views.toLocaleString(locale === 'vi' ? 'vi-VN' : 'en-US')}
+          {(item.views ?? 0).toLocaleString(locale === 'vi' ? 'vi-VN' : 'en-US')}
         </span>
       ),
     },
@@ -1580,6 +1592,10 @@ export function AdminWorkspace() {
 
   const activeNavLabel = navItems.find((n) => n.id === activeTab)?.label ?? t('navOverview');
   const chartData = chartRange === '7d' ? REVENUE_7D : REVENUE_30D;
+
+  if (routeTab === null) {
+    return <>{children}</>;
+  }
 
   if (requiresWorkspaceSignIn) {
     const portalHref = authUser?.role === 'supplier' ? '/supplier' : '/portal';
@@ -1684,6 +1700,7 @@ export function AdminWorkspace() {
             </button>
           </div>
         </motion.div>
+        {children}
       </div>
     );
   }
@@ -1705,14 +1722,14 @@ export function AdminWorkspace() {
         )}
       >
         <div className="flex h-14 items-center justify-between border-b border-slate-200/70 px-3.5 dark:border-white/[0.07]">
-          <div className="flex min-w-0 items-center gap-2.5">
+          <Link href="/" className="flex min-w-0 items-center gap-2.5">
             <BrandIcon size="md" />
             {!sidebarCollapsed && (
               <span className="font-display truncate text-[15px] font-semibold tracking-tight text-slate-900 dark:text-white">
                 {t('brand')}
               </span>
             )}
-          </div>
+          </Link>
           <button
             type="button"
             onClick={() => setSidebarCollapsed((c) => !c)}
@@ -1743,11 +1760,11 @@ export function AdminWorkspace() {
                 const Icon = item.icon;
                 const active = activeTab === item.id;
                 return (
-                  <button
+                  <Link
                     key={item.id}
-                    type="button"
-                    onClick={() => setActiveTab(item.id)}
+                    href={getPathForTab(item.id)}
                     title={sidebarCollapsed ? item.label : undefined}
+                    aria-current={active ? 'page' : undefined}
                     className={cn(
                       'flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] font-medium transition-colors whitespace-nowrap',
                       active
@@ -1758,7 +1775,7 @@ export function AdminWorkspace() {
                   >
                     <Icon className="h-4 w-4 shrink-0" />
                     {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
-                  </button>
+                  </Link>
                 );
               })}
             </div>
@@ -1813,13 +1830,11 @@ export function AdminWorkspace() {
                       const Icon = item.icon;
                       const active = activeTab === item.id;
                       return (
-                        <button
+                        <Link
                           key={item.id}
-                          type="button"
-                          onClick={() => {
-                            setActiveTab(item.id);
-                            setMobileMenuOpen(false);
-                          }}
+                          href={getPathForTab(item.id)}
+                          aria-current={active ? 'page' : undefined}
+                          onClick={() => setMobileMenuOpen(false)}
                           className={cn(
                             'flex min-h-[44px] items-center gap-3 rounded-lg px-3 text-left text-sm font-medium transition-colors',
                             active
@@ -1829,7 +1844,7 @@ export function AdminWorkspace() {
                         >
                           <Icon className="h-4 w-4 shrink-0" />
                           <span>{item.label}</span>
-                        </button>
+                        </Link>
                       );
                     })}
                   </div>
@@ -2438,6 +2453,8 @@ export function AdminWorkspace() {
             searchPlaceholder={t('contentSearchPlaceholder')}
             viewMode={viewMode}
             onViewModeChange={setViewMode}
+            totalCount={filteredPosts.length}
+            loading={isLoadingList}
             filters={
               <DropdownMenu
                 actions={statusFilterActions}
@@ -2502,6 +2519,7 @@ export function AdminWorkspace() {
                     item.status === 'published' ? t('actionMoveToDraft') : t('actionPublishNow'),
                   icon: Globe,
                   onSelect: () => {
+                    const prevStatus = item.status;
                     const nextStatus = item.status === 'published' ? 'draft' : 'published';
                     setPosts((prev) =>
                       prev.map((p) => (p.id === item.id ? { ...p, status: nextStatus } : p))
@@ -2511,9 +2529,40 @@ export function AdminWorkspace() {
                         method: 'PATCH',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ status: nextStatus }),
-                      });
+                      })
+                        .then(async (res) => {
+                          if (!res.ok) {
+                            setPosts((prev) =>
+                              prev.map((p) => (p.id === item.id ? { ...p, status: prevStatus } : p))
+                            );
+                            showToast(
+                              locale === 'vi'
+                                ? 'Không thể cập nhật trạng thái bài viết.'
+                                : 'Unable to update article status.'
+                            );
+                            return;
+                          }
+                          const data = await res.json().catch(() => null);
+                          if (data?.item) {
+                            setPosts((prev) =>
+                              prev.map((p) => (p.id === item.id ? data.item : p))
+                            );
+                          }
+                          showToast(t('toastUpdatedStatus'));
+                        })
+                        .catch(() => {
+                          setPosts((prev) =>
+                            prev.map((p) => (p.id === item.id ? { ...p, status: prevStatus } : p))
+                          );
+                          showToast(
+                            locale === 'vi'
+                              ? 'Lỗi kết nối khi cập nhật trạng thái.'
+                              : 'Connection error updating status.'
+                          );
+                        });
+                    } else {
+                      showToast(t('toastUpdatedStatus'));
                     }
-                    showToast(t('toastUpdatedStatus'));
                   },
                 },
                 {
@@ -2525,9 +2574,10 @@ export function AdminWorkspace() {
                 },
               ]}
               renderCard={(item, actionsMenu) => {
-                const displayTitle = resolveLocalized(item.title, locale, defaultContentLocale);
-                const displaySlug = resolveLocalized(item.slug, locale, defaultContentLocale);
-                const filled = enabledLanguages.filter((l) => item.title[l.code]?.trim());
+                const displayTitle = resolveLocalized(item.title ?? {}, locale, defaultContentLocale);
+                const displaySlug = resolveLocalized(item.slug ?? {}, locale, defaultContentLocale);
+                const filled = enabledLanguages.filter((l) => item.title?.[l.code]?.trim());
+                const meta = statusMeta[item.status] ?? statusMeta.draft;
                 return (
                   <article className="glass-panel flex h-full flex-col justify-between p-4 transition-colors hover:border-indigo-500/35">
                     <div className="flex items-start justify-between gap-2">
@@ -2550,8 +2600,8 @@ export function AdminWorkspace() {
 
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-2.5 text-xs text-slate-500 dark:border-white/[0.06] dark:text-slate-400">
                       <div className="flex items-center gap-1.5">
-                        <span className={cn('font-medium', statusMeta[item.status].color)}>
-                          {statusMeta[item.status].text}
+                        <span className={cn('font-medium', meta.color)}>
+                          {meta.text}
                         </span>
                         <span aria-hidden="true">·</span>
                         <span className="font-mono text-[11px]">
@@ -2559,24 +2609,44 @@ export function AdminWorkspace() {
                         </span>
                       </div>
                       <span className="font-mono tabular-nums">
-                        {item.views.toLocaleString(locale === 'vi' ? 'vi-VN' : 'en-US')}{' '}
+                        {(item.views ?? 0).toLocaleString(locale === 'vi' ? 'vi-VN' : 'en-US')}{' '}
                         {t('viewsUnit')} · {item.updatedAt}
                       </span>
                     </div>
                   </article>
                 );
               }}
+              emptyTitle={
+                posts.length === 0
+                  ? locale === 'vi'
+                    ? 'Chưa có bài viết nào'
+                    : 'No articles yet'
+                  : undefined
+              }
+              emptyDescription={
+                posts.length === 0
+                  ? locale === 'vi'
+                    ? 'Bắt đầu tạo bài viết đa ngôn ngữ đầu tiên để quản lý nội dung và xuất bản lên website.'
+                    : 'Create your first multi-language article to manage and publish content.'
+                  : undefined
+              }
               emptyAction={
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearch('');
-                    setStatusFilter('all');
-                  }}
-                  className="btn-glass-primary px-3.5 py-2"
-                >
-                  {t('resetFilters')}
-                </button>
+                posts.length === 0 && !search.trim() && statusFilter === 'all' ? (
+                  <Button size="md" onClick={openCreatePost}>
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>{t('actionCreatePost')}</span>
+                  </Button>
+                ) : (
+                  <Button
+                    size="md"
+                    onClick={() => {
+                      setSearch('');
+                      setStatusFilter('all');
+                    }}
+                  >
+                    {t('resetFilters')}
+                  </Button>
+                )
               }
             />
           </Page>
@@ -2681,34 +2751,24 @@ export function AdminWorkspace() {
                             <td className="px-4 py-2.5 font-mono text-xs tabular-nums text-slate-600 dark:text-slate-300">
                               {translatedCount}/{posts.length} ({pct}%)
                             </td>
-                            <td className="px-4 py-2.5 text-xs text-slate-600 dark:text-slate-300">
-                              {lang.isDefault ? t('langRoleDefault') : t('langRoleSecondary')}
+                            <td className="px-4 py-2.5 text-xs">
+                              <StatusBadge
+                                label={lang.isDefault ? t('langRoleDefault') : t('langRoleSecondary')}
+                                tone={lang.isDefault ? 'accent' : 'neutral'}
+                              />
                             </td>
-                            <td className="px-4 py-2.5 text-xs font-medium">
-                              <span
-                                className={
-                                  lang.enabled
-                                    ? 'text-emerald-600 dark:text-emerald-400'
-                                    : 'text-slate-400'
-                                }
-                              >
-                                {lang.enabled ? t('langStateActive') : t('langStateDisabled')}
-                              </span>
+                            <td className="px-4 py-2.5 text-xs">
+                              <StatusBadge
+                                label={lang.enabled ? t('langStateActive') : t('langStateDisabled')}
+                                tone={lang.enabled ? 'success' : 'neutral'}
+                                dot
+                              />
                             </td>
                             <td className="px-4 py-2.5 text-right">
-                              <DropdownMenu
+                              <RowActions
                                 actions={langRowActions}
+                                label={t('rowActionsLabel')}
                                 sheetTitle={lang.nativeName}
-                                trigger={({ toggle }) => (
-                                  <button
-                                    type="button"
-                                    onClick={toggle}
-                                    aria-label={t('rowActionsLabel')}
-                                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-white/8 dark:hover:text-white"
-                                  >
-                                    <MoreHorizontal className="h-4 w-4" />
-                                  </button>
-                                )}
                               />
                             </td>
                           </tr>
@@ -2782,28 +2842,20 @@ export function AdminWorkspace() {
         }
         description={
           previewPost
-            ? `${previewPost.category} · ${statusMeta[previewPost.status].text} · ${previewPost.updatedAt}`
+            ? `${previewPost.category} · ${(statusMeta[previewPost.status] ?? statusMeta.draft).text} · ${previewPost.updatedAt}`
             : undefined
         }
         size="md"
         footer={
           previewPost && (
             <>
-              <button
-                type="button"
-                onClick={() => setPreviewPost(null)}
-                className="min-h-[40px] rounded-md border border-slate-200 px-4 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
-              >
+              <Button variant="outline" size="lg" onClick={() => setPreviewPost(null)}>
                 {t('close')}
-              </button>
-              <button
-                type="button"
-                onClick={() => openEditPost(previewPost)}
-                className="btn-glass-primary min-h-[40px] gap-1.5 px-4"
-              >
+              </Button>
+              <Button size="lg" onClick={() => openEditPost(previewPost)}>
                 <Edit3 className="h-3.5 w-3.5" />
                 <span>{t('actionEdit')}</span>
-              </button>
+              </Button>
             </>
           )
         }
@@ -2967,20 +3019,21 @@ export function AdminWorkspace() {
         size="xl"
         footer={
           <>
-            <button
-              type="button"
+            <Button
+              variant="outline"
+              size="lg"
+              disabled={isSavingPost}
               onClick={() => setEditorModalOpen(false)}
-              className="min-h-[40px] rounded-md border border-slate-200 px-4 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
             >
               {t('close')}
-            </button>
-            <button
-              type="button"
-              onClick={handleSavePost}
-              className="btn-glass-primary min-h-[40px] px-4"
-            >
-              {t('savePost')}
-            </button>
+            </Button>
+            <Button size="lg" disabled={isSavingPost} onClick={() => void handleSavePost()}>
+              {isSavingPost
+                ? locale === 'vi'
+                  ? 'Đang lưu...'
+                  : 'Saving...'
+                : t('savePost')}
+            </Button>
           </>
         }
       >
@@ -3222,7 +3275,7 @@ export function AdminWorkspace() {
           </div>
 
           <RichTextEditor
-            key={editingLocale}
+            key={`${editingPost?.id ?? 'new'}-${editingLocale}`}
             value={draftBody[editingLocale] ?? ''}
             onChange={(html) =>
               setDraftBody((prev) => ({ ...prev, [editingLocale]: html }))
@@ -3240,23 +3293,46 @@ export function AdminWorkspace() {
         onClose={() => setDeleteTarget(null)}
         onConfirm={() => {
           if (!deleteTarget) return;
+          const deletedPost = deleteTarget;
           const targetId = deleteTarget.id;
-          const deletedTitle = resolveLocalized(deleteTarget.title, locale, defaultContentLocale);
+          const deletedTitle = resolveLocalized(deleteTarget.title ?? {}, locale, defaultContentLocale);
           setPosts((prev) => prev.filter((p) => p.id !== targetId));
           setSelectedIds((prev) => prev.filter((id) => id !== targetId));
+          setDeleteTarget(null);
           if (dbConnected) {
             void apiFetch(`/api/posts/${encodeURIComponent(targetId)}`, {
               method: 'DELETE',
-            });
+            })
+              .then((res) => {
+                if (!res.ok) {
+                  setPosts((prev) => [deletedPost, ...prev]);
+                  showToast(
+                    locale === 'vi'
+                      ? 'Không thể xóa bài viết khỏi cơ sở dữ liệu.'
+                      : 'Unable to delete article from database.'
+                  );
+                  return;
+                }
+                recordAudit('content', t('actionDelete'), deletedTitle, targetId, 'warning');
+                showToast(t('toastDeletedPost'));
+              })
+              .catch(() => {
+                setPosts((prev) => [deletedPost, ...prev]);
+                showToast(
+                  locale === 'vi'
+                    ? 'Lỗi kết nối khi xóa bài viết.'
+                    : 'Network error deleting article.'
+                );
+              });
+          } else {
+            recordAudit('content', t('actionDelete'), deletedTitle, targetId, 'warning');
+            showToast(t('toastDeletedPost'));
           }
-          recordAudit('content', t('actionDelete'), deletedTitle, targetId, 'warning');
-          showToast(t('toastDeletedPost'));
-          setDeleteTarget(null);
         }}
         title={t('deleteConfirmTitle')}
         message={
           deleteTarget
-            ? `${resolveLocalized(deleteTarget.title, locale, defaultContentLocale)}`
+            ? `${resolveLocalized(deleteTarget.title ?? {}, locale, defaultContentLocale)}`
             : ''
         }
         confirmLabel={t('deleteConfirmBtn')}
@@ -3475,21 +3551,36 @@ export function AdminWorkspace() {
         }
       />
 
-      {/* Feedback Toast */}
-      <AnimatePresence>
-        {toastMessage && (
-          <motion.div
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 8 }}
-            transition={{ duration: 0.16 }}
-            className="fixed right-4 bottom-20 z-50 flex items-center gap-2 rounded-md border border-slate-200 bg-slate-900 px-3.5 py-2.5 text-xs font-normal text-white shadow-lg dark:border-white/15 dark:bg-white dark:text-slate-950 lg:bottom-6"
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            <span>{toastMessage}</span>
-          </motion.div>
+      {/* Feedback Toast (Portaled above all Modals, Slideovers & Menus) */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {toastMessage && (
+              <motion.div
+                role="status"
+                aria-live="polite"
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 8 }}
+                transition={{ duration: 0.16 }}
+                className="fixed right-4 bottom-20 z-[200] flex max-w-md items-center gap-2 rounded-md border border-slate-200 bg-slate-900 px-3.5 py-2.5 text-xs font-normal text-white shadow-2xl dark:border-white/15 dark:bg-white dark:text-slate-950 lg:bottom-6"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+                <span className="leading-snug">{toastMessage}</span>
+                <button
+                  type="button"
+                  onClick={() => setToastMessage(null)}
+                  aria-label={t('close')}
+                  className="ml-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded opacity-70 transition-opacity hover:opacity-100"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body
         )}
-      </AnimatePresence>
+      {children}
     </div>
   );
 }

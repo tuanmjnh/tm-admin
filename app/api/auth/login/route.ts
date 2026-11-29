@@ -98,7 +98,8 @@ export async function POST(req: NextRequest) {
         },
         { headers: baseHeaders }
       ),
-      session.token
+      session.token,
+      req
     );
   }
 
@@ -124,7 +125,8 @@ export async function POST(req: NextRequest) {
         },
         { headers: baseHeaders }
       ),
-      session.token
+      session.token,
+      req
     );
   }
 
@@ -163,7 +165,8 @@ export async function POST(req: NextRequest) {
             },
             { headers: baseHeaders }
           ),
-          session.token
+          session.token,
+          req
         );
       }
     } catch (err) {
@@ -199,7 +202,8 @@ export async function POST(req: NextRequest) {
           },
           { headers: baseHeaders }
         ),
-        session.token
+        session.token,
+        req
       );
     }
   }

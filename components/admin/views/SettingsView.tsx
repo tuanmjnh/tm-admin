@@ -11,7 +11,6 @@ import {
   FileJson,
   Globe,
   Languages,
-  MoreHorizontal,
   Plus,
   RotateCcw,
   SlidersHorizontal,
@@ -38,10 +37,11 @@ import {
   type SystemConfigData,
 } from '@/lib/systemConfig';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
-import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
+import { RowActions } from '@/components/tm-ui/RowActions';
+import { StatusBadge } from '@/components/tm-ui/StatusBadge';
 import type { PageAction } from '@/components/tm-ui/types';
 import { SystemMaintenancePanel } from './SystemMaintenancePanel';
 import { AppSelect } from '@/components/ui/select';
@@ -1411,9 +1411,7 @@ export function SettingsView({
                         <span className="text-slate-600 dark:text-slate-300">{cur.name}</span>
                         <span className="font-mono text-slate-400">({cur.symbol})</span>
                         {isBase && (
-                          <span className="font-medium text-indigo-600 dark:text-indigo-400">
-                            · {t('finBaseBadge')}
-                          </span>
+                          <StatusBadge label={t('finBaseBadge')} tone="accent" />
                         )}
                       </div>
                       <p className="mt-0.5 font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
@@ -1429,30 +1427,15 @@ export function SettingsView({
                     </div>
 
                     <div className="flex shrink-0 items-center gap-3">
-                      <span
-                        className={cn(
-                          'font-medium',
-                          cur.enabled
-                            ? 'text-emerald-600 dark:text-emerald-400'
-                            : 'text-slate-400'
-                        )}
-                      >
-                        {cur.enabled ? t('langStateActive') : t('langStateDisabled')}
-                      </span>
-                      <DropdownMenu
+                      <StatusBadge
+                        label={cur.enabled ? t('langStateActive') : t('langStateDisabled')}
+                        tone={cur.enabled ? 'success' : 'neutral'}
+                        dot
+                      />
+                      <RowActions
                         actions={rowActions}
+                        label={locale === 'vi' ? 'Thao tác' : 'Actions'}
                         sheetTitle={`${cur.code} — ${cur.name}`}
-                        widthClass="w-48"
-                        trigger={({ toggle }) => (
-                          <button
-                            type="button"
-                            onClick={toggle}
-                            aria-label={locale === 'vi' ? 'Thao tác' : 'Actions'}
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white"
-                          >
-                            <MoreHorizontal className="h-4 w-4" />
-                          </button>
-                        )}
                       />
                     </div>
                   </div>

@@ -38,6 +38,14 @@ export interface SecretFieldStatus {
   envVar?: string;
 }
 
+export interface ProviderModelItem {
+  id: string;
+  name?: string;
+  ownedBy?: string;
+  description?: string;
+  contextWindow?: number;
+}
+
 export interface ProviderAdminDTO {
   key: string;
   group: ProviderGroup;
@@ -49,7 +57,25 @@ export interface ProviderAdminDTO {
   enabled: boolean;
   config: Record<string, string>;
   secrets: Record<string, SecretFieldStatus>;
+  models: ProviderModelItem[];
+  modelsSyncedAt: string | null;
   updatedAt: string | null;
+}
+
+export function getFallbackModelsForProvider(def: ProviderDefinition): ProviderModelItem[] {
+  if (def.group !== 'ai') return [];
+  const defaultModelField = def.configFields.find((f) => f.key === 'defaultModel');
+  if (!defaultModelField) return [];
+  if (defaultModelField.options && defaultModelField.options.length > 0) {
+    return defaultModelField.options.map((opt) => ({
+      id: opt.value,
+      name: opt.label !== opt.value ? opt.label : undefined,
+    }));
+  }
+  if (defaultModelField.placeholder) {
+    return [{ id: defaultModelField.placeholder }];
+  }
+  return [];
 }
 
 function createOpenAICompatibleProvider(params: {

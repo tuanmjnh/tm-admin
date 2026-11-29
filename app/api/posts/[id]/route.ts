@@ -19,11 +19,19 @@ function sanitizeLocalizedHtmlMap(input: Record<string, string>): Record<string,
 }
 
 function formatDate(d: Date | string | undefined): string {
-  const date = d ? new Date(d) : new Date();
+  const parsed = d ? new Date(d) : new Date();
+  const date = Number.isNaN(parsed.getTime()) ? new Date() : parsed;
   const dd = String(date.getDate()).padStart(2, '0');
   const mm = String(date.getMonth() + 1).padStart(2, '0');
   const yyyy = date.getFullYear();
   return `${dd}/${mm}/${yyyy}`;
+}
+
+function normalizeStatus(status: unknown): PostDoc['status'] {
+  if (status === 'published' || status === 'draft' || status === 'scheduled') {
+    return status;
+  }
+  return 'draft';
 }
 
 export async function PATCH(
@@ -116,19 +124,19 @@ export async function PATCH(
           slug: mapToRecord(doc.slug),
           excerpt: mapToRecord(doc.excerpt),
           body: mapToRecord(doc.body),
-          category: doc.category,
+          category: doc.category || 'Tin tức',
           format: doc.format ?? 'standard',
-          status: doc.status,
-          editorPreference: doc.editorPreference,
+          status: normalizeStatus(doc.status),
+          editorPreference: doc.editorPreference === 'tinymce' ? 'tinymce' : 'tiptap',
           thumbnail: doc.thumbnail ?? '',
-          gallery: doc.gallery ?? [],
-          media: doc.media ?? [],
+          gallery: Array.isArray(doc.gallery) ? doc.gallery : [],
+          media: Array.isArray(doc.media) ? doc.media : [],
           quote: doc.quote
             ? { text: mapToRecord(doc.quote.text), author: doc.quote.author ?? '' }
             : null,
           linkUrl: doc.linkUrl ?? '',
-          tags: doc.tags ?? [],
-          views: doc.views ?? 0,
+          tags: Array.isArray(doc.tags) ? doc.tags : [],
+          views: typeof doc.views === 'number' && Number.isFinite(doc.views) ? doc.views : 0,
           author: doc.author ?? 'Minh Tuấn',
           updatedAt: formatDate(doc.updatedAt),
         },

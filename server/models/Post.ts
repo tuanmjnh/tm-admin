@@ -132,12 +132,27 @@ export function buildSlugIndex(slugMap: Record<string, string>): SlugIndexEntry[
   return entries;
 }
 
-export function mapToRecord(input: Map<string, string> | Record<string, string> | undefined): Record<string, string> {
+export function mapToRecord(
+  input: Map<string, string> | Record<string, string> | string | undefined | null
+): Record<string, string> {
   if (!input) return {};
-  if (input instanceof Map) {
-    return Object.fromEntries(input.entries());
+  if (typeof input === 'string') {
+    const trimmed = input.trim();
+    return trimmed ? { vi: trimmed } : {};
   }
-  return { ...input };
+  if (input instanceof Map) {
+    return Object.fromEntries(
+      Array.from(input.entries()).map(([k, v]) => [String(k), typeof v === 'string' ? v : String(v ?? '')])
+    );
+  }
+  if (typeof input !== 'object') return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(input)) {
+    if (v !== undefined && v !== null) {
+      out[k] = typeof v === 'string' ? v : String(v);
+    }
+  }
+  return out;
 }
 
 export function getPostModel(conn: Connection): Model<PostDoc> {

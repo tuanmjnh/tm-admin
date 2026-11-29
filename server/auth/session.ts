@@ -191,25 +191,52 @@ export function extractBearerToken(req: NextRequest): string | null {
   return cookieToken && cookieToken.length > 0 ? cookieToken : null;
 }
 
-export function attachSessionCookie(res: NextResponse, token: string): NextResponse {
-  res.cookies.set(SESSION_COOKIE_NAME, token, {
+function isHttpsRequest(req?: NextRequest): boolean {
+  const origin = req?.headers.get('origin') || req?.headers.get('referer') || '';
+  if (origin.startsWith('https://')) return true;
+
+  const forwardedProto = req?.headers
+    .get('x-forwarded-proto')
+    ?.split(',')[0]
+    ?.trim()
+    .toLowerCase();
+  if (forwardedProto === 'https') return true;
+  if (req?.nextUrl?.protocol === 'https:') return true;
+
+  const host = (req?.headers.get('x-forwarded-host') || req?.headers.get('host') || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  if (host && !host.startsWith('localhost') && !host.startsWith('127.0.0.1')) {
+    return true;
+  }
+
+  return process.env.NODE_ENV === 'production';
+}
+
+function buildSessionCookieOptions(req: NextRequest | undefined, maxAge: number) {
+  const https = isHttpsRequest(req);
+  return {
     httpOnly: true,
-    sameSite: 'lax',
+    sameSite: (https ? 'none' : 'lax') as 'none' | 'lax',
     path: '/',
-    secure: process.env.NODE_ENV === 'production',
-    maxAge: SESSION_TTL_SEC,
-  });
+    secure: https,
+    partitioned: https ? true : undefined,
+    maxAge,
+  };
+}
+
+export function attachSessionCookie(
+  res: NextResponse,
+  token: string,
+  req?: NextRequest
+): NextResponse {
+  res.cookies.set(SESSION_COOKIE_NAME, token, buildSessionCookieOptions(req, SESSION_TTL_SEC));
   return res;
 }
 
-export function clearSessionCookie(res: NextResponse): NextResponse {
-  res.cookies.set(SESSION_COOKIE_NAME, '', {
-    httpOnly: true,
-    sameSite: 'lax',
-    path: '/',
-    secure: process.env.NODE_ENV === 'production',
-    maxAge: 0,
-  });
+export function clearSessionCookie(res: NextResponse, req?: NextRequest): NextResponse {
+  res.cookies.set(SESSION_COOKIE_NAME, '', buildSessionCookieOptions(req, 0));
   return res;
 }
 

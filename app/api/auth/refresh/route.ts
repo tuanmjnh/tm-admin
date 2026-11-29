@@ -101,6 +101,7 @@ export async function POST(req: NextRequest) {
       },
       { headers: baseHeaders }
     ),
-    rotated.token
+    rotated.token,
+    req
   );
 }

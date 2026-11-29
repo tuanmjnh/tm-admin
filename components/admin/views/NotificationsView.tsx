@@ -10,7 +10,6 @@ import {
   Download,
   FileJson,
   Filter,
-  MoreHorizontal,
   Plus,
   Send,
   SlidersHorizontal,
@@ -18,12 +17,13 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { downloadCsv, downloadJson } from '@/lib/csvExport';
-import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
+import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
-import type { PageAction } from '@/components/tm-ui/types';
+import { StatusBadge, type StatusTone } from '@/components/tm-ui/StatusBadge';
+import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import type { NotificationItem } from '../types';
 import { AppSelect } from '@/components/ui/select';
 import { AppInput } from '@/components/ui/input';
@@ -82,6 +82,7 @@ export function NotificationsView({
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'all' | NotificationItem['category']>('all');
   const [unreadOnly, setUnreadOnly] = useState(false);
+  const [viewMode, setViewMode] = useState<ViewMode>('list');
 
   // Create internal announcement slideover
   const [createOpen, setCreateOpen] = useState(false);
@@ -184,10 +185,10 @@ export function NotificationsView({
     system: t('notiCatSystem'),
   };
 
-  const severityColor: Record<NotificationItem['severity'], string> = {
-    info: 'text-indigo-600 dark:text-indigo-400',
-    success: 'text-emerald-600 dark:text-emerald-400',
-    warning: 'text-amber-600 dark:text-amber-400',
+  const severityTone: Record<NotificationItem['severity'], StatusTone> = {
+    info: 'info',
+    success: 'success',
+    warning: 'warning',
   };
 
   const handleMarkAllRead = async () => {
@@ -371,6 +372,90 @@ export function NotificationsView({
   const activeCatLabel =
     categoryFilter === 'all' ? t('notiCatAll') : categoryLabel[categoryFilter];
 
+  const activeFilterCount = (categoryFilter !== 'all' ? 1 : 0) + (unreadOnly ? 1 : 0);
+
+  const columns = useMemo<GridColumn<NotificationItem>[]>(
+    () => [
+      {
+        key: 'title',
+        label: t('fieldNoticeTitle'),
+        render: (item) => (
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              {!item.read && (
+                <span
+                  className="h-2 w-2 shrink-0 rounded-full bg-indigo-600 dark:bg-indigo-400"
+                  aria-hidden="true"
+                />
+              )}
+              <p className="truncate text-[13px] font-medium text-slate-900 dark:text-slate-100">
+                {item.title}
+              </p>
+            </div>
+            {item.message && (
+              <p className="mt-0.5 line-clamp-1 text-xs text-slate-500 dark:text-slate-400">
+                {item.message}
+              </p>
+            )}
+          </div>
+        ),
+      },
+      {
+        key: 'category',
+        label: t('fieldNoticeCategory'),
+        render: (item) => (
+          <StatusBadge label={categoryLabel[item.category]} tone={severityTone[item.severity]} />
+        ),
+      },
+      {
+        key: 'actor',
+        label: t('auditColActor'),
+        render: (item) => (
+          <span className="text-xs text-slate-600 dark:text-slate-300">{item.actor}</span>
+        ),
+      },
+      {
+        key: 'state',
+        label: t('accountsColStatus'),
+        render: (item) => (
+          <StatusBadge
+            label={item.read ? t('notiMarkRead') : t('notiUnreadOnly')}
+            tone={item.read ? 'neutral' : 'accent'}
+            dot={!item.read}
+          />
+        ),
+      },
+      {
+        key: 'createdAt',
+        label: t('colUpdated'),
+        align: 'right',
+        render: (item) => (
+          <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+            {item.createdAt}
+          </span>
+        ),
+      },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [locale]
+  );
+
+  const rowActionsFor = (item: NotificationItem): PageAction[] => [
+    {
+      id: 'toggle-read',
+      label: item.read ? t('notiMarkUnread') : t('notiMarkRead'),
+      icon: Check,
+      onSelect: () => void handleToggleRead(item),
+    },
+    {
+      id: 'delete',
+      label: t('deleteConfirmBtn'),
+      icon: Trash2,
+      tone: 'danger',
+      onSelect: () => void handleDelete(item.id),
+    },
+  ];
+
   return (
     <Page
       title={t('notificationsTitle')}
@@ -379,8 +464,16 @@ export function NotificationsView({
       search={search}
       onSearchChange={setSearch}
       searchPlaceholder={t('notificationsSearchPlaceholder')}
+      viewMode={viewMode}
+      onViewModeChange={setViewMode}
+      filterPopover
+      activeFilterCount={activeFilterCount}
+      onResetFilters={() => {
+        setCategoryFilter('all');
+        setUnreadOnly(false);
+      }}
       filters={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-col gap-2">
           <DropdownMenu
             actions={filterActions}
             align="left"
@@ -390,10 +483,12 @@ export function NotificationsView({
               <button
                 type="button"
                 onClick={toggle}
-                className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-200/90 bg-white/85 px-3 text-xs font-normal text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 sm:h-8 whitespace-nowrap shrink-0"
+                className="inline-flex h-8 w-full items-center justify-between gap-1.5 rounded-md border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] px-3 text-xs font-normal text-slate-700 transition-colors hover:bg-[var(--tm-surface-subtle)] dark:text-slate-200 whitespace-nowrap"
               >
-                <Filter className="h-3.5 w-3.5 text-slate-400" />
-                <span>{activeCatLabel}</span>
+                <span className="inline-flex items-center gap-1.5">
+                  <Filter className="h-3.5 w-3.5 text-slate-400" />
+                  <span>{activeCatLabel}</span>
+                </span>
                 <ChevronDown className="h-3 w-3 opacity-60" />
               </button>
             )}
@@ -402,10 +497,10 @@ export function NotificationsView({
             type="button"
             onClick={() => setUnreadOnly((u) => !u)}
             className={cn(
-              'inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors sm:h-8 whitespace-nowrap',
+              'inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-md border px-3 text-xs font-normal transition-colors whitespace-nowrap',
               unreadOnly
                 ? 'border-indigo-500 bg-indigo-500/12 text-indigo-700 dark:text-indigo-200'
-                : 'border-slate-200/90 bg-white/85 text-slate-600 hover:bg-slate-100/80 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-300 dark:hover:bg-white/[0.08]'
+                : 'border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] text-slate-600 hover:bg-[var(--tm-surface-subtle)] dark:text-slate-300'
             )}
           >
             <span>
@@ -420,90 +515,55 @@ export function NotificationsView({
         </span>
       }
     >
-      <BentoGrid>
-        <BentoCard span={12} spanSm={6} solid flush>
-          {filtered.length === 0 ? (
-            <div className="px-4 py-14 text-center text-xs text-slate-500 dark:text-slate-400">
-              {t('notiEmpty')}
-            </div>
-          ) : (
-            <div className="divide-y divide-slate-200/70 dark:divide-white/[0.06]">
-              {filtered.map((item) => (
-                <div
-                  key={item.id}
-                  className={cn(
-                    'flex items-start justify-between gap-4 px-4 py-3.5 transition-colors hover:bg-slate-50/80 dark:hover:bg-white/[0.025]',
-                    !item.read && 'bg-indigo-50/40 dark:bg-indigo-500/[0.04]'
+      <GridList
+        items={filtered}
+        columns={columns}
+        viewMode={viewMode}
+        onRowClick={(item) => {
+          if (!item.read) void handleToggleRead(item);
+        }}
+        rowActions={rowActionsFor}
+        emptyTitle={t('notiEmpty')}
+        renderCard={(item, actionsMenu) => (
+          <div
+            onClick={() => {
+              if (!item.read) void handleToggleRead(item);
+            }}
+            className={cn(
+              'glass-panel surface-solid flex h-full cursor-pointer flex-col justify-between gap-3 p-4 transition-colors hover:border-indigo-500/35',
+              !item.read && 'border-indigo-500/30 bg-indigo-50/35 dark:bg-indigo-500/[0.05]'
+            )}
+          >
+            <div className="space-y-2">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                  {!item.read && (
+                    <span
+                      className="h-2 w-2 shrink-0 rounded-full bg-indigo-600 dark:bg-indigo-400"
+                      aria-hidden="true"
+                    />
                   )}
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!item.read) void handleToggleRead(item);
-                    }}
-                    className="min-w-0 flex-1 text-left"
-                  >
-                    <div className="flex items-center gap-2">
-                      {!item.read && (
-                        <span
-                          className="h-2 w-2 shrink-0 rounded-full bg-indigo-600 dark:bg-indigo-400"
-                          aria-hidden="true"
-                        />
-                      )}
-                      <p className="truncate text-[13px] font-medium text-slate-900 dark:text-slate-100">
-                        {item.title}
-                      </p>
-                    </div>
-                    {item.message && (
-                      <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                        {item.message}
-                      </p>
-                    )}
-                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-                      <span className={cn('font-medium', severityColor[item.severity])}>
-                        {categoryLabel[item.category]}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>{item.actor}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono tabular-nums">{item.createdAt}</span>
-                    </div>
-                  </button>
-
-                  <DropdownMenu
-                    sheetTitle={item.title}
-                    actions={[
-                      {
-                        id: 'toggle-read',
-                        label: item.read ? t('notiMarkUnread') : t('notiMarkRead'),
-                        icon: Check,
-                        onSelect: () => void handleToggleRead(item),
-                      },
-                      {
-                        id: 'delete',
-                        label: t('deleteConfirmBtn'),
-                        icon: Trash2,
-                        tone: 'danger',
-                        onSelect: () => void handleDelete(item.id),
-                      },
-                    ]}
-                    trigger={({ toggle }) => (
-                      <button
-                        type="button"
-                        onClick={toggle}
-                        aria-label={t('rowActionsLabel')}
-                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-white/8 dark:hover:text-white"
-                      >
-                        <MoreHorizontal className="h-4 w-4" />
-                      </button>
-                    )}
-                  />
+                  <h3 className="truncate font-display text-xs font-medium text-slate-900 dark:text-slate-100">
+                    {item.title}
+                  </h3>
                 </div>
-              ))}
+                <div onClick={(e) => e.stopPropagation()}>{actionsMenu}</div>
+              </div>
+              {item.message && (
+                <p className="line-clamp-3 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                  {item.message}
+                </p>
+              )}
             </div>
-          )}
-        </BentoCard>
-      </BentoGrid>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--tm-hairline)] pt-2.5 text-[11px] text-slate-500 dark:text-slate-400">
+              <StatusBadge label={categoryLabel[item.category]} tone={severityTone[item.severity]} />
+              <span className="font-mono tabular-nums">
+                {item.actor} · {item.createdAt}
+              </span>
+            </div>
+          </div>
+        )}
+      />
 
       <ResponsiveSlideover
         open={createOpen}
@@ -652,58 +712,56 @@ export function NotificationsView({
                 <span className="text-slate-600 dark:text-slate-400">
                   {locale === 'vi' ? 'Quyền trình duyệt' : 'Browser permission'}
                 </span>
-                <span
-                  className={cn(
-                    'font-medium',
+                <StatusBadge
+                  label={
                     browserPermission === 'granted'
-                      ? 'text-emerald-600 dark:text-emerald-400'
-                      : browserPermission === 'denied'
-                        ? 'text-rose-600 dark:text-rose-400'
-                        : 'text-slate-700 dark:text-slate-300'
-                  )}
-                >
-                  {browserPermission === 'granted'
-                    ? locale === 'vi'
-                      ? 'Đã cho phép'
-                      : 'Granted'
-                    : browserPermission === 'denied'
                       ? locale === 'vi'
-                        ? 'Đã chặn'
-                        : 'Blocked'
-                      : browserPermission === 'unsupported'
+                        ? 'Đã cho phép'
+                        : 'Granted'
+                      : browserPermission === 'denied'
                         ? locale === 'vi'
-                          ? 'Không hỗ trợ'
-                          : 'Unsupported'
-                        : locale === 'vi'
-                          ? 'Chưa yêu cầu'
-                          : 'Not requested'}
-                </span>
+                          ? 'Đã chặn'
+                          : 'Blocked'
+                        : browserPermission === 'unsupported'
+                          ? locale === 'vi'
+                            ? 'Không hỗ trợ'
+                            : 'Unsupported'
+                          : locale === 'vi'
+                            ? 'Chưa yêu cầu'
+                            : 'Not requested'
+                  }
+                  tone={
+                    browserPermission === 'granted'
+                      ? 'success'
+                      : browserPermission === 'denied'
+                        ? 'danger'
+                        : 'neutral'
+                  }
+                  dot
+                />
               </div>
 
               <div className="flex items-center justify-between gap-2">
                 <span className="text-slate-600 dark:text-slate-400">
                   {locale === 'vi' ? 'Cấu hình VAPID máy chủ' : 'Server VAPID keys'}
                 </span>
-                <span
-                  className={cn(
-                    'font-medium',
-                    pushServerState.enabled
-                      ? 'text-emerald-600 dark:text-emerald-400'
-                      : 'text-slate-500 dark:text-slate-400'
-                  )}
-                >
-                  {!pushServerState.checked
-                    ? locale === 'vi'
-                      ? 'Đang kiểm tra...'
-                      : 'Checking...'
-                    : pushServerState.enabled
+                <StatusBadge
+                  label={
+                    !pushServerState.checked
                       ? locale === 'vi'
-                        ? 'Đã sẵn sàng'
-                        : 'Configured'
-                      : locale === 'vi'
-                        ? 'Chưa cấu hình khóa VAPID'
-                        : 'Not configured'}
-                </span>
+                        ? 'Đang kiểm tra...'
+                        : 'Checking...'
+                      : pushServerState.enabled
+                        ? locale === 'vi'
+                          ? 'Đã sẵn sàng'
+                          : 'Configured'
+                        : locale === 'vi'
+                          ? 'Chưa cấu hình khóa VAPID'
+                          : 'Not configured'
+                  }
+                  tone={pushServerState.enabled ? 'success' : 'neutral'}
+                  dot
+                />
               </div>
             </div>
 

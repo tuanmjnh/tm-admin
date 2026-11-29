@@ -1,14 +1,49 @@
 import 'server-only';
 import crypto from 'node:crypto';
 import {
+  getFallbackModelsForProvider,
   PROVIDER_CATALOG,
   type ProviderAdminDTO,
   type ProviderDefinition,
   type ProviderGroup,
+  type ProviderModelItem,
   type SecretFieldStatus,
 } from '@/lib/providerCatalog';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { getProviderConfigModel } from '@/server/models/ProviderConfig';
+
+export function sanitizeProviderModels(input: unknown): ProviderModelItem[] {
+  if (!Array.isArray(input)) return [];
+  const seen = new Set<string>();
+  const out: ProviderModelItem[] = [];
+  for (const raw of input) {
+    if (!raw || typeof raw !== 'object') continue;
+    const item = raw as Record<string, unknown>;
+    const id = typeof item.id === 'string' ? item.id.trim().slice(0, 180) : '';
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const cleaned: ProviderModelItem = { id };
+    if (typeof item.name === 'string' && item.name.trim()) {
+      cleaned.name = item.name.trim().slice(0, 180);
+    }
+    if (typeof item.ownedBy === 'string' && item.ownedBy.trim()) {
+      cleaned.ownedBy = item.ownedBy.trim().slice(0, 120);
+    }
+    if (typeof item.description === 'string' && item.description.trim()) {
+      cleaned.description = item.description.trim().slice(0, 320);
+    }
+    if (
+      typeof item.contextWindow === 'number' &&
+      Number.isFinite(item.contextWindow) &&
+      item.contextWindow > 0
+    ) {
+      cleaned.contextWindow = Math.round(item.contextWindow);
+    }
+    out.push(cleaned);
+    if (out.length >= 500) break;
+  }
+  return out;
+}
 
 function deriveEncryptionKey(): Buffer {
   const material =
@@ -95,6 +130,8 @@ function buildAdminDto(
     enabled?: boolean;
     config?: unknown;
     encryptedSecrets?: unknown;
+    models?: unknown;
+    modelsSyncedAt?: Date | null;
     updatedAt?: Date;
   }
 ): ProviderAdminDTO {
@@ -142,6 +179,10 @@ function buildAdminDto(
     }
   }
 
+  const storedModels = sanitizeProviderModels(doc?.models);
+  const models =
+    storedModels.length > 0 ? storedModels : getFallbackModelsForProvider(def);
+
   return {
     key: def.key,
     group: def.group,
@@ -153,6 +194,8 @@ function buildAdminDto(
     enabled: doc?.enabled ?? hasAnySecret,
     config,
     secrets,
+    models,
+    modelsSyncedAt: doc?.modelsSyncedAt ? new Date(doc.modelsSyncedAt).toISOString() : null,
     updatedAt: doc?.updatedAt ? new Date(doc.updatedAt).toISOString() : null,
   };
 }
@@ -186,6 +229,8 @@ export async function upsertProviderConfig(params: {
   config: Record<string, string>;
   secrets?: Record<string, string>;
   clearSecrets?: string[];
+  models?: ProviderModelItem[];
+  modelsSyncedAt?: string | null;
   updatedBy: string;
 }): Promise<{ connected: boolean; item?: ProviderAdminDTO }> {
   const def = PROVIDER_CATALOG.find((d) => d.key === params.key);
@@ -221,6 +266,63 @@ export async function upsertProviderConfig(params: {
     }
   }
 
+  const updatePayload: Record<string, unknown> = {
+    key: def.key,
+    group: def.group,
+    category: def.category,
+    enabled: params.enabled,
+    config: nextConfig,
+    encryptedSecrets: nextSecrets,
+    updatedBy: params.updatedBy,
+  };
+
+  if (params.models !== undefined) {
+    updatePayload.models = sanitizeProviderModels(params.models);
+    if (params.modelsSyncedAt) {
+      const parsedDate = new Date(params.modelsSyncedAt);
+      updatePayload.modelsSyncedAt = Number.isNaN(parsedDate.getTime()) ? null : parsedDate;
+    } else if (params.modelsSyncedAt === null) {
+      updatePayload.modelsSyncedAt = null;
+    }
+  }
+
+  const updated = await Model.findOneAndUpdate(
+    { key: def.key },
+    { $set: updatePayload },
+    { upsert: true, new: true }
+  ).lean();
+
+  return {
+    connected: true,
+    item: buildAdminDto(def, updated ?? undefined),
+  };
+}
+
+export async function saveProviderModels(params: {
+  key: string;
+  models: ProviderModelItem[];
+  defaultModelIfEmpty?: string;
+  updatedBy: string;
+}): Promise<{ connected: boolean; item?: ProviderAdminDTO }> {
+  const def = PROVIDER_CATALOG.find((d) => d.key === params.key);
+  if (!def) {
+    throw new Error(`Unknown provider key: ${params.key}`);
+  }
+
+  const conn = await getMongoConnection();
+  if (!conn) {
+    return { connected: false };
+  }
+
+  const Model = getProviderConfigModel(conn);
+  const existing = await Model.findOne({ key: def.key }).lean();
+  const existingConfig = mapToPlainObject(existing?.config);
+  const sanitized = sanitizeProviderModels(params.models);
+
+  if (!existingConfig.defaultModel && params.defaultModelIfEmpty) {
+    existingConfig.defaultModel = params.defaultModelIfEmpty.trim();
+  }
+
   const updated = await Model.findOneAndUpdate(
     { key: def.key },
     {
@@ -228,10 +330,14 @@ export async function upsertProviderConfig(params: {
         key: def.key,
         group: def.group,
         category: def.category,
-        enabled: params.enabled,
-        config: nextConfig,
-        encryptedSecrets: nextSecrets,
+        config: existingConfig,
+        models: sanitized,
+        modelsSyncedAt: new Date(),
         updatedBy: params.updatedBy,
+      },
+      $setOnInsert: {
+        enabled: true,
+        encryptedSecrets: {},
       },
     },
     { upsert: true, new: true }

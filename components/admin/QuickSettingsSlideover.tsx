@@ -45,6 +45,7 @@ const PRESERVED_PREF_KEYS = new Set([
   'tm-admin-theme',
   'tm-admin-locale',
   'tm-admin-languages',
+  'tm-admin-iframe-session',
 ]);
 
 function measureBrowserStorage(): StorageStats {
@@ -108,9 +109,13 @@ export function QuickSettingsSlideover({
     if (clearing) return;
     setClearing(true);
     try {
-      // Clear sessionStorage completely
+      // Clear sessionStorage except active auth session token
       try {
+        const activeSession = window.sessionStorage.getItem('tm-admin-session');
         window.sessionStorage.clear();
+        if (activeSession) {
+          window.sessionStorage.setItem('tm-admin-session', activeSession);
+        }
       } catch {
         // Ignore
       }
