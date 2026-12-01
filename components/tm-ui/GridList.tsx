@@ -140,7 +140,7 @@ export function GridList<T extends { id: string }>({
     );
   }
 
-  const renderRowMenu = (item: T, mobileTouch = false) => {
+  const renderRowMenu = (item: T) => {
     if (!rowActions) return null;
     const list = rowActions(item);
     return (
@@ -148,7 +148,6 @@ export function GridList<T extends { id: string }>({
         actions={list}
         label={t('rowActionsLabel')}
         sheetTitle={t('recordActions')}
-        className={mobileTouch ? 'min-h-[36px] min-w-[36px]' : undefined}
       />
     );
   };
@@ -282,7 +281,7 @@ export function GridList<T extends { id: string }>({
             onTouchEnd={clearLongPress}
             onTouchMove={clearLongPress}
           >
-            {renderCard(item, renderRowMenu(item, true))}
+            {renderCard(item, renderRowMenu(item))}
           </div>
         ))}
       </div>

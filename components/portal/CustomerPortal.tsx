@@ -539,7 +539,7 @@ export function CustomerPortal() {
                   <button
                     type="submit"
                     disabled={searching || !orderCode.trim() || !orderPhone.trim()}
-                    className="btn-glass-primary min-h-[40px] gap-2 px-5 disabled:opacity-45"
+                    className="btn-glass-primary !h-9 gap-2 px-4 disabled:opacity-45"
                   >
                     <Search className="h-3.5 w-3.5" />
                     <span>{t('portalTrackBtn')}</span>
@@ -955,7 +955,7 @@ export function CustomerPortal() {
                       !inqSubject.trim() ||
                       !inqMessage.trim()
                     }
-                    className="btn-glass-primary min-h-[40px] gap-2 px-5 disabled:opacity-45"
+                    className="btn-glass-primary !h-9 gap-2 px-4 disabled:opacity-45"
                   >
                     <Send className="h-3.5 w-3.5" />
                     <span>{t('portalSubmitInquiryBtn')}</span>

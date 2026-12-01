@@ -6,9 +6,9 @@ import {
   Edit3,
   FileJson,
   Lock,
-  Plus,
   RefreshCw,
   Search,
+  ShieldCheck,
   Trash2,
   UserCheck,
   UserX,
@@ -28,7 +28,7 @@ import { ViewModeToggle } from '@/components/tm-ui/ViewModeToggle';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import { Button } from '@/components/ui/button';
 import { AppSelect } from '@/components/ui/select';
-import { AppInput, AppPasswordInput } from '@/components/ui/input';
+import { AppInput } from '@/components/ui/input';
 
 export interface SystemAccountItem {
   id: string;
@@ -71,14 +71,13 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
   const [roleFilter, setRoleFilter] = useState<'all' | ClientAccountRole>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
 
-  // Slideover state
+  // Slideover state (edit business metadata only; credentials & provisioning live on TM-Hub)
   const [formOpen, setFormOpen] = useState<boolean>(false);
   const [editing, setEditing] = useState<SystemAccountItem | null>(null);
   const [draftEmail, setDraftEmail] = useState<string>('');
   const [draftName, setDraftName] = useState<string>('');
   const [draftRole, setDraftRole] = useState<ClientAccountRole>('staff');
   const [draftEntityCode, setDraftEntityCode] = useState<string>('');
-  const [draftPassword, setDraftPassword] = useState<string>('');
   const [draftActive, setDraftActive] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [formError, setFormError] = useState<string>('');
@@ -93,19 +92,17 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
       const res = await apiFetch('/api/accounts', { cache: 'no-store' });
       const data = await res.json();
       if (!res.ok) {
-        setLoadError(data?.error || 'Unable to load accounts');
+        setLoadError(data?.error || t('accountsNetworkError'));
         setLoading(false);
         return;
       }
       setAccounts(Array.isArray(data.items) ? (data.items as SystemAccountItem[]) : []);
     } catch {
-      setLoadError(
-        locale === 'vi' ? 'Không thể kết nối máy chủ tài khoản.' : 'Unable to reach accounts service.'
-      );
+      setLoadError(t('accountsNetworkError'));
     } finally {
       setLoading(false);
     }
-  }, [isAdmin, locale]);
+  }, [isAdmin, t]);
 
   useEffect(() => {
     if (!isAdmin) return;
@@ -118,17 +115,13 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
         const data = await res.json();
         if (cancelled) return;
         if (!res.ok) {
-          setLoadError(data?.error || 'Unable to load accounts');
+          setLoadError(data?.error || t('accountsNetworkError'));
           return;
         }
         setAccounts(Array.isArray(data.items) ? (data.items as SystemAccountItem[]) : []);
       } catch {
         if (!cancelled) {
-          setLoadError(
-            locale === 'vi'
-              ? 'Không thể kết nối máy chủ tài khoản.'
-              : 'Unable to reach accounts service.'
-          );
+          setLoadError(t('accountsNetworkError'));
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -138,7 +131,7 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
     return () => {
       cancelled = true;
     };
-  }, [isAdmin, locale]);
+  }, [isAdmin, t]);
 
   const roleLabels: Record<ClientAccountRole, string> = useMemo(
     () => ({
@@ -163,97 +156,53 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
     });
   }, [accounts, roleFilter, search]);
 
-  const openCreate = useCallback(() => {
-    setEditing(null);
-    setDraftEmail('');
-    setDraftName('');
-    setDraftRole('staff');
-    setDraftEntityCode('');
-    setDraftPassword('');
-    setDraftActive(true);
-    setFormError('');
-    setFormOpen(true);
-  }, []);
-
   const openEdit = useCallback((acc: SystemAccountItem) => {
     setEditing(acc);
     setDraftEmail(acc.email);
     setDraftName(acc.displayName);
     setDraftRole(acc.role);
     setDraftEntityCode(acc.linkedEntityCode);
-    setDraftPassword('');
     setDraftActive(acc.active);
     setFormError('');
     setFormOpen(true);
   }, []);
 
   const handleSave = async () => {
+    if (!editing) return;
     setFormError('');
     setSubmitting(true);
     try {
-      if (editing) {
-        const payload: Record<string, unknown> = {
-          displayName: draftName.trim(),
-          role: draftRole,
-          linkedEntityCode: draftEntityCode.trim().toUpperCase(),
-          active: draftActive,
-        };
-        if (draftPassword.length > 0) {
-          payload.newPassword = draftPassword;
-        }
-        const res = await apiFetch(`/api/accounts/${encodeURIComponent(editing.id)}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-        const data = await res.json();
-        if (!res.ok || !data?.item) {
-          setFormError(data?.error || 'Unable to update account');
-          setSubmitting(false);
-          return;
-        }
-        setAccounts((prev) =>
-          prev.map((a) => (a.id === editing.id ? (data.item as SystemAccountItem) : a))
-        );
-        onRecordAudit?.(
-          t('accountsEditTitle'),
-          `${data.item.email} (${data.item.role})`,
-          data.item.linkedEntityCode || data.item.email,
-          draftRole === 'admin' || draftPassword.length > 0 ? 'critical' : 'warning'
-        );
-        showToast(t('accountsToastUpdated'));
-        setFormOpen(false);
-      } else {
-        const res = await apiFetch('/api/accounts', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            email: draftEmail.trim(),
-            displayName: draftName.trim(),
-            password: draftPassword,
-            role: draftRole,
-            linkedEntityCode: draftEntityCode.trim().toUpperCase(),
-            active: draftActive,
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok || !data?.item) {
-          setFormError(data?.error || 'Unable to create account');
-          setSubmitting(false);
-          return;
-        }
-        setAccounts((prev) => [data.item as SystemAccountItem, ...prev]);
-        onRecordAudit?.(
-          t('accountsCreateTitle'),
-          `${data.item.email} (${data.item.role})`,
-          data.item.linkedEntityCode || data.item.email,
-          draftRole === 'admin' ? 'critical' : 'warning'
-        );
-        showToast(t('accountsToastCreated'));
-        setFormOpen(false);
+      const isSelf = user?.id === editing.id;
+      const payload: Record<string, unknown> = {
+        displayName: draftName.trim(),
+        role: draftRole,
+        linkedEntityCode: draftEntityCode.trim().toUpperCase(),
+        active: isSelf ? true : draftActive,
+      };
+      const res = await apiFetch(`/api/accounts/${encodeURIComponent(editing.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.item) {
+        setFormError(data?.error || t('accountsSaveError'));
+        setSubmitting(false);
+        return;
       }
+      setAccounts((prev) =>
+        prev.map((a) => (a.id === editing.id ? (data.item as SystemAccountItem) : a))
+      );
+      onRecordAudit?.(
+        t('accountsEditTitle'),
+        `${data.item.email} (${data.item.role})`,
+        data.item.linkedEntityCode || data.item.email,
+        draftRole === 'admin' ? 'critical' : 'warning'
+      );
+      showToast(t('accountsToastUpdated'));
+      setFormOpen(false);
     } catch {
-      setFormError(locale === 'vi' ? 'Lỗi kết nối máy chủ.' : 'Network error while saving.');
+      setFormError(t('accountsSaveError'));
     } finally {
       setSubmitting(false);
     }
@@ -322,7 +271,7 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
                 <span className="truncate">{acc.displayName}</span>
                 {isSelf && (
                   <span className="text-[11px] font-normal text-indigo-600 dark:text-indigo-400">
-                    · {locale === 'vi' ? 'Bạn' : 'You'}
+                    · {t('accountsBadgeYou')}
                   </span>
                 )}
               </div>
@@ -433,6 +382,21 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
   return (
     <>
       <div className="space-y-3">
+        {/* TM-Hub Managed Identity Notice */}
+        <div className="glass-panel surface-solid flex items-start gap-3 px-4 py-3">
+          <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-accent-soft)] text-[var(--tm-accent)]">
+            <ShieldCheck className="h-3.5 w-3.5" />
+          </div>
+          <div className="min-w-0 space-y-0.5">
+            <h3 className="text-xs font-medium text-slate-900 dark:text-slate-100">
+              {t('accountsHubNoticeTitle')}
+            </h3>
+            <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+              {t('accountsHubNoticeDesc')}
+            </p>
+          </div>
+        </div>
+
         {/* Toolbar */}
         <div className="glass-panel surface-solid flex flex-col gap-3 p-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center gap-2">
@@ -442,7 +406,7 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Email, tên, mã liên kết..."
+                placeholder={t('accountsSearchPlaceholder')}
                 className="h-8 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] pr-3 pl-8 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:text-slate-100"
               />
             </div>
@@ -476,7 +440,7 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
               variant="outline"
               size="icon"
               onClick={() => void loadAccounts()}
-              aria-label="Reload accounts"
+              aria-label={t('accountsReloadLabel')}
             >
               <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
             </Button>
@@ -495,10 +459,6 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
               <FileJson className="h-3.5 w-3.5" />
               <span>{t('actionExportJson')}</span>
             </Button>
-            <Button size="sm" onClick={openCreate}>
-              <Plus className="h-3.5 w-3.5" />
-              <span>{t('accountsCreateBtn')}</span>
-            </Button>
           </div>
         </div>
 
@@ -516,17 +476,7 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
           onRowClick={openEdit}
           rowActions={buildRowActions}
           emptyTitle={t('accountsEmpty')}
-          emptyDescription={
-            locale === 'vi'
-              ? 'Tạo tài khoản mới hoặc thay đổi điều kiện tìm kiếm/bộ lọc.'
-              : 'Create a new account or adjust search and role filters.'
-          }
-          emptyAction={
-            <Button size="sm" onClick={openCreate}>
-              <Plus className="h-3.5 w-3.5" />
-              <span>{t('accountsCreateBtn')}</span>
-            </Button>
-          }
+          emptyDescription={t('accountsEmptyHubDesc')}
           renderCard={(acc, actionsMenu) => {
             const isSelf = user?.id === acc.id;
             return (
@@ -542,7 +492,7 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
                       </h3>
                       {isSelf && (
                         <span className="text-[11px] font-normal text-indigo-600 dark:text-indigo-400">
-                          · {locale === 'vi' ? 'Bạn' : 'You'}
+                          · {t('accountsBadgeYou')}
                         </span>
                       )}
                     </div>
@@ -582,16 +532,16 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
           loading={loading}
           labels={{
             records: t('recordsCount'),
-            loading: locale === 'vi' ? 'Đang tải...' : 'Loading...',
+            loading: t('accountsLoading'),
           }}
         />
       </div>
 
-      {/* CREATE / EDIT ACCOUNT SLIDEOVER */}
+      {/* EDIT ACCOUNT METADATA SLIDEOVER (Identity & passwords managed on TM-Hub) */}
       <ResponsiveSlideover
-        open={formOpen}
+        open={formOpen && Boolean(editing)}
         onClose={() => setFormOpen(false)}
-        title={editing ? t('accountsEditTitle') : t('accountsCreateTitle')}
+        title={t('accountsEditTitle')}
         size="sm"
         footer={
           <>
@@ -600,12 +550,7 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
             </Button>
             <Button
               size="md"
-              disabled={
-                submitting ||
-                !draftName.trim() ||
-                (!editing && (!draftEmail.trim() || draftPassword.length < 8)) ||
-                (Boolean(editing) && draftPassword.length > 0 && draftPassword.length < 8)
-              }
+              disabled={submitting || !editing || !draftName.trim()}
               onClick={() => void handleSave()}
             >
               {t('save')}
@@ -626,7 +571,7 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
             </span>
             <AppInput
               type="email"
-              disabled={Boolean(editing)}
+              disabled
               value={draftEmail}
               onChange={(e) => setDraftEmail(e.target.value)}
               placeholder="name@company.vn"
@@ -675,33 +620,22 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
             />
           </label>
 
-          <label className="block">
-            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-              {editing ? t('accountsFieldNewPassword') : t('authFieldPassword')}
-            </span>
-            <AppPasswordInput
-              autoComplete="new-password"
-              value={draftPassword}
-              onChange={(e) => setDraftPassword(e.target.value)}
-              placeholder={editing ? '••••••••' : t('authFieldPasswordHint')}
-              className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white pl-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-            />
-            <span className="mt-1 block text-[11px] text-slate-400">
-              {editing ? t('accountsPasswordOptionalHint') : t('authFieldPasswordHint')}
-            </span>
-          </label>
-
           {editing && (
             <label className="flex items-center gap-2.5 pt-1 text-xs text-slate-700 dark:text-slate-300">
               <AppInput
                 type="checkbox"
-                checked={draftActive}
+                checked={user?.id === editing.id ? true : draftActive}
+                disabled={user?.id === editing.id}
                 onChange={(e) => setDraftActive(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 disabled:opacity-60"
               />
               <span>{t('accountsStatusActive')}</span>
             </label>
           )}
+
+          <div className="rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] px-3 py-2 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+            {t('accountsHubNoticeDesc')}
+          </div>
         </div>
       </ResponsiveSlideover>
 

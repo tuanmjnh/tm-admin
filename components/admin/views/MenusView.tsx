@@ -1214,7 +1214,7 @@ export function MenusView({
                   'h-7 rounded-md px-2.5 text-xs font-medium transition-colors',
                   editLocale === lang.code
                     ? 'bg-indigo-600 text-white'
-                    : 'bg-white text-slate-700 hover:bg-slate-100 dark:bg-white/[0.06] dark:text-slate-300'
+                    : 'bg-white text-slate-700 hover:bg-slate-100 dark:bg-white/[0.06] dark:text-slate-300 dark:hover:bg-white/[0.12]'
                 )}
               >
                 {lang.nativeName}

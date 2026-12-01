@@ -424,7 +424,7 @@ export function SupplierPortal() {
                   <button
                     type="submit"
                     disabled={searching || !poCode.trim() || !phone.trim()}
-                    className="btn-glass-primary min-h-[40px] gap-2 px-5 disabled:opacity-45"
+                    className="btn-glass-primary !h-9 gap-2 px-4 disabled:opacity-45"
                   >
                     <Search className="h-3.5 w-3.5" />
                     <span>{t('supplierTrackBtn')}</span>
@@ -675,7 +675,7 @@ export function SupplierPortal() {
                   <button
                     type="submit"
                     disabled={submitting || !contactName.trim() || !subject.trim() || !message.trim()}
-                    className="btn-glass-primary min-h-[40px] gap-2 px-5 disabled:opacity-45"
+                    className="btn-glass-primary !h-9 gap-2 px-4 disabled:opacity-45"
                   >
                     <Send className="h-3.5 w-3.5" />
                     <span>{t('portalSubmitInquiryBtn')}</span>

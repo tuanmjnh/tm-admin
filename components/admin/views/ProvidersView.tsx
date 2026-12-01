@@ -105,11 +105,12 @@ function formatSyncedTime(iso: string | null, isVi: boolean): string | null {
 }
 
 export function ProvidersView({ group, showToast }: ProvidersViewProps) {
-  const { locale } = useI18n();
+  const { locale, t } = useI18n();
   const isVi = locale === 'vi';
 
   const [items, setItems] = useState<ProviderAdminDTO[]>([]);
   const [connectedDb, setConnectedDb] = useState<boolean>(true);
+  const [dbReason, setDbReason] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
   const [testingKey, setTestingKey] = useState<string | null>(null);
@@ -150,6 +151,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
       }
       const data = await res.json();
       setConnectedDb(Boolean(data.connected));
+      setDbReason(typeof data.dbReason === 'string' ? data.dbReason : null);
       setItems(Array.isArray(data.items) ? (data.items as ProviderAdminDTO[]) : []);
     } catch {
       showToast(isVi ? 'Lỗi kết nối khi tải provider' : 'Network error loading providers');
@@ -169,6 +171,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
         const data = await res.json();
         if (!cancelled) {
           setConnectedDb(Boolean(data.connected));
+          setDbReason(typeof data.dbReason === 'string' ? data.dbReason : null);
           setItems(Array.isArray(data.items) ? (data.items as ProviderAdminDTO[]) : []);
         }
       } catch {
@@ -203,6 +206,22 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
       .map((item) => ({ ...item, id: item.key }));
   }, [connectedItems, search]);
 
+  const addProviderOptions = useMemo(() => {
+    const source = availableToAdd.length > 0 ? availableToAdd : items;
+    if (source.length > 0) {
+      return source.map((it) => ({
+        key: it.key,
+        name: it.name,
+        badge: it.badge,
+      }));
+    }
+    return PROVIDER_CATALOG.filter((def) => def.group === group).map((def) => ({
+      key: def.key,
+      name: def.name,
+      badge: def.badge,
+    }));
+  }, [availableToAdd, group, items]);
+
   const openEditSlideover = useCallback((item: ProviderAdminDTO) => {
     setDraft({
       enabled: item.enabled,
@@ -215,26 +234,37 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
   }, []);
 
   const openAddModal = useCallback(() => {
-    const first = availableToAdd[0] ?? items[0];
-    if (first) {
-      setSelectedAddKey(first.key);
+    const firstOpt = addProviderOptions[0];
+    if (firstOpt) {
+      const existing = items.find((it) => it.key === firstOpt.key);
+      const def = definitionsByKey.get(firstOpt.key);
+      const defaultConfig: Record<string, string> = existing ? { ...existing.config } : {};
+      if (!existing && def?.defaultBaseUrl) {
+        defaultConfig.baseUrl = def.defaultBaseUrl;
+      }
+      setSelectedAddKey(firstOpt.key);
       setDraft({
         enabled: true,
-        config: { ...first.config },
+        config: defaultConfig,
         secrets: {},
-        models: Array.isArray(first.models) ? first.models : [],
-        modelsSyncedAt: first.modelsSyncedAt ?? null,
+        models: existing && Array.isArray(existing.models) ? existing.models : [],
+        modelsSyncedAt: existing?.modelsSyncedAt ?? null,
       });
     }
     setAddModalOpen(true);
-  }, [availableToAdd, items]);
+  }, [addProviderOptions, definitionsByKey, items]);
 
   const handleSelectAddProvider = (key: string) => {
     setSelectedAddKey(key);
     const found = items.find((it) => it.key === key);
+    const def = definitionsByKey.get(key);
+    const nextConfig: Record<string, string> = found ? { ...found.config } : {};
+    if (!found && def?.defaultBaseUrl) {
+      nextConfig.baseUrl = def.defaultBaseUrl;
+    }
     setDraft({
       enabled: true,
-      config: found ? { ...found.config } : {},
+      config: nextConfig,
       secrets: {},
       models: found && Array.isArray(found.models) ? found.models : [],
       modelsSyncedAt: found?.modelsSyncedAt ?? null,
@@ -257,7 +287,15 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
           clearSecrets,
         };
         if (group === 'ai' && payloadDraft.modelsSyncedAt) {
-          bodyPayload.models = payloadDraft.models;
+          bodyPayload.models = payloadDraft.models.slice(0, 500).map((m) => ({
+            id: m.id.slice(0, 180),
+            ...(m.name ? { name: m.name.slice(0, 180) } : {}),
+            ...(m.ownedBy ? { ownedBy: m.ownedBy.slice(0, 120) } : {}),
+            ...(m.description ? { description: m.description.slice(0, 320) } : {}),
+            ...(typeof m.contextWindow === 'number' && m.contextWindow > 0
+              ? { contextWindow: Math.round(m.contextWindow) }
+              : {}),
+          }));
           bodyPayload.modelsSyncedAt = payloadDraft.modelsSyncedAt;
         }
         const res = await apiFetch('/api/providers', {
@@ -265,13 +303,36 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(bodyPayload),
         });
-        const data = await res.json();
+        let data: {
+          connected?: boolean;
+          persisted?: 'database' | 'session';
+          error?: string;
+          item?: ProviderAdminDTO;
+        } = {};
+        try {
+          data = (await res.json()) as typeof data;
+        } catch {
+          data = {};
+        }
         if (!res.ok) {
-          showToast(data.error || (isVi ? 'Lưu cấu hình thất bại' : 'Failed to save'));
+          if (res.status === 503 && data.connected === false) {
+            showToast(
+              isVi
+                ? 'Chưa kết nối MongoDB nên chưa thể lưu cấu hình vào Database'
+                : 'MongoDB is not connected; unable to persist configuration'
+            );
+          } else {
+            showToast(
+              data.error ||
+                (isVi
+                  ? `Lưu cấu hình thất bại (HTTP ${res.status})`
+                  : `Failed to save (HTTP ${res.status})`)
+            );
+          }
           return false;
         }
         if (data.item) {
-          const updated = data.item as ProviderAdminDTO;
+          const updated = data.item;
           setItems((prev) => prev.map((it) => (it.key === key ? updated : it)));
         }
         showToast(
@@ -279,9 +340,13 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
             ? isVi
               ? 'Đã ngắt kết nối và xóa key khỏi Database'
               : 'Disconnected and cleared DB secret'
-            : isVi
-              ? 'Đã lưu cấu hình provider'
-              : 'Provider configuration saved'
+            : data.persisted === 'session'
+              ? isVi
+                ? 'Đã lưu cấu hình tạm thời cho phiên hiện tại'
+                : 'Saved configuration for current session'
+              : isVi
+                ? 'Đã lưu cấu hình provider'
+                : 'Provider configuration saved'
         );
         return true;
       } catch {
@@ -333,9 +398,30 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
         if (data.item) {
           const updated = data.item as ProviderAdminDTO;
           setItems((prev) => prev.map((it) => (it.key === key ? updated : it)));
+        } else {
+          setItems((prev) =>
+            prev.map((it) =>
+              it.key === key
+                ? {
+                    ...it,
+                    models: loadedModels,
+                    modelsSyncedAt: syncedAt,
+                    config: {
+                      ...it.config,
+                      defaultModel:
+                        it.config.defaultModel?.trim() || loadedModels[0]?.id || '',
+                    },
+                  }
+                : it
+            )
+          );
         }
 
-        if (options?.applyToDraft) {
+        if (
+          options?.applyToDraft ||
+          editingKey === key ||
+          (addModalOpen && selectedAddKey === key)
+        ) {
           setDraft((prev) => ({
             ...prev,
             models: loadedModels,
@@ -365,7 +451,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
         setLoadingModelsKey(null);
       }
     },
-    [isVi, showToast]
+    [addModalOpen, editingKey, isVi, selectedAddKey, showToast]
   );
 
   const openModelPicker = useCallback(
@@ -482,11 +568,11 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
         icon: Plus,
         tone: 'primary' as const,
         primary: true,
-        disabled: items.length === 0,
+        disabled: addProviderOptions.length === 0,
         onSelect: openAddModal,
       },
     ],
-    [isVi, items.length, loadProviders, loading, openAddModal]
+    [addProviderOptions.length, isVi, loadProviders, loading, openAddModal]
   );
 
   const editingItem = useMemo(
@@ -547,7 +633,16 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
       : def.configFields;
     const isSyncingModels = loadingModelsKey === def.key;
     const syncedLabel = formatSyncedTime(draft.modelsSyncedAt, isVi);
-    const previewModels = draft.models.slice(0, 6);
+    const currentDraftModel = (draft.config.defaultModel ?? '').trim();
+    const previewModels = (() => {
+      const base = draft.models.slice(0, 6);
+      if (!currentDraftModel) return base;
+      const inBase = base.some((m) => m.id === currentDraftModel);
+      if (inBase) return base;
+      const matched = draft.models.find((m) => m.id === currentDraftModel);
+      const selectedEntry: ProviderModelItem = matched ?? { id: currentDraftModel };
+      return [selectedEntry, ...base.slice(0, 5)];
+    })();
 
     return (
       <div className="space-y-4">
@@ -569,8 +664,8 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
         {regularConfigFields.length > 0 && (
           <div className={cn('grid grid-cols-1 gap-3', regularConfigFields.length > 1 && 'sm:grid-cols-2')}>
             {regularConfigFields.map((field) => (
-              <label key={field.key} className="block space-y-1.5">
-                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              <div key={field.key} className="space-y-1.5">
+                <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
                   {isVi ? field.labelVi : field.label}
                 </span>
                 {field.type === 'select' && field.options ? (
@@ -583,7 +678,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
                       }))
                     }
                   >
-                    <SelectTrigger>
+                    <SelectTrigger className="h-9">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -608,7 +703,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
                     className="h-9 w-full rounded-lg border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] px-3 text-xs text-slate-900 placeholder:text-slate-400 outline-none focus:border-indigo-500 dark:text-slate-100"
                   />
                 )}
-              </label>
+              </div>
             ))}
           </div>
         )}
@@ -723,7 +818,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
               </Button>
             </div>
 
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
               <div className="min-w-0 flex-1">
                 <AppInput
                   type="text"
@@ -746,7 +841,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
                 variant="outline"
                 size="lg"
                 onClick={() => openModelPicker(def.key, 'draft')}
-                className="shrink-0"
+                className="h-9 shrink-0"
               >
                 <Layers className="h-3.5 w-3.5" />
                 <span>
@@ -886,13 +981,13 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
 
               <Button
                 variant="outline"
-                size="icon"
+                size="icon-sm"
                 disabled={isSyncing}
                 title={isVi ? 'Tải cấu hình & danh sách model' : 'Load config & model list'}
                 aria-label={isVi ? 'Tải cấu hình' : 'Load config'}
                 onClick={() => void handleLoadProviderModels(item.key, { persist: true })}
               >
-                <Download className={cn('h-3.5 w-3.5', isSyncing && 'animate-bounce')} />
+                <Download className={cn(isSyncing && 'animate-bounce')} />
               </Button>
             </div>
           );
@@ -1091,9 +1186,17 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
               <div className="flex items-center gap-2.5 text-xs text-amber-600 dark:text-amber-400">
                 <HardDrive className="h-4 w-4 shrink-0" />
                 <span>
-                  {isVi
-                    ? 'Chưa kết nối MongoDB (MONGODB_URI). Đang hiển thị cấu hình dự phòng từ .env.'
-                    : 'MongoDB is not connected. Showing .env fallback configuration.'}
+                  {dbReason === 'loopback_unreachable'
+                    ? t('mongoStatusLoopback')
+                    : dbReason === 'auth_failed'
+                      ? t('mongoStatusAuthFailed')
+                      : dbReason === 'timeout_or_network'
+                        ? t('mongoStatusTimeout')
+                        : dbReason === 'invalid_uri'
+                          ? t('mongoStatusInvalidUri')
+                          : dbReason === 'unconfigured'
+                            ? t('mongoStatusUnconfigured')
+                            : t('mongoStatusUnknown')}
                 </span>
               </div>
             </BentoCard>
@@ -1134,12 +1237,14 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
               const configEntries = Object.entries(item.config).filter(
                 ([k, val]) => Boolean(val) && !(group === 'ai' && k === 'defaultModel')
               );
-              const isSyncing = loadingModelsKey === item.key;
               const modelCount = item.models?.length ?? 0;
               const defaultModel = item.config.defaultModel?.trim();
 
               return (
-                <div className="flex h-full flex-col justify-between gap-3">
+                <div
+                  onClick={() => openEditSlideover(item)}
+                  className="glass-panel surface-solid flex h-full cursor-pointer flex-col gap-3 p-4 transition-colors hover:border-indigo-500/35"
+                >
                   <div className="space-y-3">
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex min-w-0 items-start gap-2.5">
@@ -1153,7 +1258,9 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
                           </p>
                         </div>
                       </div>
-                      <div className="shrink-0">{actionsMenu}</div>
+                      <div className="shrink-0" onClick={(e) => e.stopPropagation()}>
+                        {actionsMenu}
+                      </div>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -1243,57 +1350,6 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
                       </div>
                     )}
                   </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-[var(--tm-hairline)] pt-2.5">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {group === 'ai' && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void handleLoadProviderModels(item.key, { persist: true });
-                          }}
-                          disabled={isSyncing}
-                        >
-                          <Download className={cn('h-3.5 w-3.5', isSyncing && 'animate-bounce')} />
-                          <span>
-                            {isSyncing
-                              ? isVi
-                                ? 'Đang tải...'
-                                : 'Loading...'
-                              : isVi
-                                ? 'Tải cấu hình'
-                                : 'Load Config'}
-                          </span>
-                        </Button>
-                      )}
-
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void handleTestProvider(item.key);
-                        }}
-                        disabled={testingKey === item.key}
-                      >
-                        <Sparkles className={cn('h-3.5 w-3.5', testingKey === item.key && 'animate-pulse')} />
-                        <span>{isVi ? 'Kiểm tra' : 'Test'}</span>
-                      </Button>
-                    </div>
-
-                    <Button
-                      size="sm"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        openEditSlideover(item);
-                      }}
-                    >
-                      <Edit3 className="h-3.5 w-3.5" />
-                      <span>{isVi ? 'Cập nhật' : 'Configure'}</span>
-                    </Button>
-                  </div>
                 </div>
               );
             }}
@@ -1343,17 +1399,26 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
         }
       >
         <div className="space-y-4">
-          <label className="block space-y-1.5">
-            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+          <div className="space-y-1.5">
+            <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
               {isVi ? 'Chọn Provider' : 'Select Provider'}
             </span>
-            <Select value={selectedAddKey} onValueChange={handleSelectAddProvider}>
-              <SelectTrigger>
-                <SelectValue />
+            <Select
+              value={
+                addProviderOptions.some((opt) => opt.key === selectedAddKey)
+                  ? selectedAddKey
+                  : addProviderOptions[0]?.key ?? ''
+              }
+              onValueChange={handleSelectAddProvider}
+            >
+              <SelectTrigger className="h-9">
+                <SelectValue
+                  placeholder={isVi ? 'Chọn nhà cung cấp...' : 'Select a provider...'}
+                />
               </SelectTrigger>
               <SelectContent>
-                {(availableToAdd.length > 0 ? availableToAdd : items).map((opt) => (
-                  <SelectItem key={opt.key} value={opt.key}>
+                {addProviderOptions.map((opt) => (
+                  <SelectItem key={opt.key} value={opt.key} className="h-9">
                     <ProviderBadge
                       providerKey={opt.key}
                       label={`${opt.name} (${opt.badge})`}
@@ -1363,11 +1428,11 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
                 ))}
               </SelectContent>
             </Select>
-          </label>
+          </div>
 
-          {addItem &&
-            definitionsByKey.get(addItem.key) &&
-            renderProviderFormFields(definitionsByKey.get(addItem.key)!, addItem)}
+          {selectedAddKey &&
+            definitionsByKey.get(selectedAddKey) &&
+            renderProviderFormFields(definitionsByKey.get(selectedAddKey)!, addItem)}
         </div>
       </ResponsiveModal>
 
@@ -1420,6 +1485,9 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
         open={Boolean(modelPicker)}
         onClose={() => setModelPicker(null)}
         size="lg"
+        zIndexClassName="z-[60]"
+        panelClassName="sm:h-[85vh]"
+        bodyClassName="flex flex-col overflow-hidden"
         title={
           pickerDef
             ? isVi
@@ -1449,7 +1517,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
                 })
               }
             >
-              <RefreshCw className={cn('h-3.5 w-3.5', isPickerSyncing && 'animate-spin')} />
+              <RefreshCw className={cn(isPickerSyncing && 'animate-spin')} />
               <span>
                 {isPickerSyncing
                   ? isVi
@@ -1466,11 +1534,14 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
           <div className="flex w-full flex-wrap items-center justify-between gap-2">
             <div className="min-w-0 flex-1">
               {modelPicker?.selectedModelId ? (
-                <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
+                <div className="flex min-w-0 items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
                   <span className="shrink-0 text-slate-500 dark:text-slate-400">
                     {isVi ? 'Đang chọn:' : 'Selected:'}
                   </span>
-                  <span className="truncate font-mono text-[11px] text-indigo-600 dark:text-indigo-300">
+                  <span
+                    title={modelPicker.selectedModelId}
+                    className="truncate font-mono text-[11px] text-indigo-600 dark:text-indigo-300"
+                  >
                     {modelPicker.selectedModelId}
                   </span>
                 </div>
@@ -1481,41 +1552,32 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
               )}
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex shrink-0 items-center gap-2">
               <Button variant="outline" size="md" onClick={() => setModelPicker(null)}>
-                {isVi ? 'Đóng' : 'Close'}
+                {t('close')}
               </Button>
               <Button
                 size="md"
                 disabled={!modelPicker?.selectedModelId.trim() || saving}
                 onClick={() => void handleConfirmModelPicker()}
               >
-                <Check className="h-3.5 w-3.5" />
+                <Check />
                 <span>
-                  {saving
-                    ? isVi
-                      ? 'Đang lưu...'
-                      : 'Saving...'
-                    : modelPicker?.mode === 'draft'
-                      ? isVi
-                        ? 'Dùng model này'
-                        : 'Use This Model'
-                      : isVi
-                        ? 'Lưu model mặc định'
-                        : 'Save Default Model'}
+                  {saving ? (isVi ? 'Đang lưu...' : 'Saving...') : t('saveModel')}
                 </span>
               </Button>
             </div>
           </div>
         }
       >
-        <div className="space-y-3">
+        <div className="flex min-h-0 flex-1 flex-col gap-3">
           {/* Search & Count Strip */}
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex shrink-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div className="relative flex-1">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <Search className="pointer-events-none absolute left-3 top-1/2 z-10 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <AppInput
                 type="text"
+                showCount={false}
                 value={modelSearch}
                 onChange={(e) => setModelSearch(e.target.value)}
                 placeholder={
@@ -1530,7 +1592,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
                   type="button"
                   onClick={() => setModelSearch('')}
                   aria-label={isVi ? 'Xóa tìm kiếm' : 'Clear search'}
-                  className="absolute right-2 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-slate-400 hover:bg-[var(--tm-surface-subtle)] hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                  className="absolute right-2 top-1/2 z-10 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-slate-400 hover:bg-[var(--tm-surface-subtle)] hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -1569,7 +1631,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
                   : 'border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-subtle)]/50 text-slate-700 hover:bg-[var(--tm-surface-subtle)] dark:text-slate-200'
               )}
             >
-              <span className="truncate">
+              <span className="min-w-0 truncate">
                 {isVi ? 'Dùng mã model tùy chỉnh: ' : 'Use custom model ID: '}
                 <span className="font-mono text-indigo-600 dark:text-indigo-300">
                   {modelSearch.trim()}
@@ -1611,10 +1673,14 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
             <div
               role="listbox"
               aria-label={isVi ? 'Danh sách model' : 'Model list'}
-              className="max-h-[52vh] sm:max-h-[380px] overflow-y-auto overscroll-contain rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/35 p-1.5 space-y-1"
+              className="min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/35 p-1.5 space-y-1"
             >
               {filteredPickerModels.map((model) => {
                 const isSelected = modelPicker?.selectedModelId === model.id;
+                const isSavedDefault =
+                  (modelPicker?.mode === 'draft'
+                    ? draft.config.defaultModel
+                    : activePickerItem?.config.defaultModel) === model.id;
                 const ctxLabel = formatContextWindow(model.contextWindow);
                 return (
                   <button
@@ -1631,50 +1697,65 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
                     className={cn(
                       'flex w-full items-start justify-between gap-3 rounded-md border px-3 py-2 text-left transition-colors cursor-pointer',
                       isSelected
-                        ? 'border-indigo-500/45 bg-indigo-500/10 dark:bg-indigo-500/15'
+                        ? 'border-indigo-500/55 bg-indigo-500/12 ring-1 ring-indigo-500/25 dark:bg-indigo-500/18'
                         : 'border-transparent bg-[var(--tm-surface-solid)]/80 hover:border-[var(--tm-hairline-strong)] hover:bg-[var(--tm-surface-solid)]'
                     )}
                   >
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex min-w-0 items-center gap-1.5">
                         <span className="truncate font-mono text-xs font-medium text-slate-900 dark:text-slate-100">
                           {model.id}
                         </span>
                         {model.name && model.name !== model.id && (
-                          <span className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                          <span className="hidden truncate text-[11px] text-slate-500 dark:text-slate-400 sm:inline">
                             · {model.name}
                           </span>
                         )}
                       </div>
 
-                      {(model.ownedBy || ctxLabel || model.description) && (
+                      {(model.ownedBy || ctxLabel) && (
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
                           {model.ownedBy && <span>{model.ownedBy}</span>}
                           {ctxLabel && (
-                            <span className="font-mono text-[10px] text-slate-600 dark:text-slate-300">
+                            <span className="rounded bg-[var(--tm-surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-slate-600 dark:text-slate-300">
                               {ctxLabel}
-                            </span>
-                          )}
-                          {model.description && (
-                            <span className="line-clamp-1 text-[11px] text-slate-500 dark:text-slate-400">
-                              {model.description}
                             </span>
                           )}
                         </div>
                       )}
+
+                      {model.description && (
+                        <p className="line-clamp-1 text-[11px] text-slate-500 dark:text-slate-400">
+                          {model.description}
+                        </p>
+                      )}
                     </div>
 
                     <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
-                      {isSelected && (
+                      {isSelected ? (
                         <>
                           <StatusBadge
-                            label={isVi ? 'Mặc định' : 'Default'}
+                            label={
+                              isSavedDefault
+                                ? isVi
+                                  ? 'Mặc định'
+                                  : 'Default'
+                                : isVi
+                                  ? 'Đang chọn'
+                                  : 'Selected'
+                            }
                             tone="accent"
                             className="text-[10px]"
                           />
                           <Check className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
                         </>
-                      )}
+                      ) : isSavedDefault ? (
+                        <StatusBadge
+                          label={isVi ? 'Hiện tại' : 'Current'}
+                          tone="neutral"
+                          className="text-[10px]"
+                        />
+                      ) : null}
                     </div>
                   </button>
                 );

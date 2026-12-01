@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import {
   RadixDropdownMenu,
@@ -85,20 +86,20 @@ export function DropdownMenu({
                   className="relative z-10 w-full rounded-t-2xl border-t border-[var(--tm-hairline-strong)] bg-white pb-safe dark:bg-[#13161d]"
                 >
                   <div className="mx-auto mt-2.5 mb-1 h-1 w-10 rounded-full bg-slate-300 dark:bg-white/15" />
-                  <div className="flex items-center justify-between border-b border-[var(--tm-hairline)] px-4 py-3">
-                    <span className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  <div className="flex items-center justify-between border-b border-[var(--tm-hairline)] px-4 py-2.5">
+                    <span className="font-display text-sm font-medium text-slate-900 dark:text-slate-100">
                       {sheetTitle}
                     </span>
-                    <button
-                      type="button"
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
                       onClick={() => setMobileOpen(false)}
                       aria-label="Close"
-                      className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-[var(--tm-surface-subtle)] dark:text-slate-400"
                     >
-                      <X className="h-4 w-4" />
-                    </button>
+                      <X />
+                    </Button>
                   </div>
-                  <div className="flex max-h-[65vh] flex-col overflow-y-auto p-2">
+                  <div className="flex max-h-[65vh] flex-col gap-0.5 overflow-y-auto p-2">
                     {actions.map((act) => {
                       const Icon = act.icon;
                       return (
@@ -111,7 +112,7 @@ export function DropdownMenu({
                             setMobileOpen(false);
                           }}
                           className={cn(
-                            'flex min-h-[46px] w-full items-center gap-3 rounded-lg px-3 text-left text-sm font-medium transition-colors disabled:opacity-45',
+                            'flex h-10 w-full items-center gap-2.5 rounded-md px-3 text-left text-xs font-normal transition-colors disabled:opacity-45',
                             act.tone === 'danger'
                               ? 'text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/10'
                               : 'text-slate-800 hover:bg-[var(--tm-surface-subtle)] dark:text-slate-200'

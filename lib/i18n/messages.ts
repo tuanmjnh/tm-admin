@@ -1150,6 +1150,13 @@ export const UI_MESSAGES = {
     authBtnTmHub: 'Đăng nhập tập trung qua TM-Hub',
     authBackWorkspace: 'Quay lại trang quản trị',
     toastSignedOut: 'Đã đăng xuất tài khoản',
+    saveModel: 'Lưu model',
+    mongoStatusUnconfigured: 'Chưa cấu hình MONGODB_URI. Đang hiển thị cấu hình dự phòng từ .env.',
+    mongoStatusLoopback: 'MONGODB_URI đang trỏ về địa chỉ nội bộ (localhost / 127.0.0.1) nên máy chủ cloud không thể kết nối. Hãy dùng chuỗi MongoDB Atlas (mongodb+srv://...) hoặc máy chủ từ xa.',
+    mongoStatusAuthFailed: 'Xác thực MongoDB (MONGODB_URI) thất bại. Hãy kiểm tra tài khoản, mật khẩu và quyền truy cập database.',
+    mongoStatusTimeout: 'Không thể kết nối máy chủ MongoDB (quá thời gian chờ). Nếu dùng MongoDB Atlas, hãy cho phép IP 0.0.0.0/0 trong Network Access.',
+    mongoStatusInvalidUri: 'Chuỗi MONGODB_URI không hợp lệ (cần bắt đầu bằng mongodb:// hoặc mongodb+srv://).',
+    mongoStatusUnknown: 'Chưa kết nối được MongoDB (MONGODB_URI). Đang hiển thị cấu hình dự phòng từ .env.',
 
     // Supplier Portal
     supplierPortalTitle: 'Cổng Nhà cung cấp',
@@ -1183,6 +1190,17 @@ export const UI_MESSAGES = {
     accountsToastCreated: 'Đã tạo tài khoản mới thành công',
     accountsToastUpdated: 'Đã cập nhật thông tin tài khoản',
     accountsToastDeleted: 'Đã xóa tài khoản khỏi hệ thống',
+    accountsHubNoticeTitle: 'Định danh & mật khẩu quản lý tập trung qua TM-Hub',
+    accountsHubNoticeDesc:
+      'Việc tạo tài khoản, đổi mật khẩu và bật 2FA thực hiện trên TM-Hub. Tại đây chỉ cập nhật vai trò, mã liên kết nghiệp vụ và trạng thái hoạt động.',
+    accountsEmptyHubDesc:
+      'Tài khoản được cấp phát từ TM-Hub sẽ hiển thị tại đây. Thử đổi điều kiện tìm kiếm hoặc bộ lọc vai trò.',
+    accountsSearchPlaceholder: 'Tìm email, tên, mã liên kết...',
+    accountsReloadLabel: 'Tải lại danh sách tài khoản',
+    accountsNetworkError: 'Không thể kết nối máy chủ tài khoản.',
+    accountsSaveError: 'Lỗi kết nối máy chủ khi lưu thay đổi.',
+    accountsBadgeYou: 'Bạn',
+    accountsLoading: 'Đang tải...',
 
     // System Maintenance & Integrity Operations
     tabMaintenance: 'Bảo trì & Dữ liệu',
@@ -2578,6 +2596,13 @@ export const UI_MESSAGES = {
     authBtnTmHub: 'Continue with TM-Hub SSO',
     authBackWorkspace: 'Back to Admin Workspace',
     toastSignedOut: 'Signed out successfully',
+    saveModel: 'Save Model',
+    mongoStatusUnconfigured: 'MONGODB_URI is not configured. Showing .env fallback configuration.',
+    mongoStatusLoopback: 'MONGODB_URI points to a local address (localhost / 127.0.0.1), which is unreachable from the cloud server. Use a remote MongoDB Atlas URI (mongodb+srv://...).',
+    mongoStatusAuthFailed: 'MongoDB authentication failed. Verify username, password, and database permissions.',
+    mongoStatusTimeout: 'Could not reach the MongoDB server (timed out). On MongoDB Atlas, allow 0.0.0.0/0 in Network Access.',
+    mongoStatusInvalidUri: 'MONGODB_URI format is invalid (must start with mongodb:// or mongodb+srv://).',
+    mongoStatusUnknown: 'MongoDB is not connected. Showing .env fallback configuration.',
 
     // Supplier Portal
     supplierPortalTitle: 'Supplier Portal',
@@ -2611,6 +2636,17 @@ export const UI_MESSAGES = {
     accountsToastCreated: 'Account created successfully',
     accountsToastUpdated: 'Account updated successfully',
     accountsToastDeleted: 'Account removed from system',
+    accountsHubNoticeTitle: 'Identities & passwords are managed centrally in TM-Hub',
+    accountsHubNoticeDesc:
+      'Account provisioning, password resets, and 2FA are managed in TM-Hub. Use this directory to manage business roles, linked entity codes, and active status.',
+    accountsEmptyHubDesc:
+      'Accounts provisioned in TM-Hub appear here. Adjust your search query or role filter to view matching records.',
+    accountsSearchPlaceholder: 'Search email, name, linked code...',
+    accountsReloadLabel: 'Reload accounts',
+    accountsNetworkError: 'Unable to reach accounts service.',
+    accountsSaveError: 'Network error while saving changes.',
+    accountsBadgeYou: 'You',
+    accountsLoading: 'Loading...',
 
     // System Maintenance & Integrity Operations
     tabMaintenance: 'Maintenance & Data',

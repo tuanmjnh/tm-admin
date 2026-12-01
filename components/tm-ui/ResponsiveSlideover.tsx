@@ -4,6 +4,7 @@ import React, { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowLeft, X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { useI18n } from './I18nProvider';
 
@@ -75,18 +76,19 @@ export function ResponsiveSlideover({
               WIDTH_MAP[size]
             )}
           >
-            <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--tm-hairline)] px-4 sm:px-6">
-              <div className="flex min-w-0 items-center gap-2.5">
-                <button
-                  type="button"
+            <header className="flex min-h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--tm-hairline)] px-4 py-2 sm:min-h-14 sm:px-6">
+              <div className="flex min-w-0 items-center gap-2">
+                <Button
+                  variant="ghost"
+                  size="icon"
                   onClick={onClose}
                   aria-label={t('close')}
-                  className="flex min-h-[44px] min-w-[44px] -ml-2 items-center justify-center rounded-lg text-slate-600 hover:bg-[var(--tm-surface-subtle)] dark:text-slate-300 sm:hidden"
+                  className="-ml-1 shrink-0 sm:hidden"
                 >
-                  <ArrowLeft className="h-5 w-5" />
-                </button>
+                  <ArrowLeft />
+                </Button>
                 <div className="min-w-0">
-                  <h2 className="font-display truncate text-base font-semibold tracking-tight text-slate-900 dark:text-slate-50">
+                  <h2 className="font-display truncate text-sm font-medium tracking-tight text-slate-900 dark:text-slate-50 sm:text-base">
                     {title}
                   </h2>
                   {description && (
@@ -97,16 +99,17 @@ export function ResponsiveSlideover({
                 </div>
               </div>
 
-              <div className="flex shrink-0 items-center gap-2">
+              <div className="flex shrink-0 items-center gap-1.5">
                 {headerRight}
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
+                  size="icon"
                   onClick={onClose}
                   aria-label={t('close')}
-                  className="hidden h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-[var(--tm-surface-subtle)] hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 sm:flex"
+                  className="hidden sm:inline-flex"
                 >
-                  <X className="h-4 w-4" />
-                </button>
+                  <X />
+                </Button>
               </div>
             </header>
 
@@ -115,7 +118,7 @@ export function ResponsiveSlideover({
             </div>
 
             {footer && (
-              <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/50 px-4 py-3.5 sm:px-6">
+              <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/50 px-4 py-3 sm:px-6">
                 {footer}
               </footer>
             )}

@@ -6,7 +6,7 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 /**
- * OpenAPI 3.1 machine-readable specification for TM-Admin v1 Public, Service, and Auth APIs.
+ * OpenAPI 3.1 machine-readable specification for TM-Admin v1 Public, Service, Portal, Webhook, and Workspace APIs.
  * Used for TM-Site integration handover and contract verification.
  */
 export async function GET(req: NextRequest) {
@@ -17,9 +17,9 @@ export async function GET(req: NextRequest) {
     openapi: '3.1.0',
     info: {
       title: 'TM-Admin Platform API',
-      version: '1.0.0',
+      version: '1.1.0',
       description:
-        'Versioned public read-only APIs, authenticated service APIs, and role-based session endpoints for TM-Admin & TM-Site.',
+        'Versioned public read-only APIs, authenticated service APIs, customer/supplier portals, signed shipping webhooks, and TM-Hub Direct API + TOTP session endpoints for TM-Admin & TM-Site.',
     },
     servers: [{ url: '/', description: 'Current TM-Admin deployment' }],
     components: {
@@ -27,13 +27,21 @@ export async function GET(req: NextRequest) {
         BearerAuth: {
           type: 'http',
           scheme: 'bearer',
-          description: 'HMAC-SHA256 signed session token issued by /api/auth/login or /api/auth/refresh.',
+          description:
+            'HMAC-SHA256 signed session token (or HttpOnly tm_admin_session cookie) issued by /api/auth/login, /api/auth/totp, or /api/auth/refresh.',
         },
         ServiceKeyAuth: {
           type: 'apiKey',
           in: 'header',
           name: 'X-Service-Key',
           description: 'Server-to-server integration key matching TM_ADMIN_SERVICE_KEY.',
+        },
+        WebhookSignatureAuth: {
+          type: 'apiKey',
+          in: 'header',
+          name: 'X-Shipping-Signature',
+          description:
+            'HMAC-SHA256 hex digest signed with carrier webhookSecret (optional X-Shipping-Timestamp replay protection within ±300s).',
         },
       },
       schemas: {
@@ -50,7 +58,7 @@ export async function GET(req: NextRequest) {
       '/api/health': {
         get: {
           summary: 'Liveness health check',
-          responses: { '200': { description: 'Service is alive' } },
+          responses: { '200': { description: 'Service is alive with safe database status' } },
         },
       },
       '/api/ready': {
@@ -64,23 +72,39 @@ export async function GET(req: NextRequest) {
       },
       '/api/auth/me': {
         get: {
-          summary: 'Current session & auth configuration status',
+          summary: 'Current session, RBAC permissions, and TM-Hub configuration status',
           responses: { '200': { description: 'Session metadata' } },
         },
       },
       '/api/auth/login': {
         post: {
-          summary: 'Sign in and receive role-routed Bearer session token',
+          summary: 'Authenticate via TM-Hub Direct API and issue role-routed session or TOTP challenge',
           responses: {
-            '200': { description: 'Authenticated' },
-            '401': { description: 'Invalid credentials' },
+            '200': { description: 'Authenticated or pendingTotpToken challenge issued' },
+            '400': { description: 'Invalid credentials payload' },
+            '401': { description: 'Invalid TM-Hub credentials' },
+            '403': { description: 'Account lacks an authorized TM-Admin role' },
             '429': { description: 'Rate limit exceeded' },
+            '503': { description: 'TM-Hub unconfigured or unreachable' },
+          },
+        },
+      },
+      '/api/auth/totp': {
+        post: {
+          summary: 'Verify 2FA TOTP code via TM-Hub and establish session',
+          responses: {
+            '200': { description: '2FA verified and session token/cookie issued' },
+            '400': { description: 'Invalid verification code payload' },
+            '401': { description: 'Invalid or expired TOTP code' },
+            '403': { description: 'Account lacks an authorized TM-Admin role' },
+            '429': { description: 'Rate limit exceeded' },
+            '503': { description: 'TM-Hub unconfigured or unreachable' },
           },
         },
       },
       '/api/auth/refresh': {
         post: {
-          summary: 'Rotate active Bearer session token',
+          summary: 'Rotate active Bearer/cookie session token',
           security: [{ BearerAuth: [] }],
           responses: {
             '200': { description: 'Rotated token issued' },
@@ -88,49 +112,43 @@ export async function GET(req: NextRequest) {
           },
         },
       },
+      '/api/auth/logout': {
+        post: {
+          summary: 'Revoke active session token and clear session cookie',
+          security: [{ BearerAuth: [] }],
+          responses: { '200': { description: 'Signed out' } },
+        },
+      },
       '/api/auth/setup': {
         post: {
-          summary: 'One-time initial administrator account claim (locks permanently once claimed)',
+          deprecated: true,
+          summary: 'Retired local admin bootstrap (TM-Hub Direct API is the sole identity provider)',
           responses: {
-            '201': { description: 'Admin account created and Bearer session token issued' },
-            '400': { description: 'Invalid email, displayName, or weak password' },
-            '403': { description: 'Initial setup already completed or locked by ADMIN_PASSCODE/TM-Hub' },
-            '429': { description: 'Rate limit exceeded' },
+            '410': { description: 'Endpoint permanently retired' },
           },
         },
       },
       '/api/auth/register-portal': {
         post: {
-          summary: 'Self-registration strictly scoped to customer or supplier portal accounts',
+          deprecated: true,
+          summary: 'Disabled public self-registration (accounts are provisioned centrally in TM-Hub)',
           responses: {
-            '201': { description: 'Portal account created and Bearer session token issued' },
-            '400': { description: 'Invalid payload or non-portal role requested' },
-            '403': { description: 'Unverified linkedEntityCode ownership' },
-            '409': { description: 'Email already registered' },
-            '429': { description: 'Rate limit exceeded' },
+            '403': { description: 'Public registration disabled' },
           },
         },
       },
       '/api/auth/hub-callback': {
         get: {
-          summary: 'TM-Hub centralized IAM authorization code exchange callback',
+          deprecated: true,
+          summary: 'Retired legacy OAuth redirect callback (replaced by TM-Hub Direct API + TOTP)',
           responses: {
-            '200': { description: 'Session established via TM-Hub' },
-            '400': { description: 'Missing or invalid callback parameters' },
-            '503': { description: 'TM-Hub integration not configured' },
+            '410': { description: 'Endpoint permanently retired' },
           },
-        },
-      },
-      '/api/auth/logout': {
-        post: {
-          summary: 'Revoke active session token',
-          security: [{ BearerAuth: [] }],
-          responses: { '200': { description: 'Signed out' } },
         },
       },
       '/api/accounts': {
         get: {
-          summary: 'List workspace and portal accounts (admin-only RBAC)',
+          summary: 'List TM-Hub linked account metadata directory (admin-only RBAC)',
           security: [{ BearerAuth: [] }],
           responses: {
             '200': { description: 'Sanitized account directory (no password hashes)' },
@@ -139,39 +157,47 @@ export async function GET(req: NextRequest) {
           },
         },
         post: {
-          summary: 'Provision a new workspace or portal account (admin-only RBAC)',
+          deprecated: true,
+          summary: 'Retired local account creation (provision users centrally in TM-Hub)',
           security: [{ BearerAuth: [] }],
           responses: {
-            '201': { description: 'Account created' },
-            '400': { description: 'Validation error' },
             '401': { description: 'Authentication required' },
             '403': { description: 'Admin permission required' },
-            '409': { description: 'Email already registered' },
+            '410': { description: 'Local account creation permanently retired' },
           },
         },
       },
-      '/api/v1/public/bootstrap': {
-        get: {
-          summary: 'Public company profile, locales, config, and navigation menus for TM-Site',
+      '/api/accounts/{id}': {
+        patch: {
+          summary: 'Update account business metadata (displayName, role, linkedEntityCode, active)',
+          security: [{ BearerAuth: [] }],
           responses: {
-            '200': { description: 'Bootstrap payload' },
-            '404': { description: 'Public API disabled' },
+            '200': { description: 'Account metadata updated' },
+            '400': { description: 'Invalid payload or password modification attempted' },
+            '401': { description: 'Authentication required' },
+            '403': { description: 'Admin permission required' },
+            '404': { description: 'Account not found' },
+          },
+        },
+        delete: {
+          summary: 'Delete account metadata record (cannot delete active self session)',
+          security: [{ BearerAuth: [] }],
+          responses: {
+            '200': { description: 'Account metadata deleted' },
+            '401': { description: 'Authentication required' },
+            '403': { description: 'Admin permission required' },
+            '409': { description: 'Cannot delete currently signed-in account' },
           },
         },
       },
-      '/api/v1/public/branding': {
+      '/api/analytics/dashboard': {
         get: {
-          summary: 'Server-resolved tenant branding & PWA icon asset URLs',
+          summary: 'Aggregated 7-day and 30-day revenue, cashflow, receivables, payables, and shipment metrics',
+          security: [{ BearerAuth: [] }],
           responses: {
-            '200': { description: 'Resolved tenant branding asset URLs' },
-          },
-        },
-      },
-      '/api/v1/public/push-config': {
-        get: {
-          summary: 'Web Push VAPID readiness & public key metadata (never exposes private key)',
-          responses: {
-            '200': { description: 'VAPID public readiness payload' },
+            '200': { description: 'Dashboard analytics series and KPI summary' },
+            '401': { description: 'Authentication required' },
+            '403': { description: 'Orders view permission required' },
           },
         },
       },
@@ -204,6 +230,228 @@ export async function GET(req: NextRequest) {
             '401': { description: 'Authentication required' },
             '403': { description: 'Orders create permission required' },
             '409': { description: 'Insufficient product inventory (atomically rolled back)' },
+          },
+        },
+      },
+      '/api/quotations': {
+        get: {
+          summary: 'List B2B/retail sales quotations',
+          security: [{ BearerAuth: [] }],
+          responses: {
+            '200': { description: 'Quotation list' },
+            '401': { description: 'Authentication required' },
+            '403': { description: 'Orders view permission required' },
+          },
+        },
+        post: {
+          summary: 'Create sales quotation with itemized pricing and validity date',
+          security: [{ BearerAuth: [] }],
+          responses: {
+            '201': { description: 'Quotation created' },
+            '400': { description: 'Invalid quotation payload' },
+            '401': { description: 'Authentication required' },
+            '403': { description: 'Orders create permission required' },
+          },
+        },
+      },
+      '/api/quotations/{id}/convert': {
+        post: {
+          summary: 'Convert an accepted quotation into a live sales order',
+          security: [{ BearerAuth: [] }],
+          responses: {
+            '201': { description: 'Order created from quotation' },
+            '401': { description: 'Authentication required' },
+            '403': { description: 'Orders create permission required' },
+            '409': { description: 'Quotation already converted or invalid state' },
+          },
+        },
+      },
+      '/api/shipping/carriers': {
+        get: {
+          summary: 'List configured shipping carriers (secrets masked)',
+          security: [{ BearerAuth: [] }],
+          responses: {
+            '200': { description: 'Carrier list' },
+            '401': { description: 'Authentication required' },
+          },
+        },
+        post: {
+          summary: 'Create shipping carrier configuration',
+          security: [{ BearerAuth: [] }],
+          responses: {
+            '201': { description: 'Carrier created' },
+            '400': { description: 'Invalid carrier payload' },
+            '401': { description: 'Authentication required' },
+          },
+        },
+      },
+      '/api/shipping/calculate': {
+        post: {
+          summary: 'Estimate shipping rates across active carriers',
+          security: [{ BearerAuth: [] }],
+          responses: {
+            '200': { description: 'Calculated carrier rate quotes' },
+            '400': { description: 'Invalid rate calculation payload' },
+            '401': { description: 'Authentication required' },
+          },
+        },
+      },
+      '/api/shipping/shipments': {
+        get: {
+          summary: 'List shipments and tracking logs',
+          security: [{ BearerAuth: [] }],
+          responses: {
+            '200': { description: 'Shipment list' },
+            '401': { description: 'Authentication required' },
+          },
+        },
+        post: {
+          summary: 'Create shipment linked to an order and carrier',
+          security: [{ BearerAuth: [] }],
+          responses: {
+            '201': { description: 'Shipment created' },
+            '400': { description: 'Invalid shipment payload' },
+            '401': { description: 'Authentication required' },
+          },
+        },
+      },
+      '/api/hr/attendances': {
+        get: {
+          summary: 'List staff attendance records',
+          security: [{ BearerAuth: [] }],
+          responses: {
+            '200': { description: 'Attendance records' },
+            '401': { description: 'Authentication required' },
+            '403': { description: 'Staff view permission required' },
+          },
+        },
+        post: {
+          summary: 'Record staff check-in/check-out attendance entry',
+          security: [{ BearerAuth: [] }],
+          responses: {
+            '201': { description: 'Attendance recorded' },
+            '401': { description: 'Authentication required' },
+            '403': { description: 'Staff create permission required' },
+          },
+        },
+      },
+      '/api/hr/payrolls': {
+        get: {
+          summary: 'List monthly payroll sheets',
+          security: [{ BearerAuth: [] }],
+          responses: {
+            '200': { description: 'Payroll records' },
+            '401': { description: 'Authentication required' },
+            '403': { description: 'Staff view permission required' },
+          },
+        },
+        post: {
+          summary: 'Generate or save staff payroll record',
+          security: [{ BearerAuth: [] }],
+          responses: {
+            '201': { description: 'Payroll created' },
+            '401': { description: 'Authentication required' },
+            '403': { description: 'Staff create permission required' },
+          },
+        },
+      },
+      '/api/customer-segments': {
+        get: {
+          summary: 'List CRM customer segments and discount rules',
+          security: [{ BearerAuth: [] }],
+          responses: {
+            '200': { description: 'Customer segments' },
+            '401': { description: 'Authentication required' },
+            '403': { description: 'Customers view permission required' },
+          },
+        },
+        post: {
+          summary: 'Create a customer segment',
+          security: [{ BearerAuth: [] }],
+          responses: {
+            '201': { description: 'Segment created' },
+            '401': { description: 'Authentication required' },
+            '403': { description: 'Customers create permission required' },
+          },
+        },
+      },
+      '/api/providers': {
+        get: {
+          summary: 'List app-managed AI and infrastructure provider configurations (secrets masked)',
+          security: [{ BearerAuth: [] }],
+          responses: {
+            '200': { description: 'Provider catalog and runtime status' },
+            '401': { description: 'Authentication required' },
+            '403': { description: 'Settings view permission required' },
+          },
+        },
+        put: {
+          summary: 'Save encrypted provider configuration and API secrets',
+          security: [{ BearerAuth: [] }],
+          responses: {
+            '200': { description: 'Provider configuration saved' },
+            '401': { description: 'Authentication required' },
+            '403': { description: 'Settings edit permission required' },
+          },
+        },
+      },
+      '/api/providers/models': {
+        post: {
+          summary: 'Synchronize available AI models from configured provider endpoint',
+          security: [{ BearerAuth: [] }],
+          responses: {
+            '200': { description: 'Model catalog synced' },
+            '401': { description: 'Authentication required' },
+            '403': { description: 'Settings edit permission required' },
+          },
+        },
+      },
+      '/api/providers/test': {
+        post: {
+          summary: 'Verify live connectivity for a configured AI or infrastructure provider',
+          security: [{ BearerAuth: [] }],
+          responses: {
+            '200': { description: 'Connectivity verification result' },
+            '401': { description: 'Authentication required' },
+            '403': { description: 'Settings edit permission required' },
+          },
+        },
+      },
+      '/api/v1/webhooks/shipping/{carrierCode}': {
+        post: {
+          summary: 'Receive signed shipping carrier tracking status webhook',
+          security: [{ WebhookSignatureAuth: [] }],
+          responses: {
+            '200': { description: 'Webhook processed (or idempotent duplicate ignored)' },
+            '400': { description: 'Invalid carrier code or malformed payload' },
+            '401': { description: 'Missing/invalid HMAC signature or replay timestamp' },
+            '404': { description: 'Carrier or shipment not found' },
+          },
+        },
+      },
+      '/api/v1/public/bootstrap': {
+        get: {
+          summary: 'Public company profile, locales, config, and navigation menus for TM-Site',
+          responses: {
+            '200': { description: 'Bootstrap payload' },
+            '404': { description: 'Public API disabled' },
+            '503': { description: 'Database unavailable' },
+          },
+        },
+      },
+      '/api/v1/public/branding': {
+        get: {
+          summary: 'Server-resolved tenant branding & PWA icon asset URLs',
+          responses: {
+            '200': { description: 'Resolved tenant branding asset URLs' },
+          },
+        },
+      },
+      '/api/v1/public/push-config': {
+        get: {
+          summary: 'Web Push VAPID readiness & public key metadata (never exposes private key)',
+          responses: {
+            '200': { description: 'VAPID public readiness payload' },
           },
         },
       },
@@ -257,13 +505,14 @@ export async function GET(req: NextRequest) {
           summary: 'Submit customer or supplier inquiry',
           responses: {
             '201': { description: 'Inquiry accepted' },
+            '400': { description: 'Invalid inquiry payload' },
             '429': { description: 'Rate limit exceeded' },
           },
         },
       },
       '/api/v1/portal/my-orders': {
         get: {
-          summary: 'Authenticated customer order history strictly scoped to verified Bearer session',
+          summary: 'Authenticated customer order history strictly scoped to verified session',
           security: [{ BearerAuth: [] }],
           responses: {
             '200': { description: 'Customer-owned order history' },
@@ -272,9 +521,31 @@ export async function GET(req: NextRequest) {
           },
         },
       },
+      '/api/v1/portal/my-quotations': {
+        get: {
+          summary: 'Authenticated customer quotations strictly scoped to verified session (portal-safe DTO)',
+          security: [{ BearerAuth: [] }],
+          responses: {
+            '200': { description: 'Customer-owned quotations' },
+            '401': { description: 'Authentication required' },
+            '403': { description: 'Customer portal role required' },
+          },
+        },
+        post: {
+          summary: 'Accept or reject a sent quotation from the Customer Portal',
+          security: [{ BearerAuth: [] }],
+          responses: {
+            '200': { description: 'Quotation status updated' },
+            '400': { description: 'Invalid quotation action payload' },
+            '401': { description: 'Authentication required' },
+            '403': { description: 'Customer portal role required' },
+            '409': { description: 'Quotation no longer awaiting confirmation' },
+          },
+        },
+      },
       '/api/v1/portal/my-purchase-orders': {
         get: {
-          summary: 'Authenticated supplier purchase order history strictly scoped to verified Bearer session',
+          summary: 'Authenticated supplier purchase order history strictly scoped to verified session',
           security: [{ BearerAuth: [] }],
           responses: {
             '200': { description: 'Supplier-owned purchase orders' },

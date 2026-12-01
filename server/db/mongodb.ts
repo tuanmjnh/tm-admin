@@ -1,38 +1,57 @@
 import 'server-only';
 import net from 'node:net';
 import mongoose, { type Connection } from 'mongoose';
+import {
+  createMongoConnectionManager,
+  type MongoConnectionManager,
+} from '@tuanmjnh/tm-mongo';
 
-interface CachedPool {
-  conn: Connection | null;
-  promise: Promise<Connection | null> | null;
-  uri: string;
-  dbName: string;
-  lastFailedAt: number;
-  cooldownMs: number;
-  warnedUri: string;
-}
-
+const POOL_NAME = 'tm-admin';
 const REMOTE_COOLDOWN_MS = 15_000;
 const LOCAL_COOLDOWN_MS = 60_000;
 const LOCAL_PROBE_TIMEOUT_MS = 400;
 
-declare global {
-  var __tmAdminMongoPool: CachedPool | undefined;
+export type MongoDiagnosticReason =
+  | 'unconfigured'
+  | 'loopback_unreachable'
+  | 'auth_failed'
+  | 'timeout_or_network'
+  | 'invalid_uri'
+  | 'unknown';
+
+interface LocalProbeState {
+  uri: string;
+  lastFailedAt: number;
+  warnedUri: string;
+  lastReason: MongoDiagnosticReason | null;
 }
 
-function getCache(): CachedPool {
-  if (!globalThis.__tmAdminMongoPool) {
-    globalThis.__tmAdminMongoPool = {
-      conn: null,
-      promise: null,
+declare global {
+  var __tmAdminMongoManager: MongoConnectionManager<Connection> | undefined;
+  var __tmAdminMongoProbeState: LocalProbeState | undefined;
+}
+
+function getProbeState(): LocalProbeState {
+  if (!globalThis.__tmAdminMongoProbeState) {
+    globalThis.__tmAdminMongoProbeState = {
       uri: '',
-      dbName: '',
       lastFailedAt: 0,
-      cooldownMs: REMOTE_COOLDOWN_MS,
       warnedUri: '',
+      lastReason: null,
     };
   }
-  return globalThis.__tmAdminMongoPool;
+  return globalThis.__tmAdminMongoProbeState;
+}
+
+function normalizeEnvString(raw?: string): string {
+  const trimmed = (raw ?? '').trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
 }
 
 interface LoopbackTarget {
@@ -49,14 +68,12 @@ function parseLoopbackTarget(uri: string): LoopbackTarget | null {
     return null;
   }
   try {
-    // Strip credentials and query/path to inspect the host list safely
     const withoutScheme = uri.slice('mongodb://'.length);
     const authorityEnd = withoutScheme.search(/[/?#]/);
     const authority = authorityEnd === -1 ? withoutScheme : withoutScheme.slice(0, authorityEnd);
     const atIndex = authority.lastIndexOf('@');
     const hostPart = atIndex === -1 ? authority : authority.slice(atIndex + 1);
 
-    // Multi-host seed list: let Mongoose handle replica set discovery directly
     if (!hostPart || hostPart.includes(',')) {
       return null;
     }
@@ -94,6 +111,50 @@ function parseLoopbackTarget(uri: string): LoopbackTarget | null {
   }
 }
 
+function extractUriMetadata(uri: string): {
+  dbNameFromUri: string;
+  authSourceFromUri?: string;
+  hasCredentials: boolean;
+} {
+  try {
+    const schemeIndex = uri.indexOf('://');
+    if (schemeIndex === -1) {
+      return { dbNameFromUri: '', hasCredentials: false };
+    }
+    const rest = uri.slice(schemeIndex + 3);
+    const slashIndex = rest.indexOf('/');
+    const queryIndex = rest.indexOf('?');
+
+    const authorityEnd =
+      slashIndex !== -1 && (queryIndex === -1 || slashIndex < queryIndex)
+        ? slashIndex
+        : queryIndex !== -1
+          ? queryIndex
+          : rest.length;
+    const authority = rest.slice(0, authorityEnd);
+    const hasCredentials = authority.includes('@');
+
+    let dbNameFromUri = '';
+    if (slashIndex !== -1 && (queryIndex === -1 || slashIndex < queryIndex)) {
+      const rawPath = rest.slice(slashIndex + 1, queryIndex === -1 ? rest.length : queryIndex);
+      dbNameFromUri = decodeURIComponent(rawPath.split('/')[0] ?? '').trim();
+    }
+
+    let authSourceFromUri: string | undefined;
+    if (queryIndex !== -1) {
+      const params = new URLSearchParams(rest.slice(queryIndex + 1));
+      const rawAuthSource = params.get('authSource')?.trim();
+      if (rawAuthSource) {
+        authSourceFromUri = rawAuthSource;
+      }
+    }
+
+    return { dbNameFromUri, authSourceFromUri, hasCredentials };
+  } catch {
+    return { dbNameFromUri: '', hasCredentials: false };
+  }
+}
+
 function probeTcpReachable(host: string, port: number, timeoutMs: number): Promise<boolean> {
   return new Promise((resolve) => {
     let settled = false;
@@ -114,123 +175,158 @@ function probeTcpReachable(host: string, port: number, timeoutMs: number): Promi
   });
 }
 
-function sanitizeErrorMessage(err: unknown): string {
-  const raw = err instanceof Error ? err.message : 'unknown';
-  return raw.replace(/mongodb(\+srv)?:\/\/\S+/gi, '[REDACTED_URI]');
+function sanitizeLogMessage(message: string): string {
+  return message
+    .replace(/mongodb(\+srv)?:\/\/\S+/gi, '[REDACTED_URI]')
+    .replace(/\/\/[^@\s]+@/g, '//[REDACTED]@');
+}
+
+function classifyMongoError(message: string): MongoDiagnosticReason {
+  if (/auth(entication)?\s+failed|bad auth|unauthorized|not authorized|sasl/i.test(message)) {
+    return 'auth_failed';
+  }
+  if (/invalid scheme|expected connection string|invalid connection string|cannot parse/i.test(message)) {
+    return 'invalid_uri';
+  }
+  if (/timed out|server selection|etimedout|econnrefused|enotfound|querysrv|eai_again|whitelist|ip address|network/i.test(message)) {
+    return 'timeout_or_network';
+  }
+  return 'unknown';
+}
+
+function getMongoManager(): MongoConnectionManager<Connection> {
+  if (!globalThis.__tmAdminMongoManager) {
+    globalThis.__tmAdminMongoManager = createMongoConnectionManager<Connection>({
+      cooldownMs: REMOTE_COOLDOWN_MS,
+      createConnection: (targetUri, connectOptions) => {
+        const meta = extractUriMetadata(targetUri);
+        const envAuthSource = normalizeEnvString(process.env.MONGODB_AUTH_SOURCE) || undefined;
+        const resolvedAuthSource = meta.authSourceFromUri ?? envAuthSource;
+        const opts: mongoose.ConnectOptions = {
+          ...connectOptions,
+          dbName: connectOptions.dbName || undefined,
+        };
+        if (resolvedAuthSource) {
+          opts.authSource = resolvedAuthSource;
+        } else {
+          delete opts.authSource;
+        }
+        return mongoose.createConnection(targetUri, opts);
+      },
+      log: (level, message) => {
+        const safe = sanitizeLogMessage(message);
+        const probeState = getProbeState();
+        if (level === 'warn') {
+          probeState.lastReason = classifyMongoError(safe);
+          console.warn(safe);
+        } else {
+          if (/connected/i.test(safe)) {
+            probeState.lastReason = null;
+          }
+          console.info(safe);
+        }
+      },
+    });
+  }
+  return globalThis.__tmAdminMongoManager;
 }
 
 export function isMongoConfigured(): boolean {
-  return Boolean(process.env.MONGODB_URI?.trim());
+  return Boolean(normalizeEnvString(process.env.MONGODB_URI));
+}
+
+export function getMongoDiagnostics(): {
+  configured: boolean;
+  reason: MongoDiagnosticReason | null;
+} {
+  const configured = isMongoConfigured();
+  if (!configured) {
+    return { configured: false, reason: 'unconfigured' };
+  }
+  return {
+    configured: true,
+    reason: getProbeState().lastReason,
+  };
 }
 
 /**
- * Fail-fast singleton MongoDB connection pool cached on globalThis.
- * Reads MONGODB_URI and MONGODB_DB_NAME exclusively on the server.
+ * Fail-fast singleton MongoDB connection pool backed by @tuanmjnh/tm-mongo
+ * with Mongoose injected on the server.
  */
 export async function getMongoConnection(): Promise<Connection | null> {
-  const uri = process.env.MONGODB_URI?.trim() ?? '';
-  const dbName = process.env.MONGODB_DB_NAME?.trim() ?? '';
+  const uri = normalizeEnvString(process.env.MONGODB_URI);
+  const envDbName = normalizeEnvString(process.env.MONGODB_DB_NAME);
 
   if (!uri) {
+    getProbeState().lastReason = 'unconfigured';
     return null;
   }
 
-  const cache = getCache();
+  const probeState = getProbeState();
+  if (probeState.uri !== uri) {
+    probeState.uri = uri;
+    probeState.lastFailedAt = 0;
+    probeState.warnedUri = '';
+    probeState.lastReason = null;
+  }
 
-  // If env values changed, reset failure state and close any previous pool cleanly
-  if (cache.uri !== uri || cache.dbName !== dbName) {
-    if (cache.conn) {
-      try {
-        await cache.conn.close();
-      } catch {
-        // Ignore close error during pool swap
-      }
+  if (!/^mongodb(\+srv)?:\/\//i.test(uri)) {
+    probeState.lastReason = 'invalid_uri';
+    if (probeState.warnedUri !== uri) {
+      probeState.warnedUri = uri;
+      console.warn(`[Mongo:${POOL_NAME}] Invalid MONGODB_URI scheme; expected mongodb:// or mongodb+srv://.`);
     }
-    cache.conn = null;
-    cache.promise = null;
-    cache.lastFailedAt = 0;
-    cache.warnedUri = '';
-  }
-
-  if (cache.conn && cache.conn.readyState === 1) {
-    return cache.conn;
-  }
-
-  if (cache.promise) {
-    return cache.promise;
-  }
-
-  if (cache.lastFailedAt && Date.now() - cache.lastFailedAt < cache.cooldownMs) {
     return null;
   }
 
-  cache.uri = uri;
-  cache.dbName = dbName;
-
-  cache.promise = (async () => {
-    const loopback = parseLoopbackTarget(uri);
-    if (loopback) {
-      const reachable = await probeTcpReachable(
-        loopback.host,
-        loopback.port,
-        LOCAL_PROBE_TIMEOUT_MS
-      );
-      if (!reachable) {
-        cache.conn = null;
-        cache.cooldownMs = LOCAL_COOLDOWN_MS;
-        cache.lastFailedAt = Date.now();
-        if (cache.warnedUri !== uri) {
-          cache.warnedUri = uri;
-          console.warn(
-            `[mongodb] Local MongoDB at ${loopback.host}:${loopback.port} is unreachable; running in offline fallback mode until a MongoDB server is available.`
-          );
-        }
-        return null;
-      }
-    }
-
-    let conn: Connection | null = null;
-    try {
-      conn = mongoose.createConnection(uri, {
-        dbName: dbName || undefined,
-        maxPoolSize: 10,
-        bufferCommands: false,
-        serverSelectionTimeoutMS: 5000,
-        socketTimeoutMS: 20000,
-      });
-
-      await conn.asPromise();
-
-      conn.on('error', () => {
-        cache.conn = null;
-        cache.promise = null;
-      });
-      conn.on('disconnected', () => {
-        cache.conn = null;
-        cache.promise = null;
-      });
-
-      cache.conn = conn;
-      cache.lastFailedAt = 0;
-      cache.cooldownMs = REMOTE_COOLDOWN_MS;
-      cache.warnedUri = '';
-      return conn;
-    } catch (err) {
-      if (conn) {
-        await conn.close().catch(() => {});
-      }
-      if (cache.warnedUri !== uri) {
-        cache.warnedUri = uri;
-        console.warn('[mongodb] Connection unavailable:', sanitizeErrorMessage(err));
-      }
-      cache.conn = null;
-      cache.cooldownMs = loopback ? LOCAL_COOLDOWN_MS : REMOTE_COOLDOWN_MS;
-      cache.lastFailedAt = Date.now();
+  const loopback = parseLoopbackTarget(uri);
+  if (loopback) {
+    if (probeState.lastFailedAt && Date.now() - probeState.lastFailedAt < LOCAL_COOLDOWN_MS) {
+      probeState.lastReason = 'loopback_unreachable';
       return null;
-    } finally {
-      cache.promise = null;
     }
-  })();
+    const reachable = await probeTcpReachable(
+      loopback.host,
+      loopback.port,
+      LOCAL_PROBE_TIMEOUT_MS
+    );
+    if (!reachable) {
+      probeState.lastFailedAt = Date.now();
+      probeState.lastReason = 'loopback_unreachable';
+      if (probeState.warnedUri !== uri) {
+        probeState.warnedUri = uri;
+        console.warn(
+          `[Mongo:${POOL_NAME}] Local MongoDB at ${loopback.host}:${loopback.port} is unreachable; operating in offline fallback mode.`
+        );
+      }
+      return null;
+    }
+    probeState.lastFailedAt = 0;
+  }
 
-  return cache.promise;
+  const meta = extractUriMetadata(uri);
+  const resolvedDbName = envDbName || meta.dbNameFromUri;
+  const manager = getMongoManager();
+
+  const conn = await manager.get(uri, resolvedDbName, POOL_NAME, {
+    maxPoolSize: 10,
+    serverSelectionTimeoutMS: 10_000,
+    socketTimeoutMS: 20_000,
+    connectTimeoutMS: 10_000,
+    authSource: meta.authSourceFromUri,
+  });
+
+  if (conn) {
+    probeState.lastReason = null;
+  } else if (!probeState.lastReason) {
+    probeState.lastReason = 'unknown';
+  }
+
+  return conn;
+}
+
+export async function closeMongoConnection(): Promise<void> {
+  if (globalThis.__tmAdminMongoManager) {
+    await globalThis.__tmAdminMongoManager.close(POOL_NAME);
+  }
 }

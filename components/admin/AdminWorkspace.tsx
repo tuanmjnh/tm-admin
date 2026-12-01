@@ -1617,7 +1617,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
   ];
 
   const { inline: mobileInlineActions, overflow: mobileOverflowActions } = useMemo(
-    () => mobileActionLayout(mobileBarActions, 3),
+    () => mobileActionLayout(mobileBarActions, 2),
     [mobileBarActions]
   );
 
@@ -1866,14 +1866,14 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                     {t('brand')}
                   </span>
                 </div>
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
+                  size="icon"
                   onClick={() => setMobileMenuOpen(false)}
                   aria-label={t('closeMenu')}
-                  className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-white/8"
                 >
-                  <X className="h-5 w-5" />
-                </button>
+                  <X />
+                </Button>
               </div>
               <nav className="flex flex-1 flex-col gap-4 overflow-y-auto p-3">
                 {navGroups.map((group) => (
@@ -1891,14 +1891,14 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                           aria-current={active ? 'page' : undefined}
                           onClick={() => setMobileMenuOpen(false)}
                           className={cn(
-                            'flex min-h-[44px] items-center gap-3 rounded-lg px-3 text-left text-sm font-medium transition-colors',
+                            'flex h-9 items-center gap-2.5 rounded-md px-3 text-left text-xs font-normal transition-colors',
                             active
                               ? 'bg-indigo-600/12 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200'
                               : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/[0.06]'
                           )}
                         >
                           <Icon className="h-4 w-4 shrink-0" />
-                          <span>{item.label}</span>
+                          <span className="truncate">{item.label}</span>
                         </Link>
                       );
                     })}
@@ -1913,16 +1913,17 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
       {/* Main Column */}
       <div className="relative z-10 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {/* Top Glass Bar */}
-        <header className="tm-chrome-glass sticky top-0 z-30 flex h-13 shrink-0 items-center justify-between gap-4 border-b border-slate-200/80 px-3 dark:border-white/[0.07] sm:h-14 sm:px-6">
+        <header className="tm-chrome-glass sticky top-0 z-30 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 px-3 dark:border-white/[0.07] sm:h-14 sm:px-6">
           <div className="flex min-w-0 items-center gap-2">
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              size="icon"
               onClick={() => setMobileMenuOpen(true)}
               aria-label={t('openMenu')}
-              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-slate-600 hover:bg-slate-200/60 dark:text-slate-300 dark:hover:bg-white/8 lg:hidden"
+              className="shrink-0 lg:hidden"
             >
-              <Menu className="h-5 w-5" />
-            </button>
+              <Menu />
+            </Button>
             <div className="flex min-w-0 items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
               <span className="hidden font-medium text-slate-700 dark:text-slate-200 sm:inline">
                 {companyForm.brandName}
@@ -1930,53 +1931,55 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
               <span className="hidden sm:inline" aria-hidden="true">
                 /
               </span>
-              <span className="truncate text-sm font-medium text-slate-900 dark:text-slate-100 sm:text-xs">
+              <span className="truncate text-xs font-medium text-slate-900 dark:text-slate-100">
                 {activeNavLabel}
               </span>
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5">
             {/* Global Command Palette Trigger (Ctrl/Cmd + K) */}
-            <button
-              type="button"
+            <Button
+              variant="outline"
+              size="md"
               onClick={() => setCmdOpen(true)}
               aria-label={t('cmdTitle')}
-              className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center gap-2 rounded-md border border-slate-200/80 bg-white/70 px-2.5 text-xs text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-slate-100 sm:h-8 sm:min-h-0 sm:min-w-0"
+              className="!w-8 !px-0 text-slate-500 md:!w-auto md:!px-2.5 dark:text-slate-400"
             >
-              <Search className="h-3.5 w-3.5 shrink-0" />
+              <Search />
               <span className="hidden md:inline">{t('cmdTriggerLabel')}</span>
               <kbd className="hidden rounded border border-slate-200/90 bg-slate-100/80 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 dark:border-white/10 dark:bg-white/[0.06] dark:text-slate-400 md:inline">
                 ⌘K
               </kbd>
-            </button>
+            </Button>
 
             {/* Notification Bell Slideover Trigger */}
-            <button
-              type="button"
+            <Button
+              variant="outline"
+              size="icon"
               onClick={() => setNotiSlideoverOpen(true)}
               aria-label={t('navNotifications')}
-              className="relative inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-md border border-slate-200/80 bg-white/70 text-slate-600 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-300 dark:hover:bg-white/10 sm:h-8 sm:min-h-0 sm:w-8 sm:min-w-0"
+              className="relative"
             >
-              <Bell className="h-4 w-4" />
+              <Bell />
               {unreadNotificationsCount > 0 && (
                 <span
                   aria-hidden="true"
-                  className="absolute top-2 right-2 h-2 w-2 rounded-full bg-indigo-600 ring-2 ring-white dark:bg-indigo-400 dark:ring-[#0e1117] sm:top-1.5 sm:right-1.5"
+                  className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-indigo-600 ring-2 ring-white dark:bg-indigo-400 dark:ring-[#0e1117]"
                 />
               )}
-            </button>
+            </Button>
 
             {/* Quick Settings & Appearance Slideover Trigger (Icon-Only) */}
-            <button
-              type="button"
+            <Button
+              variant="outline"
+              size="icon"
               onClick={() => setQuickSettingsOpen(true)}
               title={t('quickSettingsBtn')}
               aria-label={t('quickSettingsTitle')}
-              className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-md border border-slate-200/80 bg-white/70 text-slate-600 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-300 dark:hover:bg-white/10 sm:h-8 sm:min-h-0 sm:w-8 sm:min-w-0"
             >
-              <SlidersHorizontal className="h-4 w-4" />
-            </button>
+              <SlidersHorizontal />
+            </Button>
 
             {/* Account & Role-Based Sign-In Trigger (Icon-Only) */}
             <DropdownMenu
@@ -2011,21 +2014,21 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
               sheetTitle={t('accountMenuLabel')}
               widthClass="w-56"
               trigger={({ toggle }) => (
-                <button
-                  type="button"
+                <Button
+                  variant="outline"
+                  size="icon"
                   onClick={toggle}
                   title={isAuthSignedIn && authUser ? authUser.displayName : t('accountMenuLabel')}
                   aria-label={t('accountMenuLabel')}
-                  className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-md border border-slate-200/80 bg-white/70 text-xs font-normal text-slate-600 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 sm:h-8 sm:min-h-0 sm:w-8 sm:min-w-0"
                 >
                   {isAuthSignedIn && authUser ? (
                     <span className="font-display text-[11px] text-indigo-600 dark:text-indigo-400">
                       {authUser.displayName.slice(0, 2).toUpperCase()}
                     </span>
                   ) : (
-                    <User className="h-4 w-4" />
+                    <User />
                   )}
-                </button>
+                </Button>
               )}
             />
           </div>
@@ -2898,45 +2901,50 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
         </div>
       </div>
 
-      {/* Mobile Bottom Action Bar */}
-      <nav
-        aria-label={t('pageActions')}
-        className="tm-chrome-glass fixed inset-x-0 bottom-0 z-30 flex h-14 items-center justify-between gap-2 border-t border-slate-200/80 px-3 pb-safe dark:border-white/[0.08] lg:hidden"
-      >
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          {mobileInlineActions.map((act) => {
-            const Icon = act.icon;
-            return (
-              <button
-                key={act.id}
-                type="button"
-                disabled={act.disabled}
-                onClick={act.onSelect}
-                className={cn(
-                  'inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors disabled:opacity-45 whitespace-nowrap',
-                  act.tone === 'neutral'
-                    ? 'border border-slate-200 bg-white/90 text-slate-800 dark:border-white/12 dark:bg-white/[0.06] dark:text-slate-100'
-                    : 'bg-indigo-600 text-white active:bg-indigo-700'
-                )}
-              >
-                {Icon && <Icon className="h-4 w-4 shrink-0" />}
-                <span className="truncate">{act.label}</span>
-              </button>
-            );
-          })}
-        </div>
+      {/* Mobile Bottom Action Bar (phones only, hidden on md+ where HeaderActions + ListFooter show) */}
+      {(mobileInlineActions.length > 0 || mobileOverflowActions.length > 0) && (
+        <nav
+          aria-label={t('pageActions')}
+          className="tm-chrome-glass fixed inset-x-0 bottom-0 z-30 flex items-center justify-between gap-2 border-t border-slate-200/80 px-3 pt-2 pb-safe dark:border-white/[0.08] md:hidden"
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            {mobileInlineActions.map((act) => {
+              const Icon = act.icon;
+              return (
+                <Button
+                  key={act.id}
+                  size="md"
+                  variant={
+                    act.tone === 'danger'
+                      ? 'destructive'
+                      : act.tone === 'neutral'
+                        ? 'outline'
+                        : 'default'
+                  }
+                  disabled={act.disabled}
+                  onClick={act.onSelect}
+                  className="min-w-0 flex-1 overflow-hidden"
+                >
+                  {Icon && <Icon />}
+                  <span className="truncate">{act.label}</span>
+                </Button>
+              );
+            })}
+          </div>
 
-        {mobileOverflowActions.length > 0 && (
-          <button
-            type="button"
-            onClick={() => setMobileOverflowOpen(true)}
-            aria-label={t('moreActions')}
-            className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg border border-slate-200/90 bg-white/90 text-slate-700 dark:border-white/12 dark:bg-white/[0.06] dark:text-slate-200"
-          >
-            <MoreHorizontal className="h-5 w-5" />
-          </button>
-        )}
-      </nav>
+          {mobileOverflowActions.length > 0 && (
+            <Button
+              variant="outline"
+              size="icon"
+              onClick={() => setMobileOverflowOpen(true)}
+              aria-label={t('moreActions')}
+              className="shrink-0"
+            >
+              <MoreHorizontal />
+            </Button>
+          )}
+        </nav>
+      )}
 
       <BottomActionSheet
         open={mobileOverflowOpen}
@@ -3049,21 +3057,16 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
         size="sm"
         footer={
           <>
-            <button
-              type="button"
-              onClick={() => setAddLangSlideoverOpen(false)}
-              className="min-h-[40px] rounded-md border border-slate-200 px-4 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
-            >
+            <Button variant="outline" size="md" onClick={() => setAddLangSlideoverOpen(false)}>
               {t('cancel')}
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
+              size="md"
               disabled={!newLangCode.trim()}
               onClick={() => handleAddCustomLanguage()}
-              className="btn-glass-primary min-h-[40px] px-4 disabled:opacity-45"
             >
               {t('langAddBtn')}
-            </button>
+            </Button>
           </>
         }
       >
@@ -3077,7 +3080,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                   type="button"
                   disabled={exists}
                   onClick={() => handleAddCustomLanguage(preset)}
-                  className="flex min-h-[46px] items-center justify-between rounded-md border border-slate-200/90 px-3.5 py-2 text-left text-sm transition-colors hover:bg-slate-50 disabled:opacity-45 dark:border-white/10 dark:hover:bg-white/[0.04]"
+                  className="flex h-10 items-center justify-between rounded-md border border-slate-200/90 px-3 text-left text-xs transition-colors hover:bg-slate-50 disabled:opacity-45 dark:border-white/10 dark:hover:bg-white/[0.04]"
                 >
                   <div>
                     <span className="font-medium text-slate-900 dark:text-slate-100">
@@ -3467,24 +3470,23 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
         footer={
           <>
             {unreadNotificationsCount > 0 && (
-              <button
-                type="button"
+              <Button
+                variant="outline"
+                size="md"
                 onClick={() => void handleMarkAllNotificationsRead()}
-                className="min-h-[40px] rounded-md border border-slate-200 px-3.5 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
               >
                 {t('actionMarkAllRead')}
-              </button>
+              </Button>
             )}
-            <button
-              type="button"
+            <Button
+              size="md"
               onClick={() => {
                 setNotiSlideoverOpen(false);
                 setActiveTab('notifications');
               }}
-              className="btn-glass-primary min-h-[40px] px-4"
             >
               {t('viewAll')}
-            </button>
+            </Button>
           </>
         }
       >

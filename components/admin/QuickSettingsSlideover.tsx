@@ -13,6 +13,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { Button } from '@/components/ui/button';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { PWAInstallButton } from '@/components/tm-ui/PWAInstallButton';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
@@ -196,22 +197,14 @@ export function QuickSettingsSlideover({
       description={t('quickSettingsDesc')}
       size="md"
       footer={
-        <div className="flex w-full items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={handleResetAppearance}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-md border border-slate-200 px-3.5 text-xs font-normal text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8 dark:hover:text-white whitespace-nowrap"
-          >
-            <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+        <div className="flex w-full flex-wrap items-center justify-between gap-2">
+          <Button variant="outline" size="md" onClick={handleResetAppearance}>
+            <RotateCcw />
             <span>{t('qsCacheResetAppearance')}</span>
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            className="btn-glass-primary min-h-[40px] px-4"
-          >
+          </Button>
+          <Button size="md" onClick={onClose}>
             {t('close')}
-          </button>
+          </Button>
         </div>
       }
     >
@@ -231,14 +224,14 @@ export function QuickSettingsSlideover({
                   type="button"
                   onClick={() => updateAppearance({ theme: opt.value })}
                   className={cn(
-                    'flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors whitespace-nowrap',
+                    'flex h-8 items-center justify-center gap-1.5 rounded-md px-2 text-xs font-normal transition-colors whitespace-nowrap',
                     active
                       ? 'bg-white text-slate-900 shadow-xs dark:bg-[#1a1f2b] dark:text-white'
                       : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
                   )}
                 >
                   <Icon className="h-3.5 w-3.5 shrink-0" />
-                  <span>{opt.label}</span>
+                  <span className="truncate">{opt.label}</span>
                 </button>
               );
             })}
@@ -247,7 +240,7 @@ export function QuickSettingsSlideover({
 
         {/* 2. Accent Color */}
         <section className="space-y-2.5 border-t border-slate-200/80 pt-5 dark:border-white/[0.07]">
-          <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+          <h3 className="text-xs font-medium text-slate-900 dark:text-slate-100">
             {t('qsSectionAccent')}
           </h3>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
@@ -259,14 +252,14 @@ export function QuickSettingsSlideover({
                   type="button"
                   onClick={() => updateAppearance({ accent: opt.value })}
                   className={cn(
-                    'flex min-h-[42px] items-center justify-between gap-2 rounded-lg border px-3 text-left text-xs font-medium transition-colors whitespace-nowrap',
+                    'flex h-9 items-center justify-between gap-2 rounded-md border px-2.5 text-left text-xs font-normal transition-colors whitespace-nowrap',
                     active
                       ? 'border-indigo-500 bg-indigo-50/70 text-slate-900 dark:border-indigo-400/60 dark:bg-indigo-500/12 dark:text-white'
                       : 'border-slate-200/90 bg-white/60 text-slate-700 hover:bg-slate-100/80 dark:border-white/10 dark:bg-white/[0.02] dark:text-slate-300 dark:hover:bg-white/[0.06]'
                   )}
                 >
                   <span className="flex min-w-0 items-center gap-2">
-                    <span className={cn('h-3.5 w-3.5 shrink-0 rounded-full', opt.swatch)} />
+                    <span className={cn('h-3 w-3 shrink-0 rounded-full', opt.swatch)} />
                     <span className="truncate">{opt.label}</span>
                   </span>
                   {active && <Check className="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" />}
@@ -308,7 +301,7 @@ export function QuickSettingsSlideover({
                   type="button"
                   onClick={() => setLocale(lang.code)}
                   className={cn(
-                    'flex min-h-[42px] items-center justify-between gap-2 rounded-lg border px-3 text-xs font-medium transition-colors whitespace-nowrap',
+                    'flex h-9 items-center justify-between gap-2 rounded-md border px-2.5 text-xs font-normal transition-colors whitespace-nowrap',
                     active
                       ? 'border-indigo-500 bg-indigo-50/70 text-slate-900 dark:border-indigo-400/60 dark:bg-indigo-500/12 dark:text-white'
                       : 'border-slate-200/90 bg-white/60 text-slate-700 hover:bg-slate-100/80 dark:border-white/10 dark:bg-white/[0.02] dark:text-slate-300 dark:hover:bg-white/[0.06]'
@@ -327,7 +320,7 @@ export function QuickSettingsSlideover({
 
         {/* 4. Layout & Comfort */}
         <section className="space-y-4 border-t border-slate-200/80 pt-5 dark:border-white/[0.07]">
-          <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+          <h3 className="text-xs font-medium text-slate-900 dark:text-slate-100">
             {t('qsSectionLayout')}
           </h3>
 
@@ -336,14 +329,14 @@ export function QuickSettingsSlideover({
             <span className="text-xs text-slate-500 dark:text-slate-400">
               {t('qsDensityLabel')}
             </span>
-            <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-slate-100/90 p-1 dark:bg-white/[0.05]">
+            <div className="grid grid-cols-3 gap-1.5 rounded-lg bg-slate-100/90 p-1 dark:bg-white/[0.05]">
               {densityOptions.map((opt) => (
                 <button
                   key={opt.value}
                   type="button"
                   onClick={() => updateAppearance({ density: opt.value })}
                   className={cn(
-                    'min-h-[36px] rounded-lg px-2 text-xs font-medium transition-colors whitespace-nowrap',
+                    'h-8 rounded-md px-2 text-xs font-normal transition-colors whitespace-nowrap',
                     appearance.density === opt.value
                       ? 'bg-white text-slate-900 shadow-xs dark:bg-[#1a1f2b] dark:text-white'
                       : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
@@ -360,14 +353,14 @@ export function QuickSettingsSlideover({
             <span className="text-xs text-slate-500 dark:text-slate-400">
               {t('qsFontScaleLabel')}
             </span>
-            <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-slate-100/90 p-1 dark:bg-white/[0.05]">
+            <div className="grid grid-cols-3 gap-1.5 rounded-lg bg-slate-100/90 p-1 dark:bg-white/[0.05]">
               {fontScaleOptions.map((opt) => (
                 <button
                   key={opt.value}
                   type="button"
                   onClick={() => updateAppearance({ fontScale: opt.value })}
                   className={cn(
-                    'min-h-[36px] rounded-lg px-2 text-xs font-medium transition-colors whitespace-nowrap',
+                    'h-8 rounded-md px-2 text-xs font-normal transition-colors whitespace-nowrap',
                     appearance.fontScale === opt.value
                       ? 'bg-white text-slate-900 shadow-xs dark:bg-[#1a1f2b] dark:text-white'
                       : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
@@ -384,14 +377,14 @@ export function QuickSettingsSlideover({
             <span className="text-xs text-slate-500 dark:text-slate-400">
               {t('qsRadiusLabel')}
             </span>
-            <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-slate-100/90 p-1 dark:bg-white/[0.05]">
+            <div className="grid grid-cols-3 gap-1.5 rounded-lg bg-slate-100/90 p-1 dark:bg-white/[0.05]">
               {radiusOptions.map((opt) => (
                 <button
                   key={opt.value}
                   type="button"
                   onClick={() => updateAppearance({ radius: opt.value })}
                   className={cn(
-                    'min-h-[36px] rounded-lg px-2 text-xs font-medium transition-colors whitespace-nowrap',
+                    'h-8 rounded-md px-2 text-xs font-normal transition-colors whitespace-nowrap',
                     appearance.radius === opt.value
                       ? 'bg-white text-slate-900 shadow-xs dark:bg-[#1a1f2b] dark:text-white'
                       : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
@@ -477,24 +470,26 @@ export function QuickSettingsSlideover({
           </p>
 
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <button
-              type="button"
+            <Button
+              variant="outline"
+              size="md"
               disabled={reloading}
               onClick={() => void handleReloadData()}
-              className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-md border border-slate-200/90 bg-white/80 px-3.5 text-xs font-normal text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-50 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 whitespace-nowrap"
+              className="w-full"
             >
-              <RefreshCw className={cn('h-3.5 w-3.5 shrink-0', reloading && 'animate-spin')} />
+              <RefreshCw className={cn(reloading && 'animate-spin')} />
               <span>{t('qsCacheReloadData')}</span>
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
+              variant="destructive"
+              size="md"
               disabled={clearing}
               onClick={() => void handleClearCache()}
-              className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg border border-red-200/90 bg-red-50/60 px-3.5 text-xs font-medium text-red-700 transition-colors hover:bg-red-100/80 disabled:opacity-50 dark:border-red-500/25 dark:bg-red-500/10 dark:text-red-300 dark:hover:bg-red-500/20 whitespace-nowrap"
+              className="w-full"
             >
-              <Trash2 className="h-3.5 w-3.5 shrink-0" />
+              <Trash2 />
               <span>{t('qsCacheClearTemp')}</span>
-            </button>
+            </Button>
           </div>
         </section>
 

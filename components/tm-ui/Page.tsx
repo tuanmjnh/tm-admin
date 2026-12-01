@@ -2,7 +2,7 @@
 
 import React, { useEffect } from 'react';
 import { MoreHorizontal, Search } from 'lucide-react';
-import { cn } from '@/lib/utils';
+import { Button } from '@/components/ui/button';
 import { DropdownMenu } from './DropdownMenu';
 import { FilterPopover } from './FilterPopover';
 import { useI18n } from './I18nProvider';
@@ -27,24 +27,24 @@ export function HeaderActions({ actions }: HeaderActionsProps) {
       {primaryActions.map((act) => {
         const Icon = act.icon;
         return (
-          <button
+          <Button
             key={act.id}
-            type="button"
+            size="md"
+            variant={
+              act.tone === 'danger'
+                ? 'destructive'
+                : act.tone === 'neutral'
+                  ? 'outline'
+                  : 'default'
+            }
             disabled={act.disabled}
             onClick={act.onSelect}
             title={act.label}
-            className={cn(
-              'shrink-0',
-              act.tone === 'danger'
-                ? 'btn-glass-danger'
-                : act.tone === 'neutral'
-                  ? 'btn-glass'
-                  : 'btn-glass-primary'
-            )}
+            className="shrink-0"
           >
-            {Icon && <Icon className="h-3.5 w-3.5" />}
+            {Icon && <Icon />}
             <span>{act.label}</span>
-          </button>
+          </Button>
         );
       })}
 
@@ -52,17 +52,18 @@ export function HeaderActions({ actions }: HeaderActionsProps) {
         secondaryActions.map((act) => {
           const Icon = act.icon ?? MoreHorizontal;
           return (
-            <button
+            <Button
               key={act.id}
-              type="button"
+              variant="outline"
+              size="icon"
               disabled={act.disabled}
               onClick={act.onSelect}
               title={act.label}
               aria-label={act.label}
-              className="btn-glass !h-8 !w-8 !p-0 shrink-0"
+              className="shrink-0"
             >
-              <Icon className="h-3.5 w-3.5" />
-            </button>
+              <Icon />
+            </Button>
           );
         })}
 
@@ -72,15 +73,16 @@ export function HeaderActions({ actions }: HeaderActionsProps) {
           align="right"
           sheetTitle={t('moreActions')}
           trigger={({ toggle }) => (
-            <button
-              type="button"
+            <Button
+              variant="outline"
+              size="icon"
               onClick={toggle}
               title={t('moreActions')}
               aria-label={t('moreActions')}
-              className="btn-glass !h-8 !w-8 !p-0 shrink-0"
+              className="shrink-0"
             >
-              <MoreHorizontal className="h-4 w-4" />
-            </button>
+              <MoreHorizontal />
+            </Button>
           )}
         />
       )}
@@ -153,8 +155,8 @@ export function Page({
   const hasFooter = Boolean(footerLeft || footerRight || totalCount !== undefined || loading);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-col gap-3 px-4 pt-4 pb-3 sm:px-6 lg:flex-row lg:items-center lg:justify-between">
+    <div className="flex min-h-full shrink-0 flex-col">
+      <div className="flex shrink-0 flex-col gap-3 px-4 pt-4 pb-3 sm:px-6 md:flex-row md:items-center md:justify-between">
         <div className="min-w-0">
           <h1 className="font-display text-sm font-medium tracking-tight text-slate-900 dark:text-slate-50 sm:text-base">
             {title}
@@ -167,30 +169,30 @@ export function Page({
         </div>
 
         {actions.length > 0 && (
-          <div className="hidden lg:flex lg:items-center">
+          <div className="hidden shrink-0 md:flex md:items-center">
             <HeaderActions actions={actions} />
           </div>
         )}
       </div>
 
       {hasToolbar && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-y border-[var(--tm-hairline)] bg-white/40 px-4 py-2.5 dark:bg-white/[0.015] sm:px-6">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-y border-[var(--tm-hairline)] bg-white/40 px-4 py-2.5 dark:bg-white/[0.015] sm:px-6">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
             {onSearchChange !== undefined && (
               <div className="relative min-w-[140px] flex-1 sm:max-w-xs">
-                <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                 <input
                   type="search"
                   value={search ?? ''}
                   onChange={(e) => onSearchChange(e.target.value)}
                   placeholder={searchPlaceholder ?? t('searchPlaceholder')}
-                  className="h-9 w-full rounded-lg border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] pr-3 pl-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:text-slate-100 dark:placeholder:text-slate-500 sm:h-8"
+                  className="h-8 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] pr-3 pl-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:text-slate-100 dark:placeholder:text-slate-500"
                 />
               </div>
             )}
           </div>
 
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             {filters && (
               <FilterPopover
                 popover={usePopover}
@@ -214,7 +216,7 @@ export function Page({
         </div>
       )}
 
-      <div className="mx-auto min-h-0 w-full max-w-[1600px] flex-1 px-4 py-4 pb-20 sm:px-6 lg:pb-6">
+      <div className="mx-auto w-full max-w-[1600px] grow shrink-0 px-4 py-4 pb-16 sm:px-6 md:pb-6">
         {children}
       </div>
 
@@ -228,7 +230,7 @@ export function Page({
             records: t('recordsCount'),
             loading: locale === 'vi' ? 'Đang tải...' : 'Loading...',
           }}
-          className="hidden shrink-0 px-6 py-2.5 sm:flex"
+          className="hidden shrink-0 px-4 py-2.5 sm:px-6 md:flex"
         />
       )}
     </div>

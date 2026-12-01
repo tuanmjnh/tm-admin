@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { MoreHorizontal } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { DropdownMenu } from './DropdownMenu';
 import type { PageAction } from './types';
@@ -32,21 +33,19 @@ export function RowActions({
       actions={actions}
       sheetTitle={sheetTitle}
       trigger={({ toggle }) => (
-        <button
-          type="button"
+        <Button
+          variant="ghost"
+          size="icon-sm"
           title={label}
           aria-label={label}
           onClick={(e) => {
             e.stopPropagation();
             toggle();
           }}
-          className={cn(
-            'inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white',
-            className
-          )}
+          className={cn('shrink-0', className)}
         >
-          <MoreHorizontal className="h-4 w-4" />
-        </button>
+          <MoreHorizontal />
+        </Button>
       )}
     />
   );

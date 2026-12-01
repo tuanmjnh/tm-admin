@@ -38,14 +38,22 @@ export const SelectContent = React.forwardRef<
       ref={ref}
       position={position}
       sideOffset={4}
+      collisionPadding={8}
       className={cn(
-        'glass-panel surface-solid z-[70] max-h-64 min-w-[8rem] overflow-hidden border border-[var(--tm-hairline-strong)] shadow-xl',
+        'relative z-[90] max-h-72 min-w-[8rem] overflow-hidden rounded-lg border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] text-slate-900 shadow-xl dark:text-slate-100',
         position === 'popper' && 'w-[var(--radix-select-trigger-width)]',
         className
       )}
       {...props}
     >
-      <SelectPrimitive.Viewport className="p-1">{children}</SelectPrimitive.Viewport>
+      <SelectPrimitive.Viewport
+        className={cn(
+          'max-h-64 overflow-y-auto p-1',
+          position === 'popper' && 'w-full min-w-[var(--radix-select-trigger-width)]'
+        )}
+      >
+        {children}
+      </SelectPrimitive.Viewport>
     </SelectPrimitive.Content>
   </SelectPrimitive.Portal>
 ));

@@ -9,8 +9,32 @@ import {
   type ProviderModelItem,
   type SecretFieldStatus,
 } from '@/lib/providerCatalog';
-import { getMongoConnection } from '@/server/db/mongodb';
+import {
+  getMongoConnection,
+  getMongoDiagnostics,
+  type MongoDiagnosticReason,
+} from '@/server/db/mongodb';
 import { getProviderConfigModel } from '@/server/models/ProviderConfig';
+
+interface FallbackProviderDoc {
+  enabled: boolean;
+  config: Record<string, string>;
+  encryptedSecrets: Record<string, string>;
+  models: ProviderModelItem[];
+  modelsSyncedAt: Date | null;
+  updatedAt: Date;
+}
+
+const globalForProviderFallback = globalThis as unknown as {
+  __tmProviderFallbackStore?: Map<string, FallbackProviderDoc>;
+};
+
+function getFallbackProviderStore(): Map<string, FallbackProviderDoc> {
+  if (!globalForProviderFallback.__tmProviderFallbackStore) {
+    globalForProviderFallback.__tmProviderFallbackStore = new Map();
+  }
+  return globalForProviderFallback.__tmProviderFallbackStore;
+}
 
 export function sanitizeProviderModels(input: unknown): ProviderModelItem[] {
   if (!Array.isArray(input)) return [];
@@ -202,14 +226,18 @@ function buildAdminDto(
 
 export async function listProvidersForAdmin(group?: ProviderGroup): Promise<{
   connected: boolean;
+  dbReason: MongoDiagnosticReason | null;
   items: ProviderAdminDTO[];
 }> {
   const defs = group ? PROVIDER_CATALOG.filter((d) => d.group === group) : PROVIDER_CATALOG;
   const conn = await getMongoConnection();
   if (!conn) {
+    const store = getFallbackProviderStore();
+    const diag = getMongoDiagnostics();
     return {
       connected: false,
-      items: defs.map((def) => buildAdminDto(def)),
+      dbReason: diag.reason ?? 'unknown',
+      items: defs.map((def) => buildAdminDto(def, store.get(def.key))),
     };
   }
 
@@ -219,6 +247,7 @@ export async function listProvidersForAdmin(group?: ProviderGroup): Promise<{
 
   return {
     connected: true,
+    dbReason: null,
     items: defs.map((def) => buildAdminDto(def, byKey.get(def.key))),
   };
 }
@@ -240,7 +269,49 @@ export async function upsertProviderConfig(params: {
 
   const conn = await getMongoConnection();
   if (!conn) {
-    return { connected: false };
+    const store = getFallbackProviderStore();
+    const existing = store.get(def.key);
+    const nextSecrets: Record<string, string> = { ...(existing?.encryptedSecrets ?? {}) };
+    for (const secretKey of params.clearSecrets ?? []) {
+      delete nextSecrets[secretKey];
+    }
+    for (const field of def.secretFields) {
+      const incoming = params.secrets?.[field.key]?.trim();
+      if (incoming) {
+        nextSecrets[field.key] = encryptProviderSecret(incoming);
+      }
+    }
+    const nextConfig: Record<string, string> = { ...(existing?.config ?? {}) };
+    for (const field of def.configFields) {
+      const val = params.config?.[field.key];
+      if (typeof val === 'string') {
+        nextConfig[field.key] = val.trim();
+      }
+    }
+    const nextModels =
+      params.models !== undefined ? sanitizeProviderModels(params.models) : existing?.models ?? [];
+    let nextModelsSyncedAt = existing?.modelsSyncedAt ?? null;
+    if (params.models !== undefined) {
+      if (params.modelsSyncedAt) {
+        const parsedDate = new Date(params.modelsSyncedAt);
+        nextModelsSyncedAt = Number.isNaN(parsedDate.getTime()) ? null : parsedDate;
+      } else if (params.modelsSyncedAt === null) {
+        nextModelsSyncedAt = null;
+      }
+    }
+    const savedDoc: FallbackProviderDoc = {
+      enabled: params.enabled,
+      config: nextConfig,
+      encryptedSecrets: nextSecrets,
+      models: nextModels,
+      modelsSyncedAt: nextModelsSyncedAt,
+      updatedAt: new Date(),
+    };
+    store.set(def.key, savedDoc);
+    return {
+      connected: false,
+      item: buildAdminDto(def, savedDoc),
+    };
   }
 
   const Model = getProviderConfigModel(conn);
@@ -311,7 +382,26 @@ export async function saveProviderModels(params: {
 
   const conn = await getMongoConnection();
   if (!conn) {
-    return { connected: false };
+    const store = getFallbackProviderStore();
+    const existing = store.get(def.key);
+    const existingConfig: Record<string, string> = { ...(existing?.config ?? {}) };
+    const sanitized = sanitizeProviderModels(params.models);
+    if (!existingConfig.defaultModel && params.defaultModelIfEmpty) {
+      existingConfig.defaultModel = params.defaultModelIfEmpty.trim();
+    }
+    const savedDoc: FallbackProviderDoc = {
+      enabled: existing?.enabled ?? true,
+      config: existingConfig,
+      encryptedSecrets: { ...(existing?.encryptedSecrets ?? {}) },
+      models: sanitized,
+      modelsSyncedAt: new Date(),
+      updatedAt: new Date(),
+    };
+    store.set(def.key, savedDoc);
+    return {
+      connected: false,
+      item: buildAdminDto(def, savedDoc),
+    };
   }
 
   const Model = getProviderConfigModel(conn);
@@ -364,7 +454,9 @@ export async function resolveProviderRuntime(key: string): Promise<{
 
   const conn = await getMongoConnection();
   const Model = conn ? getProviderConfigModel(conn) : null;
-  const doc = Model ? await Model.findOne({ key: def.key }).lean() : null;
+  const doc = Model
+    ? await Model.findOne({ key: def.key }).lean()
+    : getFallbackProviderStore().get(def.key) ?? null;
 
   const dbConfig = mapToPlainObject(doc?.config);
   const dbEncrypted = mapToPlainObject(doc?.encryptedSecrets);

@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { CheckCircle2, Download, Share, Smartphone, WifiOff, X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { useI18n } from './I18nProvider';
 import { useOnlineStatus, usePWAInstall } from './usePWAInstall';
 
@@ -30,44 +31,36 @@ export function PWAInstallButton({ compact = false }: PWAInstallButtonProps) {
 
   if (isInstallable) {
     return (
-      <button
-        type="button"
-        onClick={() => void install()}
-        className="btn-glass-primary min-h-[40px] w-full gap-2 px-3.5"
-      >
-        <Download className="h-3.5 w-3.5 shrink-0" />
+      <Button size="md" onClick={() => void install()} className="w-full">
+        <Download />
         <span>{locale === 'vi' ? 'Cài đặt ứng dụng TM-Admin' : 'Install TM-Admin App'}</span>
-      </button>
+      </Button>
     );
   }
 
   if (isIOS) {
     return (
       <>
-        <button
-          type="button"
-          onClick={() => setShowIOSGuide(true)}
-          className="inline-flex min-h-[40px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-slate-200/90 bg-white/80 px-3.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10"
-        >
-          <Smartphone className="h-3.5 w-3.5 shrink-0" />
+        <Button variant="outline" size="md" onClick={() => setShowIOSGuide(true)} className="w-full">
+          <Smartphone />
           <span>{locale === 'vi' ? 'Hướng dẫn cài đặt trên iPhone / iPad' : 'Install on iPhone / iPad'}</span>
-        </button>
+        </Button>
 
         {showIOSGuide && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-xs">
             <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-xl dark:border-white/10 dark:bg-[#11151f]">
               <div className="flex items-start justify-between gap-2">
-                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                <h3 className="text-sm font-medium text-slate-900 dark:text-white">
                   {locale === 'vi' ? 'Cài đặt trên iPhone / iPad' : 'Install on iPhone / iPad'}
                 </h3>
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
                   onClick={() => setShowIOSGuide(false)}
                   aria-label="Close"
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-white/10 dark:hover:text-white"
                 >
-                  <X className="h-4 w-4" />
-                </button>
+                  <X />
+                </Button>
               </div>
               <ol className="mt-3 space-y-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
                 <li className="flex items-center gap-2">
@@ -84,13 +77,14 @@ export function PWAInstallButton({ compact = false }: PWAInstallButtonProps) {
                     : '2. Scroll down and select "Add to Home Screen".'}
                 </li>
               </ol>
-              <button
-                type="button"
+              <Button
+                variant="outline"
+                size="md"
                 onClick={() => setShowIOSGuide(false)}
-                className="mt-4 min-h-[38px] w-full rounded-lg bg-slate-100 text-xs font-medium text-slate-800 hover:bg-slate-200 dark:bg-white/10 dark:text-slate-100 dark:hover:bg-white/15"
+                className="mt-4 w-full"
               >
                 {locale === 'vi' ? 'Đã hiểu' : 'Got it'}
-              </button>
+              </Button>
             </div>
           </div>
         )}

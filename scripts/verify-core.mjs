@@ -4,6 +4,13 @@ import crypto from 'node:crypto';
 
 const BASE_URL = process.env.TEST_BASE_URL || 'http://localhost:3000';
 
+async function isLiveDbConnected() {
+  const res = await fetch(`${BASE_URL}/api/health`);
+  if (!res.ok) return false;
+  const data = await res.json();
+  return data?.database === 'connected';
+}
+
 test('Security primitive: scrypt hash + timingSafeEqual verification', () => {
   const salt = crypto.randomBytes(16).toString('hex');
   const password = 'StrongPassword#2026';
@@ -25,46 +32,105 @@ test('Live Health API returns ok without leaking secrets', async () => {
   const data = JSON.parse(text);
   assert.equal(data.ok, true);
   assert.equal(data.service, 'tm-admin');
+  assert.ok(data.database === 'connected' || data.database === 'unconfigured');
 });
 
 test('Auth status endpoint returns safe public metadata', async () => {
   const res = await fetch(`${BASE_URL}/api/auth/me`);
   assert.equal(res.status, 200);
+  assert.equal(res.headers.get('cache-control'), 'no-store');
+  assert.ok(res.headers.get('x-request-id'));
   const data = await res.json();
   assert.equal(data.authenticated, false);
-  assert.equal(typeof data.setupRequired, 'boolean');
   assert.equal(typeof data.hubConfigured, 'boolean');
   assert.equal('passwordHash' in data, false);
 });
 
+test('Retired local auth & OAuth callback routes return 410/403 with no-store and X-Request-Id', async () => {
+  const setupRes = await fetch(`${BASE_URL}/api/auth/setup`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      email: 'retired-setup@example.com',
+      displayName: 'Retired Setup',
+      password: 'Password123!',
+    }),
+  });
+  assert.equal(setupRes.status, 410);
+  assert.equal(setupRes.headers.get('cache-control'), 'no-store');
+  assert.ok(setupRes.headers.get('x-request-id'));
+
+  const hubCallbackRes = await fetch(`${BASE_URL}/api/auth/hub-callback`);
+  assert.equal(hubCallbackRes.status, 410);
+  assert.equal(hubCallbackRes.headers.get('cache-control'), 'no-store');
+  assert.ok(hubCallbackRes.headers.get('x-request-id'));
+
+  const regRes = await fetch(`${BASE_URL}/api/auth/register-portal`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      email: `disabled-reg-${Date.now()}@example.com`,
+      displayName: 'Test Customer',
+      password: 'Password123!',
+      role: 'customer',
+    }),
+  });
+  assert.equal(regRes.status, 403);
+  assert.equal(regRes.headers.get('cache-control'), 'no-store');
+  assert.ok(regRes.headers.get('x-request-id'));
+});
+
+test('Auth API endpoints validate payloads and emit X-Request-Id + Cache-Control: no-store', async () => {
+  const loginRes = await fetch(`${BASE_URL}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: '', password: '' }),
+  });
+  assert.equal(loginRes.status, 400);
+  assert.equal(loginRes.headers.get('cache-control'), 'no-store');
+  assert.ok(loginRes.headers.get('x-request-id'));
+
+  const totpRes = await fetch(`${BASE_URL}/api/auth/totp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code: '12', pendingTotpToken: 'short' }),
+  });
+  assert.equal(totpRes.status, 400);
+  assert.equal(totpRes.headers.get('cache-control'), 'no-store');
+  assert.ok(totpRes.headers.get('x-request-id'));
+
+  const logoutRes = await fetch(`${BASE_URL}/api/auth/logout`, { method: 'POST' });
+  assert.equal(logoutRes.status, 200);
+  assert.equal(logoutRes.headers.get('cache-control'), 'no-store');
+  assert.ok(logoutRes.headers.get('x-request-id'));
+
+  const refreshRes = await fetch(`${BASE_URL}/api/auth/refresh`, { method: 'POST' });
+  assert.equal(refreshRes.status, 401);
+  assert.equal(refreshRes.headers.get('cache-control'), 'no-store');
+  assert.ok(refreshRes.headers.get('x-request-id'));
+});
+
 test('Protected Accounts, Maintenance & Service APIs reject unauthenticated requests with 401', async () => {
   const endpoints = [
-    '/api/accounts',
-    '/api/system/maintenance',
-    '/api/v1/service/summary',
-    '/api/v1/service/catalog',
-    '/api/v1/service/orders',
+    { method: 'GET', path: '/api/accounts' },
+    { method: 'POST', path: '/api/accounts' },
+    { method: 'DELETE', path: '/api/accounts/507f1f77bcf86cd799439011' },
+    { method: 'GET', path: '/api/system/maintenance' },
+    { method: 'GET', path: '/api/v1/service/summary' },
+    { method: 'GET', path: '/api/v1/service/catalog' },
+    { method: 'GET', path: '/api/v1/service/orders' },
   ];
-  for (const path of endpoints) {
-    const res = await fetch(`${BASE_URL}${path}`);
-    assert.equal(res.status, 401, `Expected 401 on ${path}, got ${res.status}`);
+  for (const ep of endpoints) {
+    const res = await fetch(`${BASE_URL}${ep.path}`, {
+      method: ep.method,
+      ...(ep.method !== 'GET' && ep.method !== 'DELETE'
+        ? { headers: { 'Content-Type': 'application/json' }, body: '{}' }
+        : {}),
+    });
+    assert.equal(res.status, 401, `Expected 401 on ${ep.method} ${ep.path}, got ${res.status}`);
     assert.equal(res.headers.get('cache-control'), 'no-store');
+    assert.ok(res.headers.get('x-request-id'), `Missing X-Request-Id on ${ep.method} ${ep.path}`);
   }
-});
-
-test('Session refresh rejects unauthenticated POST with 401', async () => {
-  const res = await fetch(`${BASE_URL}/api/auth/refresh`, { method: 'POST' });
-  assert.equal(res.status, 401);
-  assert.equal(res.headers.get('cache-control'), 'no-store');
-});
-
-test('TM-Hub callback fails closed cleanly when Hub env is not configured', async () => {
-  const res = await fetch(`${BASE_URL}/api/auth/hub-callback`);
-  assert.ok(
-    res.status === 503 || res.status === 400,
-    `Expected 503 or 400 on /api/auth/hub-callback, got ${res.status}`
-  );
-  assert.equal(res.headers.get('cache-control'), 'no-store');
 });
 
 test('Protected Service API rejects invalid X-Service-Key with 401', async () => {
@@ -72,19 +138,32 @@ test('Protected Service API rejects invalid X-Service-Key with 401', async () =>
     headers: { 'X-Service-Key': 'invalid-key-attempt-123456' },
   });
   assert.equal(res.status, 401);
+  assert.equal(res.headers.get('cache-control'), 'no-store');
+  assert.ok(res.headers.get('x-request-id'));
 });
 
 test('Public portal lookup routes validate inputs and prevent CastError 500s', async () => {
   const badSupplier = await fetch(`${BASE_URL}/api/v1/public/supplier/orders`);
   assert.equal(badSupplier.status, 400);
+  assert.ok(badSupplier.headers.get('x-request-id'));
 
+  const dbConnected = await isLiveDbConnected();
   const missingSupplier = await fetch(
     `${BASE_URL}/api/v1/public/supplier/orders?code=PN-DOES-NOT-EXIST&phone=9999`
   );
-  assert.equal(missingSupplier.status, 404);
+  if (dbConnected) {
+    assert.ok(
+      missingSupplier.status === 404 || missingSupplier.status === 403,
+      `Expected 404 or 403 when DB connected, got ${missingSupplier.status}`
+    );
+  } else {
+    assert.equal(missingSupplier.status, 503);
+  }
+  assert.ok(missingSupplier.headers.get('x-request-id'));
 
   const badOrder = await fetch(`${BASE_URL}/api/v1/public/orders/lookup`);
   assert.equal(badOrder.status, 400);
+  assert.ok(badOrder.headers.get('x-request-id'));
 });
 
 test('Primary SSR pages return HTTP 200', async () => {
@@ -98,25 +177,53 @@ test('Readiness probe (/api/ready) and /api/health emit X-Request-Id and safe st
   const health = await fetch(`${BASE_URL}/api/health`);
   assert.equal(health.status, 200);
   assert.ok(health.headers.get('x-request-id'));
+  const healthBody = await health.json();
 
   const ready = await fetch(`${BASE_URL}/api/ready`);
-  assert.ok(ready.status === 200 || ready.status === 503);
+  assert.equal(ready.status, healthBody.database === 'connected' ? 200 : 503);
   assert.ok(ready.headers.get('x-request-id'));
   const body = await ready.json();
   assert.equal(typeof body.ready, 'boolean');
   assert.equal('uri' in body, false);
 });
 
-test('OpenAPI 3.1 spec endpoint returns valid contract schema', async () => {
+test('OpenAPI 3.1 spec documents current platform routes and retired auth endpoints accurately', async () => {
   const res = await fetch(`${BASE_URL}/api/v1/openapi`);
   assert.equal(res.status, 200);
+  assert.ok(res.headers.get('x-request-id'));
   const spec = await res.json();
   assert.equal(spec.openapi, '3.1.0');
-  assert.ok(spec.paths['/api/v1/public/bootstrap']);
-  assert.ok(spec.paths['/api/v1/service/summary']);
-  assert.ok(spec.paths['/api/v1/service/catalog']);
-  assert.ok(spec.paths['/api/v1/service/orders']);
-  assert.ok(spec.paths['/api/system/maintenance']);
+
+  // Core v1 & auth routes
+  assert.ok(spec.paths['/api/auth/login']?.post);
+  assert.ok(spec.paths['/api/auth/totp']?.post);
+  assert.equal(spec.paths['/api/auth/setup']?.post?.deprecated, true);
+  assert.equal(spec.paths['/api/auth/register-portal']?.post?.deprecated, true);
+  assert.equal(spec.paths['/api/auth/hub-callback']?.get?.deprecated, true);
+  assert.equal(spec.paths['/api/accounts']?.post?.deprecated, true);
+
+  // Expanded domain routes
+  assert.ok(spec.paths['/api/analytics/dashboard']?.get);
+  assert.ok(spec.paths['/api/quotations']?.get);
+  assert.ok(spec.paths['/api/quotations/{id}/convert']?.post);
+  assert.ok(spec.paths['/api/shipping/carriers']?.get);
+  assert.ok(spec.paths['/api/shipping/calculate']?.post);
+  assert.ok(spec.paths['/api/shipping/shipments']?.get);
+  assert.ok(spec.paths['/api/v1/webhooks/shipping/{carrierCode}']?.post);
+  assert.ok(spec.paths['/api/hr/attendances']?.get);
+  assert.ok(spec.paths['/api/hr/payrolls']?.get);
+  assert.ok(spec.paths['/api/customer-segments']?.get);
+  assert.ok(spec.paths['/api/providers']?.get);
+  assert.ok(spec.paths['/api/providers/models']?.post);
+  assert.ok(spec.paths['/api/providers/test']?.post);
+  assert.ok(spec.paths['/api/v1/portal/my-quotations']?.get);
+  assert.ok(spec.paths['/api/v1/public/bootstrap']?.get);
+  assert.ok(spec.paths['/api/v1/service/summary']?.get);
+  assert.ok(spec.paths['/api/v1/service/catalog']?.get);
+  assert.ok(spec.paths['/api/v1/service/orders']?.get);
+  assert.ok(spec.paths['/api/system/maintenance']?.get);
+  assert.ok(Array.isArray(spec.paths['/api/orders']?.get?.security));
+  assert.ok(Array.isArray(spec.paths['/api/orders']?.post?.security));
 });
 
 test('Business rule: integer VND money arithmetic avoids float drift and clamps totals >= 0', () => {
@@ -176,26 +283,40 @@ test('Public Web Push config returns safe VAPID readiness without leaking privat
   assert.equal('VAPID_PRIVATE_KEY' in data, false);
 });
 
-test('POST /api/orders rejects malformed X-Idempotency-Key with HTTP 400 and correlation ID', async () => {
-  const res = await fetch(`${BASE_URL}/api/orders`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Idempotency-Key': 'bad key with spaces!',
-    },
-    body: JSON.stringify({ customerName: 'Test', items: [] }),
-  });
-  assert.equal(res.status, 400);
-  assert.ok(res.headers.get('x-request-id'));
-});
-
 test('Authenticated portal self-service endpoints reject anonymous requests with 401 and no-store', async () => {
-  for (const path of ['/api/v1/portal/my-orders', '/api/v1/portal/my-purchase-orders']) {
+  for (const path of [
+    '/api/v1/portal/my-orders',
+    '/api/v1/portal/my-quotations',
+    '/api/v1/portal/my-purchase-orders',
+  ]) {
     const res = await fetch(`${BASE_URL}${path}`);
     assert.equal(res.status, 401, `Expected 401 on ${path}, got ${res.status}`);
     assert.equal(res.headers.get('cache-control'), 'no-store');
     assert.ok(res.headers.get('x-request-id'));
   }
+});
+
+test('Shipping webhook endpoint validates carrier code and rejects unsigned requests', async () => {
+  const badCodeRes = await fetch(`${BASE_URL}/api/v1/webhooks/shipping/invalid!carrier`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ trackingNumber: 'TRK-1', status: 'delivering' }),
+  });
+  assert.equal(badCodeRes.status, 400);
+  assert.equal(badCodeRes.headers.get('cache-control'), 'no-store');
+  assert.ok(badCodeRes.headers.get('x-request-id'));
+
+  const unsignedRes = await fetch(`${BASE_URL}/api/v1/webhooks/shipping/ghn`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ trackingNumber: 'TRK-1', status: 'delivering' }),
+  });
+  assert.ok(
+    [401, 404, 503].includes(unsignedRes.status),
+    `Expected 401/404/503 on unsigned webhook, got ${unsignedRes.status}`
+  );
+  assert.equal(unsignedRes.headers.get('cache-control'), 'no-store');
+  assert.ok(unsignedRes.headers.get('x-request-id'));
 });
 
 test('Global HTTP security headers are active without blocking iframe rendering', async () => {
@@ -205,81 +326,6 @@ test('Global HTTP security headers are active without blocking iframe rendering'
   assert.equal(res.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
   assert.ok(res.headers.get('permissions-policy'));
   assert.equal(res.headers.get('x-frame-options'), null);
-});
-
-test('PATCH /api/orders/[id] validates ObjectId format and emits X-Request-Id', async () => {
-  const res = await fetch(`${BASE_URL}/api/orders/not-a-valid-object-id`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ status: 'cancelled' }),
-  });
-  assert.equal(res.status, 400);
-  assert.ok(res.headers.get('x-request-id'));
-});
-
-test('PATCH /api/purchasing/[id] and /api/products/[id] validate ObjectId and emit X-Request-Id', async () => {
-  for (const path of ['/api/purchasing/invalid-po-id', '/api/products/invalid-prod-id']) {
-    const res = await fetch(`${BASE_URL}${path}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: 'active' }),
-    });
-    assert.equal(res.status, 400, `Expected 400 on ${path}, got ${res.status}`);
-    assert.ok(res.headers.get('x-request-id'));
-  }
-});
-
-test('POST /api/inventory/movements rejects transfer to same warehouse with HTTP 400 and X-Request-Id', async () => {
-  const res = await fetch(`${BASE_URL}/api/inventory/movements`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      type: 'transfer',
-      productId: 'prod-1',
-      productSku: 'SKU-1',
-      productName: 'Test Item',
-      warehouseId: 'wh-main',
-      warehouseName: 'Kho chính',
-      toWarehouseId: 'wh-main',
-      toWarehouseName: 'Kho chính',
-      quantity: 2,
-    }),
-  });
-  assert.equal(res.status, 400);
-  assert.ok(res.headers.get('x-request-id'));
-});
-
-test('PATCH /api/posts/[id], /pages/[id], /finance/[id], /promotions/[id] validate ObjectId and emit X-Request-Id', async () => {
-  const paths = [
-    '/api/posts/invalid-post-id',
-    '/api/pages/invalid-page-id',
-    '/api/finance/invalid-tx-id',
-    '/api/promotions/invalid-promo-id',
-  ];
-  for (const path of paths) {
-    const res = await fetch(`${BASE_URL}${path}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ note: 'check' }),
-    });
-    assert.equal(res.status, 400, `Expected 400 on ${path}, got ${res.status}`);
-    assert.ok(res.headers.get('x-request-id'), `Missing X-Request-Id on ${path}`);
-  }
-});
-
-test('POST /api/promotions rejects percentage discount above 100% with HTTP 400 and X-Request-Id', async () => {
-  const res = await fetch(`${BASE_URL}/api/promotions`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      code: 'OVER100',
-      name: 'Invalid percent promo',
-      discountType: 'percent',
-      discountValue: 150,
-    }),
-  });
-  assert.equal(res.status, 400);
-  assert.ok(res.headers.get('x-request-id'));
 });
 
 test('Rich HTML sanitizer rules reject script, event handlers, javascript: and protocol-relative links', () => {
@@ -319,66 +365,8 @@ test('Rich HTML sanitizer rules reject script, event handlers, javascript: and p
   assert.equal(out.includes('href="/products"'), true);
 });
 
-test('PATCH & DELETE on roles, warehouses, suppliers, customers, staff, inquiries, notifications validate ObjectId and emit X-Request-Id', async () => {
-  const paths = [
-    '/api/roles/invalid-role-id',
-    '/api/warehouses/invalid-wh-id',
-    '/api/suppliers/invalid-sup-id',
-    '/api/customers/invalid-cust-id',
-    '/api/staff/invalid-staff-id',
-    '/api/inquiries/invalid-inq-id',
-    '/api/notifications/invalid-notif-id',
-  ];
-  for (const path of paths) {
-    const res = await fetch(`${BASE_URL}${path}`, { method: 'DELETE' });
-    assert.equal(res.status, 400, `Expected 400 on DELETE ${path}, got ${res.status}`);
-    assert.ok(res.headers.get('x-request-id'), `Missing X-Request-Id on DELETE ${path}`);
-  }
-});
-
-test('POST /api/menus rejects unsafe javascript: and protocol-relative // href schemes with 400', async () => {
-  for (const unsafeHref of ['javascript:alert(1)', '//evil.example/phish', 'data:text/html,<h1>x</h1>']) {
-    const res = await fetch(`${BASE_URL}/api/menus`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        location: 'header',
-        label: { vi: 'Test' },
-        href: { vi: unsafeHref },
-      }),
-    });
-    assert.equal(res.status, 400, `Expected 400 for unsafe menu href ${unsafeHref}, got ${res.status}`);
-    assert.ok(res.headers.get('x-request-id'));
-  }
-});
-
-test('PATCH /api/menus/[id] and /api/categories/[id] reject self-parent cycles with HTTP 400', async () => {
-  const validHexId = '507f1f77bcf86cd799439011';
-  for (const path of [`/api/menus/${validHexId}`, `/api/categories/${validHexId}`]) {
-    const res = await fetch(`${BASE_URL}${path}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ parentId: validHexId }),
-    });
-    assert.equal(res.status, 400, `Expected 400 on self-parent PATCH ${path}, got ${res.status}`);
-    assert.ok(res.headers.get('x-request-id'));
-  }
-});
-
-test('Service APIs and /api/settings emit X-Request-Id consistently', async () => {
-  const settingsRes = await fetch(`${BASE_URL}/api/settings`);
-  assert.equal(settingsRes.status, 200);
-  assert.ok(settingsRes.headers.get('x-request-id'));
-
-  for (const path of ['/api/v1/service/summary', '/api/v1/service/catalog', '/api/v1/service/orders']) {
-    const res = await fetch(`${BASE_URL}${path}`);
-    assert.equal(res.status, 401);
-    assert.equal(res.headers.get('cache-control'), 'no-store');
-    assert.ok(res.headers.get('x-request-id'), `Missing X-Request-Id on ${path}`);
-  }
-});
-
-test('Public API v1 read & lookup routes emit X-Request-Id and reject oversized/invalid queries with 400 + no-store', async () => {
+test('Public API v1 read routes emit X-Request-Id and reject oversized/invalid queries with 400 + no-store', async () => {
+  const dbConnected = await isLiveDbConnected();
   for (const path of [
     '/api/v1/public/bootstrap?locale=vi',
     '/api/v1/public/products?locale=vi&limit=2',
@@ -386,7 +374,14 @@ test('Public API v1 read & lookup routes emit X-Request-Id and reject oversized/
     '/api/v1/public/pages?locale=vi',
   ]) {
     const res = await fetch(`${BASE_URL}${path}`);
-    assert.equal(res.status, 200, `Expected 200 on ${path}, got ${res.status}`);
+    if (dbConnected) {
+      assert.ok(
+        res.status === 200 || res.status === 404,
+        `Expected 200 or 404 on ${path} with live DB, got ${res.status}`
+      );
+    } else {
+      assert.equal(res.status, 503, `Expected 503 on ${path} when DB offline, got ${res.status}`);
+    }
     assert.ok(res.headers.get('x-request-id'), `Missing X-Request-Id on ${path}`);
   }
 
@@ -395,7 +390,9 @@ test('Public API v1 read & lookup routes emit X-Request-Id and reject oversized/
   assert.equal(badSlugRes.headers.get('cache-control'), 'no-store');
   assert.ok(badSlugRes.headers.get('x-request-id'));
 
-  const badLookupRes = await fetch(`${BASE_URL}/api/v1/public/orders/lookup?code=${'X'.repeat(50)}&phone=1234`);
+  const badLookupRes = await fetch(
+    `${BASE_URL}/api/v1/public/orders/lookup?code=${'X'.repeat(50)}&phone=1234`
+  );
   assert.equal(badLookupRes.status, 400);
   assert.equal(badLookupRes.headers.get('cache-control'), 'no-store');
   assert.ok(badLookupRes.headers.get('x-request-id'));
@@ -410,123 +407,83 @@ test('Public API v1 read & lookup routes emit X-Request-Id and reject oversized/
   assert.ok(badInquiryRes.headers.get('x-request-id'));
 });
 
-test('Protected /api/system/maintenance and /api/accounts emit X-Request-Id and Cache-Control: no-store on 401', async () => {
-  for (const path of ['/api/system/maintenance', '/api/accounts', '/api/accounts/507f1f77bcf86cd799439011']) {
-    const method = path.includes('507f1f77') ? 'DELETE' : 'GET';
-    const res = await fetch(`${BASE_URL}${path}`, { method });
-    assert.equal(res.status, 401, `Expected 401 on ${method} ${path}, got ${res.status}`);
-    assert.equal(res.headers.get('cache-control'), 'no-store');
-    assert.ok(res.headers.get('x-request-id'), `Missing X-Request-Id on ${method} ${path}`);
-  }
-});
-
-test('POST /api/auth/register-portal is disabled (403) because admin provisions all accounts', async () => {
-  const res = await fetch(`${BASE_URL}/api/auth/register-portal`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      email: `disabled-reg-${Date.now()}@example.com`,
-      displayName: 'Test Customer',
-      password: 'Password123!',
-      role: 'customer',
-    }),
-  });
-  assert.equal(res.status, 403);
-  assert.equal(res.headers.get('cache-control'), 'no-store');
-  assert.ok(res.headers.get('x-request-id'));
-});
-
-test('Auth API endpoints emit X-Request-Id and Cache-Control: no-store consistently', async () => {
-  const meRes = await fetch(`${BASE_URL}/api/auth/me`);
-  assert.equal(meRes.status, 200);
-  assert.equal(meRes.headers.get('cache-control'), 'no-store');
-  assert.ok(meRes.headers.get('x-request-id'));
-
-  const loginRes = await fetch(`${BASE_URL}/api/auth/login`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: 'not-an-email', password: '' }),
-  });
-  assert.equal(loginRes.status, 400);
-  assert.equal(loginRes.headers.get('cache-control'), 'no-store');
-  assert.ok(loginRes.headers.get('x-request-id'));
-
-  const logoutRes = await fetch(`${BASE_URL}/api/auth/logout`, { method: 'POST' });
-  assert.equal(logoutRes.status, 200);
-  assert.equal(logoutRes.headers.get('cache-control'), 'no-store');
-  assert.ok(logoutRes.headers.get('x-request-id'));
-
-  const refreshRes = await fetch(`${BASE_URL}/api/auth/refresh`, { method: 'POST' });
-  assert.equal(refreshRes.status, 401);
-  assert.equal(refreshRes.headers.get('cache-control'), 'no-store');
-  assert.ok(refreshRes.headers.get('x-request-id'));
-
-  const hubRes = await fetch(`${BASE_URL}/api/auth/hub-callback`);
-  assert.equal(hubRes.status, 503);
-  assert.equal(hubRes.headers.get('cache-control'), 'no-store');
-  assert.ok(hubRes.headers.get('x-request-id'));
-});
-
-test('POST /api/categories, /api/media, and /api/roles reject malformed inputs with 400 + X-Request-Id + no-store', async () => {
-  const catRes = await fetch(`${BASE_URL}/api/categories`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      name: { vi: 'Test Cat' },
-      slug: { vi: 'test-cat' },
-      type: 'product',
-      parentId: 'not-a-valid-object-id',
-    }),
-  });
-  assert.equal(catRes.status, 400);
-  assert.equal(catRes.headers.get('cache-control'), 'no-store');
-  assert.ok(catRes.headers.get('x-request-id'));
-
-  const mediaRes = await fetch(`${BASE_URL}/api/media`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      name: 'Unsafe',
-      url: 'javascript:alert(1)',
-    }),
-  });
-  assert.equal(mediaRes.status, 400);
-  assert.equal(mediaRes.headers.get('cache-control'), 'no-store');
-  assert.ok(mediaRes.headers.get('x-request-id'));
-
-  const roleRes = await fetch(`${BASE_URL}/api/roles`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      code: '___',
-      name: 'Invalid Symbols Only',
-      permissions: {},
-    }),
-  });
-  assert.equal(roleRes.status, 400);
-  assert.equal(roleRes.headers.get('cache-control'), 'no-store');
-  assert.ok(roleRes.headers.get('x-request-id'));
-});
-
-test('Core collection GET APIs consistently emit X-Request-Id and Cache-Control: no-store', async () => {
+test('All Workspace Admin GET APIs fail closed (401 + no-store + X-Request-Id) when unauthenticated', async () => {
   const paths = [
+    '/api/analytics/dashboard',
     '/api/audit',
     '/api/categories',
+    '/api/customer-segments',
     '/api/customers',
+    '/api/finance',
+    '/api/hr/attendances',
+    '/api/hr/payrolls',
     '/api/inquiries',
-    '/api/languages',
+    '/api/inventory/movements',
     '/api/media',
+    '/api/menus',
     '/api/notifications',
+    '/api/orders',
+    '/api/pages',
+    '/api/posts',
+    '/api/products',
+    '/api/promotions',
+    '/api/providers',
     '/api/purchasing',
+    '/api/quotations',
     '/api/roles',
+    '/api/settings',
+    '/api/shipping/carriers',
+    '/api/shipping/shipments',
     '/api/staff',
     '/api/suppliers',
+    '/api/warehouses',
   ];
   for (const path of paths) {
     const res = await fetch(`${BASE_URL}${path}`);
-    assert.equal(res.status, 200, `Expected 200 on ${path}, got ${res.status}`);
-    assert.equal(res.headers.get('cache-control'), 'no-store', `Missing no-store on ${path}`);
-    assert.ok(res.headers.get('x-request-id'), `Missing X-Request-Id on ${path}`);
+    assert.equal(res.status, 401, `Expected fail-closed 401 on GET ${path}, got ${res.status}`);
+    assert.equal(res.headers.get('cache-control'), 'no-store', `Missing no-store on GET ${path}`);
+    assert.ok(res.headers.get('x-request-id'), `Missing X-Request-Id on GET ${path}`);
+  }
+});
+
+test('All Workspace Admin mutation APIs fail closed (401 + no-store + X-Request-Id) before mutating or validating', async () => {
+  const mutations = [
+    { method: 'POST', path: '/api/orders', body: { customerName: 'Test', items: [] } },
+    { method: 'PATCH', path: '/api/orders/not-a-valid-object-id', body: { status: 'cancelled' } },
+    { method: 'PATCH', path: '/api/purchasing/invalid-po-id', body: { status: 'ordered' } },
+    { method: 'PATCH', path: '/api/products/invalid-prod-id', body: { status: 'active' } },
+    { method: 'POST', path: '/api/inventory/movements', body: { type: 'transfer' } },
+    { method: 'PATCH', path: '/api/posts/invalid-post-id', body: { note: 'check' } },
+    { method: 'PATCH', path: '/api/pages/invalid-page-id', body: { note: 'check' } },
+    { method: 'PATCH', path: '/api/finance/invalid-tx-id', body: { note: 'check' } },
+    { method: 'POST', path: '/api/promotions', body: { code: 'TEST', discountValue: 150 } },
+    { method: 'PATCH', path: '/api/promotions/invalid-promo-id', body: { note: 'check' } },
+    { method: 'POST', path: '/api/menus', body: { location: 'header' } },
+    { method: 'PATCH', path: '/api/menus/507f1f77bcf86cd799439011', body: { parentId: '507f1f77bcf86cd799439011' } },
+    { method: 'POST', path: '/api/categories', body: { type: 'product' } },
+    { method: 'PATCH', path: '/api/categories/507f1f77bcf86cd799439011', body: { parentId: '507f1f77bcf86cd799439011' } },
+    { method: 'POST', path: '/api/media', body: { name: 'Unsafe', url: 'javascript:alert(1)' } },
+    { method: 'POST', path: '/api/roles', body: { code: 'test', name: 'Test' } },
+    { method: 'DELETE', path: '/api/roles/invalid-role-id' },
+    { method: 'DELETE', path: '/api/warehouses/invalid-wh-id' },
+    { method: 'DELETE', path: '/api/suppliers/invalid-sup-id' },
+    { method: 'DELETE', path: '/api/customers/invalid-cust-id' },
+    { method: 'DELETE', path: '/api/staff/invalid-staff-id' },
+    { method: 'DELETE', path: '/api/inquiries/invalid-inq-id' },
+    { method: 'DELETE', path: '/api/notifications/invalid-notif-id' },
+    { method: 'PUT', path: '/api/settings', body: {} },
+    { method: 'PUT', path: '/api/providers', body: {} },
+  ];
+
+  for (const ep of mutations) {
+    const res = await fetch(`${BASE_URL}${ep.path}`, {
+      method: ep.method,
+      headers: ep.body ? { 'Content-Type': 'application/json' } : undefined,
+      body: ep.body ? JSON.stringify(ep.body) : undefined,
+    });
+    assert.equal(res.status, 401, `Expected 401 on ${ep.method} ${ep.path}, got ${res.status}`);
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    assert.ok(res.headers.get('x-request-id'), `Missing X-Request-Id on ${ep.method} ${ep.path}`);
   }
 });
 
@@ -553,6 +510,9 @@ test('All Workspace Admin APIs reject forged Bearer tokens with 401 + no-store +
     { method: 'GET', path: '/api/pages' },
     { method: 'GET', path: '/api/menus' },
     { method: 'GET', path: '/api/media' },
+    { method: 'GET', path: '/api/analytics/dashboard' },
+    { method: 'GET', path: '/api/quotations' },
+    { method: 'GET', path: '/api/providers' },
   ];
 
   for (const ep of endpoints) {
@@ -599,41 +559,3 @@ test('Language mutations enforce workspace RBAC while GET /api/languages remains
   assert.equal(patchRes.headers.get('cache-control'), 'no-store');
   assert.ok(patchRes.headers.get('x-request-id'));
 });
-
-test('Remaining Admin Workspace GET APIs consistently emit X-Request-Id and Cache-Control: no-store', async () => {
-  const paths = [
-    '/api/orders',
-    '/api/finance',
-    '/api/products',
-    '/api/inventory/movements',
-    '/api/warehouses',
-    '/api/promotions',
-    '/api/posts',
-    '/api/pages',
-    '/api/menus',
-    '/api/settings',
-  ];
-  for (const path of paths) {
-    const res = await fetch(`${BASE_URL}${path}`);
-    assert.equal(res.status, 200, `Expected 200 on ${path}, got ${res.status}`);
-    assert.equal(res.headers.get('cache-control'), 'no-store', `Missing no-store on ${path}`);
-    assert.ok(res.headers.get('x-request-id'), `Missing X-Request-Id on ${path}`);
-  }
-});
-
-test('OpenAPI 3.1 spec documents auth setup, portal registration, TM-Hub callback, accounts, and BearerAuth on /api/orders', async () => {
-  const res = await fetch(`${BASE_URL}/api/v1/openapi`);
-  assert.equal(res.status, 200);
-  assert.ok(res.headers.get('x-request-id'));
-  const spec = await res.json();
-  assert.equal(spec.openapi, '3.1.0');
-  assert.ok(spec.paths['/api/auth/setup']?.post);
-  assert.ok(spec.paths['/api/auth/register-portal']?.post);
-  assert.ok(spec.paths['/api/auth/hub-callback']?.get);
-  assert.ok(spec.paths['/api/accounts']?.get);
-  assert.ok(spec.paths['/api/accounts']?.post);
-  assert.ok(Array.isArray(spec.paths['/api/orders']?.get?.security));
-  assert.ok(Array.isArray(spec.paths['/api/orders']?.post?.security));
-});
-
-

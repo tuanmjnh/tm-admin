@@ -89,7 +89,7 @@ export async function PUT(req: NextRequest) {
       updatedBy: guard.user?.email || 'bootstrap-admin',
     });
 
-    if (!result.connected) {
+    if (!result.item) {
       return NextResponse.json(
         {
           connected: false,
@@ -101,7 +101,13 @@ export async function PUT(req: NextRequest) {
     }
 
     return NextResponse.json(
-      { ok: true, item: result.item, requestId },
+      {
+        ok: true,
+        connected: result.connected,
+        persisted: result.connected ? 'database' : 'session',
+        item: result.item,
+        requestId,
+      },
       { status: 200, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   } catch (err) {

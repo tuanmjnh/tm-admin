@@ -31,22 +31,11 @@ interface AuthContextValue {
   can: (moduleName: string, action: string) => boolean;
   authenticated: boolean;
   loading: boolean;
-  setupRequired: boolean;
-  passcodeConfigured: boolean;
   hubConfigured: boolean;
-  hubLoginUrl: string | null;
   getAuthHeader: () => Record<string, string>;
   refreshStatus: () => Promise<void>;
   login: (identifier: string, password: string) => Promise<AuthResult>;
   verifyTotp: (code: string, pendingTotpToken: string) => Promise<AuthResult>;
-  setupAdmin: (email: string, displayName: string, password: string) => Promise<AuthResult>;
-  registerPortal: (payload: {
-    email: string;
-    displayName: string;
-    password: string;
-    role: 'customer' | 'supplier';
-    linkedEntityCode?: string;
-  }) => Promise<AuthResult>;
   refreshSession: () => Promise<boolean>;
   logout: () => Promise<void>;
 }
@@ -116,10 +105,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [permissions, setPermissions] = useState<ClientPermissionMatrix>({});
   const [loading, setLoading] = useState<boolean>(true);
-  const [setupRequired, setSetupRequired] = useState<boolean>(false);
-  const [passcodeConfigured, setPasscodeConfigured] = useState<boolean>(false);
   const [hubConfigured, setHubConfigured] = useState<boolean>(false);
-  const [hubLoginUrl, setHubLoginUrl] = useState<string | null>(null);
 
   const updateSessionToken = useCallback((nextToken: string | null) => {
     setClientAuthToken(nextToken);
@@ -144,10 +130,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
       if (!res.ok) return;
       const data = await res.json();
-      setSetupRequired(Boolean(data.setupRequired));
-      setPasscodeConfigured(Boolean(data.passcodeConfigured));
       setHubConfigured(Boolean(data.hubConfigured));
-      setHubLoginUrl(typeof data.hubLoginUrl === 'string' ? data.hubLoginUrl : null);
       if (data.authenticated && data.user) {
         setUser(data.user as AuthUser);
         setPermissions(
@@ -183,10 +166,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (!res.ok || cancelled) return;
         const data = await res.json();
         if (cancelled) return;
-        setSetupRequired(Boolean(data.setupRequired));
-        setPasscodeConfigured(Boolean(data.passcodeConfigured));
         setHubConfigured(Boolean(data.hubConfigured));
-        setHubLoginUrl(typeof data.hubLoginUrl === 'string' ? data.hubLoginUrl : null);
         if (data.authenticated && data.user) {
           if (persistedToken) {
             setToken(persistedToken);
@@ -243,7 +223,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             ? (data.permissions as ClientPermissionMatrix)
             : {}
         );
-        setSetupRequired(false);
         return { ok: true, homeRoute: data.homeRoute as '/' | '/portal' | '/supplier' };
       } catch {
         return { ok: false, error: 'Unable to reach authentication service' };
@@ -272,61 +251,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             ? (data.permissions as ClientPermissionMatrix)
             : {}
         );
-        setSetupRequired(false);
         return { ok: true, homeRoute: data.homeRoute as '/' | '/portal' | '/supplier' };
       } catch {
         return { ok: false, error: 'Unable to verify 2FA code' };
-      }
-    },
-    [updateSessionToken]
-  );
-
-  const setupAdmin = useCallback(
-    async (email: string, displayName: string, password: string): Promise<AuthResult> => {
-      try {
-        const res = await fetch('/api/auth/setup', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email, displayName, password }),
-        });
-        const data = await res.json();
-        if (!res.ok || !data?.ok || !data.token || !data.user) {
-          return { ok: false, error: data?.error || 'Setup failed' };
-        }
-        updateSessionToken(data.token as string);
-        setUser(data.user as AuthUser);
-        setSetupRequired(false);
-        return { ok: true, homeRoute: '/' };
-      } catch {
-        return { ok: false, error: 'Unable to complete admin setup' };
-      }
-    },
-    [updateSessionToken]
-  );
-
-  const registerPortal = useCallback(
-    async (payload: {
-      email: string;
-      displayName: string;
-      password: string;
-      role: 'customer' | 'supplier';
-      linkedEntityCode?: string;
-    }): Promise<AuthResult> => {
-      try {
-        const res = await fetch('/api/auth/register-portal', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-        const data = await res.json();
-        if (!res.ok || !data?.ok || !data.token || !data.user) {
-          return { ok: false, error: data?.error || 'Registration failed' };
-        }
-        updateSessionToken(data.token as string);
-        setUser(data.user as AuthUser);
-        return { ok: true, homeRoute: data.homeRoute as '/portal' | '/supplier' };
-      } catch {
-        return { ok: false, error: 'Unable to register portal account' };
       }
     },
     [updateSessionToken]
@@ -395,16 +322,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       can,
       authenticated: Boolean(user),
       loading,
-      setupRequired,
-      passcodeConfigured,
       hubConfigured,
-      hubLoginUrl,
       getAuthHeader,
       refreshStatus,
       login,
       verifyTotp,
-      setupAdmin,
-      registerPortal,
       refreshSession,
       logout,
     }),
@@ -413,16 +335,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       permissions,
       can,
       loading,
-      setupRequired,
-      passcodeConfigured,
       hubConfigured,
-      hubLoginUrl,
       getAuthHeader,
       refreshStatus,
       login,
       verifyTotp,
-      setupAdmin,
-      registerPortal,
       refreshSession,
       logout,
     ]

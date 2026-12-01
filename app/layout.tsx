@@ -34,7 +34,7 @@ function resolveMetadataBase(): URL {
       // Fallback below
     }
   }
-  const port = process.env.PORT?.trim() || '5003';
+  const port = process.env.PORT?.trim() || '3000';
   return new URL(`http://localhost:${port}`);
 }
 

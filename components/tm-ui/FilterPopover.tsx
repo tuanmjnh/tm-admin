@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { Filter } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 
 export interface FilterPopoverProps {
@@ -38,23 +39,23 @@ export function FilterPopover({
       <div className={cn(popover ? 'block' : 'md:hidden')}>
         <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger asChild>
-            <button
-              type="button"
+            <Button
+              variant="outline"
+              size="md"
               title={label}
               aria-label={label}
               className={cn(
-                'inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] px-2.5 text-xs font-normal text-slate-700 transition-colors hover:bg-[var(--tm-surface-subtle)] dark:text-slate-200',
                 activeCount > 0 && 'border-indigo-500/40 text-indigo-600 dark:text-indigo-300'
               )}
             >
-              <Filter className="h-3.5 w-3.5" />
+              <Filter />
               <span>{label}</span>
               {activeCount > 0 && (
                 <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-indigo-500/15 px-1 font-mono text-[10px] text-indigo-600 dark:text-indigo-300">
                   {activeCount}
                 </span>
               )}
-            </button>
+            </Button>
           </PopoverTrigger>
           <PopoverContent align="end" className="w-72 space-y-3 p-3">
             <div className="flex items-center justify-between border-b border-[var(--tm-hairline)] pb-2">
