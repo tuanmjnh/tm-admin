@@ -8,7 +8,16 @@ const __dirname = path.dirname(__filename);
 
 export default defineConfig([
     {
-        ignores: ["nuxt4-cms-main/**", ".next/**"],
+        ignores: [
+            "nuxt4-cms-main/**",
+            ".next/**",
+            ".open-next/**",
+            ".wrangler/**",
+            ".vercel/**",
+            ".netlify/**",
+            "out/**",
+            "next-env.d.ts",
+        ],
     },
     {
         extends: [...next],

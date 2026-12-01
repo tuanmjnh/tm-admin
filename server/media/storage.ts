@@ -1,6 +1,7 @@
 import 'server-only';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { resolveProviderRuntime } from '@/server/providers/runtime';
@@ -10,7 +11,17 @@ import type {
   MediaResourceType,
 } from '@/server/models/MediaAsset';
 
-export const LOCAL_UPLOADS_ROOT = path.resolve(process.cwd(), 'storage', 'uploads');
+const IS_SERVERLESS_RUNTIME = Boolean(
+  process.env.VERCEL ||
+    process.env.NETLIFY ||
+    process.env.CF_PAGES ||
+    process.env.WORKERS_CI ||
+    process.env.AWS_LAMBDA_FUNCTION_NAME
+);
+
+export const LOCAL_UPLOADS_ROOT = IS_SERVERLESS_RUNTIME
+  ? path.resolve(os.tmpdir(), 'tm-admin-uploads')
+  : path.resolve(process.cwd(), 'storage', 'uploads');
 
 export const ALLOWED_MEDIA_FOLDERS: readonly MediaFolder[] = [
   'products',
@@ -437,14 +448,19 @@ export async function saveLocalUpload(params: {
   if (!targetDir.startsWith(LOCAL_UPLOADS_ROOT + path.sep)) {
     throw new Error('Invalid local storage directory');
   }
-  await fs.mkdir(targetDir, { recursive: true });
-
   const fullPath = path.resolve(targetDir, fileName);
   if (!fullPath.startsWith(LOCAL_UPLOADS_ROOT + path.sep)) {
     throw new Error('Invalid local storage path');
   }
 
-  await fs.writeFile(fullPath, params.buffer);
+  try {
+    await fs.mkdir(targetDir, { recursive: true });
+    await fs.writeFile(fullPath, params.buffer);
+  } catch {
+    throw new Error(
+      'Môi trường serverless không hỗ trợ lưu tệp cục bộ bền vững. Vui lòng dùng Cloudinary hoặc S3 / Cloudflare R2 tại Lưu trữ & Tích hợp.'
+    );
+  }
 
   const checksum = crypto.createHash('sha256').update(params.buffer).digest('hex');
   const dims =

@@ -25,5 +25,14 @@
     }
   },
   "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],
-  "exclude": ["node_modules", "open-next.config.ts", "nuxt4-cms-main"]
+  "exclude": [
+    "node_modules",
+    ".open-next",
+    ".wrangler",
+    ".vercel",
+    ".netlify",
+    "out",
+    "open-next.config.ts",
+    "nuxt4-cms-main"
+  ]
 }

@@ -21,7 +21,7 @@ Hệ thống quản trị doanh nghiệp, thương mại đa kênh, nội dung �
 
 ## Tổng quan kiến trúc
 
-- **Độc lập hoàn toàn (Standalone)**: `TM-Admin` chạy trên Next.js Node.js Server Runtime (`output: 'standalone'`), không phụ thuộc vào `TM-Site` và không sử dụng static export.
+- **Độc lập hoàn toàn**: `TM-Admin` chạy trên Next.js 15 App Router (Node.js Runtime), tương thích chạy local với `pnpm`, mặc định trên Google AI Studio (`bun`), và triển khai ổn định trên **Vercel**, **Netlify** và **Cloudflare Workers (OpenNext)**.
 - **Kết nối dữ liệu**: Sử dụng MongoDB thông qua Mongoose singleton ở phía server (`server/db/mongodb.ts`). Khi chưa cấu hình `MONGODB_URI`, các API `GET` nội bộ trả về trạng thái fallback an toàn (`{ connected: false, items: [] }`) và các API ghi trả về `503` để giao diện vẫn khởi chạy được mà không bị crash.
 - **Đa ngôn ngữ & Multi-tenant**: Hỗ trợ cấu hình ngôn ngữ động (`Record<string, string>`), đa tiền tệ, và nhận diện thương hiệu theo tenant (`TM_TENANT_CODE`, tài nguyên tĩnh tại `public/tenants/<code/>`).
 - **Tích hợp hệ sinh thái**:
@@ -117,14 +117,15 @@ tm-admin/
 
 ### 1. Yêu cầu môi trường
 
-- **Node.js** `>= 20` (hoặc **Bun** nếu dùng `bun.lock`)
-- **MongoDB** (MongoDB Atlas hoặc MongoDB server)
+- **Node.js** `>= 20.9` (khuyến nghị Node.js `22 LTS`)
+- **pnpm** (khi phát triển local), **bun** (mặc định trên AI Studio) hoặc **npm**
+- **MongoDB** (local `mongodb://127.0.0.1:27017` hoặc MongoDB Atlas `mongodb+srv://...`)
 
 ### 2. Cài đặt dependencies
 
 ```bash
-npm install
-# hoặc: bun install
+pnpm install
+# hoặc trên AI Studio: bun install (mặc định) / npm install
 ```
 
 ### 3. Cấu hình biến môi trường
@@ -138,17 +139,27 @@ cp .env.example .env.local
 ### 4. Chạy môi trường phát triển (Development)
 
 ```bash
-npm run dev
+pnpm dev
+# hoặc cổng 5003: pnpm run dev:local
 ```
 
-Mở trình duyệt tại `http://localhost:3000`.
+Mở trình duyệt tại `http://localhost:3000` (hoặc `http://localhost:5003`).
 
-### 5. Build & Chạy Production
+### 5. Build & Triển khai (Vercel / Netlify / Cloudflare)
 
-```bash
-npm run build
-npm run start
-```
+- **Vercel**: Kết nối repository Git và giữ cấu hình mặc định (`vercel.json` tự nhận diện `pnpm`/`npm`).
+- **Netlify**: Sử dụng `netlify.toml` (Node 22 + `@netlify/plugin-nextjs`, lệnh build `npm run build`).
+- **Cloudflare Workers (OpenNext)**:
+  ```bash
+  pnpm run cf-build
+  pnpm run preview   # kiểm thử cục bộ trên Wrangler
+  pnpm run deploy    # triển khai lên Cloudflare Workers
+  ```
+- **Self-hosted Node.js**:
+  ```bash
+  pnpm run build
+  pnpm run start
+  ```
 
 ---
 

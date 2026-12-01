@@ -33,7 +33,11 @@ function safeTenantAssetExists(tenantCode: string, filename: string): boolean {
   const resolvedFile = path.resolve(tenantDir, filename);
   if (!resolvedFile.startsWith(tenantDir + path.sep)) return false;
 
-  return fs.existsSync(resolvedFile);
+  try {
+    return fs.existsSync(resolvedFile);
+  } catch {
+    return false;
+  }
 }
 
 function resolveSingleAsset(
@@ -69,8 +73,14 @@ function readBrandJson(tenantCode: string): Partial<TenantBrandMeta> {
 export function getTenantBranding(rawTenantCode?: string): ResolvedTenantBranding {
   const { tenantCode, valid } = resolveTenantCode(rawTenantCode);
   const tenantFolder = path.resolve(TENANTS_BASE_DIR, tenantCode);
-  const tenantDirExists =
-    tenantFolder.startsWith(TENANTS_BASE_DIR + path.sep) && fs.existsSync(tenantFolder);
+  let tenantDirExists = false;
+  if (tenantFolder.startsWith(TENANTS_BASE_DIR + path.sep)) {
+    try {
+      tenantDirExists = fs.existsSync(tenantFolder);
+    } catch {
+      tenantDirExists = false;
+    }
+  }
 
   const effectiveTenant = tenantDirExists ? tenantCode : 'default';
 

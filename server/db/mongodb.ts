@@ -158,7 +158,13 @@ function extractUriMetadata(uri: string): {
 function probeTcpReachable(host: string, port: number, timeoutMs: number): Promise<boolean> {
   return new Promise((resolve) => {
     let settled = false;
-    const socket = net.createConnection({ host, port });
+    let socket: net.Socket;
+    try {
+      socket = net.createConnection({ host, port });
+    } catch {
+      resolve(false);
+      return;
+    }
 
     const finish = (reachable: boolean) => {
       if (settled) return;
@@ -308,8 +314,16 @@ export async function getMongoConnection(): Promise<Connection | null> {
   const resolvedDbName = envDbName || meta.dbNameFromUri;
   const manager = getMongoManager();
 
+  const isServerless = Boolean(
+    process.env.VERCEL ||
+      process.env.NETLIFY ||
+      process.env.CF_PAGES ||
+      process.env.WORKERS_CI ||
+      process.env.AWS_LAMBDA_FUNCTION_NAME
+  );
+
   const conn = await manager.get(uri, resolvedDbName, POOL_NAME, {
-    maxPoolSize: 10,
+    maxPoolSize: isServerless ? 3 : 10,
     serverSelectionTimeoutMS: 10_000,
     socketTimeoutMS: 20_000,
     connectTimeoutMS: 10_000,

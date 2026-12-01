@@ -8,6 +8,12 @@ const nextConfig: NextConfig = {
   typescript: {
     ignoreBuildErrors: false,
   },
+  outputFileTracingIncludes: {
+    '/privacy': ['./content/legal/**/*'],
+    '/privacy-policy': ['./content/legal/**/*'],
+    '/terms': ['./content/legal/**/*'],
+    '/terms-of-service': ['./content/legal/**/*'],
+  },
   // Allow access to remote image placeholder.
   images: {
     remotePatterns: [
