@@ -7,10 +7,12 @@ import {
   loadCompatSystemConfig,
 } from '@/server/db/legacyCompat';
 import { getAccountModel } from '@/server/models/Account';
+import { getAttendanceModel } from '@/server/models/Attendance';
 import { getAuditLogModel } from '@/server/models/AuditLog';
 import { getCategoryModel } from '@/server/models/Category';
 import { getCompanyModel } from '@/server/models/Company';
 import { getCustomerModel } from '@/server/models/Customer';
+import { getCustomerSegmentModel } from '@/server/models/CustomerSegment';
 import { getFinanceTransactionModel } from '@/server/models/FinanceTransaction';
 import { getInquiryModel } from '@/server/models/Inquiry';
 import { getLanguageModel } from '@/server/models/Language';
@@ -18,11 +20,16 @@ import { getMediaAssetModel } from '@/server/models/MediaAsset';
 import { getMenuItemModel } from '@/server/models/MenuItem';
 import { getNotificationModel } from '@/server/models/Notification';
 import { getOrderModel } from '@/server/models/Order';
+import { getPayrollModel } from '@/server/models/Payroll';
 import { getPostModel } from '@/server/models/Post';
 import { getProductModel } from '@/server/models/Product';
 import { getPromotionModel } from '@/server/models/Promotion';
+import { getProviderConfigModel } from '@/server/models/ProviderConfig';
 import { getPurchaseOrderModel } from '@/server/models/PurchaseOrder';
+import { getQuotationModel } from '@/server/models/Quotation';
 import { getRoleModel } from '@/server/models/Role';
+import { getShipmentModel } from '@/server/models/Shipment';
+import { getShippingCarrierModel } from '@/server/models/ShippingCarrier';
 import { getStaffModel } from '@/server/models/Staff';
 import { getStaticPageModel } from '@/server/models/StaticPage';
 import { getStockMovementModel } from '@/server/models/StockMovement';
@@ -43,7 +50,11 @@ const maintenanceActionSchema = z.object({
 const MAPPED_COLLECTION_NAMES = new Set([
   'products',
   'orders',
+  'quotations',
+  'shipping_carriers',
+  'shipments',
   'customers',
+  'customer_segments',
   'suppliers',
   'purchase_orders',
   'warehouses',
@@ -51,6 +62,8 @@ const MAPPED_COLLECTION_NAMES = new Set([
   'finance_transactions',
   'promotions',
   'staff',
+  'attendances',
+  'payrolls',
   'roles',
   'accounts',
   'posts',
@@ -66,7 +79,7 @@ const MAPPED_COLLECTION_NAMES = new Set([
   'system_configs',
   'languages',
   'revoked_sessions',
-  'app_providers',
+  'provider_configs',
 ]);
 
 /**
@@ -108,7 +121,11 @@ export async function GET(req: NextRequest) {
       Promise.all([
         Product.countDocuments({}),
         getOrderModel(conn).countDocuments({}),
+        getQuotationModel(conn).countDocuments({}),
+        getShippingCarrierModel(conn).countDocuments({}),
+        getShipmentModel(conn).countDocuments({}),
         getCustomerModel(conn).countDocuments({}),
+        getCustomerSegmentModel(conn).countDocuments({}),
         getSupplierModel(conn).countDocuments({}),
         getPurchaseOrderModel(conn).countDocuments({}),
         getWarehouseModel(conn).countDocuments({}),
@@ -116,6 +133,8 @@ export async function GET(req: NextRequest) {
         getFinanceTransactionModel(conn).countDocuments({}),
         getPromotionModel(conn).countDocuments({}),
         getStaffModel(conn).countDocuments({}),
+        getAttendanceModel(conn).countDocuments({}),
+        getPayrollModel(conn).countDocuments({}),
         getRoleModel(conn).countDocuments({}),
         getAccountModel(conn).countDocuments({}),
         getPostModel(conn).countDocuments({}),
@@ -125,6 +144,7 @@ export async function GET(req: NextRequest) {
         getMediaAssetModel(conn).countDocuments({}),
         getInquiryModel(conn).countDocuments({}),
         getNotificationModel(conn).countDocuments({}),
+        getProviderConfigModel(conn).countDocuments({}),
         getAuditLogModel(conn).countDocuments({}),
       ]),
       Product.countDocuments({ stock: { $lte: 0 }, status: 'active' }),
@@ -157,24 +177,31 @@ export async function GET(req: NextRequest) {
     const collections = [
       { key: 'products', count: counts[0] },
       { key: 'orders', count: counts[1] },
-      { key: 'customers', count: counts[2] },
-      { key: 'suppliers', count: counts[3] },
-      { key: 'purchase_orders', count: counts[4] },
-      { key: 'warehouses', count: counts[5] },
-      { key: 'stock_movements', count: counts[6] },
-      { key: 'finance_transactions', count: counts[7] },
-      { key: 'promotions', count: counts[8] },
-      { key: 'staff', count: counts[9] },
-      { key: 'roles', count: counts[10] },
-      { key: 'accounts', count: counts[11] },
-      { key: 'posts', count: counts[12] },
-      { key: 'static_pages', count: counts[13] },
-      { key: 'categories', count: counts[14] },
-      { key: 'menu_items', count: counts[15] },
-      { key: 'media_assets', count: counts[16] },
-      { key: 'inquiries', count: counts[17] },
-      { key: 'notifications', count: counts[18] },
-      { key: 'audit_logs', count: counts[19] },
+      { key: 'quotations', count: counts[2] },
+      { key: 'shipping_carriers', count: counts[3] },
+      { key: 'shipments', count: counts[4] },
+      { key: 'customers', count: counts[5] },
+      { key: 'customer_segments', count: counts[6] },
+      { key: 'suppliers', count: counts[7] },
+      { key: 'purchase_orders', count: counts[8] },
+      { key: 'warehouses', count: counts[9] },
+      { key: 'stock_movements', count: counts[10] },
+      { key: 'finance_transactions', count: counts[11] },
+      { key: 'promotions', count: counts[12] },
+      { key: 'staff', count: counts[13] },
+      { key: 'attendances', count: counts[14] },
+      { key: 'payrolls', count: counts[15] },
+      { key: 'roles', count: counts[16] },
+      { key: 'accounts', count: counts[17] },
+      { key: 'posts', count: counts[18] },
+      { key: 'static_pages', count: counts[19] },
+      { key: 'categories', count: counts[20] },
+      { key: 'menu_items', count: counts[21] },
+      { key: 'media_assets', count: counts[22] },
+      { key: 'inquiries', count: counts[23] },
+      { key: 'notifications', count: counts[24] },
+      { key: 'provider_configs', count: counts[25] },
+      { key: 'audit_logs', count: counts[26] },
     ];
 
     const totalDocuments = collections.reduce((acc, c) => acc + c.count, 0);

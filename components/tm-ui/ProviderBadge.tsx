@@ -20,7 +20,6 @@ import {
   Mail,
   Send,
   Server,
-  ShieldCheck,
   Sparkles,
   Terminal,
   UploadCloud,
@@ -66,7 +65,6 @@ const PROVIDER_ACCENTS: Record<string, string> = {
   'infra:mailgun': '#C22026',
   'infra:postmark': '#FFDE00',
   'infra:vapid': '#8B5CF6',
-  'infra:tm_hub': '#4F46E5',
 };
 
 function renderProviderGlyph(key: string, className: string) {
@@ -128,8 +126,6 @@ function renderProviderGlyph(key: string, className: string) {
       return <Send className={className} />;
     case 'infra:vapid':
       return <Bell className={className} />;
-    case 'infra:tm_hub':
-      return <ShieldCheck className={className} />;
     default:
       return <Box className={className} />;
   }

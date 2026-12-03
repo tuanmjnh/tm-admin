@@ -32,8 +32,30 @@ export function invalidateWorkspaceAuthCache(): void {
 }
 
 export async function isWorkspaceAuthEnforced(): Promise<boolean> {
-  // TM-Admin enforces authenticated TM-Hub sessions on all workspace endpoints (fail-closed)
+  // TM-Admin enforces authenticated standalone MongoDB sessions on all workspace endpoints (fail-closed)
   return true;
+}
+
+const MUTATION_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+function isCrossOriginCookieMutation(req: NextRequest): boolean {
+  if (!MUTATION_METHODS.has(req.method.toUpperCase())) return false;
+  // Bearer-authenticated API calls are not vulnerable to ambient-cookie CSRF
+  const authHeader = req.headers.get('authorization') || '';
+  if (authHeader.startsWith('Bearer ')) return false;
+  const originHeader = req.headers.get('origin')?.trim();
+  if (!originHeader) return false;
+  const host = (req.headers.get('x-forwarded-host') || req.headers.get('host') || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  if (!host) return false;
+  try {
+    const parsedOrigin = new URL(originHeader);
+    return parsedOrigin.host.toLowerCase() !== host;
+  } catch {
+    return true;
+  }
 }
 
 /**
@@ -41,6 +63,15 @@ export async function isWorkspaceAuthEnforced(): Promise<boolean> {
  * and returns the authenticated user or a 401 response.
  */
 export async function requireAuthenticatedUser(req: NextRequest): Promise<GuardResult> {
+  if (isCrossOriginCookieMutation(req)) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: 'Cross-origin cookie mutation rejected' },
+        { status: 403, headers: NO_STORE_HEADERS }
+      ),
+    };
+  }
   const user = await getAuthenticatedUserVerified(req);
   if (!user) {
     return {
@@ -51,6 +82,52 @@ export async function requireAuthenticatedUser(req: NextRequest): Promise<GuardR
       ),
     };
   }
+  return { ok: true, user };
+}
+
+/**
+ * Verifies authentication and strictly requires `role === 'root'` (Super Administrator).
+ * All other roles (including `admin`, `staff`, `customer`, `supplier`) are rejected with 403.
+ */
+export async function requireRootUser(
+  req: NextRequest,
+  requestId?: string
+): Promise<GuardResult> {
+  const headers: Record<string, string> = requestId
+    ? { ...NO_STORE_HEADERS, 'X-Request-Id': requestId }
+    : NO_STORE_HEADERS;
+
+  if (isCrossOriginCookieMutation(req)) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: 'Cross-origin cookie mutation rejected' },
+        { status: 403, headers }
+      ),
+    };
+  }
+
+  const user = await getAuthenticatedUserVerified(req);
+  if (!user) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: 'Authentication required' },
+        { status: 401, headers }
+      ),
+    };
+  }
+
+  if (user.role !== 'root') {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: 'Forbidden: root permission required' },
+        { status: 403, headers }
+      ),
+    };
+  }
+
   return { ok: true, user };
 }
 
@@ -70,7 +147,12 @@ export async function requirePermission(
     return {
       ok: false,
       response: NextResponse.json(
-        { error: 'Forbidden: insufficient permissions' },
+        {
+          error:
+            action === 'delete'
+              ? 'Forbidden: only root accounts can permanently delete data'
+              : 'Forbidden: insufficient permissions',
+        },
         { status: 403, headers: NO_STORE_HEADERS }
       ),
     };
@@ -79,7 +161,7 @@ export async function requirePermission(
 }
 
 /**
- * Enforces TM-Hub session authentication (401) and DB-backed RBAC (403) on Admin Workspace APIs.
+ * Enforces standalone session authentication (401) and DB-backed RBAC (403) on Admin Workspace APIs.
  * Strictly fail-closed with no unauthenticated preview bypass.
  */
 export async function requireWorkspacePermission(
@@ -91,6 +173,16 @@ export async function requireWorkspacePermission(
   const headers: Record<string, string> = requestId
     ? { ...NO_STORE_HEADERS, 'X-Request-Id': requestId }
     : NO_STORE_HEADERS;
+
+  if (isCrossOriginCookieMutation(req)) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: 'Cross-origin cookie mutation rejected' },
+        { status: 403, headers }
+      ),
+    };
+  }
 
   const user = await getAuthenticatedUserVerified(req);
   if (!user) {
@@ -108,7 +200,12 @@ export async function requireWorkspacePermission(
     return {
       ok: false,
       response: NextResponse.json(
-        { error: 'Forbidden: insufficient permissions' },
+        {
+          error:
+            action === 'delete'
+              ? 'Forbidden: only root accounts can permanently delete data'
+              : 'Forbidden: insufficient permissions',
+        },
         { status: 403, headers }
       ),
     };
@@ -136,7 +233,7 @@ export function verifyServiceKey(req: NextRequest): boolean {
 /**
  * Protects /api/v1/service/* endpoints. Accepts either:
  * 1) Server-to-server `X-Service-Key` matching `process.env.TM_ADMIN_SERVICE_KEY`, OR
- * 2) Authenticated `admin` Bearer/cookie session token.
+ * 2) Authenticated `root` or `admin` Bearer/cookie session token.
  */
 export async function requireAdminOrServiceKey(req: NextRequest): Promise<ServiceGuardResult> {
   if (verifyServiceKey(req)) {
@@ -154,7 +251,7 @@ export async function requireAdminOrServiceKey(req: NextRequest): Promise<Servic
     };
   }
 
-  if (user.role !== 'admin') {
+  if (user.role !== 'root' && user.role !== 'admin') {
     return {
       ok: false,
       response: NextResponse.json(

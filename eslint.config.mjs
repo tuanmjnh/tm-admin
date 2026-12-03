@@ -17,6 +17,7 @@ export default defineConfig([
             ".netlify/**",
             "out/**",
             "next-env.d.ts",
+            "open-next.config.ts",
         ],
     },
     {

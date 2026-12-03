@@ -35,52 +35,38 @@ test('Live Health API returns ok without leaking secrets', async () => {
   assert.ok(data.database === 'connected' || data.database === 'unconfigured');
 });
 
-test('Auth status endpoint returns safe public metadata', async () => {
+test('Auth status endpoint returns standalone public metadata without leaking secrets', async () => {
   const res = await fetch(`${BASE_URL}/api/auth/me`);
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('cache-control'), 'no-store');
   assert.ok(res.headers.get('x-request-id'));
   const data = await res.json();
   assert.equal(data.authenticated, false);
-  assert.equal(typeof data.hubConfigured, 'boolean');
+  assert.equal(data.authMode, 'standalone');
+  assert.equal('setupRequired' in data, false);
   assert.equal('passwordHash' in data, false);
 });
 
-test('Retired local auth & OAuth callback routes return 410/403 with no-store and X-Request-Id', async () => {
-  const setupRes = await fetch(`${BASE_URL}/api/auth/setup`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      email: 'retired-setup@example.com',
-      displayName: 'Retired Setup',
-      password: 'Password123!',
-    }),
-  });
-  assert.equal(setupRes.status, 410);
-  assert.equal(setupRes.headers.get('cache-control'), 'no-store');
-  assert.ok(setupRes.headers.get('x-request-id'));
-
-  const hubCallbackRes = await fetch(`${BASE_URL}/api/auth/hub-callback`);
-  assert.equal(hubCallbackRes.status, 410);
-  assert.equal(hubCallbackRes.headers.get('cache-control'), 'no-store');
-  assert.ok(hubCallbackRes.headers.get('x-request-id'));
-
-  const regRes = await fetch(`${BASE_URL}/api/auth/register-portal`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      email: `disabled-reg-${Date.now()}@example.com`,
-      displayName: 'Test Customer',
-      password: 'Password123!',
-      role: 'customer',
-    }),
-  });
-  assert.equal(regRes.status, 403);
-  assert.equal(regRes.headers.get('cache-control'), 'no-store');
-  assert.ok(regRes.headers.get('x-request-id'));
+test('Public self-registration and legacy TM-Hub auth routes are completely removed (404)', async () => {
+  const removedRoutes = [
+    { method: 'GET', path: '/register' },
+    { method: 'POST', path: '/api/auth/register-portal' },
+    { method: 'POST', path: '/api/auth/setup' },
+    { method: 'POST', path: '/api/auth/totp' },
+    { method: 'GET', path: '/api/auth/hub-callback' },
+  ];
+  for (const ep of removedRoutes) {
+    const res = await fetch(`${BASE_URL}${ep.path}`, {
+      method: ep.method,
+      ...(ep.method === 'POST'
+        ? { headers: { 'Content-Type': 'application/json' }, body: '{}' }
+        : {}),
+    });
+    assert.equal(res.status, 404, `Expected 404 on removed ${ep.method} ${ep.path}, got ${res.status}`);
+  }
 });
 
-test('Auth API endpoints validate payloads and emit X-Request-Id + Cache-Control: no-store', async () => {
+test('Standalone auth endpoints validate payloads and emit X-Request-Id + Cache-Control: no-store', async () => {
   const loginRes = await fetch(`${BASE_URL}/api/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -89,15 +75,6 @@ test('Auth API endpoints validate payloads and emit X-Request-Id + Cache-Control
   assert.equal(loginRes.status, 400);
   assert.equal(loginRes.headers.get('cache-control'), 'no-store');
   assert.ok(loginRes.headers.get('x-request-id'));
-
-  const totpRes = await fetch(`${BASE_URL}/api/auth/totp`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ code: '12', pendingTotpToken: 'short' }),
-  });
-  assert.equal(totpRes.status, 400);
-  assert.equal(totpRes.headers.get('cache-control'), 'no-store');
-  assert.ok(totpRes.headers.get('x-request-id'));
 
   const logoutRes = await fetch(`${BASE_URL}/api/auth/logout`, { method: 'POST' });
   assert.equal(logoutRes.status, 200);
@@ -116,6 +93,8 @@ test('Protected Accounts, Maintenance & Service APIs reject unauthenticated requ
     { method: 'POST', path: '/api/accounts' },
     { method: 'DELETE', path: '/api/accounts/507f1f77bcf86cd799439011' },
     { method: 'GET', path: '/api/system/maintenance' },
+    { method: 'GET', path: '/api/system/seed' },
+    { method: 'POST', path: '/api/system/seed' },
     { method: 'GET', path: '/api/v1/service/summary' },
     { method: 'GET', path: '/api/v1/service/catalog' },
     { method: 'GET', path: '/api/v1/service/orders' },
@@ -194,13 +173,14 @@ test('OpenAPI 3.1 spec documents current platform routes and retired auth endpoi
   const spec = await res.json();
   assert.equal(spec.openapi, '3.1.0');
 
-  // Core v1 & auth routes
+  // Core v1 & standalone auth routes (zero public self-registration)
   assert.ok(spec.paths['/api/auth/login']?.post);
-  assert.ok(spec.paths['/api/auth/totp']?.post);
-  assert.equal(spec.paths['/api/auth/setup']?.post?.deprecated, true);
-  assert.equal(spec.paths['/api/auth/register-portal']?.post?.deprecated, true);
-  assert.equal(spec.paths['/api/auth/hub-callback']?.get?.deprecated, true);
-  assert.equal(spec.paths['/api/accounts']?.post?.deprecated, true);
+  assert.ok(spec.paths['/api/accounts']?.post);
+  assert.notEqual(spec.paths['/api/accounts']?.post?.deprecated, true);
+  assert.equal(spec.paths['/api/auth/setup'], undefined);
+  assert.equal(spec.paths['/api/auth/register-portal'], undefined);
+  assert.equal(spec.paths['/api/auth/totp'], undefined);
+  assert.equal(spec.paths['/api/auth/hub-callback'], undefined);
 
   // Expanded domain routes
   assert.ok(spec.paths['/api/analytics/dashboard']?.get);
@@ -222,6 +202,8 @@ test('OpenAPI 3.1 spec documents current platform routes and retired auth endpoi
   assert.ok(spec.paths['/api/v1/service/catalog']?.get);
   assert.ok(spec.paths['/api/v1/service/orders']?.get);
   assert.ok(spec.paths['/api/system/maintenance']?.get);
+  assert.ok(spec.paths['/api/system/seed']?.get);
+  assert.ok(spec.paths['/api/system/seed']?.post);
   assert.ok(Array.isArray(spec.paths['/api/orders']?.get?.security));
   assert.ok(Array.isArray(spec.paths['/api/orders']?.post?.security));
 });
@@ -559,3 +541,25 @@ test('Language mutations enforce workspace RBAC while GET /api/languages remains
   assert.equal(patchRes.headers.get('cache-control'), 'no-store');
   assert.ok(patchRes.headers.get('x-request-id'));
 });
+
+test('Seed CLI & .env.example separate Root (SEED_ROOT_*) and Admin (SEED_ADMIN_*) without hardcoded secrets', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { execFileSync } = await import('node:child_process');
+
+  const envExample = readFileSync('.env.example', 'utf8');
+  assert.match(envExample, /^SEED_ROOT_EMAIL=$/m);
+  assert.match(envExample, /^SEED_ROOT_PASSWORD=$/m);
+  assert.match(envExample, /^SEED_ADMIN_EMAIL=$/m);
+  assert.match(envExample, /^SEED_ADMIN_PASSWORD=$/m);
+
+  const helpOut = execFileSync(process.execPath, ['scripts/seed.mjs', '--help'], {
+    encoding: 'utf8',
+  });
+  assert.ok(helpOut.includes('SEED_ROOT_EMAIL'));
+  assert.ok(helpOut.includes('SEED_ROOT_PASSWORD'));
+  assert.ok(helpOut.includes('SEED_ADMIN_EMAIL'));
+  assert.ok(helpOut.includes('SEED_ADMIN_PASSWORD'));
+  assert.ok(helpOut.includes('--root-email='));
+  assert.ok(helpOut.includes('--admin-email='));
+});
+

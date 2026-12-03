@@ -90,6 +90,7 @@ export function PurchasingView({
   const [supAddress, setSupAddress] = useState('');
   const [supDebt, setSupDebt] = useState<number>(0);
   const [deleteSupplierTarget, setDeleteSupplierTarget] = useState<SupplierItem | null>(null);
+  const [cancelPoTarget, setCancelPoTarget] = useState<PurchaseOrderItem | null>(null);
 
   const poStatusMeta: Record<PurchaseOrderItem['status'], { text: string; color: string }> = {
     draft: { text: t('poStatusDraft'), color: 'text-slate-500 dark:text-slate-400' },
@@ -793,7 +794,7 @@ export function PurchasingView({
                   label: t('poCancelAction'),
                   icon: XCircle,
                   tone: 'danger',
-                  onSelect: () => void handleCancelPO(item),
+                  onSelect: () => setCancelPoTarget(item),
                 });
               }
             }
@@ -1412,6 +1413,26 @@ export function PurchasingView({
           </label>
         </div>
       </ResponsiveSlideover>
+
+      <ConfirmModal
+        open={Boolean(cancelPoTarget)}
+        onClose={() => setCancelPoTarget(null)}
+        onConfirm={() => {
+          if (!cancelPoTarget) return;
+          const target = cancelPoTarget;
+          setCancelPoTarget(null);
+          void handleCancelPO(target);
+        }}
+        variant="warning"
+        icon={XCircle}
+        title={t('poCancelAction')}
+        message={
+          cancelPoTarget
+            ? `${cancelPoTarget.poCode} · ${cancelPoTarget.supplierName} (${formatVnd(cancelPoTarget.total, locale)})`
+            : ''
+        }
+        confirmLabel={t('poCancelAction')}
+      />
 
       <ConfirmModal
         open={Boolean(deleteSupplierTarget)}

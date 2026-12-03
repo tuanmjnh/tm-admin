@@ -9,16 +9,20 @@
     "dev": "next dev",
     "dev:local": "next dev -p 5003",
     "build": "next build",
-    "pages:build": "opennextjs-cloudflare build",
-    "preview": "opennextjs-cloudflare preview",
-    "deploy": "opennextjs-cloudflare deploy",
-    "cf-build": "opennextjs-cloudflare build",
+    "pages:build": "npx --yes -p @opennextjs/cloudflare@^1.20.19 -p wrangler@^4 opennextjs-cloudflare build",
+    "preview": "npx --yes -p @opennextjs/cloudflare@^1.20.19 -p wrangler@^4 opennextjs-cloudflare preview",
+    "deploy": "npx --yes -p @opennextjs/cloudflare@^1.20.19 -p wrangler@^4 opennextjs-cloudflare deploy",
+    "cf-build": "npx --yes -p @opennextjs/cloudflare@^1.20.19 -p wrangler@^4 opennextjs-cloudflare build",
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "node --test scripts/verify-core.mjs",
     "check:boundary": "node scripts/check-client-boundary.mjs",
     "check:all": "tsc --noEmit && eslint . && node scripts/check-client-boundary.mjs",
+    "seed": "node scripts/seed.mjs",
+    "seed:core": "node scripts/seed.mjs --core-only",
+    "seed:dry": "node scripts/seed.mjs --mode=dry_run",
+    "seed:purge": "node scripts/seed.mjs --purge-seeded",
     "brand:icons": "node scripts/generate-brand-icons.mjs",
     "clean": "next clean"
   },
@@ -32,7 +36,14 @@
     "@radix-ui/react-switch": "^1.4.1",
     "@radix-ui/react-tabs": "^1.2.1",
     "@radix-ui/react-tooltip": "^1.4.1",
+    "@tuanmjnh/tm-ai-client": "^0.5.0",
+    "@tuanmjnh/tm-auth": "^0.1.0",
+    "@tuanmjnh/tm-core": "^0.5.0",
     "@tuanmjnh/tm-mongo": "^0.1.1",
+    "@tuanmjnh/tm-storage": "^0.1.0",
+    "@tuanmjnh/tm-types": "^0.2.0",
+    "@tuanmjnh/tm-utils": "^0.1.1",
+    "@tuanmjnh/tm-validators": "^0.3.0",
     "autoprefixer": "^10.4.21",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
@@ -49,7 +60,6 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@opennextjs/cloudflare": "1.11.0",
     "@tailwindcss/postcss": "4.1.11",
     "@tailwindcss/typography": "^0.5.19",
     "@types/node": "^20",
@@ -60,7 +70,20 @@
     "firebase-tools": "^15.0.0",
     "tailwindcss": "4.1.11",
     "tw-animate-css": "^1.4.0",
-    "typescript": "5.9.3",
-    "wrangler": "^4.53.0"
+    "typescript": "5.9.3"
+  },
+  "trustedDependencies": [
+    "@tailwindcss/oxide",
+    "esbuild",
+    "sharp",
+    "unrs-resolver"
+  ],
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "@tailwindcss/oxide",
+      "esbuild",
+      "sharp",
+      "unrs-resolver"
+    ]
   }
 }

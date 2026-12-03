@@ -1,17 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { dummyVerifyPassword, verifyPassword } from '@/server/auth/password';
 import {
   attachSessionCookie,
   signSessionToken,
   type SessionUser,
 } from '@/server/auth/session';
-import { authenticateWithTmHub, resolveTmHubConfig } from '@/server/auth/tmHub';
+import { getMongoConnection } from '@/server/db/mongodb';
+import { getAccountModel, type AccountDoc } from '@/server/models/Account';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
-import {
-  getHomeRouteForRole,
-  getKnownDbRoleCodes,
-  resolveUserPermissions,
-} from '@/server/policies/permissions';
+import { getHomeRouteForRole, resolveUserPermissions } from '@/server/policies/permissions';
 import { checkRateLimit } from '@/server/security/rateLimit';
 
 export const runtime = 'nodejs';
@@ -28,8 +26,7 @@ const loginSchema = z
   });
 
 /**
- * Authenticates users exclusively via TM-Hub Direct API (+ optional TOTP 2FA).
- * Fails closed whenever TM-Hub is unconfigured, unreachable, or returns no authorized role.
+ * Standalone MongoDB email/username + scrypt password authentication.
  */
 export async function POST(req: NextRequest) {
   const requestId = getRequestId(req);
@@ -38,7 +35,7 @@ export async function POST(req: NextRequest) {
   const rl = checkRateLimit(req, 'auth:login', 10, 5 * 60 * 1000);
   if (!rl.allowed) {
     return NextResponse.json(
-      { error: 'Too many sign-in attempts. Please wait a few minutes.' },
+      { error: 'Too many sign-in attempts. Please wait a few minutes.', requestId },
       { status: 429, headers: { ...baseHeaders, 'Retry-After': String(rl.retryAfterSec) } }
     );
   }
@@ -47,13 +44,16 @@ export async function POST(req: NextRequest) {
   try {
     body = await req.json();
   } catch {
-    return NextResponse.json({ error: 'Invalid JSON payload' }, { status: 400, headers: baseHeaders });
+    return NextResponse.json(
+      { error: 'Invalid JSON payload', requestId },
+      { status: 400, headers: baseHeaders }
+    );
   }
 
   const parsed = loginSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
-      { error: 'Please enter your email or username and password.' },
+      { error: 'Please enter your email or username and password.', requestId },
       { status: 400, headers: baseHeaders }
     );
   }
@@ -61,56 +61,85 @@ export async function POST(req: NextRequest) {
   const identifier = (parsed.data.identifier ?? parsed.data.email ?? '').trim().toLowerCase();
   const password = parsed.data.password;
 
-  const hubConfig = await resolveTmHubConfig();
-  if (!hubConfig.configured) {
-    logServerEvent('warn', 'auth.login.hub_unconfigured', requestId, {});
+  const conn = await getMongoConnection();
+  if (!conn) {
+    logServerEvent('warn', 'auth.login.db_unavailable', requestId, {});
     return NextResponse.json(
-      { error: 'TM-Hub authentication is not configured on this server.' },
+      { error: 'Database is not connected on this server.', requestId },
       { status: 503, headers: baseHeaders }
     );
   }
 
-  const knownDbRoleCodes = await getKnownDbRoleCodes();
-  const hubResult = await authenticateWithTmHub({ identifier, password, knownDbRoleCodes });
-  if (!hubResult.ok) {
+  try {
+    const Account = getAccountModel(conn);
+    const account = (await Account.findOne({
+      $or: [{ email: identifier }, { username: identifier }],
+    }).lean()) as (AccountDoc & { _id: { toString: () => string } }) | null;
+
+    if (!account) {
+      await dummyVerifyPassword(password);
+      return NextResponse.json(
+        { error: 'Invalid email/username or password.', requestId },
+        { status: 401, headers: baseHeaders }
+      );
+    }
+
+    const validPassword = await verifyPassword(password, account.passwordHash);
+    if (!validPassword) {
+      return NextResponse.json(
+        { error: 'Invalid email/username or password.', requestId },
+        { status: 401, headers: baseHeaders }
+      );
+    }
+
+    if (!account.active) {
+      return NextResponse.json(
+        { error: 'This account has been deactivated. Contact your administrator.', requestId },
+        { status: 403, headers: baseHeaders }
+      );
+    }
+
+    await Account.updateOne({ _id: account._id }, { $set: { lastLoginAt: new Date() } }).catch(
+      () => undefined
+    );
+
+    const user: SessionUser = {
+      id: account._id.toString(),
+      email: account.email,
+      username: account.username,
+      displayName: account.displayName,
+      role: account.role,
+      roleCodes: Array.isArray(account.roleCodes) ? account.roleCodes : [],
+      linkedEntityCode: account.linkedEntityCode ?? '',
+      provider: 'local',
+    };
+
+    const permissions = await resolveUserPermissions(user, conn);
+    const session = signSessionToken(user);
+
+    return attachSessionCookie(
+      NextResponse.json(
+        {
+          ok: true,
+          user,
+          permissions,
+          homeRoute: getHomeRouteForRole(user.role),
+          token: session.token,
+          expiresAt: session.expiresAt,
+          requestId,
+        },
+        { headers: baseHeaders }
+      ),
+      session.token,
+      req
+    );
+  } catch (err) {
+    logServerEvent('error', 'auth.login.failed', requestId, {
+      error: err instanceof Error ? err.message : 'unknown',
+    });
     return NextResponse.json(
-      { error: hubResult.error },
-      { status: hubResult.status, headers: baseHeaders }
+      { error: 'Unable to complete sign-in right now.', requestId },
+      { status: 500, headers: baseHeaders }
     );
   }
-
-  if (hubResult.totpRequired) {
-    return NextResponse.json(
-      {
-        ok: true,
-        totpRequired: true,
-        pendingTotpToken: hubResult.pendingTotpToken,
-        user: hubResult.user,
-      },
-      { headers: baseHeaders }
-    );
-  }
-
-  const user: SessionUser = {
-    ...hubResult.user,
-    provider: 'tm-hub',
-  };
-  const permissions = await resolveUserPermissions(user);
-  const session = signSessionToken(user);
-
-  return attachSessionCookie(
-    NextResponse.json(
-      {
-        ok: true,
-        user,
-        permissions,
-        homeRoute: getHomeRouteForRole(user.role),
-        token: session.token,
-        expiresAt: session.expiresAt,
-      },
-      { headers: baseHeaders }
-    ),
-    session.token,
-    req
-  );
 }

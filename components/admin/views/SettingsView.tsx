@@ -14,6 +14,7 @@ import {
   Plus,
   RotateCcw,
   SlidersHorizontal,
+  Sparkles,
   Star,
   Trash2,
   Upload,
@@ -36,13 +37,16 @@ import {
   type LocalizationConfig,
   type SystemConfigData,
 } from '@/lib/systemConfig';
+import { useAuth } from '@/components/tm-ui/AuthProvider';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
+import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import { RowActions } from '@/components/tm-ui/RowActions';
 import { StatusBadge } from '@/components/tm-ui/StatusBadge';
 import type { PageAction } from '@/components/tm-ui/types';
+import { SeedStudioPanel } from './SeedStudioPanel';
 import { SystemMaintenancePanel } from './SystemMaintenancePanel';
 import { AppSelect } from '@/components/ui/select';
 import { AppInput } from '@/components/ui/input';
@@ -64,7 +68,8 @@ export type SettingsSubTab =
   | 'localization'
   | 'datetime'
   | 'finance'
-  | 'maintenance';
+  | 'maintenance'
+  | 'seed';
 
 interface SettingsViewProps {
   companyForm: CompanyFormData;
@@ -131,10 +136,13 @@ export function SettingsView({
   showToast,
 }: SettingsViewProps) {
   const { locale, t, enabledLanguages } = useI18n();
+  const { isRoot } = useAuth();
 
   const [subTab, setSubTab] = useState<SettingsSubTab>('company');
   const [companyLocale, setCompanyLocale] = useState<string>('vi');
   const settingsJsonInputRef = useRef<HTMLInputElement | null>(null);
+  const [deleteCurrencyCode, setDeleteCurrencyCode] = useState<string | null>(null);
+  const [resetDefaultsConfirmOpen, setResetDefaultsConfirmOpen] = useState<boolean>(false);
 
   // Currency Slideover state
   const [currencySlideoverOpen, setCurrencySlideoverOpen] = useState(false);
@@ -156,6 +164,7 @@ export function SettingsView({
     { id: 'datetime', label: t('tabDateTime'), icon: Clock },
     { id: 'finance', label: t('tabFinanceCurrency'), icon: Coins },
     { id: 'maintenance', label: t('tabMaintenance'), icon: Database },
+    ...(isRoot ? [{ id: 'seed' as const, label: t('tabSeedStudio'), icon: Sparkles }] : []),
   ];
 
   const updateLocalization = (patch: Partial<LocalizationConfig>) => {
@@ -282,9 +291,15 @@ export function SettingsView({
 
   const handleDeleteCurrency = (code: string) => {
     if (code === configForm.finance.baseCurrency) return;
+    setDeleteCurrencyCode(code);
+  };
+
+  const confirmDeleteCurrency = () => {
+    if (!deleteCurrencyCode || deleteCurrencyCode === configForm.finance.baseCurrency) return;
     updateFinance({
-      currencies: configForm.finance.currencies.filter((c) => c.code !== code),
+      currencies: configForm.finance.currencies.filter((c) => c.code !== deleteCurrencyCode),
     });
+    setDeleteCurrencyCode(null);
     showToast(t('toastDeletedCurrency'));
   };
 
@@ -361,10 +376,7 @@ export function SettingsView({
               id: 'reset-defaults',
               label: t('actionResetDefaults'),
               icon: RotateCcw,
-              onSelect: () => {
-                setConfigForm(DEFAULT_SYSTEM_CONFIG);
-                showToast(t('toastResetDefaults'));
-              },
+              onSelect: () => setResetDefaultsConfirmOpen(true),
             } satisfies PageAction,
           ]
         : []),
@@ -438,7 +450,7 @@ export function SettingsView({
     <Page
       title={t('companyConfigTitle')}
       subtitle={t('companyConfigSubtitle')}
-      actions={subTab === 'maintenance' ? [] : pageActions}
+      actions={subTab === 'maintenance' || subTab === 'seed' ? [] : pageActions}
       filters={
         <div
           className="inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-lg border border-slate-200/80 bg-slate-100/70 p-0.5 dark:border-white/10 dark:bg-white/[0.04]"
@@ -1593,6 +1605,42 @@ export function SettingsView({
       </ResponsiveSlideover>
 
       {subTab === 'maintenance' && <SystemMaintenancePanel showToast={showToast} />}
+      {subTab === 'seed' && isRoot && <SeedStudioPanel showToast={showToast} />}
+
+      <ConfirmModal
+        open={Boolean(deleteCurrencyCode)}
+        onClose={() => setDeleteCurrencyCode(null)}
+        onConfirm={confirmDeleteCurrency}
+        variant="danger"
+        icon={Trash2}
+        title={locale === 'vi' ? 'Xóa đơn vị tiền tệ?' : 'Delete currency?'}
+        message={
+          deleteCurrencyCode
+            ? locale === 'vi'
+              ? `Xác nhận xóa tiền tệ ${deleteCurrencyCode} khỏi danh sách tỷ giá hệ thống.`
+              : `Confirm removing currency ${deleteCurrencyCode} from system exchange rates.`
+            : ''
+        }
+        confirmLabel={t('deleteConfirmBtn')}
+      />
+
+      <ConfirmModal
+        open={resetDefaultsConfirmOpen}
+        onClose={() => setResetDefaultsConfirmOpen(false)}
+        onConfirm={() => {
+          setConfigForm(DEFAULT_SYSTEM_CONFIG);
+          showToast(t('toastResetDefaults'));
+        }}
+        variant="warning"
+        icon={RotateCcw}
+        title={t('actionResetDefaults')}
+        message={
+          locale === 'vi'
+            ? 'Khôi phục toàn bộ cấu hình chung, ngôn ngữ, ngày giờ và tiền tệ về mặc định hệ thống? Bạn vẫn cần bấm Lưu để áp dụng.'
+            : 'Reset general, localization, date/time, and currency settings back to system defaults? Remember to Save afterwards.'
+        }
+        confirmLabel={t('actionResetDefaults')}
+      />
 
       <AppInput
         ref={settingsJsonInputRef}

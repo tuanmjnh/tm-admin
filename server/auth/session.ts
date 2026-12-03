@@ -1,6 +1,11 @@
 import 'server-only';
 import crypto from 'node:crypto';
 import type { NextRequest, NextResponse } from 'next/server';
+import {
+  unauthenticatedSession,
+  type AuthSession,
+  type AuthUser as TmAuthUser,
+} from '@tuanmjnh/tm-auth';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { getRevokedSessionModel } from '@/server/models/RevokedSession';
 import type { AccountRole } from '@/server/policies/permissions';
@@ -8,21 +13,25 @@ import type { AccountRole } from '@/server/policies/permissions';
 export interface SessionUser {
   id: string;
   email: string;
+  username?: string;
   displayName: string;
   role: AccountRole;
-  hubRoles: string[];
+  roleCodes: string[];
+  /** @deprecated Kept as read-only alias for backwards compatibility with older callers. */
+  hubRoles?: string[];
   linkedEntityCode: string;
-  provider: 'tm-hub';
+  provider: 'local';
 }
 
 interface TokenPayload {
   sub: string;
   email: string;
+  username?: string;
   name: string;
   role: AccountRole;
   roles?: string[];
   code: string;
-  prv: 'tm-hub';
+  prv: 'local';
   jti: string;
   iat: number;
   exp: number;
@@ -39,7 +48,6 @@ const SESSION_TTL_SEC = 60 * 60 * 12; // 12 hours
 function getSigningKey(): Buffer {
   const envSecret =
     process.env.AUTH_SESSION_SECRET?.trim() ||
-    process.env.TM_HUB_APP_SECRET?.trim() ||
     process.env.MONGODB_URI?.trim() ||
     (process.env.NODE_ENV !== 'production' ? `tm-admin-dev:${process.cwd()}` : '');
   if (envSecret && envSecret.length >= 8) {
@@ -66,17 +74,51 @@ function pruneRevokedMemoryStore(): void {
   }
 }
 
+/**
+ * Adapts a verified TM-Admin `SessionUser` into the canonical `@tuanmjnh/tm-auth`
+ * `AuthSession` contract for cross-module interoperability.
+ */
+export function toTmAuthSession(user: SessionUser | null, expiresAt?: string): AuthSession {
+  if (!user) return unauthenticatedSession(false);
+  const authUser: TmAuthUser = {
+    id: user.id,
+    provider: 'local',
+    email: user.email,
+    name: user.displayName,
+    claims: {
+      role: user.role,
+      roles: [user.role, ...user.roleCodes],
+      roleCodes: user.roleCodes,
+      linkedEntityCode: user.linkedEntityCode,
+      username: user.username ?? '',
+    },
+  };
+  return {
+    user: authUser,
+    state: 'authenticated',
+    expiresAt,
+    canRefresh: true,
+  };
+}
+
 export function signSessionToken(user: SessionUser): { token: string; expiresAt: string } {
   const nowSec = Math.floor(Date.now() / 1000);
   const exp = nowSec + SESSION_TTL_SEC;
+  const normalizedRoles = Array.isArray(user.roleCodes)
+    ? user.roleCodes.filter(Boolean)
+    : Array.isArray(user.hubRoles)
+      ? user.hubRoles.filter(Boolean)
+      : [];
+
   const payload: TokenPayload = {
     sub: user.id,
     email: user.email,
+    username: user.username,
     name: user.displayName,
     role: user.role,
-    roles: Array.isArray(user.hubRoles) ? user.hubRoles : [],
+    roles: normalizedRoles,
     code: user.linkedEntityCode,
-    prv: 'tm-hub',
+    prv: 'local',
     jti: crypto.randomBytes(12).toString('hex'),
     iat: nowSec,
     exp,
@@ -112,10 +154,12 @@ export function verifySessionToken(
     const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as TokenPayload;
     const nowSec = Math.floor(Date.now() / 1000);
     if (!parsed.exp || parsed.exp <= nowSec) return null;
-    if (parsed.prv !== 'tm-hub') return null;
+    if (parsed.prv !== 'local') return null;
 
     const revoked = getRevokedStore();
     if (revoked.has(parsed.jti)) return null;
+
+    const roleCodes = Array.isArray(parsed.roles) ? parsed.roles : [];
 
     return {
       jti: parsed.jti,
@@ -123,11 +167,12 @@ export function verifySessionToken(
       user: {
         id: parsed.sub,
         email: parsed.email,
+        username: parsed.username,
         displayName: parsed.name,
         role: parsed.role,
-        hubRoles: Array.isArray(parsed.roles) ? parsed.roles : [],
+        roleCodes,
         linkedEntityCode: parsed.code ?? '',
-        provider: 'tm-hub',
+        provider: 'local',
       },
     };
   } catch {

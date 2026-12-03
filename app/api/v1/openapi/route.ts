@@ -17,9 +17,9 @@ export async function GET(req: NextRequest) {
     openapi: '3.1.0',
     info: {
       title: 'TM-Admin Platform API',
-      version: '1.1.0',
+      version: '1.2.0',
       description:
-        'Versioned public read-only APIs, authenticated service APIs, customer/supplier portals, signed shipping webhooks, and TM-Hub Direct API + TOTP session endpoints for TM-Admin & TM-Site.',
+        'Versioned public read-only APIs, authenticated service APIs, customer/supplier portals, signed shipping webhooks, and standalone MongoDB session & RBAC endpoints for TM-Admin & TM-Site.',
     },
     servers: [{ url: '/', description: 'Current TM-Admin deployment' }],
     components: {
@@ -28,7 +28,7 @@ export async function GET(req: NextRequest) {
           type: 'http',
           scheme: 'bearer',
           description:
-            'HMAC-SHA256 signed session token (or HttpOnly tm_admin_session cookie) issued by /api/auth/login, /api/auth/totp, or /api/auth/refresh.',
+            'HMAC-SHA256 signed session token (or HttpOnly tm_admin_session cookie) issued by /api/auth/login or /api/auth/refresh.',
         },
         ServiceKeyAuth: {
           type: 'apiKey',
@@ -72,43 +72,29 @@ export async function GET(req: NextRequest) {
       },
       '/api/auth/me': {
         get: {
-          summary: 'Current session, RBAC permissions, and TM-Hub configuration status',
+          summary: 'Current standalone session and MongoDB RBAC permissions',
           responses: { '200': { description: 'Session metadata' } },
         },
       },
       '/api/auth/login': {
         post: {
-          summary: 'Authenticate via TM-Hub Direct API and issue role-routed session or TOTP challenge',
+          summary: 'Authenticate standalone MongoDB account (email or username + password) and issue session',
           responses: {
-            '200': { description: 'Authenticated or pendingTotpToken challenge issued' },
+            '200': { description: 'Authenticated session issued' },
             '400': { description: 'Invalid credentials payload' },
-            '401': { description: 'Invalid TM-Hub credentials' },
-            '403': { description: 'Account lacks an authorized TM-Admin role' },
+            '401': { description: 'Invalid credentials or suspended account' },
             '429': { description: 'Rate limit exceeded' },
-            '503': { description: 'TM-Hub unconfigured or unreachable' },
-          },
-        },
-      },
-      '/api/auth/totp': {
-        post: {
-          summary: 'Verify 2FA TOTP code via TM-Hub and establish session',
-          responses: {
-            '200': { description: '2FA verified and session token/cookie issued' },
-            '400': { description: 'Invalid verification code payload' },
-            '401': { description: 'Invalid or expired TOTP code' },
-            '403': { description: 'Account lacks an authorized TM-Admin role' },
-            '429': { description: 'Rate limit exceeded' },
-            '503': { description: 'TM-Hub unconfigured or unreachable' },
+            '503': { description: 'MongoDB unavailable' },
           },
         },
       },
       '/api/auth/refresh': {
         post: {
-          summary: 'Rotate active Bearer/cookie session token',
+          summary: 'Rotate active Bearer/cookie session token with live MongoDB role reload',
           security: [{ BearerAuth: [] }],
           responses: {
             '200': { description: 'Rotated token issued' },
-            '401': { description: 'Session expired or revoked' },
+            '401': { description: 'Session expired, revoked, or account deactivated' },
           },
         },
       },
@@ -119,74 +105,49 @@ export async function GET(req: NextRequest) {
           responses: { '200': { description: 'Signed out' } },
         },
       },
-      '/api/auth/setup': {
-        post: {
-          deprecated: true,
-          summary: 'Retired local admin bootstrap (TM-Hub Direct API is the sole identity provider)',
-          responses: {
-            '410': { description: 'Endpoint permanently retired' },
-          },
-        },
-      },
-      '/api/auth/register-portal': {
-        post: {
-          deprecated: true,
-          summary: 'Disabled public self-registration (accounts are provisioned centrally in TM-Hub)',
-          responses: {
-            '403': { description: 'Public registration disabled' },
-          },
-        },
-      },
-      '/api/auth/hub-callback': {
-        get: {
-          deprecated: true,
-          summary: 'Retired legacy OAuth redirect callback (replaced by TM-Hub Direct API + TOTP)',
-          responses: {
-            '410': { description: 'Endpoint permanently retired' },
-          },
-        },
-      },
       '/api/accounts': {
         get: {
-          summary: 'List TM-Hub linked account metadata directory (admin-only RBAC)',
+          summary: 'List standalone system accounts (admin-only RBAC, password hashes stripped)',
           security: [{ BearerAuth: [] }],
           responses: {
-            '200': { description: 'Sanitized account directory (no password hashes)' },
+            '200': { description: 'Sanitized account directory' },
             '401': { description: 'Authentication required' },
             '403': { description: 'Admin permission required' },
           },
         },
         post: {
-          deprecated: true,
-          summary: 'Retired local account creation (provision users centrally in TM-Hub)',
+          summary: 'Create a standalone account with scrypt password hashing and RBAC role assignment',
           security: [{ BearerAuth: [] }],
           responses: {
+            '201': { description: 'Account created' },
+            '400': { description: 'Invalid payload or password shorter than 8 characters' },
             '401': { description: 'Authentication required' },
             '403': { description: 'Admin permission required' },
-            '410': { description: 'Local account creation permanently retired' },
+            '409': { description: 'Email or username already exists' },
           },
         },
       },
       '/api/accounts/{id}': {
         patch: {
-          summary: 'Update account business metadata (displayName, role, linkedEntityCode, active)',
+          summary: 'Update account profile, role/roleCodes, active state, or reset password',
           security: [{ BearerAuth: [] }],
           responses: {
-            '200': { description: 'Account metadata updated' },
-            '400': { description: 'Invalid payload or password modification attempted' },
+            '200': { description: 'Account updated' },
+            '400': { description: 'Invalid payload' },
             '401': { description: 'Authentication required' },
             '403': { description: 'Admin permission required' },
             '404': { description: 'Account not found' },
+            '409': { description: 'Cannot disable self or last active administrator' },
           },
         },
         delete: {
-          summary: 'Delete account metadata record (cannot delete active self session)',
+          summary: 'Delete standalone account (protects self and last active admin)',
           security: [{ BearerAuth: [] }],
           responses: {
-            '200': { description: 'Account metadata deleted' },
+            '200': { description: 'Account deleted' },
             '401': { description: 'Authentication required' },
             '403': { description: 'Admin permission required' },
-            '409': { description: 'Cannot delete currently signed-in account' },
+            '409': { description: 'Cannot delete signed-in account or last active admin' },
           },
         },
       },
@@ -601,6 +562,27 @@ export async function GET(req: NextRequest) {
           summary: 'Run dry-run check or idempotent maintenance reconciliation',
           security: [{ BearerAuth: [] }],
           responses: { '200': { description: 'Operation summary' } },
+        },
+      },
+      '/api/system/seed': {
+        get: {
+          summary: 'Root-only Seed Studio catalog, module inventory, and tagged record counters',
+          security: [{ BearerAuth: [] }],
+          responses: {
+            '200': { description: 'Seed Studio inventory and catalog' },
+            '401': { description: 'Authentication required' },
+            '403': { description: 'Root role required' },
+          },
+        },
+        post: {
+          summary: 'Root-only customizable seed execution (dry_run, upsert_missing, refresh_seeded) or safe tagged purge',
+          security: [{ BearerAuth: [] }],
+          responses: {
+            '200': { description: 'Seed execution or purge report' },
+            '400': { description: 'Invalid seed payload' },
+            '401': { description: 'Authentication required' },
+            '403': { description: 'Root role required' },
+          },
         },
       },
     },

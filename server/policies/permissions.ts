@@ -1,5 +1,6 @@
 import 'server-only';
 import type { Connection } from 'mongoose';
+import { hasModuleAction } from '@/lib/adminRbac';
 import { getMongoConnection } from '@/server/db/mongodb';
 import {
   ALL_ROLE_ACTIONS,
@@ -10,11 +11,33 @@ import {
   loadSystemRouteLookup,
 } from '@/server/models/Role';
 
-export type AccountRole = 'admin' | 'staff' | 'customer' | 'supplier';
+export type AccountRole = 'root' | 'admin' | 'staff' | 'customer' | 'supplier';
 
 export type PolicyModule = (typeof ALL_ROLE_MODULES)[number];
 export type PolicyAction = (typeof ALL_ROLE_ACTIONS)[number];
 export type PermissionMatrix = Record<string, PolicyAction[]>;
+
+export function isRootRole(role: AccountRole | string | undefined | null): boolean {
+  return role === 'root';
+}
+
+export function isAdminOrRootRole(role: AccountRole | string | undefined | null): boolean {
+  return role === 'root' || role === 'admin';
+}
+
+const ADMIN_NON_DESTRUCTIVE_ACTIONS: PolicyAction[] = ALL_ROLE_ACTIONS.filter(
+  (a): a is PolicyAction => a !== 'delete'
+);
+
+/**
+ * Admin accounts receive full operational permissions across all modules
+ * EXCEPT permanent hard-delete (`delete`), which is strictly reserved for `root`.
+ */
+export function buildAdminPermissionsMatrix(): PermissionMatrix {
+  return Object.fromEntries(
+    ALL_ROLE_MODULES.map((mod) => [mod, [...ADMIN_NON_DESTRUCTIVE_ACTIONS]])
+  );
+}
 
 interface RoleCacheEntry {
   byCode: Map<string, PermissionMatrix>;
@@ -78,28 +101,34 @@ export async function getKnownDbRoleCodes(conn?: Connection | null): Promise<Set
 }
 
 /**
- * Resolves the effective server-side permission matrix for an authenticated user
- * by combining their TM-Hub role claims with the MongoDB `roles` collection.
- * Fails closed (empty permissions) if no authorized role matches.
+ * Resolves the effective server-side permission matrix for a standalone authenticated user
+ * by combining their assigned `roleCodes` and base `role` against the MongoDB `roles` collection.
+ * Hard security invariant: only `root` receives permanent `delete` capabilities.
  */
 export async function resolveUserPermissions(
-  user: { role: AccountRole; hubRoles?: string[] },
+  user: { role: AccountRole; roleCodes?: string[]; hubRoles?: string[] },
   conn?: Connection | null
 ): Promise<PermissionMatrix> {
-  if (user.role === 'admin') {
+  if (user.role === 'root') {
     return buildFullPermissionsMatrix();
+  }
+  if (user.role === 'admin') {
+    return buildAdminPermissionsMatrix();
   }
   if (user.role === 'customer' || user.role === 'supplier') {
     return {};
   }
 
   const cache = await getDbRoleMatrixCache(conn);
+  const assignedCodes = Array.isArray(user.roleCodes)
+    ? user.roleCodes
+    : Array.isArray(user.hubRoles)
+      ? user.hubRoles
+      : [];
+
   const candidateCodes = Array.from(
     new Set(
-      [
-        ...(Array.isArray(user.hubRoles) ? user.hubRoles : []),
-        user.role,
-      ]
+      [...assignedCodes, user.role]
         .map((c) => String(c ?? '').trim().toLowerCase())
         .filter(Boolean)
     )
@@ -113,6 +142,8 @@ export async function resolveUserPermissions(
       for (const [mod, actions] of Object.entries(matrix)) {
         if (!merged[mod]) merged[mod] = new Set<PolicyAction>();
         for (const action of actions) {
+          // Permanent hard-delete is exclusively reserved for `root`
+          if (action === 'delete') continue;
           merged[mod].add(action);
         }
       }
@@ -128,28 +159,34 @@ export async function resolveUserPermissions(
   return out;
 }
 
+/**
+ * Server-side permission enforcement using `@tuanmjnh/tm-core`'s `grantsCapability`
+ * via `hasModuleAction`, guaranteeing identical evaluation between Sidebar Menu and APIs.
+ * Hard security invariant: `action === 'delete'` is strictly denied unless `user.role === 'root'`.
+ */
 export async function canUserPerform(
-  user: { role: AccountRole; hubRoles?: string[] },
+  user: { role: AccountRole; roleCodes?: string[]; hubRoles?: string[] },
   moduleName: PolicyModule,
   action: PolicyAction,
   conn?: Connection | null
 ): Promise<boolean> {
+  if (action === 'delete' && user.role !== 'root') {
+    return false;
+  }
+  if (user.role === 'root') return true;
   if (user.role === 'admin') return true;
   if (user.role === 'customer' || user.role === 'supplier') return false;
   const matrix = await resolveUserPermissions(user, conn);
-  return matrix[moduleName]?.includes(action) ?? false;
+  return hasModuleAction(matrix, moduleName, action, false);
 }
 
-/**
- * Synchronous helper retained for quick role checks where only admin vs non-admin is needed.
- * All route guards MUST use the async DB-backed `canUserPerform()`.
- */
 export function canPerform(
   role: AccountRole,
   _moduleName: PolicyModule,
-  _action: PolicyAction
+  action: PolicyAction
 ): boolean {
-  return role === 'admin';
+  if (action === 'delete') return role === 'root';
+  return role === 'root' || role === 'admin';
 }
 
 export function getHomeRouteForRole(role: AccountRole): '/' | '/portal' | '/supplier' {

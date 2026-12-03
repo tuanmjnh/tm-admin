@@ -22,6 +22,7 @@ import {
 import { cn } from '@/lib/utils';
 import { downloadJson } from '@/lib/csvExport';
 import { resolveLocalized, type LocalizedText } from '@/lib/i18n/messages';
+import { useAuth } from '@/components/tm-ui/AuthProvider';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
@@ -65,6 +66,7 @@ export function MenusView({
   onRecordAudit,
 }: MenusViewProps) {
   const { locale, t, enabledLanguages, defaultContentLocale } = useI18n();
+  const { isRoot } = useAuth();
   const isVi = locale === 'vi';
 
   const [menuGroups, setMenuGroups] = useState<MenuGroupItem[]>([]);
@@ -673,7 +675,7 @@ export function MenusView({
       onSearchChange={setSearch}
       toolbarRight={
         <div className="flex items-center gap-2">
-          {selectedNodeIds.length > 0 && (
+          {isRoot && selectedNodeIds.length > 0 && (
             <button
               type="button"
               onClick={() => setBulkDeleteOpen(true)}
@@ -772,17 +774,19 @@ export function MenusView({
                           >
                             <Edit3 className="h-3 w-3" />
                           </button>
-                          <button
-                            type="button"
-                            title={t('actionDelete')}
-                            onClick={() => {
-                              setGroupPickerOpen(false);
-                              setDeleteGroupTarget(g);
-                            }}
-                            className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-400 hover:bg-rose-500/10 hover:text-rose-500"
-                          >
-                            <Trash2 className="h-3 w-3" />
-                          </button>
+                          {isRoot && (
+                            <button
+                              type="button"
+                              title={t('actionDelete')}
+                              onClick={() => {
+                                setGroupPickerOpen(false);
+                                setDeleteGroupTarget(g);
+                              }}
+                              className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-400 hover:bg-rose-500/10 hover:text-rose-500"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          )}
                         </div>
                       </div>
                     );

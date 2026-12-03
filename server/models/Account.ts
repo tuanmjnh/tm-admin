@@ -8,6 +8,7 @@ export interface AccountDoc {
   displayName: string;
   passwordHash: string;
   role: AccountRole;
+  roleCodes?: string[];
   linkedEntityCode: string;
   active: boolean;
   lastLoginAt?: Date;
@@ -35,9 +36,13 @@ const AccountSchema = new Schema<AccountDoc>(
     passwordHash: { type: String, required: true },
     role: {
       type: String,
-      enum: ['admin', 'staff', 'customer', 'supplier'],
+      enum: ['root', 'admin', 'staff', 'customer', 'supplier'],
       default: 'admin',
       required: true,
+    },
+    roleCodes: {
+      type: [String],
+      default: [],
     },
     linkedEntityCode: { type: String, default: '', trim: true },
     active: { type: Boolean, default: true },

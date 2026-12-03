@@ -88,6 +88,22 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  if (normalizedCode === 'root') {
+    return NextResponse.json(
+      { error: 'Reserved role code cannot be created manually' },
+      { status: 403, headers: baseHeaders }
+    );
+  }
+
+  const sanitizedPermissions = parsed.data.permissions
+    ? Object.fromEntries(
+        Object.entries(parsed.data.permissions).map(([mod, actions]) => [
+          mod,
+          actions.filter((act) => act !== 'delete'),
+        ])
+      )
+    : undefined;
+
   const conn = await getMongoConnection();
   if (!conn) {
     return NextResponse.json(
@@ -100,6 +116,7 @@ export async function POST(req: NextRequest) {
     const Role = getRoleModel(conn);
     const created = await Role.create({
       ...parsed.data,
+      ...(sanitizedPermissions ? { permissions: sanitizedPermissions } : {}),
       code: normalizedCode,
       isSystem: false,
     });

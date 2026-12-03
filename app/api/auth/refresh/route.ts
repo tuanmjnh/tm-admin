@@ -1,11 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { Types } from 'mongoose';
 import {
   attachSessionCookie,
   extractBearerToken,
   revokeSessionTokenPersistent,
   signSessionToken,
   verifySessionTokenVerified,
+  type SessionUser,
 } from '@/server/auth/session';
+import { getMongoConnection } from '@/server/db/mongodb';
+import { getAccountModel, type AccountDoc } from '@/server/models/Account';
 import { getRequestId } from '@/server/observability/logger';
 import { getHomeRouteForRole, resolveUserPermissions } from '@/server/policies/permissions';
 import { checkRateLimit } from '@/server/security/rateLimit';
@@ -14,9 +18,7 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 /**
- * Rotates an active TM-Hub session token.
- * Verifies persistent revocation status, revokes the previous jti in MongoDB (TTL),
- * and issues a fresh 12-hour signed session token with updated DB permissions.
+ * Rotates an active standalone session token, reloading current account status and roles from MongoDB.
  */
 export async function POST(req: NextRequest) {
   const requestId = getRequestId(req);
@@ -46,17 +48,47 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  await revokeSessionTokenPersistent(currentToken, verified.user.email, 'refresh_rotation');
-  const permissions = await resolveUserPermissions(verified.user);
-  const rotated = signSessionToken(verified.user);
+  let nextUser: SessionUser = verified.user;
+  const conn = await getMongoConnection();
+  if (conn && Types.ObjectId.isValid(verified.user.id)) {
+    try {
+      const Account = getAccountModel(conn);
+      const doc = (await Account.findById(verified.user.id)
+        .select('-passwordHash')
+        .lean()) as (AccountDoc & { _id: { toString: () => string } }) | null;
+      if (!doc || !doc.active) {
+        await revokeSessionTokenPersistent(currentToken, verified.user.email, 'account_disabled');
+        return NextResponse.json(
+          { error: 'Account is inactive or no longer exists' },
+          { status: 401, headers: baseHeaders }
+        );
+      }
+      nextUser = {
+        id: doc._id.toString(),
+        email: doc.email,
+        username: doc.username,
+        displayName: doc.displayName,
+        role: doc.role,
+        roleCodes: Array.isArray(doc.roleCodes) ? doc.roleCodes : [],
+        linkedEntityCode: doc.linkedEntityCode ?? '',
+        provider: 'local',
+      };
+    } catch {
+      // Keep verified claims if DB lookup transiently fails
+    }
+  }
+
+  await revokeSessionTokenPersistent(currentToken, nextUser.email, 'refresh_rotation');
+  const permissions = await resolveUserPermissions(nextUser, conn);
+  const rotated = signSessionToken(nextUser);
 
   return attachSessionCookie(
     NextResponse.json(
       {
         ok: true,
-        user: verified.user,
+        user: nextUser,
         permissions,
-        homeRoute: getHomeRouteForRole(verified.user.role),
+        homeRoute: getHomeRouteForRole(nextUser.role),
         token: rotated.token,
         expiresAt: rotated.expiresAt,
       },

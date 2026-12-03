@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { downloadCsv, downloadJson } from '@/lib/csvExport';
+import { useAuth } from '@/components/tm-ui/AuthProvider';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { GridList } from '@/components/tm-ui/GridList';
@@ -62,6 +63,7 @@ export function StaffView({
   showToast,
 }: StaffViewProps) {
   const { locale, t } = useI18n();
+  const { isRoot } = useAuth();
   const [subTab, setSubTab] = useState<'profiles' | 'attendance' | 'payroll'>('profiles');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | StaffItem['status']>('all');
@@ -880,15 +882,17 @@ export function StaffView({
                           >
                             <Lock className="h-3.5 w-3.5" />
                           </Button>
-                          <Button
-                            type="button"
-                            size="icon"
-                            variant="ghost"
-                            className="h-8 w-8 text-rose-500"
-                            onClick={() => setDeletePayrollTarget(p)}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </Button>
+                          {isRoot && (
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="ghost"
+                              className="h-8 w-8 text-rose-500"
+                              onClick={() => setDeletePayrollTarget(p)}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
                         </>
                       )}
                       {p.status === 'locked' && (
@@ -1417,6 +1421,8 @@ export function StaffView({
         onConfirm={() => {
           if (payTarget) void handleTransitionPayroll(payTarget, 'paid');
         }}
+        variant="success"
+        icon={CheckCircle2}
         title={t('hrPayrollPayConfirmTitle')}
         message={t('hrPayrollPayConfirmDesc')}
         confirmLabel={t('hrPayrollPayAction')}

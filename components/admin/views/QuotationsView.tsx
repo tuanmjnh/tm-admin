@@ -1296,6 +1296,8 @@ export function QuotationsView({
           if (!converting) setConvertTarget(null);
         }}
         onConfirm={() => void handleConfirmConvert()}
+        variant="info"
+        icon={ArrowRightCircle}
         title={t('quotationConvertConfirmTitle')}
         message={
           convertTarget

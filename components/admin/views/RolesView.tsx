@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { downloadJson } from '@/lib/csvExport';
+import { useAuth } from '@/components/tm-ui/AuthProvider';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
 import { EmptyState } from '@/components/tm-ui/EmptyState';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
@@ -55,6 +56,7 @@ export function RolesView({
   onRecordAudit,
 }: RolesViewProps) {
   const { locale, t } = useI18n();
+  const { isRoot } = useAuth();
   const [activeTab, setActiveTab] = useState<'roles' | 'accounts'>('roles');
   const [selectedRoleId, setSelectedRoleId] = useState<string>(roles[0]?.id ?? '');
   const [dirty, setDirty] = useState(false);
@@ -98,6 +100,7 @@ export function RolesView({
 
   const togglePermission = (mod: PermissionModuleKey, action: PermissionAction) => {
     if (!selectedRole || selectedRole.isSystem) return;
+    if (action === 'delete' && selectedRole.code !== 'root') return;
     setRoles((prev) =>
       prev.map((r) => {
         if (r.id !== selectedRole.id) return r;
@@ -122,8 +125,15 @@ export function RolesView({
 
   const toggleModuleAll = (mod: PermissionModuleKey) => {
     if (!selectedRole || selectedRole.isSystem) return;
-    const currentCount = (selectedRole.permissions[mod] ?? []).length;
-    const nextActions = currentCount === ALL_ACTIONS.length ? [] : [...ALL_ACTIONS];
+    const assignableActions: PermissionAction[] =
+      selectedRole.code === 'root'
+        ? [...ALL_ACTIONS]
+        : ALL_ACTIONS.filter((a) => a !== 'delete');
+    const currentAssignable = (selectedRole.permissions[mod] ?? []).filter((a) =>
+      assignableActions.includes(a)
+    );
+    const nextActions =
+      currentAssignable.length === assignableActions.length ? [] : [...assignableActions];
     setRoles((prev) =>
       prev.map((r) =>
         r.id === selectedRole.id
@@ -356,14 +366,18 @@ export function RolesView({
                     icon: Edit3,
                     onSelect: () => openEdit(role),
                   },
-                  {
-                    id: 'delete',
-                    label: t('actionDelete'),
-                    icon: Trash2,
-                    tone: 'danger',
-                    disabled: role.isSystem,
-                    onSelect: () => setDeleteTarget(role),
-                  },
+                  ...(isRoot
+                    ? [
+                        {
+                          id: 'delete',
+                          label: t('actionDelete'),
+                          icon: Trash2,
+                          tone: 'danger' as const,
+                          disabled: role.isSystem,
+                          onSelect: () => setDeleteTarget(role),
+                        },
+                      ]
+                    : []),
                 ];
 
                 return (
@@ -434,6 +448,9 @@ export function RolesView({
         >
           {selectedRole && (
             <div className="overflow-x-auto">
+              <div className="border-b border-amber-500/20 bg-amber-500/8 px-4 py-2 text-[11px] text-amber-800 dark:text-amber-300">
+                {t('rootOnlyDeleteHint')}
+              </div>
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-slate-200/80 bg-slate-50/70 text-slate-500 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-slate-400">
@@ -468,17 +485,20 @@ export function RolesView({
                           </button>
                         </td>
                         {ALL_ACTIONS.map((act) => {
-                          const has = granted.includes(act);
+                          const isDeleteLocked =
+                            act === 'delete' && selectedRole.code !== 'root';
+                          const has = isDeleteLocked ? false : granted.includes(act);
                           return (
                             <td key={act} className="px-2 py-2.5 text-center">
                               <button
                                 type="button"
-                                disabled={selectedRole.isSystem}
+                                disabled={selectedRole.isSystem || isDeleteLocked}
+                                title={isDeleteLocked ? t('rootOnlyDeleteHint') : undefined}
                                 onClick={() => togglePermission(mod, act)}
                                 aria-pressed={has}
                                 aria-label={`${moduleLabels[mod]} - ${actionLabels[act]}`}
                                 className={cn(
-                                  'inline-flex h-7 w-7 items-center justify-center rounded-md border transition-colors disabled:opacity-65',
+                                  'inline-flex h-7 w-7 items-center justify-center rounded-md border transition-colors disabled:opacity-45',
                                   has
                                     ? 'border-indigo-500 bg-indigo-600 text-white'
                                     : 'border-slate-200 bg-white text-transparent hover:border-slate-300 dark:border-white/12 dark:bg-white/[0.03]'

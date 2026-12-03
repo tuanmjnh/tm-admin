@@ -20,6 +20,7 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  Unplug,
   X,
   Zap,
 } from 'lucide-react';
@@ -918,8 +919,8 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
         ? 'Danh sách các AI Provider đang kết nối. Tải cấu hình, chọn model mặc định và quản lý API Key ngay trên giao diện.'
         : 'Connected AI providers. Load models, select default models, and manage API keys dynamically.'
       : isVi
-        ? 'Danh sách các tích hợp hạ tầng đang kết nối (Cloudinary, S3/R2, Google, SMTP, VAPID, TM-Hub).'
-        : 'Connected storage, Google, messaging, and IAM integrations.';
+        ? 'Danh sách các tích hợp hạ tầng đang kết nối (Cloudinary, Cloudflare R2 / S3, Google, SMTP, VAPID).'
+        : 'Connected storage (Cloudinary, Cloudflare R2 / S3), Google, messaging, and infrastructure integrations.';
 
   const providerColumns = useMemo<GridColumn<ProviderGridRow>[]>(() => {
     const baseCols: GridColumn<ProviderGridRow>[] = [
@@ -1778,7 +1779,8 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
             : ''
         }
         confirmLabel={isVi ? 'Ngắt kết nối' : 'Disconnect'}
-        danger
+        variant="warning"
+        icon={Unplug}
         onConfirm={() => {
           if (!disconnectTarget) return;
           const secretKeys = Object.keys(disconnectTarget.secrets);

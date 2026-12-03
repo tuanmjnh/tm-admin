@@ -17,10 +17,12 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { downloadCsv, downloadJson } from '@/lib/csvExport';
+import { useAuth } from '@/components/tm-ui/AuthProvider';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
+import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import { StatusBadge, type StatusTone } from '@/components/tm-ui/StatusBadge';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
@@ -212,6 +214,9 @@ export function NotificationsView({
       });
     }
   };
+
+  const { isRoot } = useAuth();
+  const [deleteTarget, setDeleteTarget] = useState<NotificationItem | null>(null);
 
   const handleDelete = async (id: string) => {
     setNotifications((prev) => prev.filter((n) => n.id !== id));
@@ -447,13 +452,17 @@ export function NotificationsView({
       icon: Check,
       onSelect: () => void handleToggleRead(item),
     },
-    {
-      id: 'delete',
-      label: t('deleteConfirmBtn'),
-      icon: Trash2,
-      tone: 'danger',
-      onSelect: () => void handleDelete(item.id),
-    },
+    ...(isRoot
+      ? [
+          {
+            id: 'delete',
+            label: t('deleteConfirmBtn'),
+            icon: Trash2,
+            tone: 'danger' as const,
+            onSelect: () => setDeleteTarget(item),
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -794,6 +803,19 @@ export function NotificationsView({
           </div>
         </div>
       </ResponsiveSlideover>
+
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          if (deleteTarget) void handleDelete(deleteTarget.id);
+        }}
+        variant="danger"
+        icon={Trash2}
+        title={t('deleteConfirmBtn')}
+        message={deleteTarget ? deleteTarget.title : ''}
+        confirmLabel={t('deleteConfirmBtn')}
+      />
     </Page>
   );
 }

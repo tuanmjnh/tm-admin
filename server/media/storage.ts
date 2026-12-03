@@ -864,32 +864,48 @@ export async function deleteFromCloudinary(
 }
 
 /**
- * S3 / CLOUDFLARE R2 / MINIO DRIVER (AWS Signature Version 4 in pure Node crypto)
+ * S3 / CLOUDFLARE R2 / MINIO DRIVER powered by `@tuanmjnh/tm-storage/s3`
+ * (WebCrypto AWS SigV4 — works natively on Node.js, Vercel, Netlify & Cloudflare Workers).
  */
 interface ResolvedS3Config {
   configured: boolean;
+  providerKey: 'infra:cloudflare_r2' | 'infra:s3';
+  providerLabel: string;
   endpoint: string;
   region: string;
   bucket: string;
   publicBaseUrl: string;
   accessKeyId: string;
   secretAccessKey: string;
+  pathStyle: boolean;
 }
 
-export async function resolveS3Credentials(): Promise<ResolvedS3Config> {
-  const runtime = await resolveProviderRuntime('infra:s3');
-  const endpoint = (runtime.config.endpoint || '').trim().replace(/\/+$/, '');
-  const region = (runtime.config.region || 'auto').trim();
+async function resolveSingleObjectStorage(
+  key: 'infra:cloudflare_r2' | 'infra:s3'
+): Promise<ResolvedS3Config> {
+  const { assertSafeEndpointUrl, findStoragePreset } = await import('@tuanmjnh/tm-storage');
+  const runtime = await resolveProviderRuntime(key);
+  const isR2 = key === 'infra:cloudflare_r2';
+  const preset = findStoragePreset(isR2 ? 'cloudflare_r2' : 's3_compatible');
+
+  const accountId = (runtime.config.accountId || '').trim();
+  const rawEndpoint = isR2
+    ? accountId && /^[a-zA-Z0-9_-]{8,64}$/.test(accountId)
+      ? `https://${accountId}.r2.cloudflarestorage.com`
+      : ''
+    : (runtime.config.endpoint || '').trim().replace(/\/+$/, '');
+
+  const region = (runtime.config.region || preset?.defaultRegion || 'auto').trim();
   const bucket = (runtime.config.bucket || '').trim();
   const publicBaseUrl = (runtime.config.publicBaseUrl || '').trim().replace(/\/+$/, '');
   const accessKeyId = (runtime.secrets.accessKeyId || '').trim();
   const secretAccessKey = (runtime.secrets.secretAccessKey || '').trim();
 
   let safeEndpoint = false;
-  if (endpoint) {
+  if (rawEndpoint) {
     try {
-      const u = new URL(endpoint);
-      safeEndpoint = u.protocol === 'https:' && !isBlockedHost(u.hostname);
+      const checked = assertSafeEndpointUrl(rawEndpoint, { allowPrivate: false });
+      safeEndpoint = checked.protocol === 'https:' && !isBlockedHost(checked.hostname);
     } catch {
       safeEndpoint = false;
     }
@@ -906,81 +922,42 @@ export async function resolveS3Credentials(): Promise<ResolvedS3Config> {
 
   return {
     configured,
-    endpoint,
+    providerKey: key,
+    providerLabel: isR2 ? 'Cloudflare R2' : 'S3 / Compatible',
+    endpoint: rawEndpoint,
     region,
     bucket,
     publicBaseUrl,
     accessKeyId,
     secretAccessKey,
+    pathStyle: preset?.pathStyle ?? true,
   };
 }
 
-function hmacSha256(key: Buffer | string, data: string): Buffer {
-  return crypto.createHmac('sha256', key).update(data, 'utf8').digest();
+export async function resolveS3Credentials(
+  preferredKey?: 'infra:cloudflare_r2' | 'infra:s3'
+): Promise<ResolvedS3Config> {
+  if (preferredKey) {
+    return resolveSingleObjectStorage(preferredKey);
+  }
+  const r2 = await resolveSingleObjectStorage('infra:cloudflare_r2');
+  if (r2.configured) return r2;
+  return resolveSingleObjectStorage('infra:s3');
 }
 
-function signS3Request(params: {
-  method: 'PUT' | 'DELETE';
-  url: URL;
-  region: string;
-  accessKeyId: string;
-  secretAccessKey: string;
-  payloadHash: string;
-  contentType?: string;
-}): Record<string, string> {
-  const now = new Date();
-  const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
-  const dateStamp = amzDate.slice(0, 8);
-  const host = params.url.host;
-
-  const headersMap: Record<string, string> = {
-    host,
-    'x-amz-content-sha256': params.payloadHash,
-    'x-amz-date': amzDate,
-  };
-  if (params.contentType) {
-    headersMap['content-type'] = params.contentType;
-  }
-
-  const sortedKeys = Object.keys(headersMap).sort();
-  const canonicalHeaders = sortedKeys.map((k) => `${k}:${headersMap[k]}\n`).join('');
-  const signedHeaders = sortedKeys.join(';');
-
-  const canonicalRequest = [
-    params.method,
-    params.url.pathname,
-    params.url.searchParams.toString(),
-    canonicalHeaders,
-    signedHeaders,
-    params.payloadHash,
-  ].join('\n');
-
-  const credentialScope = `${dateStamp}/${params.region}/s3/aws4_request`;
-  const stringToSign = [
-    'AWS4-HMAC-SHA256',
-    amzDate,
-    credentialScope,
-    crypto.createHash('sha256').update(canonicalRequest, 'utf8').digest('hex'),
-  ].join('\n');
-
-  const kDate = hmacSha256(`AWS4${params.secretAccessKey}`, dateStamp);
-  const kRegion = hmacSha256(kDate, params.region);
-  const kService = hmacSha256(kRegion, 's3');
-  const kSigning = hmacSha256(kService, 'aws4_request');
-  const signature = crypto
-    .createHmac('sha256', kSigning)
-    .update(stringToSign, 'utf8')
-    .digest('hex');
-
-  const out: Record<string, string> = {
-    'x-amz-content-sha256': params.payloadHash,
-    'x-amz-date': amzDate,
-    Authorization: `AWS4-HMAC-SHA256 Credential=${params.accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`,
-  };
-  if (params.contentType) {
-    out['Content-Type'] = params.contentType;
-  }
-  return out;
+async function buildTmS3Adapter(cfg: ResolvedS3Config) {
+  const { createS3CompatibleStorageAdapter } = await import('@tuanmjnh/tm-storage/s3');
+  return createS3CompatibleStorageAdapter({
+    id: cfg.providerKey,
+    endpoint: cfg.endpoint,
+    region: cfg.region,
+    bucket: cfg.bucket,
+    accessKeyId: cfg.accessKeyId,
+    secretAccessKey: cfg.secretAccessKey,
+    pathStyle: cfg.pathStyle,
+    allowPrivateEndpoint: false,
+    timeoutMs: 20_000,
+  });
 }
 
 export async function uploadToS3(params: {
@@ -1001,38 +978,31 @@ export async function uploadToS3(params: {
 
   const cfg = await resolveS3Credentials();
   if (!cfg.configured) {
-    throw new Error('S3 / Cloudflare R2 chưa được cấu hình. Hãy thiết lập tại Cài đặt → Nhà cung cấp.');
+    throw new Error(
+      'Cloudflare R2 / S3 chưa được cấu hình. Hãy thiết lập tại Lưu trữ & Tích hợp.'
+    );
   }
 
+  const { assertSafeObjectKey } = await import('@tuanmjnh/tm-storage');
   const now = new Date();
   const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   const slug = slugifyFilenameBase(params.originalName);
-  const objectKey = `${params.folder}/${ym}/${crypto.randomUUID().slice(0, 10)}-${slug}.${verified.ext}`;
+  const objectKey = assertSafeObjectKey(
+    `${params.folder}/${ym}/${crypto.randomUUID().slice(0, 10)}-${slug}.${verified.ext}`
+  );
   const payloadHash = crypto.createHash('sha256').update(params.buffer).digest('hex');
 
-  const targetUrl = new URL(`${cfg.endpoint}/${encodeURIComponent(cfg.bucket)}/${objectKey}`);
-  const headers = signS3Request({
-    method: 'PUT',
-    url: targetUrl,
-    region: cfg.region,
-    accessKeyId: cfg.accessKeyId,
-    secretAccessKey: cfg.secretAccessKey,
-    payloadHash,
-    contentType: verified.mimeType,
-  });
-
-  const res = await fetch(targetUrl.toString(), {
-    method: 'PUT',
-    headers,
+  const adapter = await buildTmS3Adapter(cfg);
+  await adapter.upload({
+    key: objectKey,
     body: new Uint8Array(params.buffer),
+    contentType: verified.mimeType,
+    cacheControl: 'public, max-age=31536000, immutable',
   });
-  if (!res.ok) {
-    throw new Error(`S3 / R2 upload failed (${res.status})`);
-  }
 
   const publicUrl = cfg.publicBaseUrl
     ? `${cfg.publicBaseUrl}/${objectKey}`
-    : targetUrl.toString();
+    : `${cfg.endpoint}/${encodeURIComponent(cfg.bucket)}/${objectKey}`;
   const dims =
     verified.resourceType === 'image'
       ? extractImageDimensions(params.buffer, verified.mimeType)
@@ -1059,6 +1029,7 @@ export async function uploadToS3(params: {
     checksum: payloadHash,
     originHost,
     providerMeta: {
+      storageDriver: cfg.providerKey,
       bucket: cfg.bucket,
       region: cfg.region,
       objectKey,
@@ -1071,19 +1042,86 @@ export async function deleteFromS3(objectKey: string): Promise<boolean> {
   const cfg = await resolveS3Credentials();
   if (!cfg.configured) return false;
 
-  const targetUrl = new URL(`${cfg.endpoint}/${encodeURIComponent(cfg.bucket)}/${objectKey}`);
-  const emptyHash = crypto.createHash('sha256').update('').digest('hex');
-  const headers = signS3Request({
-    method: 'DELETE',
-    url: targetUrl,
-    region: cfg.region,
-    accessKeyId: cfg.accessKeyId,
-    secretAccessKey: cfg.secretAccessKey,
-    payloadHash: emptyHash,
-  });
+  try {
+    const { assertSafeObjectKey } = await import('@tuanmjnh/tm-storage');
+    const safeKey = assertSafeObjectKey(objectKey);
+    const adapter = await buildTmS3Adapter(cfg);
+    await adapter.delete(safeKey);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
-  const res = await fetch(targetUrl.toString(), { method: 'DELETE', headers });
-  return res.ok || res.status === 204 || res.status === 404;
+export async function testObjectStorageConnection(
+  providerKey: 'infra:cloudflare_r2' | 'infra:s3'
+): Promise<{ ok: boolean; status: number; message: string }> {
+  const cfg = await resolveS3Credentials(providerKey);
+  if (!cfg.configured) {
+    return {
+      ok: false,
+      status: 400,
+      message: `Missing required credentials or endpoint for ${cfg.providerLabel}`,
+    };
+  }
+  try {
+    const adapter = await buildTmS3Adapter(cfg);
+    const probe = adapter.healthCheck ?? adapter.testConnection;
+    if (typeof probe === 'function') {
+      const diag = await probe.call(adapter);
+      return {
+        ok: diag.ok,
+        status: 200,
+        message: diag.ok
+          ? `${cfg.providerLabel} bucket "${cfg.bucket}" verified (${diag.latencyMs ?? 0}ms)`
+          : diag.message || `${cfg.providerLabel} check failed (${diag.status})`,
+      };
+    }
+    await adapter.list({ limit: 1 });
+    return {
+      ok: true,
+      status: 200,
+      message: `${cfg.providerLabel} bucket "${cfg.bucket}" verified`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 200,
+      message: err instanceof Error ? err.message : `Failed to verify ${cfg.providerLabel}`,
+    };
+  }
+}
+
+export async function testCloudinaryConnection(): Promise<{
+  ok: boolean;
+  status: number;
+  message: string;
+}> {
+  const creds = await resolveCloudinaryCredentials();
+  if (!creds.configured) {
+    return { ok: false, status: 400, message: 'Missing Cloudinary credentials' };
+  }
+  try {
+    const basicAuth = Buffer.from(`${creds.apiKey}:${creds.apiSecret}`).toString('base64');
+    const res = await fetch(
+      `https://api.cloudinary.com/v1_1/${encodeURIComponent(creds.cloudName)}/ping`,
+      {
+        method: 'GET',
+        headers: { Authorization: `Basic ${basicAuth}` },
+        cache: 'no-store',
+        signal: AbortSignal.timeout(10_000),
+      }
+    );
+    return {
+      ok: res.ok,
+      status: 200,
+      message: res.ok
+        ? `Cloudinary cloud "${creds.cloudName}" verified`
+        : `Cloudinary API returned HTTP ${res.status}`,
+    };
+  } catch {
+    return { ok: false, status: 200, message: 'Network error reaching Cloudinary API' };
+  }
 }
 
 /**
@@ -1139,13 +1177,13 @@ export async function getMediaProvidersStatus(): Promise<MediaProviderStatus[]> 
     },
     {
       key: 's3',
-      label: 'S3 / Cloudflare R2',
-      labelVi: 'S3 / Cloudflare R2',
+      label: s3.configured ? s3.providerLabel : 'Cloudflare R2 / S3',
+      labelVi: s3.configured ? s3.providerLabel : 'Cloudflare R2 / S3',
       configured: s3.configured,
       canUpload: s3.configured,
       canSync: false,
-      detail: s3.configured ? `Bucket: ${s3.bucket}` : 'Chưa kết nối',
-      providerSettingsKey: 'infra:s3',
+      detail: s3.configured ? `${s3.providerLabel} · ${s3.bucket}` : 'Chưa kết nối',
+      providerSettingsKey: s3.configured ? s3.providerKey : 'infra:cloudflare_r2',
     },
   ];
 }

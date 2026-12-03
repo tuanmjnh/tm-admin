@@ -700,43 +700,6 @@ export const PROVIDER_CATALOG: ProviderDefinition[] = [
     ],
   },
   {
-    key: 'infra:tm_hub',
-    group: 'infra',
-    category: 'iam',
-    name: 'TM-Hub IAM / SSO',
-    description: 'Centralized identity provider and SSO callback configuration.',
-    descriptionVi: 'Kết nối xác thực tập trung IAM / SSO với TM-Hub.',
-    badge: 'IAM',
-    configFields: [
-      {
-        key: 'baseUrl',
-        label: 'TM-Hub Base URL',
-        labelVi: 'TM-Hub Base URL',
-        type: 'text',
-        placeholder: 'https://hub.example.com',
-        envVar: 'TM_HUB_BASE_URL',
-      },
-      {
-        key: 'appId',
-        label: 'App ID',
-        labelVi: 'App ID',
-        type: 'text',
-        placeholder: 'tm-admin-prod',
-        envVar: 'TM_HUB_APP_ID',
-      },
-    ],
-    secretFields: [
-      {
-        key: 'appSecret',
-        label: 'App Secret',
-        labelVi: 'App Secret',
-        type: 'password',
-        placeholder: '••••••••',
-        envVar: 'TM_HUB_APP_SECRET',
-      },
-    ],
-  },
-  {
     key: 'infra:cloudflare_r2',
     group: 'infra',
     category: 'storage',

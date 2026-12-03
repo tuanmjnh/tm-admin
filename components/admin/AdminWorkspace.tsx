@@ -70,6 +70,7 @@ import {
 import { AppBackdrop } from '@/components/tm-ui/AppBackdrop';
 import { AppLoadingScreen } from '@/components/tm-ui/AppLoadingScreen';
 import { useAuth } from '@/components/tm-ui/AuthProvider';
+import { canAccessAdminTab, filterAdminNavGroups } from '@/lib/adminRbac';
 import { BrandIcon } from '@/components/tm-ui/BrandIcon';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
@@ -184,6 +185,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
   const pathname = usePathname();
   const {
     user: authUser,
+    permissions: authPermissions,
     authenticated: isAuthSignedIn,
     loading: authLoading,
     refreshStatus,
@@ -202,6 +204,8 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
   } = useI18n();
   const { actions: mobileBarActions } = useMobileBar();
 
+  const isAdminRole =
+    isAuthSignedIn && (authUser?.role === 'root' || authUser?.role === 'admin');
   const isStaffRole = isAuthSignedIn && authUser?.role === 'staff';
   const isPortalOnlyRole =
     isAuthSignedIn && (authUser?.role === 'customer' || authUser?.role === 'supplier');
@@ -209,8 +213,11 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
 
   const routeTab = getTabFromPathname(pathname);
   const rawActiveTab: NavTab = routeTab ?? 'dashboard';
-  const activeTab: NavTab =
-    isStaffRole && STAFF_RESTRICTED_TABS.has(rawActiveTab) ? 'dashboard' : rawActiveTab;
+  const isTabRestricted =
+    isStaffRole &&
+    (STAFF_RESTRICTED_TABS.has(rawActiveTab) ||
+      !canAccessAdminTab(rawActiveTab, authPermissions, isAdminRole));
+  const activeTab: NavTab = isTabRestricted ? 'dashboard' : rawActiveTab;
 
   const setActiveTab = useCallback(
     (tab: NavTab) => {
@@ -231,12 +238,17 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
     }
   }, [pathname, router]);
 
-  // Redirect staff users away from restricted admin-only routes
+  // Redirect staff users away from unauthorized routes (evaluated via @tuanmjnh/tm-core)
   useEffect(() => {
-    if (isStaffRole && routeTab && STAFF_RESTRICTED_TABS.has(routeTab)) {
+    if (
+      isStaffRole &&
+      routeTab &&
+      (STAFF_RESTRICTED_TABS.has(routeTab) ||
+        !canAccessAdminTab(routeTab, authPermissions, isAdminRole))
+    ) {
       router.replace('/');
     }
-  }, [isStaffRole, routeTab, router]);
+  }, [authPermissions, isAdminRole, isStaffRole, routeTab, router]);
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [splashMinDone, setSplashMinDone] = useState(false);
@@ -924,14 +936,16 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
     },
   ];
 
-  const navGroups = rawNavGroups
-    .map((group) => ({
+  const navGroups = filterAdminNavGroups(
+    rawNavGroups.map((group) => ({
       ...group,
       items: isStaffRole
         ? group.items.filter((item) => !STAFF_RESTRICTED_TABS.has(item.id))
         : group.items,
-    }))
-    .filter((group) => group.items.length > 0);
+    })),
+    authPermissions,
+    isAdminRole
+  );
 
   const navItems = navGroups.flatMap((g) => g.items);
 

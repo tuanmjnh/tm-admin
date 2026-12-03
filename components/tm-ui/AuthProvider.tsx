@@ -1,41 +1,41 @@
 'use client';
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { hasModuleAction } from '@/lib/adminRbac';
 import { setClientAuthToken } from '@/lib/apiClient';
 
-export type ClientAccountRole = 'admin' | 'staff' | 'customer' | 'supplier';
+export type ClientAccountRole = 'root' | 'admin' | 'staff' | 'customer' | 'supplier';
 
 export interface AuthUser {
   id: string;
   email: string;
+  username?: string;
   displayName: string;
   role: ClientAccountRole;
-  hubRoles?: string[];
+  roleCodes?: string[];
   linkedEntityCode: string;
-  provider: 'tm-hub';
+  provider: 'local';
 }
 
 export type ClientPermissionMatrix = Record<string, string[]>;
 
 interface AuthResult {
   ok: boolean;
-  totpRequired?: boolean;
-  pendingTotpToken?: string;
   homeRoute?: '/' | '/portal' | '/supplier';
   error?: string;
 }
 
 interface AuthContextValue {
   user: AuthUser | null;
+  isRoot: boolean;
+  isAdminOrRoot: boolean;
   permissions: ClientPermissionMatrix;
   can: (moduleName: string, action: string) => boolean;
   authenticated: boolean;
   loading: boolean;
-  hubConfigured: boolean;
   getAuthHeader: () => Record<string, string>;
   refreshStatus: () => Promise<void>;
   login: (identifier: string, password: string) => Promise<AuthResult>;
-  verifyTotp: (code: string, pendingTotpToken: string) => Promise<AuthResult>;
   refreshSession: () => Promise<boolean>;
   logout: () => Promise<void>;
 }
@@ -96,16 +96,15 @@ function writePersistedToken(nextToken: string | null): void {
 }
 
 /**
- * Restores authenticated sessions via HttpOnly cookie first, with a same-tab
- * sessionStorage fallback (and iframe-scoped fallback inside embedded previews
- * where browsers block third-party cookies or recreate the iframe on reload).
+ * Standalone session provider restoring sessions via HttpOnly cookie first,
+ * with same-tab sessionStorage fallback (and iframe fallback for embedded previews).
+ * Evaluates permissions through `@tuanmjnh/tm-core`'s canonical `grantsCapability`.
  */
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [permissions, setPermissions] = useState<ClientPermissionMatrix>({});
   const [loading, setLoading] = useState<boolean>(true);
-  const [hubConfigured, setHubConfigured] = useState<boolean>(false);
 
   const updateSessionToken = useCallback((nextToken: string | null) => {
     setClientAuthToken(nextToken);
@@ -130,7 +129,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
       if (!res.ok) return;
       const data = await res.json();
-      setHubConfigured(Boolean(data.hubConfigured));
       if (data.authenticated && data.user) {
         setUser(data.user as AuthUser);
         setPermissions(
@@ -166,7 +164,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (!res.ok || cancelled) return;
         const data = await res.json();
         if (cancelled) return;
-        setHubConfigured(Boolean(data.hubConfigured));
         if (data.authenticated && data.user) {
           if (persistedToken) {
             setToken(persistedToken);
@@ -206,13 +203,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           body: JSON.stringify({ identifier, password }),
         });
         const data = await res.json();
-        if (res.ok && data?.totpRequired && data?.pendingTotpToken) {
-          return {
-            ok: true,
-            totpRequired: true,
-            pendingTotpToken: data.pendingTotpToken as string,
-          };
-        }
         if (!res.ok || !data?.ok || !data.token || !data.user) {
           return { ok: false, error: data?.error || 'Sign-in failed' };
         }
@@ -226,34 +216,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return { ok: true, homeRoute: data.homeRoute as '/' | '/portal' | '/supplier' };
       } catch {
         return { ok: false, error: 'Unable to reach authentication service' };
-      }
-    },
-    [updateSessionToken]
-  );
-
-  const verifyTotp = useCallback(
-    async (code: string, pendingTotpToken: string): Promise<AuthResult> => {
-      try {
-        const res = await fetch('/api/auth/totp', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
-          body: JSON.stringify({ code, pendingTotpToken }),
-        });
-        const data = await res.json();
-        if (!res.ok || !data?.ok || !data.token || !data.user) {
-          return { ok: false, error: data?.error || 'Invalid verification code' };
-        }
-        updateSessionToken(data.token as string);
-        setUser(data.user as AuthUser);
-        setPermissions(
-          data.permissions && typeof data.permissions === 'object'
-            ? (data.permissions as ClientPermissionMatrix)
-            : {}
-        );
-        return { ok: true, homeRoute: data.homeRoute as '/' | '/portal' | '/supplier' };
-      } catch {
-        return { ok: false, error: 'Unable to verify 2FA code' };
       }
     },
     [updateSessionToken]
@@ -306,11 +268,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [token, updateSessionToken]);
 
+  const isRoot = Boolean(user && user.role === 'root');
+  const isAdminOrRoot = Boolean(user && (user.role === 'root' || user.role === 'admin'));
+
   const can = useCallback(
     (moduleName: string, action: string): boolean => {
       if (!user) return false;
+      // Permanent hard-delete is strictly reserved for `root`
+      if (action === 'delete' && user.role !== 'root') return false;
+      if (user.role === 'root') return true;
       if (user.role === 'admin') return true;
-      return Boolean(permissions[moduleName]?.includes(action));
+      return hasModuleAction(permissions, moduleName, action, false);
     },
     [permissions, user]
   );
@@ -318,28 +286,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
+      isRoot,
+      isAdminOrRoot,
       permissions,
       can,
       authenticated: Boolean(user),
       loading,
-      hubConfigured,
       getAuthHeader,
       refreshStatus,
       login,
-      verifyTotp,
       refreshSession,
       logout,
     }),
     [
       user,
+      isRoot,
+      isAdminOrRoot,
       permissions,
       can,
       loading,
-      hubConfigured,
       getAuthHeader,
       refreshStatus,
       login,
-      verifyTotp,
       refreshSession,
       logout,
     ]

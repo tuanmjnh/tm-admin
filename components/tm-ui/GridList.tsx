@@ -4,11 +4,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useAuth } from './AuthProvider';
 import { EmptyState } from './EmptyState';
 import { useI18n } from './I18nProvider';
 import { BottomActionSheet } from './ResponsiveModal';
 import { RowActions } from './RowActions';
 import type { GridColumn, PageAction, ViewMode } from './types';
+
+const HARD_DELETE_ACTION_IDS = new Set(['delete', 'delete-remote']);
 
 interface GridListProps<T extends { id: string }> {
   items: T[];
@@ -48,6 +51,7 @@ export function GridList<T extends { id: string }>({
   emptyAction,
 }: GridListProps<T>) {
   const { t } = useI18n();
+  const { isRoot } = useAuth();
   const [contextMenu, setContextMenu] = useState<{
     item: T;
     x: number;
@@ -55,6 +59,12 @@ export function GridList<T extends { id: string }>({
   } | null>(null);
   const [mobileSheetItem, setMobileSheetItem] = useState<T | null>(null);
   const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const getVisibleRowActions = (item: T): PageAction[] => {
+    if (!rowActions) return [];
+    const list = rowActions(item);
+    return isRoot ? list : list.filter((act) => !HARD_DELETE_ACTION_IDS.has(act.id));
+  };
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -76,7 +86,7 @@ export function GridList<T extends { id: string }>({
 
   const openContextFor = (item: T, e: React.MouseEvent) => {
     if (!rowActions) return;
-    const acts = rowActions(item);
+    const acts = getVisibleRowActions(item);
     if (acts.length === 0) return;
     e.preventDefault();
     if (window.innerWidth < 768) {
@@ -88,7 +98,7 @@ export function GridList<T extends { id: string }>({
 
   const startLongPressFor = (item: T) => {
     if (!rowActions) return;
-    const acts = rowActions(item);
+    const acts = getVisibleRowActions(item);
     if (acts.length === 0) return;
     clearLongPress();
     longPressRef.current = setTimeout(() => {
@@ -142,7 +152,7 @@ export function GridList<T extends { id: string }>({
 
   const renderRowMenu = (item: T) => {
     if (!rowActions) return null;
-    const list = rowActions(item);
+    const list = getVisibleRowActions(item);
     return (
       <RowActions
         actions={list}
@@ -305,7 +315,7 @@ export function GridList<T extends { id: string }>({
             onClick={(e) => e.stopPropagation()}
             className="fixed z-[120] min-w-[184px] rounded-lg border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] p-1 shadow-xl backdrop-blur-xl"
           >
-            {rowActions(contextMenu.item).map((act) => {
+            {getVisibleRowActions(contextMenu.item).map((act) => {
               const Icon = act.icon;
               return (
                 <button
@@ -338,7 +348,7 @@ export function GridList<T extends { id: string }>({
           open={Boolean(mobileSheetItem)}
           onClose={() => setMobileSheetItem(null)}
           title={t('recordActions')}
-          actions={mobileSheetItem ? rowActions(mobileSheetItem) : []}
+          actions={mobileSheetItem ? getVisibleRowActions(mobileSheetItem) : []}
         />
       )}
     </>

@@ -5,7 +5,6 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   ArrowRight,
-  Building2,
   Globe,
   LogIn,
   Moon,
@@ -29,22 +28,19 @@ export function LoginView() {
     user,
     authenticated,
     loading,
-    hubConfigured,
     login,
-    verifyTotp,
     logout,
   } = useAuth();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [pendingTotpToken, setPendingTotpToken] = useState<string | null>(null);
-  const [totpCode, setTotpCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
   const isVi = locale === 'vi';
 
   const roleLabels = {
+    root: t('accountRoleRoot'),
     admin: t('accountRoleAdmin'),
     staff: t('accountRoleStaff'),
     customer: t('accountRoleCustomer'),
@@ -59,26 +55,7 @@ export function LoginView() {
     const result = await login(email.trim(), password);
     setSubmitting(false);
     if (!result.ok) {
-      setError(result.error ?? 'Invalid credentials');
-      return;
-    }
-    if (result.totpRequired && result.pendingTotpToken) {
-      setPendingTotpToken(result.pendingTotpToken);
-      setTotpCode('');
-      return;
-    }
-    router.push(result.homeRoute ?? '/');
-  };
-
-  const handleVerifyTotp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!pendingTotpToken || !totpCode.trim()) return;
-    setSubmitting(true);
-    setError('');
-    const result = await verifyTotp(totpCode.trim(), pendingTotpToken);
-    setSubmitting(false);
-    if (!result.ok) {
-      setError(result.error ?? 'Invalid verification code');
+      setError(result.error ?? (isVi ? 'Thông tin đăng nhập không đúng' : 'Invalid credentials'));
       return;
     }
     router.push(result.homeRoute ?? '/');
@@ -149,15 +126,14 @@ export function LoginView() {
 
           <p className="mt-4 max-w-md text-sm leading-relaxed text-slate-600 dark:text-slate-400">
             {isVi
-              ? 'Một hệ thống định danh, quản trị thương mại đa kênh, kho vận và nội dung đa ngôn ngữ tập trung.'
-              : 'One unified identity, omnichannel commerce, inventory, and multi-language content surface.'}
+              ? 'Hệ thống quản trị độc lập cho thương mại đa kênh, kho vận, kế toán, nội dung đa ngôn ngữ và cấu hình AI/Lưu trữ trên MongoDB.'
+              : 'Self-contained business control plane for commerce, inventory, finance, multi-language CMS, and AI/Storage integrations on MongoDB.'}
           </p>
         </section>
 
-        {/* Right Glass Auth Card */}
+        {/* Right Glass Auth Card (Sign-In Only — No Public Self-Registration) */}
         <section className="flex justify-center lg:col-span-6 lg:justify-end">
-          <div className="glass-panel w-full max-w-[390px] p-7 sm:p-8">
-            {/* Centered Card Brand Logo */}
+          <div className="glass-panel w-full max-w-[400px] p-7 sm:p-8">
             <div className="mb-6 flex flex-col items-center text-center">
               <BrandIcon size="lg" glow className="mb-4" />
 
@@ -172,8 +148,8 @@ export function LoginView() {
 
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                 {isVi
-                  ? 'Đăng nhập bằng tài khoản quản trị để truy cập hệ thống'
-                  : 'Sign in with your administrator account'}
+                  ? 'Đăng nhập bằng tài khoản được cấp phép để truy cập hệ thống'
+                  : 'Sign in with your authorized system account'}
               </p>
             </div>
 
@@ -225,47 +201,6 @@ export function LoginView() {
                   </button>
                 </div>
               </div>
-            ) : pendingTotpToken ? (
-              <form onSubmit={(e) => void handleVerifyTotp(e)} className="space-y-3.5">
-                <label className="block space-y-1.5">
-                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                    {isVi ? 'Mã xác thực 2FA (TOTP)' : '2FA Verification Code (TOTP)'}
-                  </span>
-                  <AppInput
-                    type="text"
-                    required
-                    inputMode="numeric"
-                    autoFocus
-                    value={totpCode}
-                    onChange={(e) => setTotpCode(e.target.value)}
-                    placeholder="123456"
-                    className="h-10 w-full rounded-lg border border-[var(--tm-hairline-strong)] bg-white/75 px-3 text-center font-mono text-base tracking-[0.25em] text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:bg-white/[0.04] dark:text-slate-100"
-                  />
-                </label>
-
-                {error && <p className="text-xs text-rose-500">{error}</p>}
-
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="btn-glass-primary mt-1 h-10 w-full gap-2 px-4 disabled:opacity-50"
-                >
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                  <span>{isVi ? 'Xác nhận mã' : 'Verify Code'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPendingTotpToken(null);
-                    setTotpCode('');
-                    setError('');
-                  }}
-                  className="inline-flex h-9 w-full items-center justify-center rounded-lg border border-[var(--tm-hairline)] text-xs text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
-                >
-                  {isVi ? 'Quay lại đăng nhập' : 'Back to sign in'}
-                </button>
-              </form>
             ) : (
               <form onSubmit={(e) => void handleLogin(e)} className="space-y-3.5">
                 <label className="block space-y-1.5">
@@ -279,7 +214,7 @@ export function LoginView() {
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder={isVi ? 'admin hoặc name@company.vn' : 'admin or name@company.vn'}
-                    className="h-10 w-full rounded-lg border border-[var(--tm-hairline-strong)] bg-white/75 px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:bg-white/[0.04] dark:text-slate-100"
+                    className="h-10 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-white/75 px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:bg-white/[0.04] dark:text-slate-100"
                   />
                 </label>
 
@@ -289,10 +224,11 @@ export function LoginView() {
                   </span>
                   <AppPasswordInput
                     required
+                    autoComplete="current-password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="••••••••"
-                    className="h-10 w-full rounded-lg border border-[var(--tm-hairline-strong)] bg-white/75 px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:bg-white/[0.04] dark:text-slate-100"
+                    className="h-10 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-white/75 px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:bg-white/[0.04] dark:text-slate-100"
                   />
                 </label>
 
@@ -307,19 +243,10 @@ export function LoginView() {
                   <span>{t('authBtnSignIn')}</span>
                 </button>
 
-                {hubConfigured && (
-                  <div className="flex items-center justify-center gap-1.5 pt-1 text-[11px] font-medium text-indigo-600 dark:text-indigo-400">
-                    <Building2 className="h-3.5 w-3.5" />
-                    <span>
-                      {isVi ? 'Xác thực tập trung qua TM-Hub' : 'Authenticated via TM-Hub IAM'}
-                    </span>
-                  </div>
-                )}
-
                 <p className="pt-1 text-center text-[11px] text-slate-500 dark:text-slate-400">
                   {isVi
-                    ? 'Chỉ dành cho tài khoản quản trị được cấp phép.'
-                    : 'Authorized administrator accounts only.'}
+                    ? 'Tài khoản chỉ được cấp phát bởi Quản trị viên hệ thống.'
+                    : 'Accounts are provisioned exclusively by system administrators.'}
                 </p>
               </form>
             )}

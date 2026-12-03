@@ -22,7 +22,7 @@ import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
-import { ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
+import { ConfirmModal, ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import { formatVnd, type OrderItem, type ProductItem } from '../types';
@@ -51,6 +51,7 @@ export function OrdersView({
   const [statusFilter, setStatusFilter] = useState<'all' | OrderItem['status']>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [detailOrder, setDetailOrder] = useState<OrderItem | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<OrderItem | null>(null);
 
   // Create Order Modal state
   const [createOpen, setCreateOpen] = useState(false);
@@ -443,7 +444,7 @@ export function OrdersView({
         label: t('orderCancelAction'),
         icon: XCircle,
         tone: 'danger',
-        onSelect: () => void updateOrderPatch(item, { status: 'cancelled' }),
+        onSelect: () => setCancelTarget(item),
       });
     }
     return acts;
@@ -922,6 +923,25 @@ export function OrdersView({
           </div>
         </div>
       </ResponsiveModal>
+
+      <ConfirmModal
+        open={Boolean(cancelTarget)}
+        onClose={() => setCancelTarget(null)}
+        onConfirm={() => {
+          if (cancelTarget) void updateOrderPatch(cancelTarget, { status: 'cancelled' });
+        }}
+        variant="warning"
+        icon={XCircle}
+        title={t('orderCancelAction')}
+        message={
+          cancelTarget
+            ? locale === 'vi'
+              ? `Xác nhận hủy đơn hàng ${cancelTarget.orderCode} của "${cancelTarget.customerName}"? Số lượng tồn kho sẽ được hoàn lại tự động.`
+              : `Confirm cancelling order ${cancelTarget.orderCode} for "${cancelTarget.customerName}"? Reserved stock will be restored automatically.`
+            : ''
+        }
+        confirmLabel={t('orderCancelAction')}
+      />
     </Page>
   );
 }

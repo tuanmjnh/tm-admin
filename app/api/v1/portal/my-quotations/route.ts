@@ -69,7 +69,7 @@ export async function GET(req: NextRequest) {
     return auth.response;
   }
 
-  if (auth.user.role !== 'customer' && auth.user.role !== 'admin') {
+  if (auth.user.role !== 'customer' && auth.user.role !== 'admin' && auth.user.role !== 'root') {
     return NextResponse.json(
       { error: 'Customer portal access required' },
       { status: 403, headers: baseHeaders }
@@ -138,7 +138,7 @@ export async function POST(req: NextRequest) {
     return auth.response;
   }
 
-  if (auth.user.role !== 'customer' && auth.user.role !== 'admin') {
+  if (auth.user.role !== 'customer' && auth.user.role !== 'admin' && auth.user.role !== 'root') {
     return NextResponse.json(
       { error: 'Customer portal access required' },
       { status: 403, headers: baseHeaders }

@@ -34,7 +34,7 @@ export async function GET(req: NextRequest) {
     return auth.response;
   }
 
-  if (auth.user.role !== 'customer' && auth.user.role !== 'admin') {
+  if (auth.user.role !== 'customer' && auth.user.role !== 'admin' && auth.user.role !== 'root') {
     return NextResponse.json(
       { error: 'Customer portal access required' },
       { status: 403, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }

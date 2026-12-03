@@ -68,6 +68,13 @@ export async function PATCH(
       );
     }
 
+    if (existing.code.toLowerCase() === 'root' && auth.user.role !== 'root') {
+      return NextResponse.json(
+        { error: 'Forbidden: only root accounts can modify the root role' },
+        { status: 403, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
+      );
+    }
+
     if (existing.isSystem) {
       if (parsed.data.isSystem === false) {
         return NextResponse.json(
@@ -83,9 +90,19 @@ export async function PATCH(
       }
     }
 
+    const updatePayload = { ...parsed.data };
+    if (existing.code.toLowerCase() !== 'root' && updatePayload.permissions) {
+      updatePayload.permissions = Object.fromEntries(
+        Object.entries(updatePayload.permissions).map(([mod, actions]) => [
+          mod,
+          actions.filter((act) => act !== 'delete'),
+        ])
+      );
+    }
+
     const updated = await Role.findByIdAndUpdate(
       id,
-      { $set: parsed.data },
+      { $set: updatePayload },
       { new: true, runValidators: true }
     ).lean();
     if (!updated) {

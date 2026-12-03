@@ -19,6 +19,7 @@ import { downloadJson } from '@/lib/csvExport';
 import { useAuth } from '@/components/tm-ui/AuthProvider';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
+import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
 
 interface MaintenanceReport {
   connected: boolean;
@@ -53,13 +54,16 @@ interface SystemMaintenancePanelProps {
 export function SystemMaintenancePanel({ showToast }: SystemMaintenancePanelProps) {
   const router = useRouter();
   const { locale, t } = useI18n();
-  const { user, authenticated, getAuthHeader } = useAuth();
-  const isAdmin = authenticated && user?.role === 'admin';
+  const { isAdminOrRoot, getAuthHeader } = useAuth();
+  const isAdmin = isAdminOrRoot;
 
   const [report, setReport] = useState<MaintenanceReport | null>(null);
   const [inventoryScope, setInventoryScope] = useState<'all' | 'mapped'>('all');
   const [loading, setLoading] = useState<boolean>(false);
   const [runningAction, setRunningAction] = useState<string | null>(null);
+  const [pendingConfirmAction, setPendingConfirmAction] = useState<
+    'recalc_stock_status' | 'ensure_base_docs' | null
+  >(null);
   const [error, setError] = useState<string>('');
   const [lastResult, setLastResult] = useState<MaintenanceActionOutput | null>(null);
 
@@ -296,7 +300,7 @@ export function SystemMaintenancePanel({ showToast }: SystemMaintenancePanelProp
             <button
               type="button"
               disabled={Boolean(runningAction)}
-              onClick={() => void runAction('recalc_stock_status')}
+              onClick={() => setPendingConfirmAction('recalc_stock_status')}
               className="flex min-h-[42px] w-full items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3.5 text-left text-xs font-medium text-slate-800 transition-colors hover:bg-slate-50 disabled:opacity-50 dark:border-white/10 dark:bg-white/[0.03] dark:text-slate-100 dark:hover:bg-white/[0.06]"
             >
               <span className="inline-flex items-center gap-2">
@@ -311,7 +315,7 @@ export function SystemMaintenancePanel({ showToast }: SystemMaintenancePanelProp
             <button
               type="button"
               disabled={Boolean(runningAction)}
-              onClick={() => void runAction('ensure_base_docs')}
+              onClick={() => setPendingConfirmAction('ensure_base_docs')}
               className="flex min-h-[42px] w-full items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3.5 text-left text-xs font-medium text-slate-800 transition-colors hover:bg-slate-50 disabled:opacity-50 dark:border-white/10 dark:bg-white/[0.03] dark:text-slate-100 dark:hover:bg-white/[0.06]"
             >
               <span className="inline-flex items-center gap-2">
@@ -539,6 +543,30 @@ export function SystemMaintenancePanel({ showToast }: SystemMaintenancePanelProp
           ))}
         </div>
       </BentoCard>
+
+      <ConfirmModal
+        open={Boolean(pendingConfirmAction)}
+        onClose={() => setPendingConfirmAction(null)}
+        onConfirm={() => {
+          if (pendingConfirmAction) void runAction(pendingConfirmAction);
+        }}
+        variant={pendingConfirmAction === 'recalc_stock_status' ? 'warning' : 'info'}
+        icon={pendingConfirmAction === 'recalc_stock_status' ? Wrench : ShieldCheck}
+        title={
+          pendingConfirmAction === 'recalc_stock_status'
+            ? t('maintActionRecalcStock')
+            : t('maintActionEnsureBase')
+        }
+        message={
+          pendingConfirmAction === 'recalc_stock_status'
+            ? locale === 'vi'
+              ? 'Hệ thống sẽ tự động đồng bộ trạng thái hết hàng/đang bán của sản phẩm khớp với số lượng tồn kho hiện tại.'
+              : 'Automatically reconcile product active/out_of_stock statuses to match current stock quantities.'
+            : locale === 'vi'
+              ? 'Hệ thống sẽ chỉ bổ sung bản ghi công ty, cấu hình hoặc ngôn ngữ mặc định nếu còn thiếu (không ghi đè dữ liệu hiện có).'
+              : 'Insert missing baseline company, config, or language documents without overwriting existing data.'
+        }
+      />
     </div>
   );
 }

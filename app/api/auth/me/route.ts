@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getAuthenticatedUserVerified } from '@/server/auth/session';
-import { resolveTmHubConfig } from '@/server/auth/tmHub';
+import { getAuthenticatedUserVerified, toTmAuthSession } from '@/server/auth/session';
+import { getMongoConnection } from '@/server/db/mongodb';
 import { getRequestId } from '@/server/observability/logger';
 import { getHomeRouteForRole, resolveUserPermissions } from '@/server/policies/permissions';
 import { checkRateLimit } from '@/server/security/rateLimit';
@@ -20,23 +20,21 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const [user, hubRuntime] = await Promise.all([
+  const [user, conn] = await Promise.all([
     getAuthenticatedUserVerified(req),
-    resolveTmHubConfig(),
+    getMongoConnection(),
   ]);
 
-  const permissions = user ? await resolveUserPermissions(user) : {};
+  const permissions = user ? await resolveUserPermissions(user, conn) : {};
 
   return NextResponse.json(
     {
       authenticated: Boolean(user),
       user,
+      session: toTmAuthSession(user),
       permissions,
       homeRoute: user ? getHomeRouteForRole(user.role) : null,
-      setupRequired: false,
-      passcodeConfigured: false,
-      hubConfigured: hubRuntime.configured,
-      hubLoginUrl: null,
+      authMode: 'standalone',
     },
     { headers: baseHeaders }
   );

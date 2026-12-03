@@ -4,6 +4,7 @@ import React from 'react';
 import { MoreHorizontal } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { useAuth } from './AuthProvider';
 import { DropdownMenu } from './DropdownMenu';
 import type { PageAction } from './types';
 
@@ -15,8 +16,11 @@ export interface RowActionsProps {
   className?: string;
 }
 
+const HARD_DELETE_ACTION_IDS = new Set(['delete', 'delete-remote']);
+
 /**
  * Standardized trailing row/card dropdown actions button (icon + tooltip, Radix Portal + Mobile Sheet).
+ * Automatically hides permanent delete actions for non-root accounts so UI matches server RBAC.
  */
 export function RowActions({
   actions,
@@ -25,12 +29,17 @@ export function RowActions({
   align = 'right',
   className,
 }: RowActionsProps) {
-  if (actions.length === 0) return null;
+  const { isRoot } = useAuth();
+  const visibleActions = isRoot
+    ? actions
+    : actions.filter((act) => !HARD_DELETE_ACTION_IDS.has(act.id));
+
+  if (visibleActions.length === 0) return null;
 
   return (
     <DropdownMenu
       align={align}
-      actions={actions}
+      actions={visibleActions}
       sheetTitle={sheetTitle}
       trigger={({ toggle }) => (
         <Button
