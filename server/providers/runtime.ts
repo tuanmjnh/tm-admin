@@ -69,14 +69,24 @@ export function sanitizeProviderModels(input: unknown): ProviderModelItem[] {
   return out;
 }
 
+const globalForProviderKey = globalThis as unknown as {
+  __tmProviderEphemeralKey?: Buffer;
+};
+
 function deriveEncryptionKey(): Buffer {
   const material =
     process.env.TM_PROVIDER_SECRET_KEY?.trim() ||
-    process.env.ADMIN_PASSCODE?.trim() ||
+    process.env.AUTH_SESSION_SECRET?.trim() ||
     process.env.TM_ADMIN_SERVICE_KEY?.trim() ||
     process.env.MONGODB_URI?.trim() ||
-    'tm-admin-local-dev-keystore';
-  return crypto.createHash('sha256').update(material).digest();
+    (process.env.NODE_ENV !== 'production' ? `tm-admin-dev-keystore:${process.cwd()}` : '');
+  if (material && material.length >= 8) {
+    return crypto.createHash('sha256').update(material).digest();
+  }
+  if (!globalForProviderKey.__tmProviderEphemeralKey) {
+    globalForProviderKey.__tmProviderEphemeralKey = crypto.randomBytes(32);
+  }
+  return globalForProviderKey.__tmProviderEphemeralKey;
 }
 
 export function encryptProviderSecret(plain: string): string {

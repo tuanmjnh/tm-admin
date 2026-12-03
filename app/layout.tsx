@@ -1,5 +1,4 @@
 import type { Metadata, Viewport } from 'next';
-import { Be_Vietnam_Pro, JetBrains_Mono } from 'next/font/google';
 import './globals.css';
 import { ThemeProvider } from '@/components/tm-ui/ThemeProvider';
 import { MobileBarProvider } from '@/components/tm-ui/MobileBarContext';
@@ -10,20 +9,6 @@ import { OfflineIndicator } from '@/components/tm-ui/PWAInstallButton';
 import { PwaServiceWorkerRegister } from '@/components/tm-ui/PwaServiceWorkerRegister';
 import { Toaster } from 'sonner';
 import { getTenantBranding } from '@/lib/tenantBranding.server';
-
-const beVietnamPro = Be_Vietnam_Pro({
-  subsets: ['latin', 'vietnamese'],
-  weight: ['400', '500', '600', '700'],
-  variable: '--font-body',
-  display: 'swap',
-});
-
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ['latin'],
-  weight: ['400', '500', '600'],
-  variable: '--font-mono',
-  display: 'swap',
-});
 
 function resolveMetadataBase(): URL {
   const raw = process.env.APP_URL?.trim();
@@ -92,7 +77,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       lang="vi"
       data-scroll-behavior="smooth"
       suppressHydrationWarning
-      className={`${beVietnamPro.variable} ${jetbrainsMono.variable} dark`}
+      className="dark"
     >
       <body suppressHydrationWarning className="min-h-screen antialiased selection:bg-indigo-500/20">
         <BrandProvider branding={branding}>

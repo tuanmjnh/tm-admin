@@ -42,62 +42,26 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-const SESSION_TOKEN_KEY = 'tm-admin-session';
-const IFRAME_TOKEN_KEY = 'tm-admin-iframe-session';
+const LEGACY_SESSION_TOKEN_KEY = 'tm-admin-session';
+const LEGACY_IFRAME_TOKEN_KEY = 'tm-admin-iframe-session';
 
-function isEmbeddedIframe(): boolean {
-  if (typeof window === 'undefined') return false;
-  try {
-    return window.self !== window.top;
-  } catch {
-    return true;
-  }
-}
-
-function readPersistedToken(): string | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const fromSession = window.sessionStorage.getItem(SESSION_TOKEN_KEY)?.trim();
-    if (fromSession) return fromSession;
-  } catch {
-    // Ignore storage restriction
-  }
-  if (isEmbeddedIframe()) {
-    try {
-      const fromIframe = window.localStorage.getItem(IFRAME_TOKEN_KEY)?.trim();
-      if (fromIframe) return fromIframe;
-    } catch {
-      // Ignore storage restriction
-    }
-  }
-  return null;
-}
-
-function writePersistedToken(nextToken: string | null): void {
+function purgeLegacyBrowserTokenStorage(): void {
   if (typeof window === 'undefined') return;
   try {
-    if (nextToken) {
-      window.sessionStorage.setItem(SESSION_TOKEN_KEY, nextToken);
-    } else {
-      window.sessionStorage.removeItem(SESSION_TOKEN_KEY);
-    }
+    window.sessionStorage.removeItem(LEGACY_SESSION_TOKEN_KEY);
   } catch {
     // Ignore storage restriction
   }
   try {
-    if (nextToken && isEmbeddedIframe()) {
-      window.localStorage.setItem(IFRAME_TOKEN_KEY, nextToken);
-    } else {
-      window.localStorage.removeItem(IFRAME_TOKEN_KEY);
-    }
+    window.localStorage.removeItem(LEGACY_IFRAME_TOKEN_KEY);
   } catch {
     // Ignore storage restriction
   }
 }
 
 /**
- * Standalone session provider restoring sessions via HttpOnly cookie first,
- * with same-tab sessionStorage fallback (and iframe fallback for embedded previews).
+ * Standalone session provider restoring sessions via HttpOnly Partitioned cookies
+ * while keeping the active Bearer token strictly in JS/React memory for SPA requests.
  * Evaluates permissions through `@tuanmjnh/tm-core`'s canonical `grantsCapability`.
  */
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -108,7 +72,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const updateSessionToken = useCallback((nextToken: string | null) => {
     setClientAuthToken(nextToken);
-    writePersistedToken(nextToken);
     setToken(nextToken);
   }, []);
 
@@ -150,14 +113,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
+    purgeLegacyBrowserTokenStorage();
+
     async function bootstrapAuthStatus() {
-      const persistedToken = readPersistedToken();
-      if (persistedToken) {
-        setClientAuthToken(persistedToken);
-      }
       try {
         const res = await fetch('/api/auth/me', {
-          headers: persistedToken ? { Authorization: `Bearer ${persistedToken}` } : undefined,
           credentials: 'include',
           cache: 'no-store',
         });
@@ -165,16 +125,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const data = await res.json();
         if (cancelled) return;
         if (data.authenticated && data.user) {
-          if (persistedToken) {
-            setToken(persistedToken);
-          }
           setUser(data.user as AuthUser);
           setPermissions(
             data.permissions && typeof data.permissions === 'object'
               ? (data.permissions as ClientPermissionMatrix)
               : {}
           );
-        } else if (persistedToken) {
+        } else {
           updateSessionToken(null);
           setUser(null);
           setPermissions({});

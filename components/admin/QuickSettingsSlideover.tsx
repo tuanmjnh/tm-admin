@@ -110,13 +110,9 @@ export function QuickSettingsSlideover({
     if (clearing) return;
     setClearing(true);
     try {
-      // Clear sessionStorage except active auth session token
+      // Clear transient sessionStorage keys
       try {
-        const activeSession = window.sessionStorage.getItem('tm-admin-session');
         window.sessionStorage.clear();
-        if (activeSession) {
-          window.sessionStorage.setItem('tm-admin-session', activeSession);
-        }
       } catch {
         // Ignore
       }

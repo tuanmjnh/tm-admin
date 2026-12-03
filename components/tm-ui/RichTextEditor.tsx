@@ -117,8 +117,11 @@ export function RichTextEditor({
     if (sourceMode) return;
     const el = editableRef.current;
     if (!el) return;
-    if (el.innerHTML !== value) {
-      el.innerHTML = value;
+    if (value !== lastExternalValue.current || el.innerHTML === '') {
+      const safeHtml = sanitizeEditorHtml(value);
+      if (el.innerHTML !== safeHtml) {
+        el.innerHTML = safeHtml;
+      }
       lastExternalValue.current = value;
     }
   }, [value, activeEngine, sourceMode]);
@@ -355,13 +358,13 @@ export function RichTextEditor({
           <ToolbarBtn title={t('editorInsertLink')} active={activePopover === 'link'} onClick={() => togglePopover('link')}>
             <Link2 className="h-3.5 w-3.5" />
           </ToolbarBtn>
-          <ToolbarBtn title="Chèn hình ảnh" active={activePopover === 'image'} onClick={() => togglePopover('image')}>
+          <ToolbarBtn title={t('editorInsertImage')} active={activePopover === 'image'} onClick={() => togglePopover('image')}>
             <ImageIcon className="h-3.5 w-3.5" />
           </ToolbarBtn>
-          <ToolbarBtn title="Nhúng YouTube" active={activePopover === 'video'} onClick={() => togglePopover('video')}>
+          <ToolbarBtn title={t('editorEmbedYoutube')} active={activePopover === 'video'} onClick={() => togglePopover('video')}>
             <Youtube className="h-3.5 w-3.5" />
           </ToolbarBtn>
-          <ToolbarBtn title="Chèn thư viện ảnh" active={activePopover === 'gallery'} onClick={() => togglePopover('gallery')}>
+          <ToolbarBtn title={t('editorInsertGallery')} active={activePopover === 'gallery'} onClick={() => togglePopover('gallery')}>
             <Images className="h-3.5 w-3.5" />
           </ToolbarBtn>
           <ToolbarBtn title="Emoji" active={activePopover === 'emoji'} onClick={() => togglePopover('emoji')}>
@@ -477,13 +480,13 @@ export function RichTextEditor({
             <ToolbarBtn title={t('editorInsertLink')} active={activePopover === 'link'} onClick={() => togglePopover('link')}>
               <Link2 className="h-3.5 w-3.5" />
             </ToolbarBtn>
-            <ToolbarBtn title="Chèn hình ảnh" active={activePopover === 'image'} onClick={() => togglePopover('image')}>
+            <ToolbarBtn title={t('editorInsertImage')} active={activePopover === 'image'} onClick={() => togglePopover('image')}>
               <ImageIcon className="h-3.5 w-3.5" />
             </ToolbarBtn>
-            <ToolbarBtn title="Nhúng YouTube" active={activePopover === 'video'} onClick={() => togglePopover('video')}>
+            <ToolbarBtn title={t('editorEmbedYoutube')} active={activePopover === 'video'} onClick={() => togglePopover('video')}>
               <Youtube className="h-3.5 w-3.5" />
             </ToolbarBtn>
-            <ToolbarBtn title="Chèn thư viện ảnh" active={activePopover === 'gallery'} onClick={() => togglePopover('gallery')}>
+            <ToolbarBtn title={t('editorInsertGallery')} active={activePopover === 'gallery'} onClick={() => togglePopover('gallery')}>
               <Images className="h-3.5 w-3.5" />
             </ToolbarBtn>
             <ToolbarBtn title="Emoji" active={activePopover === 'emoji'} onClick={() => togglePopover('emoji')}>
@@ -575,7 +578,7 @@ export function RichTextEditor({
             type="text"
             value={imageAlt}
             onChange={(e) => setImageAlt(e.target.value)}
-            placeholder="Mô tả ảnh (alt)"
+            placeholder={t('editorImageAltPlaceholder')}
             className="h-8 w-40 rounded-md border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
           />
           <button
@@ -583,7 +586,7 @@ export function RichTextEditor({
             onClick={applyImage}
             className="btn-glass-primary h-8 px-3"
           >
-            Chèn ảnh
+            {t('editorInsertImageAction')}
           </button>
           <button
             type="button"
@@ -601,7 +604,7 @@ export function RichTextEditor({
             type="url"
             value={videoUrl}
             onChange={(e) => setVideoUrl(e.target.value)}
-            placeholder="https://www.youtube.com/watch?v=... hoặc https://youtu.be/..."
+            placeholder={t('editorYoutubePlaceholder')}
             className="h-8 flex-1 rounded-md border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
           />
           <button
@@ -609,7 +612,7 @@ export function RichTextEditor({
             onClick={applyYoutubeVideo}
             className="btn-glass-primary h-8 px-3"
           >
-            Nhúng Video
+            {t('editorEmbedVideoAction')}
           </button>
           <button
             type="button"
@@ -627,7 +630,7 @@ export function RichTextEditor({
             rows={3}
             value={galleryUrls}
             onChange={(e) => setGalleryUrls(e.target.value)}
-            placeholder="Nhập mỗi URL hình ảnh trên một dòng..."
+            placeholder={t('editorGalleryPlaceholder')}
             className="w-full rounded-md border border-slate-200 bg-white p-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
           />
           <div className="flex items-center justify-end gap-2">
@@ -643,7 +646,7 @@ export function RichTextEditor({
               onClick={applyGallery}
               className="btn-glass-primary h-7 px-3"
             >
-              Chèn thư viện ảnh
+              {t('editorInsertGalleryAction')}
             </button>
           </div>
         </div>
@@ -680,8 +683,15 @@ export function RichTextEditor({
           contentEditable
           suppressContentEditableWarning
           data-placeholder={placeholder ?? t('editorPlaceholder')}
+          onPaste={(e) => {
+            const html = e.clipboardData.getData('text/html');
+            if (html) {
+              e.preventDefault();
+              exec('insertHTML', sanitizeEditorHtml(html));
+            }
+          }}
           onInput={(e) => {
-            const nextHtml = (e.currentTarget as HTMLDivElement).innerHTML;
+            const nextHtml = sanitizeEditorHtml((e.currentTarget as HTMLDivElement).innerHTML);
             lastExternalValue.current = nextHtml;
             onChange(nextHtml);
           }}

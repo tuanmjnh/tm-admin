@@ -49,23 +49,35 @@ function isSafeYouTubeEmbedUrl(url: string): boolean {
   );
 }
 
+function escapeAttr(val: string): string {
+  return val
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
 /**
- * Sanitizes rich-text HTML by stripping disallowed tags, event handler attributes,
+ * Sanitizes rich-text HTML by stripping HTML comments, disallowed tags, event handler attributes,
  * and unsafe URL protocols (javascript:, data:, vbscript:), while allowing safe images
  * and YouTube embed iframes.
  */
 export function sanitizeRichHtml(input: string): string {
   if (!input) return '';
 
+  // Strip HTML comments before parsing tags
+  let clean = input.replace(/<!--[\s\S]*?-->/g, '');
+
   // Remove dangerous tags (preserving safe YouTube embed iframes by replacing them temporarily)
   const preservedEmbeds: string[] = [];
-  let clean = input.replace(
+  clean = clean.replace(
     /<iframe\b([^>]*)>(?:[\s\S]*?<\/iframe>)?/gi,
     (_full, attrs: string) => {
       const src = extractAttr(attrs, 'src');
       if (isSafeYouTubeEmbedUrl(src)) {
         const idx = preservedEmbeds.length;
-        const safeSrc = src.replace(/"/g, '&quot;');
+        const safeSrc = escapeAttr(src);
         preservedEmbeds.push(
           `<iframe src="${safeSrc}" title="YouTube video" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen loading="lazy" class="aspect-video w-full rounded-lg border-0"></iframe>`
         );
@@ -98,11 +110,11 @@ export function sanitizeRichHtml(input: string): string {
     if (tag === 'a') {
       const href = extractAttr(rawAttrs, 'href');
       if (isSafeHttpOrRelativeUrl(href) || href.startsWith('#')) {
-        const safeHref = href.replace(/"/g, '&quot;');
+        const safeHref = escapeAttr(href);
         return `<a href="${safeHref}" rel="noopener noreferrer" target="_blank">`;
       }
       if (/^mailto:[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:\?[^\s"'<>]*)?$/i.test(href) || /^tel:[+\d().\-\s]{3,28}$/i.test(href)) {
-        const safeHref = href.replace(/"/g, '&quot;');
+        const safeHref = escapeAttr(href);
         return `<a href="${safeHref}">`;
       }
       return '<a>';
@@ -111,8 +123,8 @@ export function sanitizeRichHtml(input: string): string {
     if (tag === 'img') {
       const src = extractAttr(rawAttrs, 'src');
       if (!isSafeHttpOrRelativeUrl(src)) return '';
-      const alt = extractAttr(rawAttrs, 'alt').replace(/"/g, '&quot;');
-      const safeSrc = src.replace(/"/g, '&quot;');
+      const alt = escapeAttr(extractAttr(rawAttrs, 'alt'));
+      const safeSrc = escapeAttr(src);
       return `<img src="${safeSrc}" alt="${alt}" loading="lazy" class="max-w-full rounded-lg" />`;
     }
 
@@ -124,7 +136,7 @@ export function sanitizeRichHtml(input: string): string {
   });
 
   for (let i = 0; i < preservedEmbeds.length; i++) {
-    clean = clean.replace(`__TM_YT_EMBED_${i}__`, preservedEmbeds[i]);
+    clean = clean.replace(`__TM_YT_EMBED_${i}__`, () => preservedEmbeds[i]);
   }
 
   return clean;

@@ -38,7 +38,7 @@ export async function isWorkspaceAuthEnforced(): Promise<boolean> {
 
 const MUTATION_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
-function isCrossOriginCookieMutation(req: NextRequest): boolean {
+export function isCrossOriginCookieMutation(req: NextRequest): boolean {
   if (!MUTATION_METHODS.has(req.method.toUpperCase())) return false;
   // Bearer-authenticated API calls are not vulnerable to ambient-cookie CSRF
   const authHeader = req.headers.get('authorization') || '';

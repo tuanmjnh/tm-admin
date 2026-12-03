@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { Types } from 'mongoose';
+import { isCrossOriginCookieMutation } from '@/server/auth/guard';
 import {
   attachSessionCookie,
   extractBearerToken,
@@ -23,6 +24,13 @@ export const dynamic = 'force-dynamic';
 export async function POST(req: NextRequest) {
   const requestId = getRequestId(req);
   const baseHeaders = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
+
+  if (isCrossOriginCookieMutation(req)) {
+    return NextResponse.json(
+      { error: 'Cross-origin cookie mutation rejected' },
+      { status: 403, headers: baseHeaders }
+    );
+  }
 
   const rl = checkRateLimit(req, 'auth:refresh', 20, 5 * 60 * 1000);
   if (!rl.allowed) {
