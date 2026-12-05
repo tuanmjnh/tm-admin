@@ -10,6 +10,7 @@ import {
   FileJson,
   PackagePlus,
   Plus,
+  Printer,
   Trash2,
   XCircle,
 } from 'lucide-react';
@@ -19,6 +20,10 @@ import { resolveLocalized } from '@/lib/i18n/messages';
 import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
+import {
+  PrintableDocumentModal,
+  type PrintableDocumentData,
+} from '@/components/tm-ui/PrintableDocumentModal';
 import { ConfirmModal, ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
@@ -61,8 +66,9 @@ export function PurchasingView({
   const [search, setSearch] = useState('');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
 
-  // PO detail & create
+  // PO detail, print & create
   const [detailPO, setDetailPO] = useState<PurchaseOrderItem | null>(null);
+  const [printPO, setPrintPO] = useState<PurchaseOrderItem | null>(null);
   const [createPOOpen, setCreatePOOpen] = useState(false);
   const [poSupplierId, setPoSupplierId] = useState('');
   const [poWarehouseId, setPoWarehouseId] = useState('');
@@ -774,6 +780,12 @@ export function PurchasingView({
                 icon: Eye,
                 onSelect: () => setDetailPO(item),
               },
+              {
+                id: 'print',
+                label: t('poPrintAction'),
+                icon: Printer,
+                onSelect: () => setPrintPO(item),
+              },
             ];
             if (item.status === 'ordered' || item.status === 'draft' || item.status === 'partial') {
               acts.push({
@@ -895,34 +907,47 @@ export function PurchasingView({
         }
         size="md"
         footer={
-          detailPO &&
-          (detailPO.status === 'ordered' ||
-            detailPO.status === 'draft' ||
-            detailPO.status === 'partial') && (
+          detailPO && (
             <>
-              {detailPO.status !== 'partial' && (
-                <button
-                  type="button"
-                  onClick={() => void handleCancelPO(detailPO)}
-                  className="min-h-[40px] rounded-md border border-slate-200 px-3.5 text-xs font-normal text-red-600 hover:bg-red-50 dark:border-white/10 dark:text-red-400 dark:hover:bg-red-500/10"
-                >
-                  {t('poCancelAction')}
-                </button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setPrintPO(detailPO)}
+                className="h-9 rounded-md font-normal"
+              >
+                <Printer className="h-3.5 w-3.5" />
+                <span>{t('poPrintAction')}</span>
+              </Button>
+              {(detailPO.status === 'ordered' ||
+                detailPO.status === 'draft' ||
+                detailPO.status === 'partial') && (
+                <>
+                  {detailPO.status !== 'partial' && (
+                    <button
+                      type="button"
+                      onClick={() => void handleCancelPO(detailPO)}
+                      className="min-h-[36px] rounded-md border border-slate-200 px-3.5 text-xs font-normal text-red-600 hover:bg-red-50 dark:border-white/10 dark:text-red-400 dark:hover:bg-red-500/10"
+                    >
+                      {t('poCancelAction')}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => openPartialReceive(detailPO)}
+                    className="min-h-[36px] rounded-md border border-indigo-500/40 bg-indigo-500/10 px-3.5 text-xs font-normal text-indigo-600 hover:bg-indigo-500/20 dark:text-indigo-300"
+                  >
+                    {t('poReceivePartialAction')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleReceivePO(detailPO)}
+                    className="min-h-[36px] rounded-md bg-emerald-600 px-4 text-xs font-normal text-white hover:bg-emerald-500"
+                  >
+                    {t('poReceiveAction')}
+                  </button>
+                </>
               )}
-              <button
-                type="button"
-                onClick={() => openPartialReceive(detailPO)}
-                className="min-h-[40px] rounded-md border border-indigo-500/40 bg-indigo-500/10 px-3.5 text-xs font-normal text-indigo-600 hover:bg-indigo-500/20 dark:text-indigo-300"
-              >
-                {t('poReceivePartialAction')}
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleReceivePO(detailPO)}
-                className="min-h-[40px] rounded-md bg-emerald-600 px-4 text-xs font-normal text-white hover:bg-emerald-500"
-              >
-                {t('poReceiveAction')}
-              </button>
             </>
           )
         }
@@ -1451,6 +1476,40 @@ export function PurchasingView({
         message={deleteSupplierTarget?.name ?? ''}
         confirmLabel={t('deleteConfirmBtn')}
         danger
+      />
+
+      <PrintableDocumentModal
+        open={Boolean(printPO)}
+        onClose={() => setPrintPO(null)}
+        onPrintError={showToast}
+        documentData={
+          printPO
+            ? (() => {
+                const matchedSup = suppliers.find((s) => s.id === printPO.supplierId);
+                return {
+                  kind: 'purchase_order',
+                  code: printPO.poCode,
+                  title: printPO.warehouseName || undefined,
+                  issuedAt: printPO.createdAt,
+                  statusText: getPoStatusMeta(printPO.status).text,
+                  channelText: printPO.warehouseName || undefined,
+                  customerName: printPO.supplierName,
+                  customerPhone: matchedSup?.phone || undefined,
+                  customerEmail: matchedSup?.email || undefined,
+                  items: printPO.items.map((l) => ({
+                    sku: l.sku,
+                    productName: l.productName,
+                    quantity: l.quantity,
+                    unitPrice: l.unitCost,
+                    lineTotal: l.lineTotal,
+                  })),
+                  subtotal: printPO.total,
+                  total: printPO.total,
+                  note: printPO.note || undefined,
+                } satisfies PrintableDocumentData;
+              })()
+            : null
+        }
       />
     </Page>
   );

@@ -29,6 +29,7 @@ export const TAB_REQUIRED_CAPABILITY: Record<NavTab, string | null> = {
   reports: 'orders.view',
   content: 'content.view',
   pages: 'content.view',
+  redirects: 'content.view',
   categories: 'content.view',
   menus: 'content.view',
   media: 'content.view',

@@ -1025,9 +1025,58 @@ export const updatePayrollSchema = z.object({
   note: z.string().trim().max(600).optional(),
 });
 
+// --- Phase 6: SEO Content Redirects (content_redirects) ---
 
+const safeRedirectFromPathSchema = z
+  .string()
+  .trim()
+  .min(1, 'Source path is required')
+  .max(512)
+  .refine(
+    (val) =>
+      val.startsWith('/') &&
+      !val.startsWith('//') &&
+      !/[\r\n\0]/.test(val) &&
+      !/^(javascript|data|vbscript):/i.test(val),
+    'Source path must start with "/" and contain no control characters'
+  );
 
+const safeRedirectToPathSchema = z
+  .string()
+  .trim()
+  .min(1, 'Target path or URL is required')
+  .max(1024)
+  .refine((val) => {
+    if (/[\r\n\0]/.test(val)) return false;
+    if (/^(javascript|data|vbscript):/i.test(val)) return false;
+    if (val.startsWith('/') && !val.startsWith('//')) return true;
+    if (/^https?:\/\//i.test(val)) {
+      try {
+        const parsed = new URL(val);
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }, 'Target must be a relative path starting with "/" or a valid http(s) URL');
 
+export const redirectStatusCodeSchema = z.union([
+  z.literal(301),
+  z.literal(302),
+  z.literal(307),
+  z.literal(308),
+]);
 
+export const redirectMatchTypeSchema = z.enum(['exact', 'prefix']);
 
+export const createContentRedirectSchema = z.object({
+  fromPath: safeRedirectFromPathSchema,
+  toPath: safeRedirectToPathSchema,
+  statusCode: redirectStatusCodeSchema.optional().default(301),
+  matchType: redirectMatchTypeSchema.optional().default('exact'),
+  active: z.boolean().optional().default(true),
+  note: z.string().trim().max(400).optional().default(''),
+});
 
+export const updateContentRedirectSchema = createContentRedirectSchema.partial();

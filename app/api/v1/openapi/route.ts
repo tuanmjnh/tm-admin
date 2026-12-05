@@ -564,6 +564,61 @@ export async function GET(req: NextRequest) {
           responses: { '200': { description: 'Operation summary' } },
         },
       },
+      '/api/redirects': {
+        get: {
+          summary: 'List SEO URL redirects from content_redirects collection (workspace RBAC enforced)',
+          security: [{ BearerAuth: [] }],
+          responses: { '200': { description: 'SEO redirect rules' } },
+        },
+        post: {
+          summary: 'Create a 301/302/307/308 SEO redirect rule with loop and protocol validation',
+          security: [{ BearerAuth: [] }],
+          responses: {
+            '201': { description: 'Redirect created' },
+            '400': { description: 'Invalid path or redirect loop' },
+            '409': { description: 'Duplicate source path' },
+          },
+        },
+      },
+      '/api/v1/public/redirects': {
+        get: {
+          summary: 'Public read-only SEO redirect lookup (`?path=/old-slug`) or full active redirect table for TM-Site',
+          parameters: [
+            { name: 'path', in: 'query', required: false, schema: { type: 'string', maxLength: 512 } },
+          ],
+          responses: {
+            '200': { description: 'Matched redirect rule or active redirect list' },
+            '429': { description: 'Rate limit exceeded' },
+          },
+        },
+      },
+      '/api/system/migrate': {
+        get: {
+          summary: 'Admin dry-run delta audit comparing legacy sen-tuan collections against TM-Admin models',
+          security: [{ BearerAuth: [] }],
+          responses: { '200': { description: 'Dry-run migration audit report' } },
+        },
+        post: {
+          summary: 'Root-only idempotent non-destructive legacy sync (`mode: dry_run | apply`)',
+          security: [{ BearerAuth: [] }],
+          responses: {
+            '200': { description: 'Migration execution report' },
+            '403': { description: 'Root role required for apply mode' },
+          },
+        },
+      },
+      '/api/ai/assist': {
+        post: {
+          summary: 'Authenticated server-side AI copywriter & bilingual SEO/translation helper using configured AI providers',
+          security: [{ BearerAuth: [] }],
+          responses: {
+            '200': { description: 'Generated sanitized bilingual content and SEO metadata' },
+            '400': { description: 'Invalid task payload' },
+            '429': { description: 'Rate limit exceeded' },
+            '503': { description: 'No enabled AI provider configured' },
+          },
+        },
+      },
       '/api/system/seed': {
         get: {
           summary: 'Root-only Seed Studio catalog, module inventory, and tagged record counters',

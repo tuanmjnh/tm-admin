@@ -11,6 +11,7 @@ import {
   FileJson,
   Filter,
   Plus,
+  Printer,
   Send,
   Trash2,
 } from 'lucide-react';
@@ -22,6 +23,10 @@ import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
+import {
+  PrintableDocumentModal,
+  type PrintableDocumentData,
+} from '@/components/tm-ui/PrintableDocumentModal';
 import { ConfirmModal, ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import { StatusBadge } from '@/components/tm-ui/StatusBadge';
@@ -80,6 +85,7 @@ export function QuotationsView({
   const [statusFilter, setStatusFilter] = useState<'all' | QuotationStatus>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [detailItem, setDetailItem] = useState<QuotationItem | null>(null);
+  const [printTarget, setPrintTarget] = useState<QuotationItem | null>(null);
 
   // Create / Edit modal state
   const [formOpen, setFormOpen] = useState(false);
@@ -614,6 +620,12 @@ export function QuotationsView({
         icon: Eye,
         onSelect: () => setDetailItem(item),
       },
+      {
+        id: 'print',
+        label: t('docPrintAction'),
+        icon: Printer,
+        onSelect: () => setPrintTarget(item),
+      },
     ];
     if (item.status !== 'converted') {
       acts.push({
@@ -787,6 +799,16 @@ export function QuotationsView({
         footer={
           detailItem && (
             <div className="flex flex-wrap items-center justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setPrintTarget(detailItem)}
+                className="h-9 rounded-md font-normal"
+              >
+                <Printer className="h-3.5 w-3.5" />
+                <span>{t('docPrintAction')}</span>
+              </Button>
               {detailItem.status !== 'converted' && (
                 <Button
                   type="button"
@@ -1320,6 +1342,34 @@ export function QuotationsView({
         }
         confirmLabel={t('deleteConfirmBtn')}
         danger
+      />
+
+      {/* Printable Quotation Modal */}
+      <PrintableDocumentModal
+        open={Boolean(printTarget)}
+        onClose={() => setPrintTarget(null)}
+        onPrintError={showToast}
+        documentData={
+          printTarget
+            ? ({
+                kind: 'quotation',
+                code: printTarget.quotationCode,
+                title: printTarget.title || undefined,
+                issuedAt: printTarget.createdAt,
+                validUntil: printTarget.validUntil || undefined,
+                statusText: getStatusMeta(printTarget.status).label,
+                customerName: printTarget.customerName,
+                customerPhone: printTarget.customerPhone || undefined,
+                customerEmail: printTarget.customerEmail || undefined,
+                items: printTarget.items,
+                subtotal: printTarget.subtotal,
+                discount: printTarget.discount,
+                shippingFee: printTarget.shippingFee,
+                total: printTarget.total,
+                note: printTarget.note || undefined,
+              } satisfies PrintableDocumentData)
+            : null
+        }
       />
     </Page>
   );

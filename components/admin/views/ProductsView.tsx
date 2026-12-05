@@ -14,6 +14,7 @@ import {
   Globe,
   Image as ImageIcon,
   Layers,
+  Loader2,
   PackagePlus,
   Plus,
   Printer,
@@ -27,8 +28,10 @@ import { cn } from '@/lib/utils';
 import { encodeCode39Bars } from '@/lib/barcode';
 import { downloadCsv, downloadJson } from '@/lib/csvExport';
 import { parseProductImportText, SAMPLE_PRODUCTS_JSON } from '@/lib/csvImport';
+import { generateProductSeoHybrid } from '@/lib/hybridAi';
 import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
 import { resolveLocalized, type LocalizedText } from '@/lib/i18n/messages';
+import { useAuth } from '@/components/tm-ui/AuthProvider';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
@@ -73,11 +76,23 @@ export function ProductsView({
   showToast,
 }: ProductsViewProps) {
   const { locale, t, enabledLanguages, defaultContentLocale } = useI18n();
+  const { isRoot } = useAuth();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | ProductItem['status']>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [sortKey, setSortKey] = useState<string>('updatedAt');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+
+  // Bulk selection & batch action state
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkAction, setBulkAction] = useState<
+    '' | 'active' | 'draft' | 'out_of_stock' | 'category' | 'price' | 'delete'
+  >('');
+  const [bulkCategoryId, setBulkCategoryId] = useState('');
+  const [bulkPriceMode, setBulkPriceMode] = useState<'percent' | 'fixed'>('percent');
+  const [bulkPriceDelta, setBulkPriceDelta] = useState<string>('10');
+  const [bulkRunning, setBulkRunning] = useState(false);
+  const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false);
 
   // Preview, Stock & Barcode Label Slideovers
   const [previewProduct, setPreviewProduct] = useState<ProductItem | null>(null);
@@ -122,6 +137,7 @@ export function ProductsView({
   const [draftSeoKeywords, setDraftSeoKeywords] = useState('');
   const [draftStatus, setDraftStatus] = useState<ProductItem['status']>('active');
   const [draftEngine, setDraftEngine] = useState<EditorEngine>(defaultEditor);
+  const [aiGenerating, setAiGenerating] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<ProductItem | null>(null);
 
   // Media Picker target
@@ -816,6 +832,99 @@ export function ProductsView({
   const activeFilterLabel =
     statusFilter === 'all' ? t('filterAll') : statusMeta[statusFilter].text;
 
+  const canTriggerBulk =
+    selectedIds.length > 0 &&
+    Boolean(bulkAction) &&
+    (bulkAction !== 'category' || Boolean(bulkCategoryId)) &&
+    (bulkAction !== 'price' || (bulkPriceDelta.trim() !== '' && Number.isFinite(Number(bulkPriceDelta))));
+
+  const handleExecuteBulkProducts = async () => {
+    if (!canTriggerBulk || bulkRunning) return;
+    setBulkRunning(true);
+    try {
+      let body: Record<string, unknown>;
+      if (bulkAction === 'active' || bulkAction === 'draft' || bulkAction === 'out_of_stock') {
+        body = { action: 'set_status', ids: selectedIds, status: bulkAction };
+      } else if (bulkAction === 'category') {
+        const matchedCat = productCategories.find((c) => c.id === bulkCategoryId);
+        const catName = matchedCat
+          ? resolveLocalized(matchedCat.name, defaultContentLocale, defaultContentLocale)
+          : '';
+        body = {
+          action: 'set_category',
+          ids: selectedIds,
+          categoryId: bulkCategoryId,
+          categoryName: catName,
+        };
+      } else if (bulkAction === 'price') {
+        body = {
+          action: 'adjust_price',
+          ids: selectedIds,
+          mode: bulkPriceMode,
+          delta: Number(bulkPriceDelta),
+        };
+      } else {
+        body = { action: 'delete', ids: selectedIds };
+      }
+
+      if (dbConnected) {
+        const res = await apiFetch('/api/products/bulk', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data?.ok) {
+          showToast(data?.error || t('bulkToastFailed'));
+          return;
+        }
+        if (bulkAction === 'delete') {
+          const removed = new Set<string>(Array.isArray(data.deletedIds) ? data.deletedIds : selectedIds);
+          setProducts((prev) => prev.filter((p) => !removed.has(p.id)));
+        } else if (Array.isArray(data.items)) {
+          const updatedMap = new Map<string, ProductItem>(
+            (data.items as ProductItem[]).map((item) => [item.id, item])
+          );
+          setProducts((prev) => prev.map((p) => updatedMap.get(p.id) ?? p));
+        }
+      } else {
+        const idSet = new Set(selectedIds);
+        if (bulkAction === 'delete') {
+          setProducts((prev) => prev.filter((p) => !idSet.has(p.id)));
+        } else if (bulkAction === 'active' || bulkAction === 'draft' || bulkAction === 'out_of_stock') {
+          setProducts((prev) => prev.map((p) => (idSet.has(p.id) ? { ...p, status: bulkAction } : p)));
+        } else if (bulkAction === 'category') {
+          const matchedCat = productCategories.find((c) => c.id === bulkCategoryId);
+          const catName = matchedCat
+            ? resolveLocalized(matchedCat.name, defaultContentLocale, defaultContentLocale)
+            : '';
+          setProducts((prev) =>
+            prev.map((p) =>
+              idSet.has(p.id) ? { ...p, categoryId: bulkCategoryId, categoryName: catName } : p
+            )
+          );
+        } else if (bulkAction === 'price') {
+          const delta = Number(bulkPriceDelta);
+          setProducts((prev) =>
+            prev.map((p) => {
+              if (!idSet.has(p.id)) return p;
+              const raw = bulkPriceMode === 'percent' ? p.price * (1 + delta / 100) : p.price + delta;
+              return { ...p, price: Math.max(0, Math.round(raw)) };
+            })
+          );
+        }
+      }
+
+      showToast(`${t('bulkToastSuccess')} (${selectedIds.length})`);
+      setSelectedIds([]);
+      setBulkAction('');
+    } catch {
+      showToast(t('bulkToastFailed'));
+    } finally {
+      setBulkRunning(false);
+    }
+  };
+
   return (
     <Page
       title={t('productsTitle')}
@@ -853,10 +962,99 @@ export function ProductsView({
         </span>
       }
     >
+      {selectedIds.length > 0 && (
+        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-indigo-500/30 bg-indigo-500/[0.06] px-3 py-2 text-xs dark:bg-indigo-500/[0.1]">
+          <span className="font-mono font-medium tabular-nums text-indigo-700 dark:text-indigo-300">
+            {t('bulkSelectedPrefix')}: {selectedIds.length}
+          </span>
+          <div className="w-52">
+            <AppSelect
+              value={bulkAction}
+              onValueChange={(v) =>
+                setBulkAction(
+                  v as '' | 'active' | 'draft' | 'out_of_stock' | 'category' | 'price' | 'delete'
+                )
+              }
+            >
+              <option value="">{t('bulkProductActionPlaceholder')}</option>
+              <option value="active">{t('bulkProductSetActive')}</option>
+              <option value="draft">{t('bulkProductSetDraft')}</option>
+              <option value="out_of_stock">{t('bulkProductSetOutOfStock')}</option>
+              {productCategories.length > 0 && (
+                <option value="category">{t('bulkProductSetCategory')}</option>
+              )}
+              <option value="price">{t('bulkProductAdjustPrice')}</option>
+              {isRoot && <option value="delete">{t('bulkProductDelete')}</option>}
+            </AppSelect>
+          </div>
+
+          {bulkAction === 'category' && (
+            <div className="w-48">
+              <AppSelect value={bulkCategoryId} onValueChange={setBulkCategoryId}>
+                <option value="">{t('fieldCategory')}...</option>
+                {productCategories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {resolveLocalized(c.name, locale, defaultContentLocale)}
+                  </option>
+                ))}
+              </AppSelect>
+            </div>
+          )}
+
+          {bulkAction === 'price' && (
+            <>
+              <div className="w-40">
+                <AppSelect
+                  value={bulkPriceMode}
+                  onValueChange={(v) => setBulkPriceMode(v as 'percent' | 'fixed')}
+                >
+                  <option value="percent">{t('bulkPriceModePercent')}</option>
+                  <option value="fixed">{t('bulkPriceModeFixed')}</option>
+                </AppSelect>
+              </div>
+              <div className="w-32">
+                <AppInput
+                  type="number"
+                  value={bulkPriceDelta}
+                  onChange={(e) => setBulkPriceDelta(e.target.value)}
+                  placeholder={t('bulkPriceDeltaPlaceholder')}
+                  className="h-8 font-mono text-xs tabular-nums"
+                />
+              </div>
+            </>
+          )}
+
+          <div className="ml-auto flex items-center gap-1.5">
+            <Button
+              size="sm"
+              variant={bulkAction === 'delete' ? 'destructive' : 'default'}
+              disabled={!canTriggerBulk || bulkRunning}
+              onClick={() => setBulkConfirmOpen(true)}
+            >
+              {bulkRunning ? t('bulkProcessing') : t('bulkApplyBtn')}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={bulkRunning}
+              onClick={() => {
+                setSelectedIds([]);
+                setBulkAction('');
+              }}
+            >
+              {t('bulkClearBtn')}
+            </Button>
+          </div>
+        </div>
+      )}
+
       <GridList
         items={filtered}
         columns={columns}
         viewMode={viewMode}
+        selectable
+        selectedIds={selectedIds}
+        onSelectionChange={setSelectedIds}
         sortKey={sortKey}
         sortDir={sortDir}
         onSort={handleSort}
@@ -1282,7 +1480,93 @@ export function ProductsView({
             </div>
 
             {(modalTab === 'general' || modalTab === 'seo') && (
-              <div className="flex flex-wrap items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={aiGenerating}
+                  onClick={async () => {
+                    const nameVi = (draftName.vi || draftName[editLocale] || '').trim();
+                    const nameEn = (draftName.en || '').trim();
+                    if (!nameVi && !nameEn) {
+                      showToast(t('aiAssistNeedName'));
+                      return;
+                    }
+                    setAiGenerating(true);
+                    try {
+                      const cat = categories.find((c) => c.id === draftCategoryId);
+                      const categoryName = cat
+                        ? resolveLocalized(cat.name, locale, defaultContentLocale)
+                        : '';
+                      const tagsList = draftTags
+                        .split(',')
+                        .map((s) => s.trim())
+                        .filter(Boolean);
+                      const res = await generateProductSeoHybrid({
+                        nameVi: nameVi || nameEn,
+                        nameEn: nameEn || undefined,
+                        sku: draftSku.trim() || undefined,
+                        categoryName: categoryName || undefined,
+                        price: draftPrice > 0 ? draftPrice : undefined,
+                        tags: tagsList.length > 0 ? tagsList : undefined,
+                        currentDescription: draftDesc.vi || draftDesc.en || undefined,
+                      });
+                      if (!res.ok || !res.data) {
+                        showToast(res.error || t('aiAssistError'));
+                        return;
+                      }
+                      const r = res.data;
+                      setDraftName((prev) => ({
+                        ...prev,
+                        vi: prev.vi?.trim() ? prev.vi : r.name.vi || prev.vi || '',
+                        en: r.name.en || prev.en || '',
+                      }));
+                      setDraftSlug((prev) => ({
+                        ...prev,
+                        vi: prev.vi?.trim()
+                          ? prev.vi
+                          : slugifyText(r.name.vi || nameVi || nameEn),
+                        en: prev.en?.trim()
+                          ? prev.en
+                          : slugifyText(r.name.en || nameEn || nameVi),
+                      }));
+                      setDraftDesc((prev) => ({
+                        ...prev,
+                        vi: r.description.vi || prev.vi || '',
+                        en: r.description.en || prev.en || '',
+                      }));
+                      setDraftSeoTitle((prev) => ({
+                        ...prev,
+                        vi: r.seo.metaTitle.vi || prev.vi || '',
+                        en: r.seo.metaTitle.en || prev.en || '',
+                      }));
+                      setDraftSeoDesc((prev) => ({
+                        ...prev,
+                        vi: r.seo.metaDescription.vi || prev.vi || '',
+                        en: r.seo.metaDescription.en || prev.en || '',
+                      }));
+                      if (r.seo.keywords.length > 0) {
+                        setDraftSeoKeywords(r.seo.keywords.join(', '));
+                      }
+                      const providerTag = res.providerLabel ? ` (${res.providerLabel})` : '';
+                      showToast(`${t('aiAssistSuccess')}${providerTag}`);
+                    } catch {
+                      showToast(t('aiAssistError'));
+                    } finally {
+                      setAiGenerating(false);
+                    }
+                  }}
+                  title={t('aiAssistProductHint')}
+                  className="h-7 rounded-md border-indigo-200 bg-indigo-50/70 px-2.5 text-xs font-normal text-indigo-700 hover:bg-indigo-100 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-300 dark:hover:bg-indigo-500/20"
+                >
+                  {aiGenerating ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-3.5 w-3.5" />
+                  )}
+                  <span>{aiGenerating ? t('aiAssistGenerating') : t('aiAssistProductBtn')}</span>
+                </Button>
                 {enabledLanguages.map((lang) => (
                   <button
                     key={lang.code}
@@ -2415,6 +2699,24 @@ export function ProductsView({
           </div>
         )}
       </ResponsiveSlideover>
+
+      <ConfirmModal
+        open={bulkConfirmOpen}
+        onClose={() => setBulkConfirmOpen(false)}
+        onConfirm={() => {
+          setBulkConfirmOpen(false);
+          void handleExecuteBulkProducts();
+        }}
+        variant={bulkAction === 'delete' ? 'danger' : 'warning'}
+        icon={bulkAction === 'delete' ? Trash2 : Layers}
+        title={`${t('bulkConfirmTitle')} (${selectedIds.length})`}
+        message={
+          bulkAction === 'delete'
+            ? t('bulkConfirmDeleteProductsDesc')
+            : t('bulkConfirmProductsDesc')
+        }
+        danger={bulkAction === 'delete'}
+      />
     </Page>
   );
 }

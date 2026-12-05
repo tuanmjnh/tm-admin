@@ -3,6 +3,7 @@
 import { apiFetch } from '@/lib/apiClient';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { AnimatePresence, motion } from 'motion/react';
@@ -12,23 +13,20 @@ import {
   BookOpen,
   Briefcase,
   Building2,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ClipboardList,
   Compass,
   Download,
-  Edit3,
-  Eye,
   FileJson,
   FileText,
-  Filter,
   FolderTree,
   Globe,
   History,
   Image as ImageIcon,
   Languages,
   LayoutDashboard,
+  Link2,
   LogIn,
   LogOut,
   Menu,
@@ -36,7 +34,6 @@ import {
   MoreHorizontal,
   Package,
   Plus,
-  RefreshCw,
   Search,
   Settings,
   ShieldCheck,
@@ -45,7 +42,6 @@ import {
   Star,
   Store,
   Tag,
-  Trash2,
   Truck,
   User,
   Users,
@@ -55,12 +51,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { downloadCsv, downloadJson } from '@/lib/csvExport';
-import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
-import {
-  PRESET_EXTRA_LANGUAGES,
-  resolveLocalized,
-  type LocalizedText,
-} from '@/lib/i18n/messages';
+import { PRESET_EXTRA_LANGUAGES, resolveLocalized } from '@/lib/i18n/messages';
 import {
   DEFAULT_SYSTEM_CONFIG,
   formatMoneyWithConfig,
@@ -74,20 +65,15 @@ import { canAccessAdminTab, filterAdminNavGroups } from '@/lib/adminRbac';
 import { BrandIcon } from '@/components/tm-ui/BrandIcon';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
-import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { mobileActionLayout, useMobileBar } from '@/components/tm-ui/MobileBarContext';
 import { Page } from '@/components/tm-ui/Page';
-import {
-  BottomActionSheet,
-  ConfirmModal,
-  ResponsiveModal,
-} from '@/components/tm-ui/ResponsiveModal';
+import { BottomActionSheet } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
-import { RichTextEditor } from '@/components/tm-ui/RichTextEditor';
 import { RowActions } from '@/components/tm-ui/RowActions';
 import { StatusBadge } from '@/components/tm-ui/StatusBadge';
-import type { EditorEngine, GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
+import { ViewLoadingSkeleton } from '@/components/tm-ui/ViewLoadingSkeleton';
+import type { PageAction } from '@/components/tm-ui/types';
 import {
   type AuditLogItem,
   type CategoryItem,
@@ -112,34 +98,11 @@ import {
   type SupplierItem,
   type WarehouseItem,
 } from './types';
-import { CommandPalette, type CommandItem } from './CommandPalette';
-import { QuickSettingsSlideover } from './QuickSettingsSlideover';
-import { AuditLogView } from './views/AuditLogView';
-import { CategoriesView } from './views/CategoriesView';
-import { CustomersView } from './views/CustomersView';
-import { FinanceView } from './views/FinanceView';
-import { InquiriesView } from './views/InquiriesView';
-import { InventoryView } from './views/InventoryView';
-import { MediaView } from './views/MediaView';
-import { MenusView } from './views/MenusView';
-import { NotificationsView } from './views/NotificationsView';
-import { OrdersView } from './views/OrdersView';
-import { PagesView } from './views/PagesView';
-import { PosView } from './views/PosView';
-import { ProductsView } from './views/ProductsView';
-import { PromotionsView } from './views/PromotionsView';
-import { PurchasingView } from './views/PurchasingView';
-import { QuotationsView } from './views/QuotationsView';
-import { ReportsView } from './views/ReportsView';
-import { RolesView } from './views/RolesView';
-import { SettingsView, type CompanyFormData } from './views/SettingsView';
-import { ProvidersView } from './views/ProvidersView';
-import { ShippingView } from './views/ShippingView';
-import { StaffView } from './views/StaffView';
+import type { CommandItem } from './CommandPalette';
+import type { CompanyFormData } from './views/SettingsView';
+import type { ContentPost } from './views/PostsView';
 import { Button } from '@/components/ui/button';
-import { AppSelect } from '@/components/ui/select';
 import { AppInput } from '@/components/ui/input';
-import { AppTextarea } from '@/components/ui/textarea';
 import {
   getPathForTab,
   getTabFromPathname,
@@ -148,37 +111,141 @@ import {
   type NavTab,
 } from '@/lib/adminRoutes';
 
-type PostFormatType = 'standard' | 'gallery' | 'video' | 'audio' | 'quote' | 'link' | 'dynamic';
+const loadingView = () => <ViewLoadingSkeleton />;
 
-interface ContentPost {
-  id: string;
-  title: LocalizedText;
-  slug: LocalizedText;
-  excerpt?: LocalizedText;
-  body: LocalizedText;
-  category: string;
-  format?: PostFormatType;
-  status: 'published' | 'draft' | 'scheduled';
-  editorPreference: EditorEngine;
-  thumbnail?: string;
-  gallery?: string[];
-  media?: Array<{ type: 'video' | 'audio' | 'iframe'; url: string; title?: string }>;
-  quote?: { text?: LocalizedText; author?: string } | null;
-  linkUrl?: string;
-  tags?: string[];
-  views: number;
-  updatedAt: string;
-  author: string;
-}
+const CommandPalette = dynamic(
+  () => import('./CommandPalette').then((m) => m.CommandPalette),
+  { ssr: false }
+);
+const QuickSettingsSlideover = dynamic(
+  () => import('./QuickSettingsSlideover').then((m) => m.QuickSettingsSlideover),
+  { ssr: false }
+);
 
-function slugify(text: string): string {
-  return text
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/(^-|-$)/g, '');
-}
+const AuditLogView = dynamic(() => import('./views/AuditLogView').then((m) => m.AuditLogView), {
+  loading: loadingView,
+});
+const CategoriesView = dynamic(
+  () => import('./views/CategoriesView').then((m) => m.CategoriesView),
+  { loading: loadingView }
+);
+const CustomersView = dynamic(() => import('./views/CustomersView').then((m) => m.CustomersView), {
+  loading: loadingView,
+});
+const FinanceView = dynamic(() => import('./views/FinanceView').then((m) => m.FinanceView), {
+  loading: loadingView,
+});
+const InquiriesView = dynamic(() => import('./views/InquiriesView').then((m) => m.InquiriesView), {
+  loading: loadingView,
+});
+const InventoryView = dynamic(() => import('./views/InventoryView').then((m) => m.InventoryView), {
+  loading: loadingView,
+});
+const MediaView = dynamic(() => import('./views/MediaView').then((m) => m.MediaView), {
+  loading: loadingView,
+});
+const MenusView = dynamic(() => import('./views/MenusView').then((m) => m.MenusView), {
+  loading: loadingView,
+});
+const NotificationsView = dynamic(
+  () => import('./views/NotificationsView').then((m) => m.NotificationsView),
+  { loading: loadingView }
+);
+const OrdersView = dynamic(() => import('./views/OrdersView').then((m) => m.OrdersView), {
+  loading: loadingView,
+});
+const PagesView = dynamic(() => import('./views/PagesView').then((m) => m.PagesView), {
+  loading: loadingView,
+});
+const PosView = dynamic(() => import('./views/PosView').then((m) => m.PosView), {
+  loading: loadingView,
+});
+const PostsView = dynamic(() => import('./views/PostsView').then((m) => m.PostsView), {
+  loading: loadingView,
+});
+const ProductsView = dynamic(() => import('./views/ProductsView').then((m) => m.ProductsView), {
+  loading: loadingView,
+});
+const PromotionsView = dynamic(
+  () => import('./views/PromotionsView').then((m) => m.PromotionsView),
+  { loading: loadingView }
+);
+const PurchasingView = dynamic(
+  () => import('./views/PurchasingView').then((m) => m.PurchasingView),
+  { loading: loadingView }
+);
+const QuotationsView = dynamic(
+  () => import('./views/QuotationsView').then((m) => m.QuotationsView),
+  { loading: loadingView }
+);
+const RedirectsView = dynamic(() => import('./views/RedirectsView').then((m) => m.RedirectsView), {
+  loading: loadingView,
+});
+const ReportsView = dynamic(() => import('./views/ReportsView').then((m) => m.ReportsView), {
+  loading: loadingView,
+});
+const RolesView = dynamic(() => import('./views/RolesView').then((m) => m.RolesView), {
+  loading: loadingView,
+});
+const SettingsView = dynamic(() => import('./views/SettingsView').then((m) => m.SettingsView), {
+  loading: loadingView,
+});
+const ProvidersView = dynamic(() => import('./views/ProvidersView').then((m) => m.ProvidersView), {
+  loading: loadingView,
+});
+const ShippingView = dynamic(() => import('./views/ShippingView').then((m) => m.ShippingView), {
+  loading: loadingView,
+});
+const StaffView = dynamic(() => import('./views/StaffView').then((m) => m.StaffView), {
+  loading: loadingView,
+});
+
+const CORE_ENDPOINTS = ['/api/settings', '/api/notifications'] as const;
+
+const COMMAND_PALETTE_ENDPOINTS = [
+  '/api/posts',
+  '/api/products',
+  '/api/orders',
+  '/api/customers',
+  '/api/staff',
+] as const;
+
+const TAB_ENDPOINTS: Record<NavTab, readonly string[]> = {
+  dashboard: ['/api/posts', '/api/products', '/api/orders', '/api/customers', '/api/categories'],
+  pos: ['/api/products', '/api/categories', '/api/customers', '/api/promotions', '/api/orders'],
+  orders: ['/api/orders', '/api/products'],
+  shipping: ['/api/orders'],
+  quotations: ['/api/quotations', '/api/customers', '/api/products'],
+  products: ['/api/products', '/api/categories'],
+  inventory: ['/api/warehouses', '/api/inventory/movements', '/api/products'],
+  customers: ['/api/customers', '/api/customer-segments', '/api/orders'],
+  inquiries: ['/api/inquiries', '/api/staff'],
+  promotions: ['/api/promotions'],
+  purchasing: ['/api/purchasing', '/api/suppliers', '/api/products', '/api/warehouses'],
+  finance: ['/api/finance', '/api/orders', '/api/suppliers'],
+  staff: ['/api/staff', '/api/warehouses'],
+  reports: [
+    '/api/orders',
+    '/api/products',
+    '/api/finance',
+    '/api/customers',
+    '/api/staff',
+    '/api/inventory/movements',
+  ],
+  notifications: ['/api/notifications'],
+  audit: ['/api/audit'],
+  roles: ['/api/roles'],
+  categories: ['/api/categories'],
+  menus: ['/api/menus', '/api/pages', '/api/posts', '/api/categories'],
+  pages: ['/api/pages'],
+  redirects: [],
+  media: ['/api/media'],
+  content: ['/api/posts', '/api/categories'],
+  'company-config': ['/api/settings'],
+  'ai-providers': [],
+  'infra-providers': [],
+  languages: ['/api/posts'],
+};
 
 export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
   const router = useRouter();
@@ -304,38 +371,12 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
   const [notiSlideoverOpen, setNotiSlideoverOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [quickSettingsOpen, setQuickSettingsOpen] = useState(false);
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | ContentPost['status']>('all');
-  const [viewMode, setViewMode] = useState<ViewMode>('list');
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [sortKey, setSortKey] = useState<string>('updatedAt');
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [isLoadingList, setIsLoadingList] = useState(true);
-  const [isSavingPost, setIsSavingPost] = useState(false);
-
-  // Quick Preview Slideover
-  const [previewPost, setPreviewPost] = useState<ContentPost | null>(null);
-
-  // Full Editor Modal (multi-language)
-  const [editorModalOpen, setEditorModalOpen] = useState(false);
-  const [editingPost, setEditingPost] = useState<ContentPost | null>(null);
-  const [editingLocale, setEditingLocale] = useState<string>('vi');
-  const [draftTitle, setDraftTitle] = useState<LocalizedText>({});
-  const [draftSlug, setDraftSlug] = useState<LocalizedText>({});
-  const [draftExcerpt, setDraftExcerpt] = useState<LocalizedText>({});
-  const [draftBody, setDraftBody] = useState<LocalizedText>({});
-  const [draftCategory, setDraftCategory] = useState('Tin tức');
-  const [draftFormat, setDraftFormat] = useState<PostFormatType>('standard');
-  const [draftStatus, setDraftStatus] = useState<ContentPost['status']>('draft');
-  const [draftEngine, setDraftEngine] = useState<EditorEngine>('tiptap');
-  const [draftThumbnail, setDraftThumbnail] = useState('');
-  const [draftGalleryText, setDraftGalleryText] = useState('');
-  const [draftMediaUrl, setDraftMediaUrl] = useState('');
-  const [draftQuoteText, setDraftQuoteText] = useState<LocalizedText>({});
-  const [draftQuoteAuthor, setDraftQuoteAuthor] = useState('');
-  const [draftLinkUrl, setDraftLinkUrl] = useState('');
-  const [draftTagsText, setDraftTagsText] = useState('');
-  const [deleteTarget, setDeleteTarget] = useState<ContentPost | null>(null);
+  const [postCreateSignal, setPostCreateSignal] = useState(0);
+  const [postPreviewRequest, setPostPreviewRequest] = useState<{
+    post: ContentPost;
+    seq: number;
+  } | null>(null);
 
   // Company & Settings
   const [companyForm, setCompanyForm] = useState<CompanyFormData>({
@@ -361,219 +402,158 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
   const [newLangName, setNewLangName] = useState('');
   const [dbConnected, setDbConnected] = useState(false);
 
-  const loadFromServer = useCallback(async (withSpinner = false) => {
-    if (withSpinner) setIsLoadingList(true);
-    try {
-      const [
-        postsRes,
-        settingsRes,
-        categoriesRes,
-        productsRes,
-        ordersRes,
-        customersRes,
-        suppliersRes,
-        purchasingRes,
-        financeRes,
-        staffRes,
-        notificationsRes,
-        mediaRes,
-        menusRes,
-        auditRes,
-        warehousesRes,
-        movementsRes,
-        pagesRes,
-        promotionsRes,
-        rolesRes,
-        inquiriesRes,
-        quotationsRes,
-        segmentsRes,
-      ] = await Promise.all([
-        apiFetch('/api/posts'),
-        apiFetch('/api/settings'),
-        apiFetch('/api/categories'),
-        apiFetch('/api/products'),
-        apiFetch('/api/orders'),
-        apiFetch('/api/customers'),
-        apiFetch('/api/suppliers'),
-        apiFetch('/api/purchasing'),
-        apiFetch('/api/finance'),
-        apiFetch('/api/staff'),
-        apiFetch('/api/notifications'),
-        apiFetch('/api/media'),
-        apiFetch('/api/menus'),
-        apiFetch('/api/audit'),
-        apiFetch('/api/warehouses'),
-        apiFetch('/api/inventory/movements'),
-        apiFetch('/api/pages'),
-        apiFetch('/api/promotions'),
-        apiFetch('/api/roles'),
-        apiFetch('/api/inquiries'),
-        apiFetch('/api/quotations'),
-        apiFetch('/api/customer-segments'),
-      ]);
-      if (postsRes.ok) {
-        const postsData = await postsRes.json();
-        if (postsData.connected) {
-          setDbConnected(true);
-          if (Array.isArray(postsData.items)) {
-            setPosts(postsData.items);
-          }
+  const loadedEndpointsRef = useRef<Set<string>>(new Set());
+  const inFlightEndpointsRef = useRef<Set<string>>(new Set());
+
+  const hydrateEndpointPayloads = useCallback(
+    (
+      payloadByEndpoint: Record<string, Record<string, unknown> | null>,
+      options?: { preserveNonEmptyDefaults?: boolean }
+    ) => {
+      const applyItems = <T,>(
+        endpoint: string,
+        setter: React.Dispatch<React.SetStateAction<T[]>>,
+        requireNonEmpty = false
+      ) => {
+        const data = payloadByEndpoint[endpoint];
+        if (!data || !data.connected || !Array.isArray(data.items)) return;
+        if (requireNonEmpty && data.items.length === 0) return;
+        setDbConnected(true);
+        setter(data.items as T[]);
+      };
+
+      const settingsData = payloadByEndpoint['/api/settings'];
+      if (settingsData && settingsData.connected) {
+        setDbConnected(true);
+        if (settingsData.company) setCompanyForm(settingsData.company as CompanyFormData);
+        if (settingsData.config) {
+          setConfigForm(mergeSystemConfig(settingsData.config as Partial<SystemConfigData>));
         }
       }
-      if (settingsRes.ok) {
-        const settingsData = await settingsRes.json();
-        if (settingsData.connected) {
-          setDbConnected(true);
-          if (settingsData.company) setCompanyForm(settingsData.company);
-          if (settingsData.config) setConfigForm(mergeSystemConfig(settingsData.config));
-        }
+
+      applyItems('/api/posts', setPosts);
+      applyItems('/api/categories', setCategories);
+      applyItems('/api/products', setProducts);
+      applyItems('/api/orders', setOrders);
+      applyItems('/api/customers', setCustomers);
+      applyItems('/api/suppliers', setSuppliers);
+      applyItems('/api/purchasing', setPurchaseOrders);
+      applyItems('/api/finance', setFinanceTxs);
+      applyItems('/api/staff', setStaff);
+      applyItems('/api/notifications', setNotifications);
+      applyItems('/api/media', setMediaAssets);
+      applyItems('/api/menus', setMenus);
+      applyItems('/api/audit', setAuditLogs);
+      applyItems('/api/warehouses', setWarehouses, Boolean(options?.preserveNonEmptyDefaults));
+      applyItems('/api/inventory/movements', setStockMovements);
+      applyItems('/api/pages', setStaticPages);
+      applyItems('/api/promotions', setPromotions);
+      applyItems('/api/roles', setRoles, Boolean(options?.preserveNonEmptyDefaults));
+      applyItems('/api/inquiries', setInquiries);
+      applyItems('/api/quotations', setQuotations);
+      applyItems('/api/customer-segments', setCustomerSegments);
+    },
+    []
+  );
+
+  const requestEndpoints = useCallback(
+    async (
+      endpoints: readonly string[],
+      options?: { force?: boolean }
+    ): Promise<{
+      sawUnauthorized: boolean;
+      payloadByEndpoint: Record<string, Record<string, unknown> | null>;
+    }> => {
+      const unique = Array.from(new Set(endpoints));
+      const targets = options?.force
+        ? unique
+        : unique.filter(
+            (ep) => !loadedEndpointsRef.current.has(ep) && !inFlightEndpointsRef.current.has(ep)
+          );
+
+      if (targets.length === 0) {
+        return { sawUnauthorized: false, payloadByEndpoint: {} };
       }
-      if (categoriesRes.ok) {
-        const categoriesData = await categoriesRes.json();
-        if (categoriesData.connected && Array.isArray(categoriesData.items)) {
-          setDbConnected(true);
-          setCategories(categoriesData.items);
+
+      for (const ep of targets) inFlightEndpointsRef.current.add(ep);
+      const init: RequestInit | undefined = isAuthSignedIn ? { cache: 'no-store' } : undefined;
+
+      try {
+        const settled = await Promise.allSettled(
+          targets.map((endpoint) => apiFetch(endpoint, init))
+        );
+
+        let sawUnauthorized = false;
+        const parsedEntries = await Promise.all(
+          targets.map(async (endpoint, idx) => {
+            const entry = settled[idx];
+            if (!entry || entry.status !== 'fulfilled') {
+              return [endpoint, null] as const;
+            }
+            const res = entry.value;
+            if (res.status === 401) {
+              sawUnauthorized = true;
+              return [endpoint, null] as const;
+            }
+            if (!res.ok) {
+              return [endpoint, null] as const;
+            }
+            try {
+              const parsed = await res.json();
+              const obj =
+                parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+              if (obj) {
+                loadedEndpointsRef.current.add(endpoint);
+              }
+              return [endpoint, obj] as const;
+            } catch {
+              return [endpoint, null] as const;
+            }
+          })
+        );
+
+        const payloadByEndpoint: Record<string, Record<string, unknown> | null> = {};
+        for (const [endpoint, payload] of parsedEntries) {
+          payloadByEndpoint[endpoint] = payload;
         }
+        return { sawUnauthorized, payloadByEndpoint };
+      } catch {
+        return { sawUnauthorized: false, payloadByEndpoint: {} };
+      } finally {
+        for (const ep of targets) inFlightEndpointsRef.current.delete(ep);
       }
-      if (productsRes.ok) {
-        const productsData = await productsRes.json();
-        if (productsData.connected && Array.isArray(productsData.items)) {
-          setDbConnected(true);
-          setProducts(productsData.items);
-        }
+    },
+    [isAuthSignedIn]
+  );
+
+  const fetchEndpoints = useCallback(
+    async (endpoints: readonly string[], options?: { force?: boolean }) => {
+      try {
+        const { payloadByEndpoint } = await requestEndpoints(endpoints, options);
+        hydrateEndpointPayloads(payloadByEndpoint);
+      } finally {
+        setIsLoadingList(false);
       }
-      if (ordersRes.ok) {
-        const ordersData = await ordersRes.json();
-        if (ordersData.connected && Array.isArray(ordersData.items)) {
-          setDbConnected(true);
-          setOrders(ordersData.items);
-        }
-      }
-      if (customersRes.ok) {
-        const customersData = await customersRes.json();
-        if (customersData.connected && Array.isArray(customersData.items)) {
-          setDbConnected(true);
-          setCustomers(customersData.items);
-        }
-      }
-      if (suppliersRes.ok) {
-        const suppliersData = await suppliersRes.json();
-        if (suppliersData.connected && Array.isArray(suppliersData.items)) {
-          setDbConnected(true);
-          setSuppliers(suppliersData.items);
-        }
-      }
-      if (purchasingRes.ok) {
-        const purchasingData = await purchasingRes.json();
-        if (purchasingData.connected && Array.isArray(purchasingData.items)) {
-          setDbConnected(true);
-          setPurchaseOrders(purchasingData.items);
-        }
-      }
-      if (financeRes.ok) {
-        const financeData = await financeRes.json();
-        if (financeData.connected && Array.isArray(financeData.items)) {
-          setDbConnected(true);
-          setFinanceTxs(financeData.items);
-        }
-      }
-      if (staffRes.ok) {
-        const staffData = await staffRes.json();
-        if (staffData.connected && Array.isArray(staffData.items)) {
-          setDbConnected(true);
-          setStaff(staffData.items);
-        }
-      }
-      if (notificationsRes.ok) {
-        const notificationsData = await notificationsRes.json();
-        if (notificationsData.connected && Array.isArray(notificationsData.items)) {
-          setDbConnected(true);
-          setNotifications(notificationsData.items);
-        }
-      }
-      if (mediaRes.ok) {
-        const mediaData = await mediaRes.json();
-        if (mediaData.connected && Array.isArray(mediaData.items)) {
-          setDbConnected(true);
-          setMediaAssets(mediaData.items);
-        }
-      }
-      if (menusRes.ok) {
-        const menusData = await menusRes.json();
-        if (menusData.connected && Array.isArray(menusData.items)) {
-          setDbConnected(true);
-          setMenus(menusData.items);
-        }
-      }
-      if (auditRes.ok) {
-        const auditData = await auditRes.json();
-        if (auditData.connected && Array.isArray(auditData.items)) {
-          setDbConnected(true);
-          setAuditLogs(auditData.items);
-        }
-      }
-      if (warehousesRes.ok) {
-        const whData = await warehousesRes.json();
-        if (whData.connected && Array.isArray(whData.items)) {
-          setDbConnected(true);
-          setWarehouses(whData.items);
-        }
-      }
-      if (movementsRes.ok) {
-        const mvData = await movementsRes.json();
-        if (mvData.connected && Array.isArray(mvData.items)) {
-          setDbConnected(true);
-          setStockMovements(mvData.items);
-        }
-      }
-      if (pagesRes.ok) {
-        const pagesData = await pagesRes.json();
-        if (pagesData.connected && Array.isArray(pagesData.items)) {
-          setDbConnected(true);
-          setStaticPages(pagesData.items);
-        }
-      }
-      if (promotionsRes.ok) {
-        const promoData = await promotionsRes.json();
-        if (promoData.connected && Array.isArray(promoData.items)) {
-          setDbConnected(true);
-          setPromotions(promoData.items);
-        }
-      }
-      if (rolesRes.ok) {
-        const rolesData = await rolesRes.json();
-        if (rolesData.connected && Array.isArray(rolesData.items)) {
-          setDbConnected(true);
-          setRoles(rolesData.items);
-        }
-      }
-      if (inquiriesRes.ok) {
-        const inqData = await inquiriesRes.json();
-        if (inqData.connected && Array.isArray(inqData.items)) {
-          setDbConnected(true);
-          setInquiries(inqData.items);
-        }
-      }
-      if (quotationsRes.ok) {
-        const quotData = await quotationsRes.json();
-        if (quotData.connected && Array.isArray(quotData.items)) {
-          setDbConnected(true);
-          setQuotations(quotData.items);
-        }
-      }
-      if (segmentsRes.ok) {
-        const segData = await segmentsRes.json();
-        if (segData.connected && Array.isArray(segData.items)) {
-          setDbConnected(true);
-          setCustomerSegments(segData.items);
-        }
-      }
-    } catch {
-      // Fall back softly if server API is unavailable
-    } finally {
-      setIsLoadingList(false);
+    },
+    [hydrateEndpointPayloads, requestEndpoints]
+  );
+
+  const loadFromServer = useCallback(
+    async (withSpinner = false) => {
+      if (withSpinner) setIsLoadingList(true);
+      await fetchEndpoints([...CORE_ENDPOINTS, ...TAB_ENDPOINTS[activeTab]], {
+        force: true,
+      });
+    },
+    [activeTab, fetchEndpoints]
+  );
+
+  useEffect(() => {
+    if (!isAuthSignedIn) {
+      loadedEndpointsRef.current.clear();
+      inFlightEndpointsRef.current.clear();
     }
-  }, []);
+  }, [isAuthSignedIn]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -586,221 +566,20 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  // On-demand per-tab data loading (core + active tab endpoints only)
   useEffect(() => {
     if (authLoading || requiresWorkspaceSignIn) return;
     let cancelled = false;
-    const init: RequestInit | undefined = isAuthSignedIn ? { cache: 'no-store' } : undefined;
-    Promise.all([
-      apiFetch('/api/posts', init),
-      apiFetch('/api/settings', init),
-      apiFetch('/api/categories', init),
-      apiFetch('/api/products', init),
-      apiFetch('/api/orders', init),
-      apiFetch('/api/customers', init),
-      apiFetch('/api/suppliers', init),
-      apiFetch('/api/purchasing', init),
-      apiFetch('/api/finance', init),
-      apiFetch('/api/staff', init),
-      apiFetch('/api/notifications', init),
-      apiFetch('/api/media', init),
-      apiFetch('/api/menus', init),
-      apiFetch('/api/audit', init),
-      apiFetch('/api/warehouses', init),
-      apiFetch('/api/inventory/movements', init),
-      apiFetch('/api/pages', init),
-      apiFetch('/api/promotions', init),
-      apiFetch('/api/roles', init),
-      apiFetch('/api/inquiries', init),
-      apiFetch('/api/quotations', init),
-      apiFetch('/api/customer-segments', init),
-    ])
-      .then(
-        async ([
-          postsRes,
-          settingsRes,
-          categoriesRes,
-          productsRes,
-          ordersRes,
-          customersRes,
-          suppliersRes,
-          purchasingRes,
-          financeRes,
-          staffRes,
-          notificationsRes,
-          mediaRes,
-          menusRes,
-          auditRes,
-          warehousesRes,
-          movementsRes,
-          pagesRes,
-          promotionsRes,
-          rolesRes,
-          inquiriesRes,
-          quotationsRes,
-          segmentsRes,
-        ]) => {
-          if (cancelled) return;
-          if (settingsRes.status === 401 || ordersRes.status === 401) {
-            void refreshStatus();
-            return;
-          }
-          if (postsRes.ok) {
-            const postsData = await postsRes.json();
-            if (!cancelled && postsData.connected) {
-              setDbConnected(true);
-              if (Array.isArray(postsData.items)) setPosts(postsData.items);
-            }
-          }
-          if (settingsRes.ok) {
-            const settingsData = await settingsRes.json();
-            if (!cancelled && settingsData.connected) {
-              setDbConnected(true);
-              if (settingsData.company) setCompanyForm(settingsData.company);
-              if (settingsData.config) setConfigForm(mergeSystemConfig(settingsData.config));
-            }
-          }
-          if (categoriesRes.ok) {
-            const categoriesData = await categoriesRes.json();
-            if (!cancelled && categoriesData.connected && Array.isArray(categoriesData.items)) {
-              setDbConnected(true);
-              setCategories(categoriesData.items);
-            }
-          }
-          if (productsRes.ok) {
-            const productsData = await productsRes.json();
-            if (!cancelled && productsData.connected && Array.isArray(productsData.items)) {
-              setDbConnected(true);
-              setProducts(productsData.items);
-            }
-          }
-          if (ordersRes.ok) {
-            const ordersData = await ordersRes.json();
-            if (!cancelled && ordersData.connected && Array.isArray(ordersData.items)) {
-              setDbConnected(true);
-              setOrders(ordersData.items);
-            }
-          }
-          if (customersRes.ok) {
-            const customersData = await customersRes.json();
-            if (!cancelled && customersData.connected && Array.isArray(customersData.items)) {
-              setDbConnected(true);
-              setCustomers(customersData.items);
-            }
-          }
-          if (suppliersRes.ok) {
-            const suppliersData = await suppliersRes.json();
-            if (!cancelled && suppliersData.connected && Array.isArray(suppliersData.items)) {
-              setDbConnected(true);
-              setSuppliers(suppliersData.items);
-            }
-          }
-          if (purchasingRes.ok) {
-            const purchasingData = await purchasingRes.json();
-            if (!cancelled && purchasingData.connected && Array.isArray(purchasingData.items)) {
-              setDbConnected(true);
-              setPurchaseOrders(purchasingData.items);
-            }
-          }
-          if (financeRes.ok) {
-            const financeData = await financeRes.json();
-            if (!cancelled && financeData.connected && Array.isArray(financeData.items)) {
-              setDbConnected(true);
-              setFinanceTxs(financeData.items);
-            }
-          }
-          if (staffRes.ok) {
-            const staffData = await staffRes.json();
-            if (!cancelled && staffData.connected && Array.isArray(staffData.items)) {
-              setDbConnected(true);
-              setStaff(staffData.items);
-            }
-          }
-          if (notificationsRes.ok) {
-            const notificationsData = await notificationsRes.json();
-            if (!cancelled && notificationsData.connected && Array.isArray(notificationsData.items)) {
-              setDbConnected(true);
-              setNotifications(notificationsData.items);
-            }
-          }
-          if (mediaRes.ok) {
-            const mediaData = await mediaRes.json();
-            if (!cancelled && mediaData.connected && Array.isArray(mediaData.items)) {
-              setDbConnected(true);
-              setMediaAssets(mediaData.items);
-            }
-          }
-          if (menusRes.ok) {
-            const menusData = await menusRes.json();
-            if (!cancelled && menusData.connected && Array.isArray(menusData.items)) {
-              setDbConnected(true);
-              setMenus(menusData.items);
-            }
-          }
-          if (auditRes.ok) {
-            const auditData = await auditRes.json();
-            if (!cancelled && auditData.connected && Array.isArray(auditData.items)) {
-              setDbConnected(true);
-              setAuditLogs(auditData.items);
-            }
-          }
-          if (warehousesRes.ok) {
-            const whData = await warehousesRes.json();
-            if (!cancelled && whData.connected && Array.isArray(whData.items) && whData.items.length > 0) {
-              setDbConnected(true);
-              setWarehouses(whData.items);
-            }
-          }
-          if (movementsRes.ok) {
-            const mvData = await movementsRes.json();
-            if (!cancelled && mvData.connected && Array.isArray(mvData.items)) {
-              setDbConnected(true);
-              setStockMovements(mvData.items);
-            }
-          }
-          if (pagesRes.ok) {
-            const pagesData = await pagesRes.json();
-            if (!cancelled && pagesData.connected && Array.isArray(pagesData.items)) {
-              setDbConnected(true);
-              setStaticPages(pagesData.items);
-            }
-          }
-          if (promotionsRes.ok) {
-            const promoData = await promotionsRes.json();
-            if (!cancelled && promoData.connected && Array.isArray(promoData.items)) {
-              setDbConnected(true);
-              setPromotions(promoData.items);
-            }
-          }
-          if (rolesRes.ok) {
-            const rolesData = await rolesRes.json();
-            if (!cancelled && rolesData.connected && Array.isArray(rolesData.items) && rolesData.items.length > 0) {
-              setDbConnected(true);
-              setRoles(rolesData.items);
-            }
-          }
-          if (inquiriesRes.ok) {
-            const inqData = await inquiriesRes.json();
-            if (!cancelled && inqData.connected && Array.isArray(inqData.items)) {
-              setDbConnected(true);
-              setInquiries(inqData.items);
-            }
-          }
-          if (quotationsRes.ok) {
-            const quotData = await quotationsRes.json();
-            if (!cancelled && quotData.connected && Array.isArray(quotData.items)) {
-              setDbConnected(true);
-              setQuotations(quotData.items);
-            }
-          }
-          if (segmentsRes.ok) {
-            const segData = await segmentsRes.json();
-            if (!cancelled && segData.connected && Array.isArray(segData.items)) {
-              setDbConnected(true);
-              setCustomerSegments(segData.items);
-            }
-          }
+    const needed = [...CORE_ENDPOINTS, ...TAB_ENDPOINTS[activeTab]];
+    requestEndpoints(needed)
+      .then(({ sawUnauthorized, payloadByEndpoint }) => {
+        if (cancelled) return;
+        if (sawUnauthorized) {
+          void refreshStatus();
+          return;
         }
-      )
+        hydrateEndpointPayloads(payloadByEndpoint, { preserveNonEmptyDefaults: true });
+      })
       .catch(() => {
         // Ignore initial fetch errors
       })
@@ -810,7 +589,39 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [authLoading, isAuthSignedIn, requiresWorkspaceSignIn, refreshStatus]);
+  }, [
+    authLoading,
+    isAuthSignedIn,
+    requiresWorkspaceSignIn,
+    activeTab,
+    requestEndpoints,
+    hydrateEndpointPayloads,
+    refreshStatus,
+  ]);
+
+  // Lazy-populate global search records only when Command Palette opens
+  useEffect(() => {
+    if (!cmdOpen || authLoading || requiresWorkspaceSignIn) return;
+    let cancelled = false;
+    requestEndpoints(COMMAND_PALETTE_ENDPOINTS)
+      .then(({ payloadByEndpoint }) => {
+        if (!cancelled) {
+          hydrateEndpointPayloads(payloadByEndpoint);
+        }
+      })
+      .catch(() => {
+        // Ignore command palette prefetch errors
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    cmdOpen,
+    authLoading,
+    requiresWorkspaceSignIn,
+    requestEndpoints,
+    hydrateEndpointPayloads,
+  ]);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -908,6 +719,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
       items: [
         { id: 'content', label: t('navContent'), icon: FileText },
         { id: 'pages', label: t('navPages'), icon: BookOpen },
+        { id: 'redirects', label: t('navRedirects'), icon: Link2 },
         { id: 'categories', label: t('navCategories'), icon: FolderTree },
         { id: 'menus', label: t('navMenus'), icon: Compass },
         { id: 'media', label: t('navMedia'), icon: ImageIcon },
@@ -955,225 +767,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
     scheduled: { text: t('statusScheduled'), color: 'text-amber-600 dark:text-amber-400' },
   };
 
-  const openCreatePost = () => {
-    setEditingPost(null);
-    setEditingLocale(defaultContentLocale);
-    setDraftTitle({ [defaultContentLocale]: '' });
-    setDraftSlug({ [defaultContentLocale]: '' });
-    setDraftExcerpt({ [defaultContentLocale]: '' });
-    setDraftBody({ [defaultContentLocale]: '' });
-    setDraftCategory('Tin tức');
-    setDraftFormat('standard');
-    setDraftStatus('draft');
-    setDraftEngine(configForm.defaultEditor);
-    setDraftThumbnail('');
-    setDraftGalleryText('');
-    setDraftMediaUrl('');
-    setDraftQuoteText({ [defaultContentLocale]: '' });
-    setDraftQuoteAuthor('');
-    setDraftLinkUrl('');
-    setDraftTagsText('');
-    setEditorModalOpen(true);
-  };
 
-  const openEditPost = (post: ContentPost, initialLocale?: string) => {
-    setPreviewPost(null);
-    setEditingPost(post);
-    setEditingLocale(initialLocale ?? (enabledLanguages.some((l) => l.code === locale) ? locale : defaultContentLocale));
-    setDraftTitle({ ...post.title });
-    setDraftSlug({ ...post.slug });
-    setDraftExcerpt({ ...(post.excerpt ?? {}) });
-    setDraftBody({ ...post.body });
-    setDraftCategory(post.category);
-    setDraftFormat(post.format ?? 'standard');
-    setDraftStatus(post.status);
-    setDraftEngine(post.editorPreference);
-    setDraftThumbnail(post.thumbnail ?? '');
-    setDraftGalleryText((post.gallery ?? []).join('\n'));
-    setDraftMediaUrl(post.media?.[0]?.url ?? '');
-    setDraftQuoteText({ ...(post.quote?.text ?? {}) });
-    setDraftQuoteAuthor(post.quote?.author ?? '');
-    setDraftLinkUrl(post.linkUrl ?? '');
-    setDraftTagsText((post.tags ?? []).join(', '));
-    setEditorModalOpen(true);
-  };
-
-  const handleSavePost = async () => {
-    if (isSavingPost) return;
-    const nextTitle: LocalizedText = { ...draftTitle };
-    const nextSlug: LocalizedText = { ...draftSlug };
-    const nextBody: LocalizedText = { ...draftBody };
-
-    let wasUntitled = false;
-    if (!Object.values(nextTitle).some((v) => v.trim())) {
-      wasUntitled = true;
-      nextTitle[defaultContentLocale] =
-        locale === 'vi' ? 'Bài viết chưa đặt tiêu đề' : 'Untitled article';
-    }
-
-    for (const lang of enabledLanguages) {
-      const ttl = nextTitle[lang.code]?.trim();
-      const rawSlug = nextSlug[lang.code]?.trim().replace(/^\/+|\/+$/g, '') ?? '';
-      if (rawSlug) {
-        nextSlug[lang.code] = rawSlug;
-      } else if (ttl) {
-        const base = slugify(ttl);
-        nextSlug[lang.code] =
-          wasUntitled && !editingPost
-            ? `${base}-${Date.now().toString(36).slice(-4)}`
-            : base;
-      }
-    }
-
-    const parsedGallery = draftGalleryText
-      .split(/\r?\n/)
-      .map((u) => u.trim())
-      .filter(Boolean);
-    const parsedTags = draftTagsText
-      .split(',')
-      .map((tag) => tag.trim())
-      .filter(Boolean);
-    const trimmedMedia = draftMediaUrl.trim();
-    const parsedMedia = trimmedMedia
-      ? [{ type: (draftFormat === 'audio' ? 'audio' : 'video') as 'audio' | 'video', url: trimmedMedia, title: '' }]
-      : [];
-    const hasQuote = Object.values(draftQuoteText).some((v) => v.trim()) || Boolean(draftQuoteAuthor.trim());
-
-    const payload = {
-      title: nextTitle,
-      slug: nextSlug,
-      excerpt: { ...draftExcerpt },
-      body: nextBody,
-      category: draftCategory.trim() || 'Tin tức',
-      format: draftFormat,
-      status: draftStatus,
-      editorPreference: draftEngine,
-      thumbnail: draftThumbnail.trim(),
-      gallery: parsedGallery,
-      media: parsedMedia,
-      quote: hasQuote ? { text: { ...draftQuoteText }, author: draftQuoteAuthor.trim() } : null,
-      linkUrl: draftLinkUrl.trim(),
-      tags: parsedTags,
-    };
-
-    const resolvedTitle = resolveLocalized(nextTitle, locale, defaultContentLocale);
-    const authorName = authUser?.displayName?.trim() || 'Minh Tuấn';
-
-    const formatApiError = (status: number, rawError?: string) => {
-      if (status === 409) {
-        return locale === 'vi'
-          ? 'Đường dẫn (slug) bài viết đã tồn tại, vui lòng đổi slug khác.'
-          : 'This URL slug already exists for this language.';
-      }
-      if (rawError) return rawError;
-      return locale === 'vi' ? 'Không thể lưu bài viết lên máy chủ.' : 'Unable to save article.';
-    };
-
-    setIsSavingPost(true);
-    try {
-      if (editingPost) {
-        if (dbConnected) {
-          const res = await apiFetch(`/api/posts/${encodeURIComponent(editingPost.id)}`, {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-          });
-          const data = await res.json().catch(() => null);
-          if (!res.ok || !data?.item) {
-            showToast(formatApiError(res.status, data?.error));
-            return;
-          }
-          setPosts((prev) => prev.map((p) => (p.id === editingPost.id ? data.item : p)));
-          recordAudit('content', t('editPost'), resolvedTitle, nextSlug[defaultContentLocale] ?? '');
-          showToast(t('toastSavedPost'));
-          setEditorModalOpen(false);
-          return;
-        }
-        const now = new Date();
-        const todayStr = `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
-        setPosts((prev) =>
-          prev.map((p) =>
-            p.id === editingPost.id
-              ? { ...p, ...payload, updatedAt: todayStr }
-              : p
-          )
-        );
-        recordAudit('content', t('editPost'), resolvedTitle, nextSlug[defaultContentLocale] ?? '');
-        showToast(t('toastSavedPost'));
-        setEditorModalOpen(false);
-      } else {
-        if (dbConnected) {
-          const res = await apiFetch('/api/posts', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ...payload, author: authorName }),
-          });
-          const data = await res.json().catch(() => null);
-          if (!res.ok || !data?.item) {
-            showToast(formatApiError(res.status, data?.error));
-            return;
-          }
-          setPosts((prev) => [data.item, ...prev]);
-          recordAudit('content', t('createPost'), resolvedTitle, nextSlug[defaultContentLocale] ?? '');
-          showToast(t('toastCreatedPost'));
-          setEditorModalOpen(false);
-          return;
-        }
-        const now = new Date();
-        const todayStr = `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
-        const created: ContentPost = {
-          id: `post-${Date.now()}`,
-          ...payload,
-          views: 0,
-          updatedAt: todayStr,
-          author: authorName,
-        };
-        setPosts((prev) => [created, ...prev]);
-        recordAudit('content', t('createPost'), resolvedTitle, nextSlug[defaultContentLocale] ?? '');
-        showToast(t('toastCreatedPost'));
-        setEditorModalOpen(false);
-      }
-    } catch {
-      showToast(locale === 'vi' ? 'Lỗi kết nối máy chủ khi lưu bài viết.' : 'Network error while saving article.');
-    } finally {
-      setIsSavingPost(false);
-    }
-  };
-
-  const parseDmyDateValue = (raw?: string): number => {
-    if (!raw) return 0;
-    const parts = raw.split('/');
-    if (parts.length === 3) {
-      const [dd, mm, yyyy] = parts.map((n) => Number.parseInt(n, 10));
-      if (Number.isFinite(dd) && Number.isFinite(mm) && Number.isFinite(yyyy)) {
-        return yyyy * 10000 + mm * 100 + dd;
-      }
-    }
-    const ts = Date.parse(raw);
-    return Number.isNaN(ts) ? 0 : ts;
-  };
-
-  const filteredPosts = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const list = posts.filter((p) => {
-      if (statusFilter !== 'all' && p.status !== statusFilter) return false;
-      if (!q) return true;
-      const inTitles = Object.values(p.title ?? {}).some((v) => String(v ?? '').toLowerCase().includes(q));
-      const inSlugs = Object.values(p.slug ?? {}).some((v) => String(v ?? '').toLowerCase().includes(q));
-      return inTitles || inSlugs || (p.category ?? '').toLowerCase().includes(q);
-    });
-
-    return [...list].sort((a, b) => {
-      const dir = sortDir === 'asc' ? 1 : -1;
-      if (sortKey === 'views') return ((a.views ?? 0) - (b.views ?? 0)) * dir;
-      if (sortKey === 'title') {
-        const ta = resolveLocalized(a.title ?? {}, locale, defaultContentLocale);
-        const tb = resolveLocalized(b.title ?? {}, locale, defaultContentLocale);
-        return ta.localeCompare(tb) * dir;
-      }
-      return (parseDmyDateValue(a.updatedAt) - parseDmyDateValue(b.updatedAt)) * dir;
-    });
-  }, [posts, search, statusFilter, sortKey, sortDir, locale, defaultContentLocale]);
 
   const missingTranslationsCount = useMemo(() => {
     return posts.filter((p) =>
@@ -1251,36 +845,14 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
     }
   };
 
-  const postCategoryNames = useMemo(() => {
-    const names = categories
-      .filter((c) => c.type === 'post')
-      .map((c) => resolveLocalized(c.name, defaultContentLocale, defaultContentLocale))
-      .filter(Boolean);
-    const fallback = ['Khuyến mãi', 'Sản phẩm', 'Tin tức', 'Hướng dẫn'];
-    const merged = names.length > 0 ? names : fallback;
-    if (draftCategory && !merged.includes(draftCategory)) {
-      return [...merged, draftCategory];
-    }
-    return merged;
-  }, [categories, defaultContentLocale, draftCategory]);
-
-  const handleSort = (key: string) => {
-    if (sortKey === key) {
-      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
-    } else {
-      setSortKey(key);
-      setSortDir('asc');
-    }
-  };
-
-  const triggerSkeletonPreview = () => {
+  const triggerPostsRefresh = useCallback(() => {
+    setIsLoadingList(true);
     if (dbConnected) {
-      void loadFromServer(true);
+      void fetchEndpoints(['/api/posts', '/api/categories'], { force: true });
       return;
     }
-    setIsLoadingList(true);
     window.setTimeout(() => setIsLoadingList(false), 650);
-  };
+  }, [dbConnected, fetchEndpoints]);
 
   const handleAddCustomLanguage = async (preset?: {
     code: string;
@@ -1342,7 +914,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
         primary: true,
         onSelect: () => {
           setActiveTab('content');
-          openCreatePost();
+          setPostCreateSignal((n) => n + 1);
         },
       },
       {
@@ -1396,78 +968,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [locale, configForm.defaultEditor, defaultContentLocale, orders]
-  );
-
-  const contentActions: PageAction[] = useMemo(
-    () => [
-      {
-        id: 'create-post',
-        label: t('actionCreatePost'),
-        icon: Plus,
-        primary: true,
-        onSelect: openCreatePost,
-      },
-      {
-        id: 'refresh-posts',
-        label: t('actionRefresh'),
-        icon: RefreshCw,
-        primary: true,
-        tone: 'neutral',
-        onSelect: triggerSkeletonPreview,
-      },
-      {
-        id: 'bulk-clear',
-        label: `${t('actionClearSelection')} (${selectedIds.length})`,
-        icon: X,
-        disabled: selectedIds.length === 0,
-        onSelect: () => setSelectedIds([]),
-      },
-      {
-        id: 'export-posts',
-        label: t('actionExportList'),
-        icon: Download,
-        onSelect: () => {
-          downloadCsv(
-            'tm-admin-articles.csv',
-            [
-              t('colTitle'),
-              t('fieldSlug'),
-              t('colCategory'),
-              t('colStatus'),
-              t('colEditor'),
-              t('colViews'),
-              t('colUpdated'),
-            ],
-            filteredPosts.map((p) => [
-              resolveLocalized(p.title, locale, defaultContentLocale),
-              resolveLocalized(p.slug, locale, defaultContentLocale),
-              p.category,
-              statusMeta[p.status].text,
-              p.editorPreference,
-              p.views,
-              p.updatedAt,
-            ])
-          );
-          showToast(t('toastCsvDownloaded'));
-        },
-      },
-      {
-        id: 'export-posts-json',
-        label: t('actionExportJson'),
-        icon: FileJson,
-        onSelect: () => {
-          downloadJson('tm-admin-articles.json', {
-            exportedAt: new Date().toISOString(),
-            total: filteredPosts.length,
-            items: filteredPosts,
-          });
-          showToast(t('toastJsonDownloaded'));
-        },
-      },
-    ],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [locale, selectedIds.length, configForm.defaultEditor, defaultContentLocale, filteredPosts]
+    [locale, orders, totalRevenue]
   );
 
   const languageActions: PageAction[] = useMemo(
@@ -1515,120 +1016,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
     [locale, contentLanguages]
   );
 
-  const statusFilterActions: PageAction[] = useMemo(
-    () => [
-      { id: 'all', label: t('filterAll'), onSelect: () => setStatusFilter('all') },
-      { id: 'published', label: t('filterPublished'), onSelect: () => setStatusFilter('published') },
-      { id: 'draft', label: t('filterDraft'), onSelect: () => setStatusFilter('draft') },
-      { id: 'scheduled', label: t('filterScheduled'), onSelect: () => setStatusFilter('scheduled') },
-    ],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [locale]
-  );
 
-  const activeFilterLabel =
-    statusFilter === 'all'
-      ? t('filterAll')
-      : statusFilter === 'published'
-        ? t('filterPublished')
-        : statusFilter === 'draft'
-          ? t('filterDraft')
-          : t('filterScheduled');
-
-  const columns: GridColumn<ContentPost>[] = [
-    {
-      key: 'title',
-      label: t('colTitle'),
-      sortable: true,
-      render: (item) => {
-        const displayTitle = resolveLocalized(item.title, locale, defaultContentLocale);
-        const displaySlug = resolveLocalized(item.slug, locale, defaultContentLocale);
-        return (
-          <div className="min-w-0">
-            <div className="truncate font-medium text-slate-900 dark:text-slate-100">
-              {displayTitle}
-            </div>
-            {displaySlug && (
-              <div className="mt-0.5 truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                /{displaySlug}
-              </div>
-            )}
-          </div>
-        );
-      },
-    },
-    {
-      key: 'category',
-      label: t('colCategory'),
-      widthClass: 'w-32',
-      render: (item) => (
-        <span className="text-xs text-slate-600 dark:text-slate-300">{item.category}</span>
-      ),
-    },
-    {
-      key: 'languages',
-      label: t('colLanguages'),
-      widthClass: 'w-32',
-      render: (item) => {
-        const filled = enabledLanguages.filter((l) => item.title[l.code]?.trim());
-        return (
-          <div className="flex items-center gap-1.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
-            <span>{filled.map((l) => l.code.toUpperCase()).join(' · ')}</span>
-            {filled.length < enabledLanguages.length && (
-              <span className="text-amber-600 dark:text-amber-400">
-                ({filled.length}/{enabledLanguages.length})
-              </span>
-            )}
-          </div>
-        );
-      },
-    },
-    {
-      key: 'status',
-      label: t('colStatus'),
-      widthClass: 'w-32',
-      render: (item) => {
-        const meta = statusMeta[item.status] ?? statusMeta.draft;
-        return (
-          <span className={cn('text-xs font-medium', meta.color)}>
-            {meta.text}
-          </span>
-        );
-      },
-    },
-    {
-      key: 'editor',
-      label: t('colEditor'),
-      widthClass: 'w-24',
-      render: (item) => (
-        <span className="text-xs text-slate-500 dark:text-slate-400">
-          {item.editorPreference === 'tiptap' ? 'TipTap' : 'TinyMCE'}
-        </span>
-      ),
-    },
-    {
-      key: 'views',
-      label: t('colViews'),
-      align: 'right',
-      sortable: true,
-      widthClass: 'w-24',
-      render: (item) => (
-        <span className="text-xs text-slate-700 dark:text-slate-200">
-          {(item.views ?? 0).toLocaleString(locale === 'vi' ? 'vi-VN' : 'en-US')}
-        </span>
-      ),
-    },
-    {
-      key: 'updatedAt',
-      label: t('colUpdated'),
-      align: 'right',
-      sortable: true,
-      widthClass: 'w-28',
-      render: (item) => (
-        <span className="text-xs text-slate-500 dark:text-slate-400">{item.updatedAt}</span>
-      ),
-    },
-  ];
 
   const { inline: mobileInlineActions, overflow: mobileOverflowActions } = useMemo(
     () => mobileActionLayout(mobileBarActions, 2),
@@ -2272,7 +1660,10 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                     <button
                       key={post.id}
                       type="button"
-                      onClick={() => setPreviewPost(post)}
+                      onClick={() => {
+                        setActiveTab('content');
+                        setPostPreviewRequest({ post, seq: Date.now() });
+                      }}
                       className="flex min-h-[54px] w-full items-center justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-slate-50/90 dark:hover:bg-white/[0.025]"
                     >
                       <div className="min-w-0">
@@ -2562,6 +1953,17 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
           />
         )}
 
+        {/* TAB: SEO REDIRECTS */}
+        {activeTab === 'redirects' && (
+          <RedirectsView
+            dbConnected={dbConnected}
+            showToast={showToast}
+            onRecordAudit={(action, summary, targetCode, severity) =>
+              recordAudit('content', action, summary, targetCode, severity)
+            }
+          />
+        )}
+
         {/* TAB: MEDIA LIBRARY */}
         {activeTab === 'media' && (
           <MediaView
@@ -2575,212 +1977,21 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
 
         {/* TAB: CONTENT & MULTI-LANGUAGE DUAL EDITOR */}
         {activeTab === 'content' && (
-          <Page
-            title={t('contentTitle')}
-            subtitle={t('contentSubtitle')}
-            actions={contentActions}
-            search={search}
-            onSearchChange={setSearch}
-            searchPlaceholder={t('contentSearchPlaceholder')}
-            viewMode={viewMode}
-            onViewModeChange={setViewMode}
-            totalCount={filteredPosts.length}
-            loading={isLoadingList}
-            filters={
-              <DropdownMenu
-                actions={statusFilterActions}
-                align="left"
-                sheetTitle={t('colStatus')}
-                widthClass="w-44"
-                trigger={({ toggle }) => (
-                  <button
-                    type="button"
-                    onClick={toggle}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-200/90 bg-white/85 px-3 text-xs font-normal text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 sm:h-8 whitespace-nowrap shrink-0"
-                  >
-                    <Filter className="h-3.5 w-3.5 text-slate-400" />
-                    <span>
-                      {t('colStatus')}: {activeFilterLabel}
-                    </span>
-                    <ChevronDown className="h-3 w-3 opacity-60" />
-                  </button>
-                )}
-              />
-            }
-            footerLeft={
-              <span className="font-mono tabular-nums">
-                {filteredPosts.length} / {posts.length} {t('recordsCount')}
-                {selectedIds.length > 0 ? ` · ${t('selectedCount')} ${selectedIds.length}` : ''}
-              </span>
-            }
-            footerRight={
-              <span>
-                {t('kpiLanguages')}: {enabledLanguages.map((l) => l.code.toUpperCase()).join(' · ')}
-              </span>
-            }
-          >
-            <GridList
-              items={filteredPosts}
-              columns={columns}
-              viewMode={viewMode}
-              loading={isLoadingList}
-              selectable
-              selectedIds={selectedIds}
-              onSelectionChange={setSelectedIds}
-              sortKey={sortKey}
-              sortDir={sortDir}
-              onSort={handleSort}
-              onRowClick={(item) => setPreviewPost(item)}
-              rowActions={(item) => [
-                {
-                  id: 'preview',
-                  label: locale === 'vi' ? 'Xem nhanh (Slideover)' : 'Quick view',
-                  icon: Eye,
-                  onSelect: () => setPreviewPost(item),
-                },
-                {
-                  id: 'edit',
-                  label: t('actionEdit'),
-                  icon: Edit3,
-                  onSelect: () => openEditPost(item),
-                },
-                {
-                  id: 'toggle-publish',
-                  label:
-                    item.status === 'published' ? t('actionMoveToDraft') : t('actionPublishNow'),
-                  icon: Globe,
-                  onSelect: () => {
-                    const prevStatus = item.status;
-                    const nextStatus = item.status === 'published' ? 'draft' : 'published';
-                    setPosts((prev) =>
-                      prev.map((p) => (p.id === item.id ? { ...p, status: nextStatus } : p))
-                    );
-                    if (dbConnected) {
-                      void apiFetch(`/api/posts/${encodeURIComponent(item.id)}`, {
-                        method: 'PATCH',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ status: nextStatus }),
-                      })
-                        .then(async (res) => {
-                          if (!res.ok) {
-                            setPosts((prev) =>
-                              prev.map((p) => (p.id === item.id ? { ...p, status: prevStatus } : p))
-                            );
-                            showToast(
-                              locale === 'vi'
-                                ? 'Không thể cập nhật trạng thái bài viết.'
-                                : 'Unable to update article status.'
-                            );
-                            return;
-                          }
-                          const data = await res.json().catch(() => null);
-                          if (data?.item) {
-                            setPosts((prev) =>
-                              prev.map((p) => (p.id === item.id ? data.item : p))
-                            );
-                          }
-                          showToast(t('toastUpdatedStatus'));
-                        })
-                        .catch(() => {
-                          setPosts((prev) =>
-                            prev.map((p) => (p.id === item.id ? { ...p, status: prevStatus } : p))
-                          );
-                          showToast(
-                            locale === 'vi'
-                              ? 'Lỗi kết nối khi cập nhật trạng thái.'
-                              : 'Connection error updating status.'
-                          );
-                        });
-                    } else {
-                      showToast(t('toastUpdatedStatus'));
-                    }
-                  },
-                },
-                {
-                  id: 'delete',
-                  label: t('actionDelete'),
-                  icon: Trash2,
-                  tone: 'danger',
-                  onSelect: () => setDeleteTarget(item),
-                },
-              ]}
-              renderCard={(item, actionsMenu) => {
-                const displayTitle = resolveLocalized(item.title ?? {}, locale, defaultContentLocale);
-                const displaySlug = resolveLocalized(item.slug ?? {}, locale, defaultContentLocale);
-                const filled = enabledLanguages.filter((l) => item.title?.[l.code]?.trim());
-                const meta = statusMeta[item.status] ?? statusMeta.draft;
-                return (
-                  <article className="glass-panel flex h-full flex-col justify-between p-4 transition-colors hover:border-indigo-500/35">
-                    <div className="flex items-start justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setPreviewPost(item)}
-                        className="min-w-0 flex-1 text-left"
-                      >
-                        <h3 className="font-display line-clamp-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
-                          {displayTitle}
-                        </h3>
-                        {displaySlug && (
-                          <p className="mt-1 truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                            /{displaySlug}
-                          </p>
-                        )}
-                      </button>
-                      <div className="shrink-0">{actionsMenu}</div>
-                    </div>
-
-                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-2.5 text-xs text-slate-500 dark:border-white/[0.06] dark:text-slate-400">
-                      <div className="flex items-center gap-1.5">
-                        <span className={cn('font-medium', meta.color)}>
-                          {meta.text}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono text-[11px]">
-                          {filled.map((l) => l.code.toUpperCase()).join('/')}
-                        </span>
-                      </div>
-                      <span className="font-mono tabular-nums">
-                        {(item.views ?? 0).toLocaleString(locale === 'vi' ? 'vi-VN' : 'en-US')}{' '}
-                        {t('viewsUnit')} · {item.updatedAt}
-                      </span>
-                    </div>
-                  </article>
-                );
-              }}
-              emptyTitle={
-                posts.length === 0
-                  ? locale === 'vi'
-                    ? 'Chưa có bài viết nào'
-                    : 'No articles yet'
-                  : undefined
-              }
-              emptyDescription={
-                posts.length === 0
-                  ? locale === 'vi'
-                    ? 'Bắt đầu tạo bài viết đa ngôn ngữ đầu tiên để quản lý nội dung và xuất bản lên website.'
-                    : 'Create your first multi-language article to manage and publish content.'
-                  : undefined
-              }
-              emptyAction={
-                posts.length === 0 && !search.trim() && statusFilter === 'all' ? (
-                  <Button size="md" onClick={openCreatePost}>
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>{t('actionCreatePost')}</span>
-                  </Button>
-                ) : (
-                  <Button
-                    size="md"
-                    onClick={() => {
-                      setSearch('');
-                      setStatusFilter('all');
-                    }}
-                  >
-                    {t('resetFilters')}
-                  </Button>
-                )
-              }
-            />
-          </Page>
+          <PostsView
+            posts={posts}
+            setPosts={setPosts}
+            categories={categories}
+            defaultEditor={configForm.defaultEditor}
+            allowEditorSwitch={configForm.allowEditorSwitch}
+            authorName={authUser?.displayName?.trim() || 'Minh Tuấn'}
+            dbConnected={dbConnected}
+            isLoadingList={isLoadingList}
+            onRefresh={triggerPostsRefresh}
+            createSignal={postCreateSignal}
+            previewRequest={postPreviewRequest}
+            onRecordAudit={recordAudit}
+            showToast={showToast}
+          />
         )}
 
         {/* TAB 3: COMPANY & SYSTEM SETTINGS */}
@@ -2967,100 +2178,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
         actions={mobileOverflowActions}
       />
 
-      {/* QUICK PREVIEW SLIDEOVER (keeps underlying list visible) */}
-      <ResponsiveSlideover
-        open={Boolean(previewPost)}
-        onClose={() => setPreviewPost(null)}
-        title={
-          previewPost
-            ? resolveLocalized(previewPost.title, locale, defaultContentLocale)
-            : ''
-        }
-        description={
-          previewPost
-            ? `${previewPost.category} · ${(statusMeta[previewPost.status] ?? statusMeta.draft).text} · ${previewPost.updatedAt}`
-            : undefined
-        }
-        size="md"
-        footer={
-          previewPost && (
-            <>
-              <Button variant="outline" size="lg" onClick={() => setPreviewPost(null)}>
-                {t('close')}
-              </Button>
-              <Button size="lg" onClick={() => openEditPost(previewPost)}>
-                <Edit3 className="h-3.5 w-3.5" />
-                <span>{t('actionEdit')}</span>
-              </Button>
-            </>
-          )
-        }
-      >
-        {previewPost && (
-          <div className="space-y-5">
-            <div>
-              <h4 className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                {t('colLanguages')}
-              </h4>
-              <div className="mt-2 divide-y divide-slate-200/70 rounded-xl border border-slate-200/80 dark:divide-white/[0.06] dark:border-white/10">
-                {enabledLanguages.map((lang) => {
-                  const titleVal = previewPost.title[lang.code]?.trim();
-                  const slugVal = previewPost.slug[lang.code]?.trim();
-                  return (
-                    <div
-                      key={lang.code}
-                      className="flex items-center justify-between gap-3 px-3.5 py-2.5"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-xs font-medium text-slate-900 dark:text-slate-100">
-                          {lang.nativeName}{' '}
-                          <span className="font-mono text-[11px] font-normal text-slate-400">
-                            ({lang.code})
-                          </span>
-                        </p>
-                        <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
-                          {titleVal || t('missingTranslationHint')}
-                        </p>
-                        {slugVal && (
-                          <p className="truncate font-mono text-[11px] text-slate-400">
-                            /{slugVal}
-                          </p>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => openEditPost(previewPost, lang.code)}
-                        className="shrink-0 rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-200 dark:hover:bg-white/8"
-                      >
-                        {t('actionEdit')}
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
 
-            <div>
-              <h4 className="mb-2 text-xs font-medium text-slate-500 dark:text-slate-400">
-                {t('fieldContent')} ({locale.toUpperCase()})
-              </h4>
-              <div
-                className="tm-editor-prose rounded-xl border border-slate-200/80 bg-slate-50/50 p-4 text-sm text-slate-700 dark:border-white/10 dark:bg-white/[0.02] dark:text-slate-200"
-                dangerouslySetInnerHTML={{
-                  __html: sanitizeRichHtml(
-                    resolveLocalized(
-                      previewPost.body,
-                      locale,
-                      defaultContentLocale,
-                      `<p>${t('missingTranslationHint')}</p>`
-                    )
-                  ),
-                }}
-              />
-            </div>
-          </div>
-        )}
-      </ResponsiveSlideover>
 
       {/* ADD LANGUAGE SLIDEOVER */}
       <ResponsiveSlideover
@@ -3141,334 +2259,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
         </div>
       </ResponsiveSlideover>
 
-      {/* MULTI-LANGUAGE CONTENT EDITOR MODAL */}
-      <ResponsiveModal
-        open={editorModalOpen}
-        onClose={() => setEditorModalOpen(false)}
-        title={editingPost ? t('editPost') : t('createPost')}
-        description={t('editorModalDesc')}
-        size="xl"
-        footer={
-          <>
-            <Button
-              variant="outline"
-              size="lg"
-              disabled={isSavingPost}
-              onClick={() => setEditorModalOpen(false)}
-            >
-              {t('close')}
-            </Button>
-            <Button size="lg" disabled={isSavingPost} onClick={() => void handleSavePost()}>
-              {isSavingPost
-                ? locale === 'vi'
-                  ? 'Đang lưu...'
-                  : 'Saving...'
-                : t('savePost')}
-            </Button>
-          </>
-        }
-      >
-        <div className="space-y-4">
-          {/* Dynamic Multi-Language Selector Strip */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200/80 bg-slate-50/70 px-3 py-2 dark:border-white/10 dark:bg-white/[0.025]">
-            <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
-              {t('editingLocaleHint')}
-            </span>
-            <div className="flex flex-wrap items-center gap-1">
-              {enabledLanguages.map((lang) => {
-                const hasValue = Boolean(draftTitle[lang.code]?.trim());
-                const active = editingLocale === lang.code;
-                return (
-                  <button
-                    key={lang.code}
-                    type="button"
-                    onClick={() => setEditingLocale(lang.code)}
-                    className={cn(
-                      'inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors',
-                      active
-                        ? 'bg-indigo-600 text-white'
-                        : 'bg-white text-slate-700 hover:bg-slate-100 dark:bg-white/[0.06] dark:text-slate-300 dark:hover:bg-white/12'
-                    )}
-                  >
-                    <span>{lang.nativeName}</span>
-                    <span className="font-mono text-[10px] opacity-80">
-                      {hasValue ? '✓' : '—'}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
 
-          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-            <label className="block sm:col-span-2">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('fieldTitle')} ({editingLocale.toUpperCase()})
-              </span>
-              <AppInput
-                type="text"
-                value={draftTitle[editingLocale] ?? ''}
-                onChange={(e) =>
-                  setDraftTitle((prev) => ({ ...prev, [editingLocale]: e.target.value }))
-                }
-                placeholder={t('fieldTitlePlaceholder')}
-                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-              />
-            </label>
-            <label className="block">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('fieldSlug')} ({editingLocale.toUpperCase()})
-              </span>
-              <AppInput
-                type="text"
-                value={draftSlug[editingLocale] ?? ''}
-                onChange={(e) =>
-                  setDraftSlug((prev) => ({ ...prev, [editingLocale]: e.target.value }))
-                }
-                placeholder={t('fieldSlugPlaceholder')}
-                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-              />
-            </label>
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-              <label className="block">
-                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  {t('fieldCategory')}
-                </span>
-                <AppSelect
-                  value={draftCategory}
-                  onChange={(e) => setDraftCategory(e.target.value)}
-                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-                >
-                  {postCategoryNames.map((catName) => (
-                    <option key={catName} value={catName}>
-                      {catName}
-                    </option>
-                  ))}
-                </AppSelect>
-              </label>
-              <label className="block">
-                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  Định dạng bài viết
-                </span>
-                <AppSelect
-                  value={draftFormat}
-                  onChange={(e) => setDraftFormat(e.target.value as PostFormatType)}
-                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-                >
-                  <option value="standard">Chuẩn (Standard)</option>
-                  <option value="gallery">Thư viện ảnh (Gallery)</option>
-                  <option value="video">Video</option>
-                  <option value="audio">Audio / Podcast</option>
-                  <option value="quote">Trích dẫn (Quote)</option>
-                  <option value="link">Liên kết (Link)</option>
-                  <option value="dynamic">Tùy biến (Dynamic)</option>
-                </AppSelect>
-              </label>
-              <label className="block">
-                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  {t('fieldStatus')}
-                </span>
-                <AppSelect
-                  value={draftStatus}
-                  onChange={(e) => setDraftStatus(e.target.value as ContentPost['status'])}
-                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-                >
-                  <option value="draft">{t('statusDraft')}</option>
-                  <option value="published">{t('statusPublished')}</option>
-                  <option value="scheduled">{t('statusScheduled')}</option>
-                </AppSelect>
-              </label>
-            </div>
-
-            <label className="block sm:col-span-2">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                Tóm tắt ngắn (Excerpt - {editingLocale.toUpperCase()})
-              </span>
-              <AppTextarea
-                rows={2}
-                maxLength={500}
-                value={draftExcerpt[editingLocale] ?? ''}
-                onChange={(e) =>
-                  setDraftExcerpt((prev) => ({ ...prev, [editingLocale]: e.target.value }))
-                }
-                placeholder="Mô tả ngắn hiển thị trên thẻ bài viết & SEO..."
-                className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white p-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-              />
-            </label>
-
-            <label className="block">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                Ảnh đại diện (Thumbnail URL)
-              </span>
-              <AppInput
-                type="url"
-                maxLength={500}
-                value={draftThumbnail}
-                onChange={(e) => setDraftThumbnail(e.target.value)}
-                placeholder="https://.../cover.jpg"
-                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-              />
-            </label>
-            <label className="block">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                Thẻ (Tags, phân cách bằng dấu phẩy)
-              </span>
-              <AppInput
-                type="text"
-                maxLength={300}
-                value={draftTagsText}
-                onChange={(e) => setDraftTagsText(e.target.value)}
-                placeholder="tin-tuc, khuyen-mai, huong-dan"
-                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-              />
-            </label>
-
-            {draftFormat === 'gallery' && (
-              <label className="block sm:col-span-2">
-                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  Danh sách URL ảnh thư viện (mỗi dòng 1 URL)
-                </span>
-                <AppTextarea
-                  rows={3}
-                  maxLength={2000}
-                  value={draftGalleryText}
-                  onChange={(e) => setDraftGalleryText(e.target.value)}
-                  placeholder="https://.../img1.jpg&#10;https://.../img2.jpg"
-                  className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white p-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-                />
-              </label>
-            )}
-
-            {(draftFormat === 'video' || draftFormat === 'audio') && (
-              <label className="block sm:col-span-2">
-                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  {draftFormat === 'video' ? 'URL Video (YouTube / MP4)' : 'URL Audio / Podcast'}
-                </span>
-                <AppInput
-                  type="url"
-                  maxLength={500}
-                  value={draftMediaUrl}
-                  onChange={(e) => setDraftMediaUrl(e.target.value)}
-                  placeholder={draftFormat === 'video' ? 'https://www.youtube.com/watch?v=...' : 'https://.../audio.mp3'}
-                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-                />
-              </label>
-            )}
-
-            {draftFormat === 'quote' && (
-              <>
-                <label className="block">
-                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                    Nội dung trích dẫn
-                  </span>
-                  <AppInput
-                    type="text"
-                    maxLength={500}
-                    value={draftQuoteText[editingLocale] ?? ''}
-                    onChange={(e) =>
-                      setDraftQuoteText((prev) => ({ ...prev, [editingLocale]: e.target.value }))
-                    }
-                    placeholder="Nhập câu trích dẫn nổi bật..."
-                    className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-                  />
-                </label>
-                <label className="block">
-                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                    Tác giả trích dẫn
-                  </span>
-                  <AppInput
-                    type="text"
-                    maxLength={120}
-                    value={draftQuoteAuthor}
-                    onChange={(e) => setDraftQuoteAuthor(e.target.value)}
-                    placeholder="Tên tác giả / Nguồn"
-                    className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-                  />
-                </label>
-              </>
-            )}
-
-            {draftFormat === 'link' && (
-              <label className="block sm:col-span-2">
-                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  Liên kết đích (External Link URL)
-                </span>
-                <AppInput
-                  type="url"
-                  maxLength={500}
-                  value={draftLinkUrl}
-                  onChange={(e) => setDraftLinkUrl(e.target.value)}
-                  placeholder="https://example.com/resource"
-                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-                />
-              </label>
-            )}
-          </div>
-
-          <RichTextEditor
-            key={`${editingPost?.id ?? 'new'}-${editingLocale}`}
-            value={draftBody[editingLocale] ?? ''}
-            onChange={(html) =>
-              setDraftBody((prev) => ({ ...prev, [editingLocale]: html }))
-            }
-            engine={draftEngine}
-            onEngineChange={setDraftEngine}
-            allowEngineSwitch={configForm.allowEditorSwitch}
-          />
-        </div>
-      </ResponsiveModal>
-
-      {/* Delete Confirm Modal */}
-      <ConfirmModal
-        open={Boolean(deleteTarget)}
-        onClose={() => setDeleteTarget(null)}
-        onConfirm={() => {
-          if (!deleteTarget) return;
-          const deletedPost = deleteTarget;
-          const targetId = deleteTarget.id;
-          const deletedTitle = resolveLocalized(deleteTarget.title ?? {}, locale, defaultContentLocale);
-          setPosts((prev) => prev.filter((p) => p.id !== targetId));
-          setSelectedIds((prev) => prev.filter((id) => id !== targetId));
-          setDeleteTarget(null);
-          if (dbConnected) {
-            void apiFetch(`/api/posts/${encodeURIComponent(targetId)}`, {
-              method: 'DELETE',
-            })
-              .then((res) => {
-                if (!res.ok) {
-                  setPosts((prev) => [deletedPost, ...prev]);
-                  showToast(
-                    locale === 'vi'
-                      ? 'Không thể xóa bài viết khỏi cơ sở dữ liệu.'
-                      : 'Unable to delete article from database.'
-                  );
-                  return;
-                }
-                recordAudit('content', t('actionDelete'), deletedTitle, targetId, 'warning');
-                showToast(t('toastDeletedPost'));
-              })
-              .catch(() => {
-                setPosts((prev) => [deletedPost, ...prev]);
-                showToast(
-                  locale === 'vi'
-                    ? 'Lỗi kết nối khi xóa bài viết.'
-                    : 'Network error deleting article.'
-                );
-              });
-          } else {
-            recordAudit('content', t('actionDelete'), deletedTitle, targetId, 'warning');
-            showToast(t('toastDeletedPost'));
-          }
-        }}
-        title={t('deleteConfirmTitle')}
-        message={
-          deleteTarget
-            ? `${resolveLocalized(deleteTarget.title ?? {}, locale, defaultContentLocale)}`
-            : ''
-        }
-        confirmLabel={t('deleteConfirmBtn')}
-        danger
-      />
 
       {/* QUICK NOTIFICATIONS BELL SLIDEOVER */}
       <ResponsiveSlideover
@@ -3555,131 +2346,137 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
       </ResponsiveSlideover>
 
       {/* QUICK SETTINGS & APPEARANCE SLIDEOVER */}
-      <QuickSettingsSlideover
-        open={quickSettingsOpen}
-        onClose={() => setQuickSettingsOpen(false)}
-        sidebarCollapsed={sidebarCollapsed}
-        onToggleSidebar={setSidebarCollapsed}
-        onOpenLanguages={() => setActiveTab('languages')}
-        onReloadData={() => loadFromServer(true)}
-        showToast={showToast}
-      />
+      {quickSettingsOpen && (
+        <QuickSettingsSlideover
+          open={quickSettingsOpen}
+          onClose={() => setQuickSettingsOpen(false)}
+          sidebarCollapsed={sidebarCollapsed}
+          onToggleSidebar={setSidebarCollapsed}
+          onOpenLanguages={() => setActiveTab('languages')}
+          onReloadData={() => loadFromServer(true)}
+          showToast={showToast}
+        />
+      )}
 
       {/* GLOBAL COMMAND PALETTE (Ctrl/Cmd + K) */}
-      <CommandPalette
-        open={cmdOpen}
-        onClose={() => setCmdOpen(false)}
-        items={
-          [
-            {
-              id: 'quick-pos',
-              group: 'quick',
-              label: t('navPos'),
-              subtitle: t('posSubtitle'),
-              icon: Store,
-              keywords: 'pos ban hang tai quay thanh toan',
-              onSelect: () => setActiveTab('pos'),
-            },
-            {
-              id: 'quick-new-post',
-              group: 'quick',
-              label: t('actionCreatePost'),
-              subtitle: t('navContent'),
-              icon: Plus,
-              keywords: 'article post viet bai moi',
-              onSelect: () => {
-                setActiveTab('content');
-                openCreatePost();
+      {cmdOpen && (
+        <CommandPalette
+          open={cmdOpen}
+          onClose={() => setCmdOpen(false)}
+          items={
+            [
+              {
+                id: 'quick-pos',
+                group: 'quick',
+                label: t('navPos'),
+                subtitle: t('posSubtitle'),
+                icon: Store,
+                keywords: 'pos ban hang tai quay thanh toan',
+                onSelect: () => setActiveTab('pos'),
               },
-            },
-            {
-              id: 'quick-appearance',
-              group: 'quick',
-              label: t('quickSettingsTitle'),
-              subtitle: t('quickSettingsDesc'),
-              icon: SlidersHorizontal,
-              keywords: 'dark light theme appearance accent cache cai dat nhanh giao dien sang toi xoa cache',
-              onSelect: () => setQuickSettingsOpen(true),
-            },
-            {
-              id: 'quick-lang',
-              group: 'quick',
-              label: locale === 'vi' ? 'Switch to English (EN)' : 'Chuyển sang Tiếng Việt (VI)',
-              icon: Globe,
-              keywords: 'language ngon ngu vi en',
-              onSelect: () => setLocale(locale === 'vi' ? 'en' : 'vi'),
-            },
-            ...navItems.map(
-              (nav): CommandItem => ({
-                id: `nav-${nav.id}`,
-                group: 'nav',
-                label: nav.label,
-                icon: nav.icon,
-                keywords: nav.id,
-                onSelect: () => setActiveTab(nav.id),
-              })
-            ),
-            ...orders.slice(0, 6).map(
-              (o): CommandItem => ({
-                id: `ord-${o.id}`,
-                group: 'record',
-                label: `${o.orderCode} · ${o.customerName}`,
-                subtitle: formatMoneyWithConfig(o.total, configForm),
-                icon: ShoppingBag,
-                keywords: `${o.orderCode} ${o.customerName} ${o.customerPhone}`,
-                onSelect: () => setActiveTab('orders'),
-              })
-            ),
-            ...products.slice(0, 8).map(
-              (p): CommandItem => ({
-                id: `prod-${p.id}`,
-                group: 'record',
-                label: resolveLocalized(p.name, locale, defaultContentLocale),
-                subtitle: `${p.sku} · ${formatMoneyWithConfig(p.price, configForm)}`,
-                icon: Package,
-                keywords: `${p.sku} ${p.categoryName}`,
-                onSelect: () => setActiveTab('products'),
-              })
-            ),
-            ...customers.slice(0, 6).map(
-              (c): CommandItem => ({
-                id: `cust-${c.id}`,
-                group: 'record',
-                label: c.name,
-                subtitle: `${c.customerCode} · ${c.phone}`,
-                icon: Users,
-                keywords: `${c.customerCode} ${c.phone} ${c.email}`,
-                onSelect: () => setActiveTab('customers'),
-              })
-            ),
-            ...posts.slice(0, 6).map(
-              (p): CommandItem => ({
-                id: `post-${p.id}`,
-                group: 'record',
-                label: resolveLocalized(p.title, locale, defaultContentLocale),
-                subtitle: p.category,
-                icon: FileText,
-                keywords: `${p.category} ${p.author}`,
+              {
+                id: 'quick-new-post',
+                group: 'quick',
+                label: t('actionCreatePost'),
+                subtitle: t('navContent'),
+                icon: Plus,
+                keywords: 'article post viet bai moi',
                 onSelect: () => {
                   setActiveTab('content');
-                  setPreviewPost(p);
+                  setPostCreateSignal((n) => n + 1);
                 },
-              })
-            ),
-            ...staff.slice(0, 6).map(
-              (s): CommandItem => ({
-                id: `stf-${s.id}`,
-                group: 'record',
-                label: s.fullName,
-                subtitle: `${s.staffCode} · ${s.department}`,
-                icon: Briefcase,
-                keywords: `${s.staffCode} ${s.department} ${s.position}`,
-                onSelect: () => setActiveTab('staff'),
-              })
-            ),
-          ] satisfies CommandItem[]
-        }
-      />
+              },
+              {
+                id: 'quick-appearance',
+                group: 'quick',
+                label: t('quickSettingsTitle'),
+                subtitle: t('quickSettingsDesc'),
+                icon: SlidersHorizontal,
+                keywords:
+                  'dark light theme appearance accent cache cai dat nhanh giao dien sang toi xoa cache',
+                onSelect: () => setQuickSettingsOpen(true),
+              },
+              {
+                id: 'quick-lang',
+                group: 'quick',
+                label:
+                  locale === 'vi' ? 'Switch to English (EN)' : 'Chuyển sang Tiếng Việt (VI)',
+                icon: Globe,
+                keywords: 'language ngon ngu vi en',
+                onSelect: () => setLocale(locale === 'vi' ? 'en' : 'vi'),
+              },
+              ...navItems.map(
+                (nav): CommandItem => ({
+                  id: `nav-${nav.id}`,
+                  group: 'nav',
+                  label: nav.label,
+                  icon: nav.icon,
+                  keywords: nav.id,
+                  onSelect: () => setActiveTab(nav.id),
+                })
+              ),
+              ...orders.slice(0, 6).map(
+                (o): CommandItem => ({
+                  id: `ord-${o.id}`,
+                  group: 'record',
+                  label: `${o.orderCode} · ${o.customerName}`,
+                  subtitle: formatMoneyWithConfig(o.total, configForm),
+                  icon: ShoppingBag,
+                  keywords: `${o.orderCode} ${o.customerName} ${o.customerPhone}`,
+                  onSelect: () => setActiveTab('orders'),
+                })
+              ),
+              ...products.slice(0, 8).map(
+                (p): CommandItem => ({
+                  id: `prod-${p.id}`,
+                  group: 'record',
+                  label: resolveLocalized(p.name, locale, defaultContentLocale),
+                  subtitle: `${p.sku} · ${formatMoneyWithConfig(p.price, configForm)}`,
+                  icon: Package,
+                  keywords: `${p.sku} ${p.categoryName}`,
+                  onSelect: () => setActiveTab('products'),
+                })
+              ),
+              ...customers.slice(0, 6).map(
+                (c): CommandItem => ({
+                  id: `cust-${c.id}`,
+                  group: 'record',
+                  label: c.name,
+                  subtitle: `${c.customerCode} · ${c.phone}`,
+                  icon: Users,
+                  keywords: `${c.customerCode} ${c.phone} ${c.email}`,
+                  onSelect: () => setActiveTab('customers'),
+                })
+              ),
+              ...posts.slice(0, 6).map(
+                (p): CommandItem => ({
+                  id: `post-${p.id}`,
+                  group: 'record',
+                  label: resolveLocalized(p.title, locale, defaultContentLocale),
+                  subtitle: p.category,
+                  icon: FileText,
+                  keywords: `${p.category} ${p.author}`,
+                  onSelect: () => {
+                    setActiveTab('content');
+                    setPostPreviewRequest({ post: p, seq: Date.now() });
+                  },
+                })
+              ),
+              ...staff.slice(0, 6).map(
+                (s): CommandItem => ({
+                  id: `stf-${s.id}`,
+                  group: 'record',
+                  label: s.fullName,
+                  subtitle: `${s.staffCode} · ${s.department}`,
+                  icon: Briefcase,
+                  keywords: `${s.staffCode} ${s.department} ${s.position}`,
+                  onSelect: () => setActiveTab('staff'),
+                })
+              ),
+            ] satisfies CommandItem[]
+          }
+        />
+      )}
 
       {/* Feedback Toast (Portaled above all Modals, Slideovers & Menus) */}
       {typeof document !== 'undefined' &&

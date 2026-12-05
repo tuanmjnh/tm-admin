@@ -34,6 +34,7 @@ import {
   type ProviderModelItem,
 } from '@/lib/providerCatalog';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
+import { ChromeLocalAiCard } from '@/components/tm-ui/ChromeLocalAiCard';
 import { EmptyState } from '@/components/tm-ui/EmptyState';
 import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
@@ -1202,6 +1203,8 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
               </div>
             </BentoCard>
           )}
+
+          {group === 'ai' && <ChromeLocalAiCard showToast={showToast} />}
         </BentoGrid>
 
         {/* Connected Providers List / Grid */}

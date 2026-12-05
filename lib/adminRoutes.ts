@@ -16,6 +16,7 @@ export type NavTab =
   | 'categories'
   | 'content'
   | 'pages'
+  | 'redirects'
   | 'menus'
   | 'media'
   | 'notifications'
@@ -44,6 +45,7 @@ export const ADMIN_TAB_TO_PATH: Record<NavTab, string> = {
   categories: '/categories',
   content: '/posts',
   pages: '/pages',
+  redirects: '/redirects',
   menus: '/menus',
   media: '/media',
   notifications: '/notifications',

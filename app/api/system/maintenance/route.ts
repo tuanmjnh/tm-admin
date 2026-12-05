@@ -11,6 +11,7 @@ import { getAttendanceModel } from '@/server/models/Attendance';
 import { getAuditLogModel } from '@/server/models/AuditLog';
 import { getCategoryModel } from '@/server/models/Category';
 import { getCompanyModel } from '@/server/models/Company';
+import { getContentRedirectModel } from '@/server/models/ContentRedirect';
 import { getCustomerModel } from '@/server/models/Customer';
 import { getCustomerSegmentModel } from '@/server/models/CustomerSegment';
 import { getFinanceTransactionModel } from '@/server/models/FinanceTransaction';
@@ -68,6 +69,7 @@ const MAPPED_COLLECTION_NAMES = new Set([
   'accounts',
   'posts',
   'static_pages',
+  'content_redirects',
   'categories',
   'menus',
   'menu_items',
@@ -146,6 +148,7 @@ export async function GET(req: NextRequest) {
         getNotificationModel(conn).countDocuments({}),
         getProviderConfigModel(conn).countDocuments({}),
         getAuditLogModel(conn).countDocuments({}),
+        getContentRedirectModel(conn).countDocuments({ isDeleted: { $ne: true } }),
       ]),
       Product.countDocuments({ stock: { $lte: 0 }, status: 'active' }),
       Product.countDocuments({ stock: { $gt: 0 }, status: 'out_of_stock' }),
@@ -202,6 +205,7 @@ export async function GET(req: NextRequest) {
       { key: 'notifications', count: counts[24] },
       { key: 'provider_configs', count: counts[25] },
       { key: 'audit_logs', count: counts[26] },
+      { key: 'content_redirects', count: counts[27] },
     ];
 
     const totalDocuments = collections.reduce((acc, c) => acc + c.count, 0);

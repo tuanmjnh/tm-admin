@@ -75,6 +75,9 @@ const orderSchema = new Schema<OrderDoc>(
 );
 
 orderSchema.index({ status: 1, createdAt: -1 });
+orderSchema.index({ channel: 1, createdAt: -1 });
+orderSchema.index({ paymentStatus: 1, createdAt: -1 });
+orderSchema.index({ customerPhone: 1 }, { sparse: true });
 orderSchema.index({ idempotencyKey: 1 }, { unique: true, sparse: true });
 
 export function getOrderModel(conn: Connection): Model<OrderDoc> {

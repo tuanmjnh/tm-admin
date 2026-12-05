@@ -12,6 +12,7 @@ import {
   FileJson,
   Filter,
   Plus,
+  Printer,
   RefreshCw,
   Star,
   Trash2,
@@ -25,6 +26,10 @@ import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
+import {
+  PrintableDocumentModal,
+  type PrintableDocumentData,
+} from '@/components/tm-ui/PrintableDocumentModal';
 import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import { RowActions } from '@/components/tm-ui/RowActions';
@@ -37,6 +42,7 @@ import type {
   WarehouseProductBalanceItem,
   WarehouseSummaryItem,
 } from '../types';
+import { Button } from '@/components/ui/button';
 import { AppSelect } from '@/components/ui/select';
 import { AppInput } from '@/components/ui/input';
 import { AppTextarea } from '@/components/ui/textarea';
@@ -75,6 +81,7 @@ export function InventoryView({
   const [typeFilter, setTypeFilter] = useState<'all' | StockMovementItem['type']>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [detailMovement, setDetailMovement] = useState<StockMovementItem | null>(null);
+  const [printMovement, setPrintMovement] = useState<StockMovementItem | null>(null);
 
   // Multi-warehouse balances state
   const [balanceSummaries, setBalanceSummaries] = useState<WarehouseSummaryItem[]>([]);
@@ -917,6 +924,12 @@ export function InventoryView({
                 icon: Eye,
                 onSelect: () => setDetailMovement(item),
               },
+              {
+                id: 'print',
+                label: t('invPrintVoucherAction'),
+                icon: Printer,
+                onSelect: () => setPrintMovement(item),
+              },
             ]}
             renderCard={(item, actionsMenu) => (
               <article className="glass-panel flex h-full flex-col justify-between p-4 transition-colors hover:border-indigo-500/35">
@@ -1171,13 +1184,29 @@ export function InventoryView({
         }
         size="sm"
         footer={
-          <button
-            type="button"
-            onClick={() => setDetailMovement(null)}
-            className="min-h-[40px] rounded-md border border-slate-200 px-4 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
-          >
-            {t('close')}
-          </button>
+          detailMovement && (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setPrintMovement(detailMovement)}
+                className="h-9 rounded-md font-normal"
+              >
+                <Printer className="h-3.5 w-3.5" />
+                <span>{t('invPrintVoucherAction')}</span>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setDetailMovement(null)}
+                className="h-9 rounded-md font-normal"
+              >
+                {t('close')}
+              </Button>
+            </>
+          )
         }
       >
         {detailMovement && (
@@ -1581,6 +1610,41 @@ export function InventoryView({
         message={deleteWhTarget ? `${deleteWhTarget.code} · ${deleteWhTarget.name}` : ''}
         confirmLabel={t('deleteConfirmBtn')}
         danger
+      />
+
+      <PrintableDocumentModal
+        open={Boolean(printMovement)}
+        onClose={() => setPrintMovement(null)}
+        onPrintError={showToast}
+        documentData={
+          printMovement
+            ? ({
+                kind: 'stock_voucher',
+                code: printMovement.movementCode,
+                title: typeMeta[printMovement.type].text,
+                issuedAt: printMovement.createdAt,
+                statusText: `${typeMeta[printMovement.type].text} · ${t('invColBalance')}: ${printMovement.balanceAfter}`,
+                channelText: printMovement.referenceCode || undefined,
+                customerName: printMovement.toWarehouseName
+                  ? `${printMovement.warehouseName} → ${printMovement.toWarehouseName}`
+                  : printMovement.warehouseName,
+                customerPhone: printMovement.actor ? `${t('auditColActor')}: ${printMovement.actor}` : undefined,
+                items: [
+                  {
+                    sku: printMovement.productSku || undefined,
+                    productName: printMovement.productName,
+                    quantity: Math.abs(printMovement.quantityDelta),
+                    unitPrice: 0,
+                    lineTotal: 0,
+                  },
+                ],
+                subtotal: 0,
+                total: 0,
+                hideMoneyColumns: true,
+                note: printMovement.note || undefined,
+              } satisfies PrintableDocumentData)
+            : null
+        }
       />
     </Page>
   );

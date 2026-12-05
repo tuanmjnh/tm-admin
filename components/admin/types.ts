@@ -436,6 +436,20 @@ export interface StaticPageItem {
   updatedAt: string;
 }
 
+export interface ContentRedirectItem {
+  id: string;
+  fromPath: string;
+  toPath: string;
+  statusCode: 301 | 302 | 307 | 308;
+  matchType: 'exact' | 'prefix';
+  active: boolean;
+  hits: number;
+  note: string;
+  legacySource?: boolean;
+  updatedAt: string;
+  createdAt?: string;
+}
+
 export interface PromotionItem {
   id: string;
   code: string;

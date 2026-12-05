@@ -2,9 +2,22 @@
 
 import { apiFetch } from '@/lib/apiClient';
 import React, { useMemo, useState } from 'react';
-import { ChevronDown, Download, Edit3, FileJson, Filter, FolderTree, Globe, Plus, Trash2 } from 'lucide-react';
+import {
+  ChevronDown,
+  Download,
+  Edit3,
+  FileJson,
+  Filter,
+  FolderTree,
+  Globe,
+  Loader2,
+  Plus,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { downloadCsv, downloadJson } from '@/lib/csvExport';
+import { translateCmsContentHybrid } from '@/lib/hybridAi';
 import { resolveLocalized, type LocalizedText } from '@/lib/i18n/messages';
 import { BentoCard } from '@/components/tm-ui/BentoGrid';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
@@ -17,6 +30,7 @@ import { StatusBadge } from '@/components/tm-ui/StatusBadge';
 import { TreeMenu } from '@/components/tm-ui/TreeMenu';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import { slugifyText, type CategoryItem } from '../types';
+import { Button } from '@/components/ui/button';
 import { AppSelect } from '@/components/ui/select';
 import { AppInput } from '@/components/ui/input';
 
@@ -49,6 +63,41 @@ export function CategoriesView({
   const [draftSortOrder, setDraftSortOrder] = useState<number>(1);
   const [draftActive, setDraftActive] = useState<boolean>(true);
   const [deleteTarget, setDeleteTarget] = useState<CategoryItem | null>(null);
+  const [isTranslatingCat, setIsTranslatingCat] = useState(false);
+
+  const handleTranslateCategory = async () => {
+    if (isTranslatingCat) return;
+    const sourceLocale: 'vi' | 'en' = editLocale === 'en' ? 'en' : 'vi';
+    const targetLocale: 'vi' | 'en' = sourceLocale === 'vi' ? 'en' : 'vi';
+    const sourceName = (draftName[sourceLocale] ?? '').trim();
+    if (!sourceName) {
+      showToast(t('aiTranslateEmptySource'));
+      return;
+    }
+    setIsTranslatingCat(true);
+    try {
+      const res = await translateCmsContentHybrid({
+        sourceLocale,
+        targetLocale,
+        title: sourceName,
+      });
+      if (!res.ok || !res.data?.title) {
+        showToast(res.error || t('aiTranslateFailed'));
+        return;
+      }
+      const translatedName = res.data.title;
+      setDraftName((prev) => ({ ...prev, [targetLocale]: translatedName }));
+      setDraftSlug((prev) =>
+        prev[targetLocale]?.trim()
+          ? prev
+          : { ...prev, [targetLocale]: slugifyText(translatedName) }
+      );
+      setEditLocale(targetLocale);
+      showToast(`${t('aiTranslateSuccess')} (${res.providerLabel || 'AI'})`);
+    } finally {
+      setIsTranslatingCat(false);
+    }
+  };
 
   const openCreate = () => {
     setEditing(null);
@@ -563,22 +612,47 @@ export function CategoriesView({
         }
       >
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200/80 bg-slate-50/70 p-1.5 dark:border-white/10 dark:bg-white/[0.025]">
-            {enabledLanguages.map((lang) => (
-              <button
-                key={lang.code}
+          <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-slate-200/80 bg-slate-50/70 p-1.5 dark:border-white/10 dark:bg-white/[0.025]">
+            <div className="flex flex-wrap items-center gap-1">
+              {enabledLanguages.map((lang) => (
+                <button
+                  key={lang.code}
+                  type="button"
+                  onClick={() => setEditLocale(lang.code)}
+                  className={cn(
+                    'h-7 rounded-md px-2.5 text-xs font-normal transition-colors',
+                    editLocale === lang.code
+                      ? 'bg-indigo-600 text-white'
+                      : 'text-slate-600 hover:bg-white dark:text-slate-300 dark:hover:bg-white/10'
+                  )}
+                >
+                  {lang.nativeName}
+                </button>
+              ))}
+            </div>
+            {(editLocale === 'vi' || editLocale === 'en') && (
+              <Button
                 type="button"
-                onClick={() => setEditLocale(lang.code)}
-                className={cn(
-                  'h-7 rounded-md px-2.5 text-xs font-medium transition-colors',
-                  editLocale === lang.code
-                    ? 'bg-indigo-600 text-white'
-                    : 'text-slate-600 hover:bg-white dark:text-slate-300 dark:hover:bg-white/10'
-                )}
+                variant="outline"
+                size="sm"
+                disabled={isTranslatingCat}
+                onClick={() => void handleTranslateCategory()}
+                className="border-indigo-200/80 bg-indigo-50/70 text-indigo-700 hover:bg-indigo-100/80 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25"
               >
-                {lang.nativeName}
-              </button>
-            ))}
+                {isTranslatingCat ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  {isTranslatingCat
+                    ? t('aiTranslating')
+                    : editLocale === 'vi'
+                      ? t('aiTranslateToEn')
+                      : t('aiTranslateToVi')}
+                </span>
+              </Button>
+            )}
           </div>
 
           <label className="block">

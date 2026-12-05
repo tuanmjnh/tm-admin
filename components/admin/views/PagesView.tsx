@@ -10,12 +10,15 @@ import {
   FileJson,
   Filter,
   Globe,
+  Loader2,
   Plus,
   Search,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { downloadCsv, downloadJson } from '@/lib/csvExport';
+import { translateCmsContentHybrid } from '@/lib/hybridAi';
 import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
 import { resolveLocalized, type LocalizedText } from '@/lib/i18n/messages';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
@@ -27,6 +30,7 @@ import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import { RichTextEditor } from '@/components/tm-ui/RichTextEditor';
 import type { EditorEngine, GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import { slugifyText, type StaticPageItem } from '../types';
+import { Button } from '@/components/ui/button';
 import { AppSelect } from '@/components/ui/select';
 import { AppInput } from '@/components/ui/input';
 import { AppTextarea } from '@/components/ui/textarea';
@@ -75,6 +79,58 @@ export function PagesView({
   const [draftEngine, setDraftEngine] = useState<EditorEngine>(defaultEditor);
   const [draftSitemap, setDraftSitemap] = useState<boolean>(true);
   const [deleteTarget, setDeleteTarget] = useState<StaticPageItem | null>(null);
+  const [isTranslatingPage, setIsTranslatingPage] = useState(false);
+
+  const handleTranslatePage = async () => {
+    if (isTranslatingPage) return;
+    const sourceLocale: 'vi' | 'en' = editLocale === 'en' ? 'en' : 'vi';
+    const targetLocale: 'vi' | 'en' = sourceLocale === 'vi' ? 'en' : 'vi';
+    const sourceTitle = (draftTitle[sourceLocale] ?? '').trim();
+    const sourceBody = (draftBody[sourceLocale] ?? '').trim();
+    const sourceSeoTitle = (draftSeoTitle[sourceLocale] ?? '').trim();
+    const sourceSeoDesc = (draftSeoDesc[sourceLocale] ?? '').trim();
+
+    if (!sourceTitle && !sourceBody && !sourceSeoTitle && !sourceSeoDesc) {
+      showToast(t('aiTranslateEmptySource'));
+      return;
+    }
+
+    setIsTranslatingPage(true);
+    try {
+      const res = await translateCmsContentHybrid({
+        sourceLocale,
+        targetLocale,
+        title: sourceTitle,
+        seoTitle: sourceSeoTitle,
+        seoDescription: sourceSeoDesc,
+        bodyHtml: sourceBody,
+      });
+      if (!res.ok || !res.data) {
+        showToast(res.error || t('aiTranslateFailed'));
+        return;
+      }
+      const { title, seoTitle, seoDescription, bodyHtml } = res.data;
+      if (title) {
+        setDraftTitle((prev) => ({ ...prev, [targetLocale]: title }));
+        setDraftSlug((prev) =>
+          prev[targetLocale]?.trim() ? prev : { ...prev, [targetLocale]: slugifyText(title) }
+        );
+      }
+      if (bodyHtml) {
+        setDraftBody((prev) => ({ ...prev, [targetLocale]: bodyHtml }));
+      }
+      if (seoTitle) {
+        setDraftSeoTitle((prev) => ({ ...prev, [targetLocale]: seoTitle }));
+      }
+      if (seoDescription) {
+        setDraftSeoDesc((prev) => ({ ...prev, [targetLocale]: seoDescription }));
+      }
+      setEditLocale(targetLocale);
+      showToast(`${t('aiTranslateSuccess')} (${res.providerLabel || 'AI'})`);
+    } finally {
+      setIsTranslatingPage(false);
+    }
+  };
 
   const templateLabel: Record<StaticPageItem['template'], string> = {
     standard: t('pagesTplStandard'),
@@ -651,7 +707,7 @@ export function PagesView({
             <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
               {t('editingLocaleHint')}
             </span>
-            <div className="flex flex-wrap items-center gap-1">
+            <div className="flex flex-wrap items-center gap-1.5">
               {enabledLanguages.map((lang) => {
                 const hasVal = Boolean(draftTitle[lang.code]?.trim());
                 const active = editLocale === lang.code;
@@ -661,7 +717,7 @@ export function PagesView({
                     type="button"
                     onClick={() => setEditLocale(lang.code)}
                     className={cn(
-                      'inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors',
+                      'inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-normal transition-colors',
                       active
                         ? 'bg-indigo-600 text-white'
                         : 'bg-white text-slate-700 hover:bg-slate-100 dark:bg-white/[0.06] dark:text-slate-300 dark:hover:bg-white/12'
@@ -674,6 +730,29 @@ export function PagesView({
                   </button>
                 );
               })}
+              {(editLocale === 'vi' || editLocale === 'en') && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={isTranslatingPage}
+                  onClick={() => void handleTranslatePage()}
+                  className="ml-1 border-indigo-200/80 bg-indigo-50/70 text-indigo-700 hover:bg-indigo-100/80 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25"
+                >
+                  {isTranslatingPage ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {isTranslatingPage
+                      ? t('aiTranslating')
+                      : editLocale === 'vi'
+                        ? t('aiTranslateToEn')
+                        : t('aiTranslateToVi')}
+                  </span>
+                </Button>
+              )}
             </div>
           </div>
 
@@ -752,6 +831,8 @@ export function PagesView({
             engine={draftEngine}
             onEngineChange={setDraftEngine}
             allowEngineSwitch={allowEditorSwitch}
+            contentLocale={editLocale}
+            onAiNotice={showToast}
           />
 
           {/* SEO Metadata Section */}

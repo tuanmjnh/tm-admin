@@ -402,6 +402,30 @@ export function MediaView({
     }
   };
 
+  const handleSyncCatalog = async () => {
+    setSyncingProvider('catalog');
+    try {
+      const res = await apiFetch('/api/media/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider: 'catalog', maxResults: 500 }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || t('mediaErrCatalogSyncFailed'));
+        return;
+      }
+      await refreshMedia();
+      const created = typeof data.created === 'number' ? data.created : 0;
+      const discovered = typeof data.discovered === 'number' ? data.discovered : 0;
+      showToast(`${t('mediaToastCatalogSynced')} (+${created}/${discovered})`);
+    } catch {
+      showToast(t('mediaErrCatalogSyncFailed'));
+    } finally {
+      setSyncingProvider(null);
+    }
+  };
+
   const handleQueueFiles = (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
     const incoming = Array.from(fileList);
@@ -635,6 +659,16 @@ export function MediaView({
         label: t('mediaActionSaveLink'),
         icon: Link2,
         onSelect: () => openCreate('link'),
+      },
+      {
+        id: 'sync-catalog',
+        label:
+          syncingProvider === 'catalog'
+            ? t('mediaActionSyncing')
+            : t('mediaActionSyncCatalog'),
+        icon: Database,
+        disabled: syncingProvider === 'catalog',
+        onSelect: () => void handleSyncCatalog(),
       },
       ...(cloudinaryProvider?.configured
         ? [

@@ -219,7 +219,7 @@ export async function testAiProviderConnection(
  * or the first enabled configured AI provider stored in MongoDB `provider_configs`.
  */
 export async function generateChatWithConfiguredAI(
-  request: ChatRequest,
+  request: Omit<ChatRequest, 'model'> & { model?: string },
   preferredProviderKey?: string
 ): Promise<{ providerKey: string; result: ChatResult }> {
   const candidates = preferredProviderKey

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   CheckCircle2,
@@ -12,7 +12,9 @@ import {
   Play,
   RefreshCw,
   ShieldCheck,
+  Upload,
   Wrench,
+  X,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { downloadJson } from '@/lib/csvExport';
@@ -20,6 +22,46 @@ import { useAuth } from '@/components/tm-ui/AuthProvider';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
+import { Button } from '@/components/ui/button';
+
+interface LegacyDomainAudit {
+  domain: string;
+  legacyCollection: string;
+  targetCollection: string;
+  legacyTotal: number;
+  legacyActive: number;
+  targetBefore: number;
+  missingToInsert: number;
+  existingToEnrich: number;
+  inserted: number;
+  enriched: number;
+  skipped: number;
+  notes: string[];
+}
+
+interface LegacyMigrationReport {
+  mode: 'dry_run' | 'apply';
+  executedAt: string;
+  domains: LegacyDomainAudit[];
+  usersAudit: {
+    legacyUsersCount: number;
+    tmAccountsCount: number;
+    unmigratedCount: number;
+    note: string;
+  };
+  inventoriesAudit: {
+    legacyInventoriesCount: number;
+    stockMovementsCount: number;
+    warehousesCount: number;
+    note: string;
+  };
+  totals: {
+    missingToInsert: number;
+    existingToEnrich: number;
+    inserted: number;
+    enriched: number;
+  };
+}
 
 interface MaintenanceReport {
   connected: boolean;
@@ -47,6 +89,36 @@ interface MaintenanceActionOutput {
   summary: string;
 }
 
+interface SnapshotCollectionReport {
+  collection: string;
+  incoming: number;
+  willInsert: number;
+  willUpdate: number;
+  skipped: number;
+  applied: number;
+}
+
+interface SnapshotRestoreResponse {
+  ok: boolean;
+  mode: 'dry_run' | 'merge_upsert';
+  executedAt: string;
+  checksumVerified: boolean;
+  collections: SnapshotCollectionReport[];
+  totals: {
+    incoming: number;
+    willInsert: number;
+    willUpdate: number;
+    skipped: number;
+    applied: number;
+  };
+}
+
+interface ParsedSnapshotPayload {
+  version: '1.0';
+  sha256?: string;
+  collections: Record<string, Record<string, unknown>[]>;
+}
+
 interface SystemMaintenancePanelProps {
   showToast: (msg: string) => void;
 }
@@ -54,8 +126,9 @@ interface SystemMaintenancePanelProps {
 export function SystemMaintenancePanel({ showToast }: SystemMaintenancePanelProps) {
   const router = useRouter();
   const { locale, t } = useI18n();
-  const { isAdminOrRoot, getAuthHeader } = useAuth();
+  const { user: authUser, isAdminOrRoot, getAuthHeader } = useAuth();
   const isAdmin = isAdminOrRoot;
+  const isRoot = authUser?.role === 'root';
 
   const [report, setReport] = useState<MaintenanceReport | null>(null);
   const [inventoryScope, setInventoryScope] = useState<'all' | 'mapped'>('all');
@@ -66,6 +139,17 @@ export function SystemMaintenancePanel({ showToast }: SystemMaintenancePanelProp
   >(null);
   const [error, setError] = useState<string>('');
   const [lastResult, setLastResult] = useState<MaintenanceActionOutput | null>(null);
+  const [migReport, setMigReport] = useState<LegacyMigrationReport | null>(null);
+  const [migLoading, setMigLoading] = useState<'dry_run' | 'apply' | null>(null);
+  const [migConfirmOpen, setMigConfirmOpen] = useState(false);
+
+  const snapFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [snapExporting, setSnapExporting] = useState(false);
+  const [snapLoading, setSnapLoading] = useState<'dry_run' | 'apply' | null>(null);
+  const [snapFileName, setSnapFileName] = useState('');
+  const [snapPayload, setSnapPayload] = useState<ParsedSnapshotPayload | null>(null);
+  const [snapPreview, setSnapPreview] = useState<SnapshotRestoreResponse | null>(null);
+  const [snapConfirmOpen, setSnapConfirmOpen] = useState(false);
 
   const fetchReport = useCallback(async () => {
     if (!isAdmin) return;
@@ -178,6 +262,149 @@ export function SystemMaintenancePanel({ showToast }: SystemMaintenancePanelProp
     } finally {
       setRunningAction(null);
     }
+  };
+
+  const runMigration = async (mode: 'dry_run' | 'apply') => {
+    if (!isAdmin || migLoading) return;
+    setMigLoading(mode);
+    setError('');
+    try {
+      const res = await fetch('/api/system/migrate', {
+        method: mode === 'dry_run' ? 'GET' : 'POST',
+        headers:
+          mode === 'dry_run'
+            ? getAuthHeader()
+            : { 'Content-Type': 'application/json', ...getAuthHeader() },
+        ...(mode === 'apply' ? { body: JSON.stringify({ mode: 'apply' }) } : {}),
+        cache: 'no-store',
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data?.error || 'Legacy migration audit failed');
+        return;
+      }
+      if (data?.report) {
+        setMigReport(data.report as LegacyMigrationReport);
+      }
+      showToast(mode === 'dry_run' ? t('migToastDryRunDone') : t('migToastApplyDone'));
+      if (mode === 'apply') {
+        await fetchReport();
+      }
+    } catch {
+      setError(
+        locale === 'vi'
+          ? 'Lỗi kết nối khi chạy đối soát dữ liệu cũ.'
+          : 'Network error running legacy migration audit.'
+      );
+    } finally {
+      setMigLoading(null);
+    }
+  };
+
+  const handleExportSnapshot = async () => {
+    if (!isRoot || snapExporting) return;
+    setSnapExporting(true);
+    setError('');
+    try {
+      const res = await fetch('/api/system/snapshot', {
+        headers: getAuthHeader(),
+        cache: 'no-store',
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data?.error || t('snapErrorFailed'));
+        return;
+      }
+      const dateTag = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      downloadJson(`tm-admin-snapshot-${dateTag}.json`, data);
+      showToast(t('snapToastExported'));
+    } catch {
+      setError(t('snapErrorFailed'));
+    } finally {
+      setSnapExporting(false);
+    }
+  };
+
+  const handleSnapshotFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !isRoot) return;
+    if (file.size > 8 * 1024 * 1024) {
+      setError(t('snapErrorInvalidFile'));
+      return;
+    }
+    setError('');
+    setSnapLoading('dry_run');
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as Record<string, unknown>;
+      if (
+        !parsed ||
+        parsed.version !== '1.0' ||
+        !parsed.collections ||
+        typeof parsed.collections !== 'object' ||
+        Array.isArray(parsed.collections)
+      ) {
+        setError(t('snapErrorInvalidFile'));
+        return;
+      }
+
+      const payload: ParsedSnapshotPayload = {
+        version: '1.0',
+        ...(typeof parsed.sha256 === 'string' ? { sha256: parsed.sha256 } : {}),
+        collections: parsed.collections as Record<string, Record<string, unknown>[]>,
+      };
+
+      const res = await fetch('/api/system/snapshot', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+        body: JSON.stringify({ mode: 'dry_run', snapshot: payload }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data?.error || t('snapErrorInvalidFile'));
+        return;
+      }
+      setSnapFileName(file.name);
+      setSnapPayload(payload);
+      setSnapPreview(data as SnapshotRestoreResponse);
+      showToast(t('snapToastDryRunReady'));
+    } catch {
+      setError(t('snapErrorInvalidFile'));
+    } finally {
+      setSnapLoading(null);
+    }
+  };
+
+  const handleApplySnapshot = async () => {
+    if (!isRoot || !snapPayload || snapLoading) return;
+    setSnapLoading('apply');
+    setError('');
+    try {
+      const res = await fetch('/api/system/snapshot', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+        body: JSON.stringify({ mode: 'merge_upsert', snapshot: snapPayload }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data?.error || t('snapErrorFailed'));
+        return;
+      }
+      setSnapPreview(data as SnapshotRestoreResponse);
+      showToast(t('snapToastRestored'));
+      await fetchReport();
+    } catch {
+      setError(t('snapErrorFailed'));
+    } finally {
+      setSnapLoading(null);
+    }
+  };
+
+  const handleClearSnapshot = () => {
+    setSnapFileName('');
+    setSnapPayload(null);
+    setSnapPreview(null);
   };
 
   if (!isAdmin) {
@@ -475,6 +702,264 @@ export function SystemMaintenancePanel({ showToast }: SystemMaintenancePanelProp
         </BentoCard>
       </BentoGrid>
 
+      {/* Legacy Sen-Tuan Audit & Non-Destructive Sync Card */}
+      <BentoCard
+        solid
+        title={t('migSectionTitle')}
+        subtitle={t('migSectionSubtitle')}
+        action={
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={Boolean(migLoading)}
+              onClick={() => void runMigration('dry_run')}
+            >
+              <Play className={cn('h-3.5 w-3.5', migLoading === 'dry_run' && 'animate-spin')} />
+              <span>{t('migRunDryRun')}</span>
+            </Button>
+            {isRoot && (
+              <Button
+                size="sm"
+                disabled={Boolean(migLoading)}
+                onClick={() => setMigConfirmOpen(true)}
+              >
+                <Wrench className={cn('h-3.5 w-3.5', migLoading === 'apply' && 'animate-spin')} />
+                <span>{t('migRunApply')}</span>
+              </Button>
+            )}
+          </div>
+        }
+      >
+        {!isRoot && (
+          <p className="mb-3 text-xs text-slate-500 dark:text-slate-400">
+            {t('migRootOnlyHint')}
+          </p>
+        )}
+
+        {migReport ? (
+          <div className="space-y-3">
+            <div className="overflow-x-auto rounded-md border border-[var(--tm-hairline)]">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead className="bg-slate-50/80 dark:bg-white/[0.02]">
+                  <tr className="border-b border-[var(--tm-hairline)] text-slate-500 dark:text-slate-400">
+                    <th className="px-3 py-2 font-medium">Domain</th>
+                    <th className="px-3 py-2 text-right font-medium">Legacy</th>
+                    <th className="px-3 py-2 text-right font-medium">TM-Admin</th>
+                    <th className="px-3 py-2 text-right font-medium">
+                      {locale === 'vi' ? 'Thiếu' : 'Missing'}
+                    </th>
+                    <th className="px-3 py-2 text-right font-medium">
+                      {locale === 'vi' ? 'Cần bổ sung' : 'Enrich'}
+                    </th>
+                    <th className="px-3 py-2 text-right font-medium">
+                      {locale === 'vi' ? 'Đã ghi' : 'Applied'}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--tm-hairline)]">
+                  {migReport.domains.map((d) => (
+                    <tr key={d.domain} className="hover:bg-slate-50/70 dark:hover:bg-white/[0.02]">
+                      <td className="px-3 py-2">
+                        <p className="font-mono text-xs text-slate-800 dark:text-slate-100">
+                          {d.legacyCollection} → {d.targetCollection}
+                        </p>
+                        {d.notes.length > 0 && (
+                          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                            {d.notes[0]}
+                          </p>
+                        )}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                        {d.legacyActive}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                        {d.targetBefore}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums text-amber-600 dark:text-amber-400">
+                        {d.missingToInsert}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums text-indigo-600 dark:text-indigo-400">
+                        {d.existingToEnrich}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+                        {d.inserted + d.enriched}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="rounded-md border border-[var(--tm-hairline)] px-3 py-2 text-xs">
+                <p className="font-medium text-slate-800 dark:text-slate-100">
+                  users ({migReport.usersAudit.legacyUsersCount}) vs accounts (
+                  {migReport.usersAudit.tmAccountsCount})
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                  {migReport.usersAudit.note}
+                </p>
+              </div>
+              <div className="rounded-md border border-[var(--tm-hairline)] px-3 py-2 text-xs">
+                <p className="font-medium text-slate-800 dark:text-slate-100">
+                  crm_inventories ({migReport.inventoriesAudit.legacyInventoriesCount}) ·{' '}
+                  stock_movements ({migReport.inventoriesAudit.stockMovementsCount})
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                  {migReport.inventoriesAudit.note}
+                </p>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {locale === 'vi'
+              ? 'Bấm "Quét đối soát (Dry-Run)" để xem chính xác số bản ghi thiếu và ảnh/SEO cần bổ sung từ cơ sở dữ liệu cũ.'
+              : 'Click "Run Audit (Dry-Run)" to inspect exact missing records and media/SEO backfill candidates from legacy collections.'}
+          </p>
+        )}
+      </BentoCard>
+
+      {/* Root-only Workspace Backup & Restore Snapshot */}
+      {isRoot && (
+        <BentoCard
+          solid
+          title={t('snapSectionTitle')}
+          subtitle={t('snapSectionSubtitle')}
+          action={
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                ref={snapFileInputRef}
+                type="file"
+                accept="application/json,.json"
+                onChange={(e) => void handleSnapshotFileChange(e)}
+                className="hidden"
+              />
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={snapExporting || Boolean(snapLoading)}
+                onClick={() => void handleExportSnapshot()}
+              >
+                <Download className={cn('h-3.5 w-3.5', snapExporting && 'animate-pulse')} />
+                <span>{snapExporting ? t('snapExporting') : t('snapExportBtn')}</span>
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={snapExporting || Boolean(snapLoading)}
+                onClick={() => snapFileInputRef.current?.click()}
+              >
+                <Upload className={cn('h-3.5 w-3.5', snapLoading === 'dry_run' && 'animate-pulse')} />
+                <span>{t('snapUploadBtn')}</span>
+              </Button>
+            </div>
+          }
+        >
+          {snapPreview ? (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="font-medium text-slate-800 dark:text-slate-100">
+                    {t('snapDryRunTitle')}
+                  </span>
+                  {snapFileName && (
+                    <span className="rounded border border-[var(--tm-hairline)] px-2 py-0.5 font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                      {snapFileName}
+                    </span>
+                  )}
+                  {snapPreview.checksumVerified && (
+                    <span className="inline-flex items-center gap-1 rounded border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-700 dark:text-emerald-300">
+                      <ShieldCheck className="h-3 w-3" />
+                      SHA-256 OK
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={Boolean(snapLoading)}
+                    onClick={handleClearSnapshot}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    <span>{t('snapClearBtn')}</span>
+                  </Button>
+                  {snapPayload && snapPreview.mode === 'dry_run' && (
+                    <Button
+                      size="sm"
+                      disabled={Boolean(snapLoading) || snapPreview.totals.willInsert + snapPreview.totals.willUpdate === 0}
+                      onClick={() => setSnapConfirmOpen(true)}
+                    >
+                      <CheckCircle2 className={cn('h-3.5 w-3.5', snapLoading === 'apply' && 'animate-spin')} />
+                      <span>{snapLoading === 'apply' ? t('snapApplying') : t('snapApplyBtn')}</span>
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              <div className="overflow-x-auto rounded-md border border-[var(--tm-hairline)]">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead className="bg-slate-50/80 dark:bg-white/[0.02]">
+                    <tr className="border-b border-[var(--tm-hairline)] text-slate-500 dark:text-slate-400">
+                      <th className="px-3 py-2 font-medium">{t('snapColCollection')}</th>
+                      <th className="px-3 py-2 text-right font-medium">{t('snapColIncoming')}</th>
+                      <th className="px-3 py-2 text-right font-medium">{t('snapColWillInsert')}</th>
+                      <th className="px-3 py-2 text-right font-medium">{t('snapColWillUpdate')}</th>
+                      <th className="px-3 py-2 text-right font-medium">{t('snapColSkipped')}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--tm-hairline)]">
+                    {snapPreview.collections.map((row) => (
+                      <tr key={row.collection} className="hover:bg-slate-50/70 dark:hover:bg-white/[0.02]">
+                        <td className="px-3 py-2 font-mono text-xs text-slate-800 dark:text-slate-100">
+                          {row.collection}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                          {row.incoming.toLocaleString('vi-VN')}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+                          +{row.willInsert.toLocaleString('vi-VN')}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono tabular-nums text-indigo-600 dark:text-indigo-400">
+                          {row.willUpdate.toLocaleString('vi-VN')}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono tabular-nums text-amber-600 dark:text-amber-400">
+                          {row.skipped.toLocaleString('vi-VN')}
+                        </td>
+                      </tr>
+                    ))}
+                    <tr className="bg-slate-50/80 font-medium dark:bg-white/[0.03]">
+                      <td className="px-3 py-2 text-slate-700 dark:text-slate-200">Total</td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-900 dark:text-white">
+                        {snapPreview.totals.incoming.toLocaleString('vi-VN')}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+                        +{snapPreview.totals.willInsert.toLocaleString('vi-VN')}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums text-indigo-600 dark:text-indigo-400">
+                        {snapPreview.totals.willUpdate.toLocaleString('vi-VN')}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums text-amber-600 dark:text-amber-400">
+                        {snapPreview.totals.skipped.toLocaleString('vi-VN')}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : (
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {locale === 'vi'
+                ? 'Tải về tệp JSON sao lưu có mã kiểm tra SHA-256 (tự động loại trừ tài khoản, phiên đăng nhập và khóa API), hoặc nạp tệp snapshot để xem trước Dry-Run trước khi áp dụng.'
+                : 'Download a SHA-256 verified JSON backup (automatically excluding accounts, sessions, and API keys), or upload a snapshot file to inspect a Dry-Run preview before restoring.'}
+            </p>
+          )}
+        </BentoCard>
+      )}
+
       {/* API Integration & OpenAPI 3.1 Handover Card */}
       <BentoCard
         solid
@@ -510,6 +995,7 @@ export function SystemMaintenancePanel({ showToast }: SystemMaintenancePanelProp
             { path: '/api/v1/openapi', access: 'OpenAPI 3.1' },
             { path: '/api/ready', access: 'Readiness' },
             { path: '/api/v1/public/bootstrap', access: 'Public' },
+            { path: '/api/v1/public/redirects', access: 'Public SEO' },
             { path: '/api/v1/service/summary', access: 'Service Key / Admin' },
             { path: '/api/v1/service/catalog', access: 'Service Key / Admin' },
             { path: '/api/v1/service/orders', access: 'Service Key / Admin' },
@@ -566,6 +1052,32 @@ export function SystemMaintenancePanel({ showToast }: SystemMaintenancePanelProp
               ? 'Hệ thống sẽ chỉ bổ sung bản ghi công ty, cấu hình hoặc ngôn ngữ mặc định nếu còn thiếu (không ghi đè dữ liệu hiện có).'
               : 'Insert missing baseline company, config, or language documents without overwriting existing data.'
         }
+      />
+
+      <ConfirmModal
+        open={migConfirmOpen}
+        onClose={() => setMigConfirmOpen(false)}
+        onConfirm={() => {
+          setMigConfirmOpen(false);
+          void runMigration('apply');
+        }}
+        variant="warning"
+        icon={Wrench}
+        title={t('migApplyConfirmTitle')}
+        message={t('migApplyConfirmDesc')}
+      />
+
+      <ConfirmModal
+        open={snapConfirmOpen}
+        onClose={() => setSnapConfirmOpen(false)}
+        onConfirm={() => {
+          setSnapConfirmOpen(false);
+          void handleApplySnapshot();
+        }}
+        variant="warning"
+        icon={Upload}
+        title={t('snapConfirmTitle')}
+        message={t('snapConfirmDesc')}
       />
     </div>
   );

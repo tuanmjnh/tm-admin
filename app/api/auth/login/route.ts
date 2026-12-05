@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { ensureEnvBootstrapAccounts } from '@/server/auth/bootstrap';
 import { dummyVerifyPassword, verifyPassword } from '@/server/auth/password';
 import {
   attachSessionCookie,
@@ -71,6 +72,8 @@ export async function POST(req: NextRequest) {
   }
 
   try {
+    await ensureEnvBootstrapAccounts(conn);
+
     const Account = getAccountModel(conn);
     const account = (await Account.findOne({
       $or: [{ email: identifier }, { username: identifier }],

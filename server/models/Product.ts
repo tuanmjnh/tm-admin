@@ -172,6 +172,8 @@ const productSchema = new Schema<ProductDoc>(
 
 productSchema.index({ 'slugIndex.locale': 1, 'slugIndex.value': 1 }, { unique: true, sparse: true });
 productSchema.index({ status: 1, updatedAt: -1 });
+productSchema.index({ categoryId: 1, status: 1, updatedAt: -1 });
+productSchema.index({ status: 1, stock: 1 });
 productSchema.index({ barcode: 1 }, { sparse: true });
 
 export function getProductModel(conn: Connection): Model<ProductDoc> {

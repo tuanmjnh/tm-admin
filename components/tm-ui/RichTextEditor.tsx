@@ -7,33 +7,43 @@ import {
   AlignLeft,
   AlignRight,
   Bold,
+  CheckCheck,
   Code,
   Code2,
+  FileText,
   Heading1,
   Heading2,
   Heading3,
   Image as ImageIcon,
   Images,
   Italic,
+  Languages,
   Link2,
   List,
   ListOrdered,
+  Loader2,
   Minus,
   Plus,
   Quote,
   Redo2,
   RemoveFormatting,
+  RotateCcw,
   Smile,
+  Sparkles,
   Strikethrough,
   Table,
   Underline,
   Undo2,
+  Wand2,
+  X,
   Youtube,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
+import { transformRichTextHybrid, type EditorAiAction } from '@/lib/hybridAi';
+import { DropdownMenu } from './DropdownMenu';
 import { useI18n } from './I18nProvider';
-import type { EditorEngine } from './types';
+import type { EditorEngine, PageAction } from './types';
 
 interface RichTextEditorProps {
   value: string;
@@ -45,6 +55,9 @@ interface RichTextEditorProps {
   storageKey?: string;
   placeholder?: string;
   minHeightClass?: string;
+  contentLocale?: string;
+  enableAi?: boolean;
+  onAiNotice?: (msg: string) => void;
 }
 
 function stripTags(html: string): string {
@@ -97,8 +110,11 @@ export function RichTextEditor({
   storageKey = 'tm-admin-editor-engine',
   placeholder,
   minHeightClass = 'min-h-[240px]',
+  contentLocale,
+  enableAi = true,
+  onAiNotice,
 }: RichTextEditorProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const [internalEngine, setInternalEngine] = useState<EditorEngine>(defaultEngine);
   const [sourceMode, setSourceMode] = useState(false);
   const [slashMenuOpen, setSlashMenuOpen] = useState(false);
@@ -108,10 +124,17 @@ export function RichTextEditor({
   const [imageAlt, setImageAlt] = useState('');
   const [videoUrl, setVideoUrl] = useState('');
   const [galleryUrls, setGalleryUrls] = useState('');
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiStatus, setAiStatus] = useState<{
+    tone: 'success' | 'error';
+    text: string;
+    undoHtml?: string;
+  } | null>(null);
   const editableRef = useRef<HTMLDivElement | null>(null);
   const lastExternalValue = useRef<string>(value);
 
   const activeEngine = controlledEngine ?? internalEngine;
+  const effectiveLang: 'vi' | 'en' = (contentLocale ?? locale) === 'en' ? 'en' : 'vi';
 
   useEffect(() => {
     if (sourceMode) return;
@@ -238,6 +261,96 @@ export function RichTextEditor({
     setActivePopover((prev) => (prev === name ? null : name));
   };
 
+  const runAiAction = async (action: EditorAiAction) => {
+    if (aiBusy) return;
+    const plain = stripTags(value);
+    if (!plain) {
+      const msg = t('editorAiEmptyError');
+      setAiStatus({ tone: 'error', text: msg });
+      onAiNotice?.(msg);
+      return;
+    }
+
+    const previousHtml = value;
+    setAiBusy(true);
+    setAiStatus(null);
+    try {
+      const res = await transformRichTextHybrid({
+        action,
+        html: value,
+        language: effectiveLang,
+      });
+      if (!res.ok || !res.html) {
+        const msg = res.error || t('editorAiFailed');
+        setAiStatus({ tone: 'error', text: msg });
+        onAiNotice?.(msg);
+        return;
+      }
+
+      const safeHtml = sanitizeEditorHtml(res.html);
+      lastExternalValue.current = safeHtml;
+      if (editableRef.current && !sourceMode) {
+        editableRef.current.innerHTML = safeHtml;
+      }
+      onChange(safeHtml);
+      const label = res.providerLabel || 'AI';
+      const msg = `${t('editorAiAppliedBy')} ${label}`;
+      setAiStatus({ tone: 'success', text: msg, undoHtml: previousHtml });
+      onAiNotice?.(msg);
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const handleUndoAi = () => {
+    if (!aiStatus?.undoHtml && aiStatus?.undoHtml !== '') return;
+    const restored = sanitizeEditorHtml(aiStatus.undoHtml);
+    lastExternalValue.current = restored;
+    if (editableRef.current && !sourceMode) {
+      editableRef.current.innerHTML = restored;
+    }
+    onChange(restored);
+    setAiStatus(null);
+  };
+
+  const aiMenuActions: PageAction[] = [
+    {
+      id: 'ai-summarize',
+      label: t('editorAiSummarize'),
+      icon: FileText,
+      disabled: aiBusy,
+      onSelect: () => void runAiAction('summarize'),
+    },
+    {
+      id: 'ai-rewrite',
+      label: t('editorAiRewrite'),
+      icon: Wand2,
+      disabled: aiBusy,
+      onSelect: () => void runAiAction('rewrite'),
+    },
+    {
+      id: 'ai-proofread',
+      label: t('editorAiProofread'),
+      icon: CheckCheck,
+      disabled: aiBusy,
+      onSelect: () => void runAiAction('proofread'),
+    },
+    {
+      id: 'ai-translate-en',
+      label: t('editorAiTranslateEn'),
+      icon: Languages,
+      disabled: aiBusy,
+      onSelect: () => void runAiAction('translate_en'),
+    },
+    {
+      id: 'ai-translate-vi',
+      label: t('editorAiTranslateVi'),
+      icon: Languages,
+      disabled: aiBusy,
+      onSelect: () => void runAiAction('translate_vi'),
+    },
+  ];
+
   const stats = useMemo(() => {
     const plain = stripTags(value);
     const words = plain ? plain.split(/\s+/).length : 0;
@@ -254,39 +367,99 @@ export function RichTextEditor({
           <span>{activeEngine === 'tiptap' ? t('editorModeModern') : t('editorModeClassic')}</span>
         </div>
 
-        {allowEngineSwitch && (
-          <div
-            className="inline-flex items-center rounded-lg border border-slate-200/80 bg-slate-100/80 p-0.5 dark:border-white/10 dark:bg-white/[0.04]"
-            role="group"
-            aria-label={t('editorLabel')}
-          >
+        <div className="flex items-center gap-2">
+          {enableAi && (
+            <DropdownMenu
+              actions={aiMenuActions}
+              align="right"
+              sheetTitle={t('editorAiTrigger')}
+              widthClass="w-56"
+              trigger={({ toggle }) => (
+                <button
+                  type="button"
+                  disabled={aiBusy}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={toggle}
+                  className="inline-flex h-7 items-center gap-1.5 rounded-md border border-indigo-200/80 bg-indigo-50/80 px-2.5 text-xs font-normal text-indigo-700 transition-colors hover:bg-indigo-100/80 disabled:opacity-60 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25 whitespace-nowrap shrink-0"
+                >
+                  {aiBusy ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-3.5 w-3.5" />
+                  )}
+                  <span>{aiBusy ? t('editorAiRunning') : t('editorAiTrigger')}</span>
+                </button>
+              )}
+            />
+          )}
+
+          {allowEngineSwitch && (
+            <div
+              className="inline-flex items-center rounded-lg border border-slate-200/80 bg-slate-100/80 p-0.5 dark:border-white/10 dark:bg-white/[0.04]"
+              role="group"
+              aria-label={t('editorLabel')}
+            >
+              <button
+                type="button"
+                onClick={() => switchEngine('tiptap')}
+                className={cn(
+                  'h-7 rounded-md px-2.5 text-xs font-normal transition-colors whitespace-nowrap shrink-0',
+                  activeEngine === 'tiptap'
+                    ? 'bg-white text-slate-900 shadow-xs dark:bg-indigo-500/25 dark:text-indigo-200'
+                    : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                )}
+              >
+                TipTap
+              </button>
+              <button
+                type="button"
+                onClick={() => switchEngine('tinymce')}
+                className={cn(
+                  'h-7 rounded-md px-2.5 text-xs font-normal transition-colors whitespace-nowrap shrink-0',
+                  activeEngine === 'tinymce'
+                    ? 'bg-white text-slate-900 shadow-xs dark:bg-indigo-500/25 dark:text-indigo-200'
+                    : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                )}
+              >
+                TinyMCE
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {aiStatus && (
+        <div
+          className={cn(
+            'flex items-center justify-between gap-2 border-b px-3 py-1.5 text-xs',
+            aiStatus.tone === 'success'
+              ? 'border-indigo-200/60 bg-indigo-50/50 text-indigo-800 dark:border-indigo-500/20 dark:bg-indigo-500/[0.08] dark:text-indigo-200'
+              : 'border-amber-200/70 bg-amber-50/70 text-amber-800 dark:border-amber-500/25 dark:bg-amber-500/[0.08] dark:text-amber-200'
+          )}
+        >
+          <span className="truncate">{aiStatus.text}</span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {aiStatus.tone === 'success' && aiStatus.undoHtml !== undefined && (
+              <button
+                type="button"
+                onClick={handleUndoAi}
+                className="inline-flex h-6 items-center gap-1 rounded-md border border-indigo-300/70 bg-white/80 px-2 text-[11px] font-normal text-indigo-700 transition-colors hover:bg-white dark:border-indigo-400/30 dark:bg-white/[0.06] dark:text-indigo-200 dark:hover:bg-white/12"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>{t('editorAiUndo')}</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => switchEngine('tiptap')}
-              className={cn(
-                'h-7 rounded-md px-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0',
-                activeEngine === 'tiptap'
-                  ? 'bg-white text-slate-900 shadow-xs dark:bg-indigo-500/25 dark:text-indigo-200'
-                  : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
-              )}
+              onClick={() => setAiStatus(null)}
+              aria-label={t('close')}
+              className="inline-flex h-6 w-6 items-center justify-center rounded-md opacity-70 transition-opacity hover:opacity-100"
             >
-              TipTap
-            </button>
-            <button
-              type="button"
-              onClick={() => switchEngine('tinymce')}
-              className={cn(
-                'h-7 rounded-md px-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0',
-                activeEngine === 'tinymce'
-                  ? 'bg-white text-slate-900 shadow-xs dark:bg-indigo-500/25 dark:text-indigo-200'
-                  : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
-              )}
-            >
-              TinyMCE
+              <X className="h-3.5 w-3.5" />
             </button>
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* Engine-specific Toolbar */}
       {activeEngine === 'tiptap' ? (

@@ -11,6 +11,7 @@ import {
   FileJson,
   Filter,
   Plus,
+  Printer,
   Trash2,
   Truck,
   XCircle,
@@ -22,10 +23,15 @@ import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
+import {
+  PrintableDocumentModal,
+  type PrintableDocumentData,
+} from '@/components/tm-ui/PrintableDocumentModal';
 import { ConfirmModal, ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import { formatVnd, type OrderItem, type ProductItem } from '../types';
+import { Button } from '@/components/ui/button';
 import { AppSelect } from '@/components/ui/select';
 import { AppInput } from '@/components/ui/input';
 
@@ -51,7 +57,16 @@ export function OrdersView({
   const [statusFilter, setStatusFilter] = useState<'all' | OrderItem['status']>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [detailOrder, setDetailOrder] = useState<OrderItem | null>(null);
+  const [printTarget, setPrintTarget] = useState<OrderItem | null>(null);
   const [cancelTarget, setCancelTarget] = useState<OrderItem | null>(null);
+
+  // Bulk selection state
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkOrderAction, setBulkOrderAction] = useState<
+    '' | 'confirmed' | 'shipping' | 'completed' | 'paid' | 'unpaid'
+  >('');
+  const [bulkRunning, setBulkRunning] = useState(false);
+  const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false);
 
   // Create Order Modal state
   const [createOpen, setCreateOpen] = useState(false);
@@ -402,6 +417,12 @@ export function OrdersView({
         icon: Eye,
         onSelect: () => setDetailOrder(item),
       },
+      {
+        id: 'print',
+        label: t('docPrintAction'),
+        icon: Printer,
+        onSelect: () => setPrintTarget(item),
+      },
     ];
     if (
       (item.paymentStatus === 'unpaid' || item.paymentStatus === 'partial') &&
@@ -528,6 +549,58 @@ export function OrdersView({
   const activeFilterLabel =
     statusFilter === 'all' ? t('filterAll') : statusMeta[statusFilter].text;
 
+  const handleExecuteBulkOrders = async () => {
+    if (selectedIds.length === 0 || !bulkOrderAction || bulkRunning) return;
+    setBulkRunning(true);
+    try {
+      const isPayment = bulkOrderAction === 'paid' || bulkOrderAction === 'unpaid';
+      const body = isPayment
+        ? { action: 'set_payment', ids: selectedIds, paymentStatus: bulkOrderAction }
+        : { action: 'set_status', ids: selectedIds, status: bulkOrderAction };
+
+      if (dbConnected) {
+        const res = await apiFetch('/api/orders/bulk', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data?.ok) {
+          showToast(data?.error || t('bulkToastFailed'));
+          return;
+        }
+        if (Array.isArray(data.items)) {
+          const updatedMap = new Map<string, OrderItem>(
+            (data.items as OrderItem[]).map((item) => [item.id, item])
+          );
+          setOrders((prev) => prev.map((o) => updatedMap.get(o.id) ?? o));
+        }
+      } else {
+        const idSet = new Set(selectedIds);
+        setOrders((prev) =>
+          prev.map((o) => {
+            if (!idSet.has(o.id) || o.status === 'cancelled') return o;
+            if (isPayment) {
+              return { ...o, paymentStatus: bulkOrderAction };
+            }
+            if (bulkOrderAction === 'completed') {
+              return { ...o, status: 'completed', paymentStatus: 'paid' };
+            }
+            return { ...o, status: bulkOrderAction };
+          })
+        );
+      }
+
+      showToast(`${t('bulkToastSuccess')} (${selectedIds.length})`);
+      setSelectedIds([]);
+      setBulkOrderAction('');
+    } catch {
+      showToast(t('bulkToastFailed'));
+    } finally {
+      setBulkRunning(false);
+    }
+  };
+
   return (
     <Page
       title={t('ordersTitle')}
@@ -565,10 +638,58 @@ export function OrdersView({
         </span>
       }
     >
+      {selectedIds.length > 0 && (
+        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-indigo-500/30 bg-indigo-500/[0.06] px-3 py-2 text-xs dark:bg-indigo-500/[0.1]">
+          <span className="font-mono font-medium tabular-nums text-indigo-700 dark:text-indigo-300">
+            {t('bulkSelectedPrefix')}: {selectedIds.length}
+          </span>
+          <div className="w-56">
+            <AppSelect
+              value={bulkOrderAction}
+              onValueChange={(v) =>
+                setBulkOrderAction(
+                  v as '' | 'confirmed' | 'shipping' | 'completed' | 'paid' | 'unpaid'
+                )
+              }
+            >
+              <option value="">{t('bulkOrderActionPlaceholder')}</option>
+              <option value="confirmed">{t('bulkOrderSetConfirmed')}</option>
+              <option value="shipping">{t('bulkOrderSetShipping')}</option>
+              <option value="completed">{t('bulkOrderSetCompleted')}</option>
+              <option value="paid">{t('bulkOrderSetPaid')}</option>
+              <option value="unpaid">{t('bulkOrderSetUnpaid')}</option>
+            </AppSelect>
+          </div>
+          <div className="ml-auto flex items-center gap-1.5">
+            <Button
+              size="sm"
+              disabled={!bulkOrderAction || bulkRunning}
+              onClick={() => setBulkConfirmOpen(true)}
+            >
+              {bulkRunning ? t('bulkProcessing') : t('bulkApplyBtn')}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={bulkRunning}
+              onClick={() => {
+                setSelectedIds([]);
+                setBulkOrderAction('');
+              }}
+            >
+              {t('bulkClearBtn')}
+            </Button>
+          </div>
+        </div>
+      )}
+
       <GridList
         items={filtered}
         columns={columns}
         viewMode={viewMode}
+        selectable
+        selectedIds={selectedIds}
+        onSelectionChange={setSelectedIds}
         onRowClick={(item) => setDetailOrder(item)}
         rowActions={buildOrderActions}
         renderCard={(item, actionsMenu) => (
@@ -618,6 +739,16 @@ export function OrdersView({
         footer={
           detailOrder && (
             <>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setPrintTarget(detailOrder)}
+                className="h-9 rounded-md font-normal"
+              >
+                <Printer className="h-3.5 w-3.5" />
+                <span>{t('docPrintAction')}</span>
+              </Button>
               {(detailOrder.paymentStatus === 'unpaid' || detailOrder.paymentStatus === 'partial') &&
                 detailOrder.status !== 'cancelled' && (
                   <button
@@ -941,6 +1072,43 @@ export function OrdersView({
             : ''
         }
         confirmLabel={t('orderCancelAction')}
+      />
+
+      <PrintableDocumentModal
+        open={Boolean(printTarget)}
+        onClose={() => setPrintTarget(null)}
+        onPrintError={showToast}
+        documentData={
+          printTarget
+            ? ({
+                kind: 'order',
+                code: printTarget.orderCode,
+                issuedAt: printTarget.createdAt,
+                statusText: statusMeta[printTarget.status].text,
+                paymentText: paymentMeta[printTarget.paymentStatus].text,
+                channelText: channelLabel[printTarget.channel],
+                customerName: printTarget.customerName,
+                customerPhone: printTarget.customerPhone || undefined,
+                items: printTarget.items,
+                subtotal: printTarget.subtotal,
+                discount: printTarget.discount,
+                total: printTarget.total,
+                note: printTarget.note || undefined,
+              } satisfies PrintableDocumentData)
+            : null
+        }
+      />
+      <ConfirmModal
+        open={bulkConfirmOpen}
+        onClose={() => setBulkConfirmOpen(false)}
+        onConfirm={() => {
+          setBulkConfirmOpen(false);
+          void handleExecuteBulkOrders();
+        }}
+        variant="warning"
+        icon={CheckCircle2}
+        title={`${t('bulkConfirmTitle')} (${selectedIds.length})`}
+        message={t('bulkConfirmOrdersDesc')}
       />
     </Page>
   );
