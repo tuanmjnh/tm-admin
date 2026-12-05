@@ -1,19 +1,23 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowRight,
   CheckCircle2,
+  HelpCircle,
   Info,
+  Loader2,
   Trash2,
   X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { useI18n } from './I18nProvider';
+import { useTheme } from './ThemeProvider';
 import type { PageAction } from './types';
 
 interface ResponsiveModalProps {
@@ -21,9 +25,11 @@ interface ResponsiveModalProps {
   onClose: () => void;
   title: string;
   description?: string;
+  icon?: React.ComponentType<{ className?: string }>;
   size?: 'sm' | 'md' | 'lg' | 'xl';
   footer?: React.ReactNode;
   headerRight?: React.ReactNode;
+  disableBackdropClose?: boolean;
   zIndexClassName?: string;
   panelClassName?: string;
   bodyClassName?: string;
@@ -42,9 +48,11 @@ export function ResponsiveModal({
   onClose,
   title,
   description,
+  icon: Icon,
   size = 'md',
   footer,
   headerRight,
+  disableBackdropClose = false,
   zIndexClassName = 'z-50',
   panelClassName,
   bodyClassName,
@@ -55,11 +63,11 @@ export function ResponsiveModal({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !disableBackdropClose) onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  }, [open, onClose, disableBackdropClose]);
 
   if (typeof document === 'undefined') return null;
 
@@ -80,7 +88,9 @@ export function ResponsiveModal({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.16 }}
-            onClick={onClose}
+            onClick={() => {
+              if (!disableBackdropClose) onClose();
+            }}
             className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs"
           />
 
@@ -96,16 +106,25 @@ export function ResponsiveModal({
             )}
           >
             <header className="flex min-h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--tm-hairline)] px-4 py-2 sm:min-h-14 sm:px-6">
-              <div className="flex min-w-0 items-center gap-2">
+              <div className="flex min-w-0 items-center gap-2.5">
                 <Button
                   variant="ghost"
                   size="icon"
+                  disabled={disableBackdropClose}
                   onClick={onClose}
-                  aria-label={t('close')}
-                  className="-ml-1 shrink-0 sm:hidden"
+                  aria-label={t('mobileBackBtn')}
+                  className="-ml-1 shrink-0 lg:hidden"
                 >
                   <ArrowLeft />
                 </Button>
+                {Icon && (
+                  <div
+                    className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-subtle)] text-indigo-600 dark:text-indigo-400 lg:flex"
+                    aria-hidden="true"
+                  >
+                    <Icon className="h-4 w-4" />
+                  </div>
+                )}
                 <div className="min-w-0">
                   <h2 className="font-display truncate text-sm font-medium tracking-tight text-slate-900 dark:text-slate-50 sm:text-base">
                     {title}
@@ -123,9 +142,10 @@ export function ResponsiveModal({
                 <Button
                   variant="ghost"
                   size="icon"
+                  disabled={disableBackdropClose}
                   onClick={onClose}
                   aria-label={t('close')}
-                  className="hidden sm:inline-flex"
+                  className="hidden lg:inline-flex"
                 >
                   <X />
                 </Button>
@@ -142,7 +162,7 @@ export function ResponsiveModal({
             </div>
 
             {footer && (
-              <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/50 px-4 py-3 sm:px-6">
+              <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/50 px-4 py-3 pb-safe sm:px-6">
                 {footer}
               </footer>
             )}
@@ -154,12 +174,12 @@ export function ResponsiveModal({
   );
 }
 
-export type ConfirmModalVariant = 'danger' | 'warning' | 'info' | 'success';
+export type ConfirmModalVariant = 'danger' | 'warning' | 'info' | 'success' | 'question';
 
 interface ConfirmModalProps {
   open: boolean;
   onClose: () => void;
-  onConfirm: () => void;
+  onConfirm: () => void | Promise<void>;
   title: string;
   message: string;
   confirmLabel?: string;
@@ -197,6 +217,12 @@ const CONFIRM_VARIANT_STYLE: Record<
       'border-indigo-500/25 bg-indigo-500/10 text-indigo-600 dark:border-indigo-400/25 dark:bg-indigo-500/15 dark:text-indigo-400',
     buttonVariant: 'default',
   },
+  question: {
+    icon: HelpCircle,
+    badgeClass:
+      'border-indigo-500/25 bg-indigo-500/10 text-indigo-600 dark:border-indigo-400/25 dark:bg-indigo-500/15 dark:text-indigo-400',
+    buttonVariant: 'default',
+  },
   success: {
     icon: CheckCircle2,
     badgeClass:
@@ -219,9 +245,21 @@ export function ConfirmModal({
   icon,
 }: ConfirmModalProps) {
   const { t } = useI18n();
+  const [submitting, setSubmitting] = useState(false);
   const effectiveVariant: ConfirmModalVariant = variant ?? (danger ? 'danger' : 'warning');
   const style = CONFIRM_VARIANT_STYLE[effectiveVariant];
   const IconComp = icon ?? style.icon;
+
+  const handleConfirm = async () => {
+    if (submitting) return;
+    try {
+      setSubmitting(true);
+      await onConfirm();
+      onClose();
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   return (
     <ResponsiveModal
@@ -229,21 +267,24 @@ export function ConfirmModal({
       onClose={onClose}
       title={title}
       size="sm"
+      disableBackdropClose={submitting}
       footer={
         <>
-          <Button variant="outline" size="md" onClick={onClose}>
+          <Button variant="outline" size="md" disabled={submitting} onClick={onClose}>
             {cancelLabel ?? t('cancel')}
           </Button>
           <Button
             variant={style.buttonVariant}
             size="md"
+            disabled={submitting}
             className={style.buttonClass}
-            onClick={() => {
-              onConfirm();
-              onClose();
-            }}
+            onClick={() => void handleConfirm()}
           >
-            <IconComp className="h-3.5 w-3.5 shrink-0" />
+            {submitting ? (
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+            ) : (
+              <IconComp className="h-3.5 w-3.5 shrink-0" />
+            )}
             <span>{confirmLabel ?? t('confirm')}</span>
           </Button>
         </>
@@ -280,6 +321,10 @@ export function BottomActionSheet({
   title,
   actions,
 }: BottomActionSheetProps) {
+  const { t } = useI18n();
+  const { appearance } = useTheme();
+  const isRightHand = appearance.mobileHandMode === 'right';
+
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -295,7 +340,7 @@ export function BottomActionSheet({
     <AnimatePresence>
       {open && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center md:hidden"
+          className="fixed inset-0 z-50 flex items-end justify-center lg:hidden"
           role="dialog"
           aria-modal="true"
           aria-label={title}
@@ -313,18 +358,15 @@ export function BottomActionSheet({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 24 }}
             transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-            className="relative z-10 w-full rounded-t-2xl border-t border-[var(--tm-hairline-strong)] bg-white pb-safe shadow-2xl dark:bg-[#13161d]"
+            className="relative z-10 w-full rounded-t-2xl border-t border-[var(--tm-hairline-strong)] bg-white shadow-2xl dark:bg-[#13161d]"
           >
             <div className="mx-auto mt-2.5 mb-1 h-1 w-10 rounded-full bg-slate-300 dark:bg-white/15" />
             <div className="flex items-center justify-between border-b border-[var(--tm-hairline)] px-4 py-2.5">
               <span className="font-display text-sm font-medium text-slate-900 dark:text-slate-100">
                 {title}
               </span>
-              <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close">
-                <X />
-              </Button>
             </div>
-            <div className="flex max-h-[65vh] flex-col gap-0.5 overflow-y-auto p-2">
+            <div className="flex max-h-[60vh] flex-col gap-0.5 overflow-y-auto p-2">
               {actions.map((act) => {
                 const Icon = act.icon;
                 return (
@@ -349,6 +391,26 @@ export function BottomActionSheet({
                 );
               })}
             </div>
+            <footer
+              className={cn(
+                'flex items-center justify-between border-t border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/50 px-3 py-2.5 pb-safe',
+                isRightHand ? 'flex-row-reverse' : 'flex-row'
+              )}
+            >
+              <Button variant="outline" size="md" onClick={onClose} className="gap-1.5">
+                {isRightHand ? (
+                  <>
+                    <span>{t('mobileBackBtn')}</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </>
+                ) : (
+                  <>
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    <span>{t('mobileBackBtn')}</span>
+                  </>
+                )}
+              </Button>
+            </footer>
           </motion.div>
         </div>
       )}

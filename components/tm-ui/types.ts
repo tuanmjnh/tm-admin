@@ -12,6 +12,12 @@ export type FontScale = 'sm' | 'md' | 'lg';
 
 export type PanelRadius = 'sharp' | 'default' | 'rounded';
 
+export type SidebarMode = 'expanded' | 'rail' | 'hidden';
+
+export type ContentWidthMode = 'standard' | 'wide' | 'full';
+
+export type MobileHandMode = 'left' | 'right';
+
 export interface AppearanceSettings {
   theme: ThemeMode;
   accent: AccentColor;
@@ -20,6 +26,9 @@ export interface AppearanceSettings {
   radius: PanelRadius;
   glassEffects: boolean;
   reduceMotion: boolean;
+  sidebarMode: SidebarMode;
+  contentWidth: ContentWidthMode;
+  mobileHandMode: MobileHandMode;
 }
 
 export type EditorEngine = 'tiptap' | 'tinymce';

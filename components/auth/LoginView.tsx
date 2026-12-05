@@ -258,11 +258,11 @@ export function LoginView() {
       <footer className="relative z-10 py-5 text-center text-[11px] text-slate-500 dark:text-slate-400">
         <div className="flex items-center justify-center gap-2.5">
           <Link href="/privacy" className="underline-offset-4 hover:text-slate-900 hover:underline dark:hover:text-white">
-            Privacy Policy
+            {t('legalPrivacyTitle')}
           </Link>
           <span>·</span>
           <Link href="/terms" className="underline-offset-4 hover:text-slate-900 hover:underline dark:hover:text-white">
-            Terms of Service
+            {t('legalTermsTitle')}
           </Link>
         </div>
         <p className="mt-1 text-slate-400 dark:text-slate-500">

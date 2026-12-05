@@ -8,13 +8,13 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  ArrowLeft,
+  ArrowRight,
   BarChart3,
   Bell,
   BookOpen,
   Briefcase,
   Building2,
-  ChevronLeft,
-  ChevronRight,
   ClipboardList,
   Compass,
   Download,
@@ -33,7 +33,11 @@ import {
   MessageSquare,
   MoreHorizontal,
   Package,
+  PanelLeftClose,
+  PanelLeftDashed,
+  PanelLeftOpen,
   Plus,
+  Scale,
   Search,
   Settings,
   ShieldCheck,
@@ -66,12 +70,13 @@ import { BrandIcon } from '@/components/tm-ui/BrandIcon';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
-import { mobileActionLayout, useMobileBar } from '@/components/tm-ui/MobileBarContext';
+import { useMobileBar } from '@/components/tm-ui/MobileBarContext';
 import { Page } from '@/components/tm-ui/Page';
 import { BottomActionSheet } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import { RowActions } from '@/components/tm-ui/RowActions';
 import { StatusBadge } from '@/components/tm-ui/StatusBadge';
+import { useTheme } from '@/components/tm-ui/ThemeProvider';
 import { ViewLoadingSkeleton } from '@/components/tm-ui/ViewLoadingSkeleton';
 import type { PageAction } from '@/components/tm-ui/types';
 import {
@@ -103,6 +108,12 @@ import type { CompanyFormData } from './views/SettingsView';
 import type { ContentPost } from './views/PostsView';
 import { Button } from '@/components/ui/button';
 import { AppInput } from '@/components/ui/input';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import {
   getPathForTab,
   getTabFromPathname,
@@ -317,8 +328,73 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
     }
   }, [authPermissions, isAdminRole, isStaffRole, routeTab, router]);
 
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const { appearance, cycleSidebarMode } = useTheme();
+  const sidebarMode = appearance.sidebarMode;
+  const isRightHand = appearance.mobileHandMode === 'right';
+  const [railFlyout, setRailFlyout] = useState<{
+    groupId: string;
+    top: number;
+    left: number;
+  } | null>(null);
+  const railCloseTimerRef = useRef<number | null>(null);
   const [splashMinDone, setSplashMinDone] = useState(false);
+
+  const openRailFlyout = useCallback((groupId: string, itemCount: number, el: HTMLElement) => {
+    if (railCloseTimerRef.current !== null) {
+      window.clearTimeout(railCloseTimerRef.current);
+      railCloseTimerRef.current = null;
+    }
+    const rect = el.getBoundingClientRect();
+    const estHeight = Math.min(440, 46 + itemCount * 36);
+    const clampedTop = Math.max(8, Math.min(rect.top, window.innerHeight - estHeight - 12));
+    setRailFlyout({ groupId, top: clampedTop, left: rect.right });
+  }, []);
+
+  const scheduleCloseRailFlyout = useCallback(() => {
+    if (railCloseTimerRef.current !== null) {
+      window.clearTimeout(railCloseTimerRef.current);
+    }
+    railCloseTimerRef.current = window.setTimeout(() => {
+      setRailFlyout(null);
+      railCloseTimerRef.current = null;
+    }, 150);
+  }, []);
+
+  const cancelCloseRailFlyout = useCallback(() => {
+    if (railCloseTimerRef.current !== null) {
+      window.clearTimeout(railCloseTimerRef.current);
+      railCloseTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (sidebarMode !== 'rail') {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setRailFlyout(null);
+    }
+  }, [sidebarMode]);
+
+  useEffect(() => {
+    if (!railFlyout) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setRailFlyout(null);
+    };
+    const onResize = () => setRailFlyout(null);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', onResize);
+    };
+  }, [railFlyout]);
+
+  useEffect(() => {
+    return () => {
+      if (railCloseTimerRef.current !== null) {
+        window.clearTimeout(railCloseTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setSplashMinDone(true), 650);
@@ -557,14 +633,32 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      const mod = e.metaKey || e.ctrlKey;
+      if (!mod) return;
+      const key = e.key.toLowerCase();
+      if (key === 'k') {
         e.preventDefault();
         setCmdOpen((open) => !open);
+        return;
+      }
+      if (key === 'b') {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName?.toLowerCase();
+        if (
+          tag === 'input' ||
+          tag === 'textarea' ||
+          tag === 'select' ||
+          target?.isContentEditable
+        ) {
+          return;
+        }
+        e.preventDefault();
+        cycleSidebarMode();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [cycleSidebarMode]);
 
   // On-demand per-tab data loading (core + active tab endpoints only)
   useEffect(() => {
@@ -1018,10 +1112,19 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
 
 
 
-  const { inline: mobileInlineActions, overflow: mobileOverflowActions } = useMemo(
-    () => mobileActionLayout(mobileBarActions, 2),
-    [mobileBarActions]
-  );
+  const mobileQuickTabs = (() => {
+    const preferredOrder: NavTab[] = ['dashboard', 'pos', 'orders', 'products', 'content'];
+    const picked: typeof navItems = [];
+    for (const id of preferredOrder) {
+      const found = navItems.find((n) => n.id === id);
+      if (found && picked.length < 3) picked.push(found);
+    }
+    for (const item of navItems) {
+      if (picked.length >= 3) break;
+      if (!picked.some((p) => p.id === item.id)) picked.push(item);
+    }
+    return picked;
+  })();
 
   useEffect(() => {
     if (!isAuthSignedIn || activeTab !== 'dashboard') return;
@@ -1038,6 +1141,45 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
   }, [isAuthSignedIn, activeTab]);
 
   const activeNavLabel = navItems.find((n) => n.id === activeTab)?.label ?? t('navOverview');
+  const activeNavSubtitleMap: Record<NavTab, string> = {
+    dashboard: t('navSubDashboard'),
+    pos: t('navSubPos'),
+    orders: t('navSubOrders'),
+    shipping: t('navSubShipping'),
+    quotations: t('navSubQuotations'),
+    products: t('navSubProducts'),
+    inventory: t('navSubInventory'),
+    customers: t('navSubCustomers'),
+    inquiries: t('navSubContacts'),
+    promotions: t('navSubPromotions'),
+    purchasing: t('navSubPurchasing'),
+    finance: t('navSubFinance'),
+    staff: t('navSubEmployees'),
+    reports: t('reportsSubtitle'),
+    content: t('navSubPosts'),
+    pages: t('navSubPages'),
+    redirects: t('redirectsSubtitle'),
+    categories: t('navSubCategories'),
+    menus: t('menusSubtitle'),
+    media: t('navSubMedia'),
+    notifications: t('notificationsSubtitle'),
+    audit: t('auditSubtitle'),
+    roles: t('rolesSubtitle'),
+    'ai-providers':
+      locale === 'vi'
+        ? 'Quản lý các nhà cung cấp AI và mô hình xử lý trên thiết bị'
+        : 'Manage AI providers and on-device model capabilities',
+    'infra-providers':
+      locale === 'vi'
+        ? 'Kết nối kho lưu trữ hình ảnh, tệp tin và dịch vụ tích hợp'
+        : 'Configure media storage providers and external integrations',
+    'company-config': t('navSubSettings'),
+    languages: t('languagesSubtitle'),
+  };
+  const activeNavSubtitle = activeNavSubtitleMap[activeTab] ?? t('navSubDashboard');
+  const activeRailGroup = railFlyout
+    ? navGroups.find((g) => g.id === railFlyout.groupId) ?? null
+    : null;
   const rawSeries =
     chartRange === '7d'
       ? (dashAnalytics?.series7d ?? [])
@@ -1156,6 +1298,22 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
               {locale === 'vi' ? 'Cổng Nhà cung cấp' : 'Supplier Portal'}
             </button>
           </div>
+
+          <div className="mt-3 flex items-center justify-center gap-2.5 text-[11px] text-slate-400 dark:text-slate-500">
+            <Link
+              href="/privacy"
+              className="underline-offset-4 transition-colors hover:text-slate-700 hover:underline dark:hover:text-slate-200"
+            >
+              {t('legalPrivacyTitle')}
+            </Link>
+            <span>·</span>
+            <Link
+              href="/terms"
+              className="underline-offset-4 transition-colors hover:text-slate-700 hover:underline dark:hover:text-slate-200"
+            >
+              {t('legalTermsTitle')}
+            </Link>
+          </div>
         </motion.div>
         {children}
       </div>
@@ -1171,116 +1329,39 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
       </AnimatePresence>
       <AppBackdrop grid />
 
-      {/* Desktop Left Sidebar */}
-      <aside
-        className={cn(
-          'relative z-20 hidden h-full min-h-0 shrink-0 flex-col overflow-hidden border-r border-[var(--tm-hairline)] bg-white/75 backdrop-blur-md transition-[width] duration-200 dark:bg-[#0e1117]/80 lg:flex',
-          sidebarCollapsed ? 'w-[68px]' : 'w-[244px]'
-        )}
-      >
-        <div className="flex h-14 items-center justify-between border-b border-slate-200/70 px-3.5 dark:border-white/[0.07]">
-          <Link href="/" className="flex min-w-0 items-center gap-2.5">
-            <BrandIcon size="md" />
-            {!sidebarCollapsed && (
-              <span className="font-display truncate text-[15px] font-semibold tracking-tight text-slate-900 dark:text-white">
-                {t('brand')}
-              </span>
+      {/* Desktop Left Sidebar — 3 Modes: Expanded (244px) | Rail (64px) | Hidden (0px) */}
+      {sidebarMode !== 'hidden' && (
+        <aside
+          className={cn(
+            'relative z-20 hidden h-full min-h-0 shrink-0 flex-col overflow-hidden border-r border-[var(--tm-hairline)] bg-white/75 backdrop-blur-md transition-[width] duration-200 dark:bg-[#0e1117]/80 lg:flex',
+            sidebarMode === 'rail' ? 'w-[64px]' : 'w-[244px]'
+          )}
+        >
+          <div
+            className={cn(
+              'flex h-14 shrink-0 items-center border-b border-slate-200/70 dark:border-white/[0.07]',
+              sidebarMode === 'rail' ? 'justify-center px-2' : 'px-3.5'
             )}
-          </Link>
-          <button
-            type="button"
-            onClick={() => setSidebarCollapsed((c) => !c)}
-            aria-label={sidebarCollapsed ? t('expandSidebar') : t('collapseSidebar')}
-            className="flex h-7 w-7 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/8 dark:hover:text-white"
           >
-            {sidebarCollapsed ? (
-              <ChevronRight className="h-4 w-4" />
-            ) : (
-              <ChevronLeft className="h-4 w-4" />
-            )}
-          </button>
-        </div>
-
-        <nav className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-2.5" aria-label={t('brand')}>
-          {navGroups.map((group, groupIdx) => (
-            <div key={group.id} className="flex flex-col gap-1">
-              {!sidebarCollapsed ? (
-                <div className="px-2.5 pb-0.5 text-[11px] font-medium text-slate-400 dark:text-slate-500">
-                  {group.label}
-                </div>
-              ) : (
-                groupIdx > 0 && (
-                  <div className="mx-2 my-1 border-t border-slate-200/70 dark:border-white/[0.07]" />
-                )
+            <Link href="/" className="flex min-w-0 items-center gap-2.5" title={t('brand')}>
+              <BrandIcon size="md" />
+              {sidebarMode === 'expanded' && (
+                <span className="font-display truncate text-[15px] font-medium tracking-tight text-slate-900 dark:text-white">
+                  {t('brand')}
+                </span>
               )}
-              {group.items.map((item) => {
-                const Icon = item.icon;
-                const active = activeTab === item.id;
-                return (
-                  <Link
-                    key={item.id}
-                    href={getPathForTab(item.id)}
-                    title={sidebarCollapsed ? item.label : undefined}
-                    aria-current={active ? 'page' : undefined}
-                    className={cn(
-                      'flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] font-medium transition-colors whitespace-nowrap',
-                      active
-                        ? 'bg-indigo-600/12 text-indigo-700 dark:bg-indigo-500/18 dark:text-indigo-200'
-                        : 'text-slate-600 hover:bg-slate-200/60 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.06] dark:hover:text-slate-100',
-                      sidebarCollapsed && 'justify-center px-0'
-                    )}
-                  >
-                    <Icon className="h-4 w-4 shrink-0" />
-                    {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
-                  </Link>
-                );
-              })}
-            </div>
-          ))}
-        </nav>
-      </aside>
+            </Link>
+          </div>
 
-      {/* Mobile Navigation Drawer */}
-      <AnimatePresence>
-        {mobileMenuOpen && (
-          <div className="fixed inset-0 z-50 flex lg:hidden">
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.16 }}
-              onClick={() => setMobileMenuOpen(false)}
-              className="fixed inset-0 bg-slate-950/55 backdrop-blur-xs"
-            />
-            <motion.aside
-              initial={{ x: '-100%' }}
-              animate={{ x: 0 }}
-              exit={{ x: '-100%' }}
-              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-              className="relative z-10 flex h-full w-72 flex-col border-r border-slate-200 bg-white dark:border-white/10 dark:bg-[#10131a]"
-            >
-              <div className="flex h-14 items-center justify-between border-b border-slate-200/80 px-4 dark:border-white/10">
-                <div className="flex items-center gap-2.5">
-                  <div className="flex h-8 w-8 items-center justify-center rounded-md bg-indigo-600 font-display text-xs font-bold text-white">
-                    TM
-                  </div>
-                  <span className="font-display text-sm font-semibold text-slate-900 dark:text-white">
-                    {t('brand')}
-                  </span>
-                </div>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => setMobileMenuOpen(false)}
-                  aria-label={t('closeMenu')}
-                >
-                  <X />
-                </Button>
-              </div>
-              <nav className="flex flex-1 flex-col gap-4 overflow-y-auto p-3">
+          {sidebarMode === 'expanded' ? (
+            <>
+              <nav
+                className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-2.5"
+                aria-label={t('brand')}
+              >
                 {navGroups.map((group) => (
                   <div key={group.id} className="flex flex-col gap-1">
-                    <div className="px-3 pb-1 text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                    <div className="px-2.5 pb-0.5 text-[11px] font-medium text-slate-400 dark:text-slate-500">
                       {group.label}
                     </div>
                     {group.items.map((item) => {
@@ -1291,12 +1372,11 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                           key={item.id}
                           href={getPathForTab(item.id)}
                           aria-current={active ? 'page' : undefined}
-                          onClick={() => setMobileMenuOpen(false)}
                           className={cn(
-                            'flex h-9 items-center gap-2.5 rounded-md px-3 text-left text-xs font-normal transition-colors',
+                            'flex h-9 items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-normal transition-colors whitespace-nowrap',
                             active
-                              ? 'bg-indigo-600/12 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200'
-                              : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/[0.06]'
+                              ? 'bg-indigo-600/12 font-medium text-indigo-700 dark:bg-indigo-500/18 dark:text-indigo-200'
+                              : 'text-slate-600 hover:bg-slate-200/60 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.06] dark:hover:text-slate-100'
                           )}
                         >
                           <Icon className="h-4 w-4 shrink-0" />
@@ -1307,35 +1387,372 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                   </div>
                 ))}
               </nav>
-            </motion.aside>
-          </div>
+
+              <div className="shrink-0 border-t border-[var(--tm-hairline)] px-3 py-2.5">
+                <div className="flex items-center justify-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                  <Link
+                    href="/privacy"
+                    className="underline-offset-4 transition-colors hover:text-slate-900 hover:underline dark:hover:text-white"
+                  >
+                    {t('legalPrivacyShort')}
+                  </Link>
+                  <span aria-hidden="true" className="opacity-50">
+                    ·
+                  </span>
+                  <Link
+                    href="/terms"
+                    className="underline-offset-4 transition-colors hover:text-slate-900 hover:underline dark:hover:text-white"
+                  >
+                    {t('legalTermsShort')}
+                  </Link>
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="flex min-h-0 flex-1 flex-col items-center justify-between py-2.5">
+              <nav
+                className="flex flex-col items-center gap-1.5 overflow-y-auto px-1.5"
+                aria-label={t('brand')}
+              >
+                <button
+                  type="button"
+                  onClick={() => setCmdOpen(true)}
+                  title={`${t('cmdTitle')} (⌘K)`}
+                  aria-label={t('cmdTitle')}
+                  className="mb-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-subtle)]/70 text-slate-500 transition-colors hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                >
+                  <Search className="h-4 w-4" />
+                </button>
+                {navGroups.map((group) => {
+                  const GroupIcon = group.items[0]?.icon ?? LayoutDashboard;
+                  const groupHasActive = group.items.some((item) => item.id === activeTab);
+                  const flyoutOpen = railFlyout?.groupId === group.id;
+                  return (
+                    <button
+                      key={group.id}
+                      type="button"
+                      aria-label={group.label}
+                      aria-expanded={flyoutOpen}
+                      aria-haspopup="menu"
+                      onMouseEnter={(e) =>
+                        openRailFlyout(group.id, group.items.length, e.currentTarget)
+                      }
+                      onFocus={(e) =>
+                        openRailFlyout(group.id, group.items.length, e.currentTarget)
+                      }
+                      onMouseLeave={scheduleCloseRailFlyout}
+                      onClick={(e) => {
+                        if (flyoutOpen) {
+                          setRailFlyout(null);
+                        } else {
+                          openRailFlyout(group.id, group.items.length, e.currentTarget);
+                        }
+                      }}
+                      className={cn(
+                        'relative flex h-10 w-10 shrink-0 items-center justify-center rounded-md transition-colors',
+                        groupHasActive || flyoutOpen
+                          ? 'bg-indigo-600/12 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200'
+                          : 'text-slate-600 hover:bg-slate-200/60 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.06] dark:hover:text-slate-100'
+                      )}
+                    >
+                      <GroupIcon className="h-4 w-4 shrink-0" />
+                      {groupHasActive && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute top-2 bottom-2 left-0 w-0.5 rounded-r bg-indigo-600 dark:bg-indigo-400"
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </nav>
+
+              <TooltipProvider delayDuration={150}>
+                <div className="mt-2 flex w-full shrink-0 items-center justify-center gap-1 border-t border-[var(--tm-hairline)] px-1 pt-2.5">
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Link
+                        href="/privacy"
+                        aria-label={t('legalPrivacyTitle')}
+                        className="flex h-7 w-[26px] items-center justify-center rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/50 text-slate-500 transition-colors hover:border-[var(--tm-hairline-strong)] hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                      </Link>
+                    </TooltipTrigger>
+                    <TooltipContent side="right">{t('legalPrivacyTitle')}</TooltipContent>
+                  </Tooltip>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Link
+                        href="/terms"
+                        aria-label={t('legalTermsTitle')}
+                        className="flex h-7 w-[26px] items-center justify-center rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/50 text-slate-500 transition-colors hover:border-[var(--tm-hairline-strong)] hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                      >
+                        <Scale className="h-3.5 w-3.5" />
+                      </Link>
+                    </TooltipTrigger>
+                    <TooltipContent side="right">{t('legalTermsTitle')}</TooltipContent>
+                  </Tooltip>
+                </div>
+              </TooltipProvider>
+            </div>
+          )}
+        </aside>
+      )}
+
+      {/* Desktop Rail Hover Flyout Popover (Portal to body; pure fixed outer wrapper with pl-2 hover bridge so unlayered .glass-panel never overrides position: fixed) */}
+      {typeof document !== 'undefined' &&
+        sidebarMode === 'rail' &&
+        railFlyout &&
+        activeRailGroup &&
+        createPortal(
+          <div
+            role="menu"
+            aria-label={activeRailGroup.label}
+            onMouseEnter={cancelCloseRailFlyout}
+            onMouseLeave={scheduleCloseRailFlyout}
+            style={{ top: railFlyout.top, left: railFlyout.left }}
+            className="fixed z-[110] hidden pl-2 lg:block"
+          >
+            <div className="glass-panel surface-solid w-56 overflow-hidden rounded-xl border border-[var(--tm-hairline-strong)] shadow-xl">
+              <div className="border-b border-[var(--tm-hairline)] px-3 py-2 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                {activeRailGroup.label}
+              </div>
+              <div className="flex max-h-[380px] flex-col gap-0.5 overflow-y-auto p-1.5">
+                {activeRailGroup.items.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeTab === item.id;
+                  return (
+                    <Link
+                      key={item.id}
+                      href={getPathForTab(item.id)}
+                      role="menuitem"
+                      aria-current={active ? 'page' : undefined}
+                      onClick={() => setRailFlyout(null)}
+                      className={cn(
+                        'flex h-8.5 items-center gap-2.5 rounded-md px-2.5 text-xs font-normal transition-colors whitespace-nowrap',
+                        active
+                          ? 'bg-indigo-600/12 font-medium text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200'
+                          : 'text-slate-700 hover:bg-[var(--tm-surface-subtle)] dark:text-slate-300'
+                      )}
+                    >
+                      <Icon className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">{item.label}</span>
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+          </div>,
+          document.body
         )}
-      </AnimatePresence>
+
+      {/* Mobile Navigation Bottom Sheet (< 1024px, 2-column grid + 1-hand bottom Back bar) */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {mobileMenuOpen && (
+              <div
+                className="fixed inset-0 z-50 flex items-end justify-center lg:hidden"
+                role="dialog"
+                aria-modal="true"
+                aria-label={t('mobileNavTitle')}
+              >
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.16 }}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="fixed inset-0 bg-slate-950/55 backdrop-blur-xs"
+                />
+                <motion.div
+                  initial={{ opacity: 0, y: 28 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: 28 }}
+                  transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                  className="relative z-10 flex max-h-[82dvh] w-full flex-col rounded-t-2xl border-t border-[var(--tm-hairline-strong)] bg-white shadow-2xl dark:bg-[#10131a]"
+                >
+                  <div className="mx-auto mt-2.5 mb-1 h-1 w-10 shrink-0 rounded-full bg-slate-300 dark:bg-white/15" />
+                  <div className="flex shrink-0 items-center justify-between border-b border-[var(--tm-hairline)] px-4 py-2.5">
+                    <div className="min-w-0">
+                      <p className="font-display truncate text-sm font-medium text-slate-900 dark:text-white">
+                        {t('mobileNavTitle')}
+                      </p>
+                      <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                        {t('mobileNavSubtitle')}
+                      </p>
+                    </div>
+                  </div>
+
+                  <nav className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
+                    {navGroups.map((group) => (
+                      <div key={group.id} className="space-y-1.5">
+                        <div className="px-1 text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                          {group.label}
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {group.items.map((item) => {
+                            const Icon = item.icon;
+                            const active = activeTab === item.id;
+                            return (
+                              <Link
+                                key={item.id}
+                                href={getPathForTab(item.id)}
+                                aria-current={active ? 'page' : undefined}
+                                onClick={() => setMobileMenuOpen(false)}
+                                className={cn(
+                                  'flex h-10 items-center gap-2 rounded-md border px-2.5 text-left text-xs font-normal transition-colors',
+                                  active
+                                    ? 'border-indigo-500/40 bg-indigo-600/12 font-medium text-indigo-700 dark:border-indigo-400/40 dark:bg-indigo-500/20 dark:text-indigo-200'
+                                    : 'border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 text-slate-700 hover:bg-[var(--tm-surface-subtle)] dark:text-slate-200'
+                                )}
+                              >
+                                <Icon className="h-4 w-4 shrink-0" />
+                                <span className="truncate">{item.label}</span>
+                              </Link>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+
+                    <div className="flex items-center justify-center gap-3 border-t border-[var(--tm-hairline)] pt-3 text-[11px] text-slate-500 dark:text-slate-400">
+                      <Link
+                        href="/privacy"
+                        onClick={() => setMobileMenuOpen(false)}
+                        className="inline-flex items-center gap-1.5 transition-colors hover:text-slate-900 dark:hover:text-white"
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                        <span>{t('legalPrivacyTitle')}</span>
+                      </Link>
+                      <span aria-hidden="true" className="opacity-50">
+                        ·
+                      </span>
+                      <Link
+                        href="/terms"
+                        onClick={() => setMobileMenuOpen(false)}
+                        className="inline-flex items-center gap-1.5 transition-colors hover:text-slate-900 dark:hover:text-white"
+                      >
+                        <Scale className="h-3.5 w-3.5" />
+                        <span>{t('legalTermsTitle')}</span>
+                      </Link>
+                    </div>
+                  </nav>
+
+                  <footer
+                    className={cn(
+                      'flex shrink-0 items-center justify-between gap-2 border-t border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/60 px-3 py-2.5 pb-safe',
+                      isRightHand ? 'flex-row-reverse' : 'flex-row'
+                    )}
+                  >
+                    <Button
+                      variant="outline"
+                      size="md"
+                      onClick={() => setMobileMenuOpen(false)}
+                      className="gap-1.5"
+                    >
+                      {isRightHand ? (
+                        <>
+                          <span>{t('mobileBackBtn')}</span>
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </>
+                      ) : (
+                        <>
+                          <ArrowLeft className="h-3.5 w-3.5" />
+                          <span>{t('mobileBackBtn')}</span>
+                        </>
+                      )}
+                    </Button>
+
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        variant="outline"
+                        size="md"
+                        onClick={() => {
+                          setMobileMenuOpen(false);
+                          router.push('/login');
+                        }}
+                        className="gap-1.5"
+                      >
+                        <User className="h-3.5 w-3.5" />
+                        <span className="max-w-[92px] truncate">
+                          {isAuthSignedIn && authUser
+                            ? authUser.displayName
+                            : t('accountMenuLabel')}
+                        </span>
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="icon"
+                        onClick={() => {
+                          setMobileMenuOpen(false);
+                          setQuickSettingsOpen(true);
+                        }}
+                        aria-label={t('quickSettingsTitle')}
+                      >
+                        <SlidersHorizontal />
+                      </Button>
+                    </div>
+                  </footer>
+                </motion.div>
+              </div>
+            )}
+          </AnimatePresence>,
+          document.body
+        )}
 
       {/* Main Column */}
       <div className="relative z-10 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Top Glass Bar */}
-        <header className="tm-chrome-glass sticky top-0 z-30 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 px-3 dark:border-white/[0.07] sm:h-14 sm:px-6">
-          <div className="flex min-w-0 items-center gap-2">
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={() => setMobileMenuOpen(true)}
-              aria-label={t('openMenu')}
-              className="shrink-0 lg:hidden"
-            >
-              <Menu />
-            </Button>
-            <div className="flex min-w-0 items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-              <span className="hidden font-medium text-slate-700 dark:text-slate-200 sm:inline">
-                {companyForm.brandName}
-              </span>
-              <span className="hidden sm:inline" aria-hidden="true">
-                /
-              </span>
-              <span className="truncate text-xs font-medium text-slate-900 dark:text-slate-100">
-                {activeNavLabel}
-              </span>
+        {/* Top Glass Header (h-14, 2-line page identity, no mobile top-left hamburger) */}
+        <header className="tm-chrome-glass sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 px-3.5 dark:border-white/[0.07] sm:px-6">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <TooltipProvider delayDuration={180}>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    onClick={cycleSidebarMode}
+                    aria-label={
+                      sidebarMode === 'expanded'
+                        ? t('sidebarActionToRail')
+                        : sidebarMode === 'rail'
+                          ? t('sidebarActionToHidden')
+                          : t('sidebarActionToExpanded')
+                    }
+                    className="hidden shrink-0 lg:inline-flex"
+                  >
+                    {sidebarMode === 'expanded' ? (
+                      <PanelLeftClose />
+                    ) : sidebarMode === 'rail' ? (
+                      <PanelLeftDashed />
+                    ) : (
+                      <PanelLeftOpen />
+                    )}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom" align="start">
+                  {sidebarMode === 'expanded'
+                    ? t('sidebarActionToRail')
+                    : sidebarMode === 'rail'
+                      ? t('sidebarActionToHidden')
+                      : t('sidebarActionToExpanded')}
+                </TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+            <div className="min-w-0 flex-1">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="font-display truncate text-sm font-medium text-slate-900 dark:text-slate-50">
+                  {activeNavLabel}
+                </span>
+                <span className="hidden shrink-0 rounded border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-subtle)]/70 px-1.5 py-0.5 text-[10px] font-normal text-slate-500 dark:text-slate-400 md:inline-flex">
+                  {companyForm.brandName}
+                </span>
+              </div>
+              <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                {activeNavSubtitle}
+              </p>
             </div>
           </div>
 
@@ -1372,18 +1789,26 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
               )}
             </Button>
 
-            {/* Quick Settings & Appearance Slideover Trigger (Icon-Only) */}
+            {/* Quick Settings & Appearance Slideover Trigger (with connection status dot) */}
             <Button
               variant="outline"
               size="icon"
               onClick={() => setQuickSettingsOpen(true)}
               title={t('quickSettingsBtn')}
               aria-label={t('quickSettingsTitle')}
+              className="relative"
             >
               <SlidersHorizontal />
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'absolute right-1.5 bottom-1.5 h-1.5 w-1.5 rounded-full ring-2 ring-white dark:ring-[#0e1117]',
+                  dbConnected ? 'bg-emerald-500' : 'bg-amber-500'
+                )}
+              />
             </Button>
 
-            {/* Account & Role-Based Sign-In Trigger (Icon-Only) */}
+            {/* Account Avatar Trigger (Outermost Right, rounded-full with active indicator) */}
             <DropdownMenu
               actions={
                 isAuthSignedIn && authUser
@@ -1422,11 +1847,18 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                   onClick={toggle}
                   title={isAuthSignedIn && authUser ? authUser.displayName : t('accountMenuLabel')}
                   aria-label={t('accountMenuLabel')}
+                  className="relative !rounded-full"
                 >
                   {isAuthSignedIn && authUser ? (
-                    <span className="font-display text-[11px] text-indigo-600 dark:text-indigo-400">
-                      {authUser.displayName.slice(0, 2).toUpperCase()}
-                    </span>
+                    <>
+                      <span className="font-display text-[11px] text-indigo-600 dark:text-indigo-400">
+                        {authUser.displayName.slice(0, 2).toUpperCase()}
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className="absolute right-0 bottom-0 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#0e1117]"
+                      />
+                    </>
                   ) : (
                     <User />
                   )}
@@ -1436,8 +1868,8 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
           </div>
         </header>
 
-        {/* Scrollable Content Viewport */}
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        {/* Scrollable Content Viewport (zero horizontal overflow) */}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto">
         {/* TAB 1: OVERVIEW */}
         {activeTab === 'dashboard' && (
           <Page
@@ -2126,56 +2558,100 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
         </div>
       </div>
 
-      {/* Mobile Bottom Action Bar (phones only, hidden on md+ where HeaderActions + ListFooter show) */}
-      {(mobileInlineActions.length > 0 || mobileOverflowActions.length > 0) && (
-        <nav
-          aria-label={t('pageActions')}
-          className="tm-chrome-glass fixed inset-x-0 bottom-0 z-30 flex items-center justify-between gap-2 border-t border-slate-200/80 px-3 pt-2 pb-safe dark:border-white/[0.08] md:hidden"
+      {/* One-Hand Mobile Bottom Bar (< 1024px) — Nav Cluster (Menu + Top 3 Tabs) + Page Actions */}
+      <nav
+        aria-label={t('mobileNavTitle')}
+        className={cn(
+          'tm-chrome-glass fixed inset-x-0 bottom-0 z-30 flex items-center justify-between gap-2 border-t border-[var(--tm-hairline-strong)] px-2 pt-1.5 pb-safe lg:hidden',
+          isRightHand ? 'flex-row-reverse' : 'flex-row'
+        )}
+      >
+        <div
+          className={cn(
+            'flex min-w-0 items-center gap-0.5',
+            isRightHand ? 'flex-row-reverse' : 'flex-row'
+          )}
         >
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            {mobileInlineActions.map((act) => {
-              const Icon = act.icon;
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            aria-label={t('openMenu')}
+            className="flex h-11 min-w-[54px] flex-col items-center justify-center gap-0.5 rounded-md px-1.5 text-[10px] font-normal text-slate-600 transition-colors hover:bg-[var(--tm-surface-subtle)] hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"
+          >
+            <Menu className="h-4 w-4 shrink-0" />
+            <span className="truncate">{t('mobileMenuBtn')}</span>
+          </button>
+
+          {mobileQuickTabs.map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <Link
+                key={tab.id}
+                href={getPathForTab(tab.id)}
+                aria-current={active ? 'page' : undefined}
+                className={cn(
+                  'flex h-11 min-w-[54px] max-w-[74px] flex-col items-center justify-center gap-0.5 rounded-md px-1.5 text-[10px] font-normal transition-colors',
+                  active
+                    ? 'bg-indigo-600/12 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200'
+                    : 'text-slate-600 hover:bg-[var(--tm-surface-subtle)] hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                )}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                <span className="w-full truncate text-center">{tab.label}</span>
+              </Link>
+            );
+          })}
+        </div>
+
+        {mobileBarActions.length === 1 && (
+          <div className="flex shrink-0 items-center">
+            {(() => {
+              const single = mobileBarActions[0];
+              const Icon = single.icon;
               return (
                 <Button
-                  key={act.id}
                   size="md"
                   variant={
-                    act.tone === 'danger'
+                    single.tone === 'danger'
                       ? 'destructive'
-                      : act.tone === 'neutral'
+                      : single.tone === 'neutral'
                         ? 'outline'
                         : 'default'
                   }
-                  disabled={act.disabled}
-                  onClick={act.onSelect}
-                  className="min-w-0 flex-1 overflow-hidden"
+                  disabled={single.disabled}
+                  onClick={single.onSelect}
+                  className="max-w-[136px] shrink-0"
                 >
                   {Icon && <Icon />}
-                  <span className="truncate">{act.label}</span>
+                  <span className="truncate">{single.label}</span>
                 </Button>
               );
-            })}
+            })()}
           </div>
+        )}
 
-          {mobileOverflowActions.length > 0 && (
+        {mobileBarActions.length > 1 && (
+          <div className="flex shrink-0 items-center gap-1.5">
             <Button
-              variant="outline"
-              size="icon"
+              variant="default"
+              size="md"
               onClick={() => setMobileOverflowOpen(true)}
-              aria-label={t('moreActions')}
-              className="shrink-0"
+              aria-label={t('pageActions')}
+              className="shrink-0 gap-1"
             >
-              <MoreHorizontal />
+              <MoreHorizontal className="h-4 w-4" />
+              <span className="hidden sm:inline">{t('pageActions')}</span>
             </Button>
-          )}
-        </nav>
-      )}
+          </div>
+        )}
+      </nav>
 
       <BottomActionSheet
         open={mobileOverflowOpen}
         onClose={() => setMobileOverflowOpen(false)}
         title={t('pageActions')}
-        actions={mobileOverflowActions}
+        actions={mobileBarActions}
       />
 
 
@@ -2350,8 +2826,6 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
         <QuickSettingsSlideover
           open={quickSettingsOpen}
           onClose={() => setQuickSettingsOpen(false)}
-          sidebarCollapsed={sidebarCollapsed}
-          onToggleSidebar={setSidebarCollapsed}
           onOpenLanguages={() => setActiveTab('languages')}
           onReloadData={() => loadFromServer(true)}
           showToast={showToast}
@@ -2363,8 +2837,29 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
         <CommandPalette
           open={cmdOpen}
           onClose={() => setCmdOpen(false)}
+          sidebarHidden={sidebarMode === 'hidden'}
           items={
             [
+              {
+                id: 'quick-sidebar-mode',
+                group: 'quick',
+                label:
+                  sidebarMode === 'hidden'
+                    ? t('sidebarActionToExpanded')
+                    : sidebarMode === 'expanded'
+                      ? t('sidebarActionToRail')
+                      : t('sidebarActionToHidden'),
+                subtitle: t('sidebarCycleHint'),
+                icon:
+                  sidebarMode === 'hidden'
+                    ? PanelLeftOpen
+                    : sidebarMode === 'expanded'
+                      ? PanelLeftClose
+                      : PanelLeftDashed,
+                keywords:
+                  'sidebar menu thanh ben thu gon an hien navigation layout ctrl b',
+                onSelect: () => cycleSidebarMode(),
+              },
               {
                 id: 'quick-pos',
                 group: 'quick',
@@ -2405,16 +2900,43 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                 keywords: 'language ngon ngu vi en',
                 onSelect: () => setLocale(locale === 'vi' ? 'en' : 'vi'),
               },
-              ...navItems.map(
-                (nav): CommandItem => ({
-                  id: `nav-${nav.id}`,
-                  group: 'nav',
-                  label: nav.label,
-                  icon: nav.icon,
-                  keywords: nav.id,
-                  onSelect: () => setActiveTab(nav.id),
-                })
+              ...navGroups.flatMap((group) =>
+                group.items.map(
+                  (nav): CommandItem => ({
+                    id: `nav-${nav.id}`,
+                    group: 'nav',
+                    label: nav.label,
+                    subtitle: activeNavSubtitleMap[nav.id],
+                    badge: group.label,
+                    active: activeTab === nav.id,
+                    icon: nav.icon,
+                    keywords: `${nav.id} ${getPathForTab(nav.id)} ${group.label} ${activeNavSubtitleMap[nav.id] ?? ''}`,
+                    onSelect: () => setActiveTab(nav.id),
+                  })
+                )
               ),
+              {
+                id: 'legal-privacy',
+                group: 'legal',
+                label: t('legalPrivacyTitle'),
+                subtitle: t('legalPrivacyDesc'),
+                badge: t('legalPrivacyShort'),
+                icon: ShieldCheck,
+                keywords:
+                  'privacy policy chinh sach bao mat quyen rieng tu google oauth du lieu /privacy',
+                onSelect: () => router.push('/privacy'),
+              },
+              {
+                id: 'legal-terms',
+                group: 'legal',
+                label: t('legalTermsTitle'),
+                subtitle: t('legalTermsDesc'),
+                badge: t('legalTermsShort'),
+                icon: Scale,
+                keywords:
+                  'terms of service dieu khoan su dung phap ly legal quy dinh /terms',
+                onSelect: () => router.push('/terms'),
+              },
               ...orders.slice(0, 6).map(
                 (o): CommandItem => ({
                   id: `ord-${o.id}`,

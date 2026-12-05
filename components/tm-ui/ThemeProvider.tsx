@@ -4,9 +4,12 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import type {
   AccentColor,
   AppearanceSettings,
+  ContentWidthMode,
   FontScale,
+  MobileHandMode,
   PanelRadius,
   ResolvedTheme,
+  SidebarMode,
   ThemeMode,
   UiDensity,
 } from './types';
@@ -19,6 +22,9 @@ export const DEFAULT_APPEARANCE: AppearanceSettings = {
   radius: 'default',
   glassEffects: true,
   reduceMotion: false,
+  sidebarMode: 'expanded',
+  contentWidth: 'wide',
+  mobileHandMode: 'left',
 };
 
 interface ThemeContextValue {
@@ -27,6 +33,7 @@ interface ThemeContextValue {
   appearance: AppearanceSettings;
   setTheme: (next: ThemeMode) => void;
   toggleTheme: () => void;
+  cycleSidebarMode: () => void;
   updateAppearance: (patch: Partial<AppearanceSettings>) => void;
   resetAppearance: () => void;
 }
@@ -41,6 +48,15 @@ const VALID_ACCENTS: AccentColor[] = ['indigo', 'blue', 'emerald', 'violet', 'am
 const VALID_DENSITIES: UiDensity[] = ['compact', 'comfortable', 'spacious'];
 const VALID_SCALES: FontScale[] = ['sm', 'md', 'lg'];
 const VALID_RADII: PanelRadius[] = ['sharp', 'default', 'rounded'];
+const VALID_SIDEBAR_MODES: SidebarMode[] = ['expanded', 'rail', 'hidden'];
+const VALID_CONTENT_WIDTHS: ContentWidthMode[] = ['standard', 'wide', 'full'];
+const VALID_MOBILE_HANDS: MobileHandMode[] = ['left', 'right'];
+
+const CONTENT_WIDTH_VARS: Record<ContentWidthMode, { page: string; prose: string }> = {
+  standard: { page: '1280px', prose: '1024px' },
+  wide: { page: '1800px', prose: '1280px' },
+  full: { page: '100%', prose: '100%' },
+};
 
 function parseStoredAppearance(): AppearanceSettings {
   if (typeof window === 'undefined') return DEFAULT_APPEARANCE;
@@ -72,6 +88,15 @@ function parseStoredAppearance(): AppearanceSettings {
           typeof parsed.reduceMotion === 'boolean'
             ? parsed.reduceMotion
             : DEFAULT_APPEARANCE.reduceMotion,
+        sidebarMode: VALID_SIDEBAR_MODES.includes(parsed.sidebarMode as SidebarMode)
+          ? (parsed.sidebarMode as SidebarMode)
+          : DEFAULT_APPEARANCE.sidebarMode,
+        contentWidth: VALID_CONTENT_WIDTHS.includes(parsed.contentWidth as ContentWidthMode)
+          ? (parsed.contentWidth as ContentWidthMode)
+          : DEFAULT_APPEARANCE.contentWidth,
+        mobileHandMode: VALID_MOBILE_HANDS.includes(parsed.mobileHandMode as MobileHandMode)
+          ? (parsed.mobileHandMode as MobileHandMode)
+          : DEFAULT_APPEARANCE.mobileHandMode,
       };
     }
     const legacy = window.localStorage.getItem(LEGACY_THEME_KEY);
@@ -98,6 +123,11 @@ function applyAppearanceToDom(settings: AppearanceSettings, resolved: ResolvedTh
   root.dataset.radius = settings.radius;
   root.dataset.glass = settings.glassEffects ? 'on' : 'off';
   root.dataset.reduceMotion = settings.reduceMotion ? 'true' : 'false';
+  root.dataset.contentWidth = settings.contentWidth;
+  root.dataset.mobileHand = settings.mobileHandMode;
+  const widthSpec = CONTENT_WIDTH_VARS[settings.contentWidth] ?? CONTENT_WIDTH_VARS.wide;
+  root.style.setProperty('--tm-page-max-w', widthSpec.page);
+  root.style.setProperty('--tm-prose-max-w', widthSpec.prose);
 }
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
@@ -173,6 +203,16 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     updateAppearance({ theme: resolvedTheme === 'dark' ? 'light' : 'dark' });
   }, [resolvedTheme, updateAppearance]);
 
+  const cycleSidebarMode = useCallback(() => {
+    setAppearance((prev) => {
+      const order: SidebarMode[] = ['expanded', 'rail', 'hidden'];
+      const nextMode = order[(order.indexOf(prev.sidebarMode) + 1) % order.length];
+      const next = { ...prev, sidebarMode: nextMode };
+      persist(next);
+      return next;
+    });
+  }, [persist]);
+
   const resetAppearance = useCallback(() => {
     setAppearance(DEFAULT_APPEARANCE);
     persist(DEFAULT_APPEARANCE);
@@ -185,10 +225,19 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       appearance,
       setTheme,
       toggleTheme,
+      cycleSidebarMode,
       updateAppearance,
       resetAppearance,
     }),
-    [appearance, resolvedTheme, setTheme, toggleTheme, updateAppearance, resetAppearance]
+    [
+      appearance,
+      resolvedTheme,
+      setTheme,
+      toggleTheme,
+      cycleSidebarMode,
+      updateAppearance,
+      resetAppearance,
+    ]
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;

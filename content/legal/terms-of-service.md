@@ -27,7 +27,7 @@ The Platform may integrate with third-party services such as Google OAuth 2.0, M
 ## 5. Intellectual Property
 
 - **Customer Data:** Your organization retains all ownership rights to business records, product catalogs, media assets, and localized content stored in the Platform.
-- **Platform Software:** All software architecture, user interface components, and brand system code remain the property of {{BRAND_NAME}} and its licensors.
+- **Platform Software:** Unless otherwise agreed in writing, the platform source code is licensed under the **Apache License 2.0** (see `LICENSE` and `NOTICE`). Trademarks, logos, and brand assets remain the exclusive property of {{BRAND_NAME}} and its respective owners.
 
 ## 6. Service Availability & Changes
 

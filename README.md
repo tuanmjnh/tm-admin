@@ -14,6 +14,7 @@ Hệ thống quản trị doanh nghiệp, thương mại đa kênh, nội dung �
 - [Kiểm thử & Kiểm tra chất lượng](#kiểm-thử--kiểm-tra-chất-lượng)
 - [Hệ thống API](#hệ-thống-api)
 - [Bảo mật & Phân quyền (Root vs Admin)](#bảo-mật--phân-quyền-root-vs-admin)
+- [Giấy phép (License)](#giấy-phép-license)
 
 ---
 
@@ -51,6 +52,8 @@ Hệ thống quản trị doanh nghiệp, thương mại đa kênh, nội dung �
 | `/login` | **Đăng nhập nội bộ** — Đăng nhập bằng Email hoặc Username (không có trang tự đăng ký công khai). |
 | `/portal` | **Customer Portal** — Cổng tự phục vụ cho khách hàng theo dõi đơn hàng & báo giá. |
 | `/supplier` | **Supplier Portal** — Cổng nhà cung cấp theo dõi đơn nhập hàng và công nợ. |
+| `/privacy` | **Chính sách bảo mật** — Trang pháp lý công khai song ngữ (`vi`/`en`), không yêu cầu đăng nhập. |
+| `/terms` | **Điều khoản sử dụng** — Trang pháp lý công khai song ngữ (`vi`/`en`), không yêu cầu đăng nhập. |
 
 ### Các module quản trị (`components/admin/views/`)
 
@@ -183,3 +186,10 @@ Toàn bộ khóa bí mật chỉ được đọc ở phía server; **không** d�
   - Mật khẩu băm bằng `crypto.scryptSync` và đối chiếu thời gian hằng số (`crypto.timingSafeEqual`).
   - Nội dung Rich Text được lọc sạch qua `lib/sanitizeHtml.ts`.
   - Tài khoản `root` hoạt động cuối cùng luôn được bảo vệ khỏi việc vô hiệu hóa hoặc xóa.
+
+---
+
+## Giấy phép (License)
+
+Dự án này được phát hành theo giấy phép **Apache License 2.0**. Xem chi tiết tại tệp [`LICENSE`](./LICENSE) và thông báo bản quyền/thương hiệu tại [`NOTICE`](./NOTICE).
+

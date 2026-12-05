@@ -30,6 +30,8 @@
   --tm-accent: #4f46e5;
   --tm-accent-hover: #4338ca;
   --tm-accent-soft: rgba(79, 70, 229, 0.085);
+  --tm-page-max-w: 1800px;
+  --tm-prose-max-w: 1280px;
 }
 
 .dark {

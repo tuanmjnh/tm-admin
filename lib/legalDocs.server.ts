@@ -5,11 +5,20 @@ import { getTenantBranding } from '@/lib/tenantBranding.server';
 
 export type LegalDocSlug = 'privacy-policy' | 'terms-of-service';
 
+export interface LocalizedLegalContent {
+  title: string;
+  html: string;
+}
+
 export interface LegalDocumentData {
   slug: LegalDocSlug;
   title: string;
   html: string;
   updatedAt: string;
+  locales: {
+    en: LocalizedLegalContent;
+    vi: LocalizedLegalContent;
+  };
 }
 
 function escapeHtml(text: string): string {
@@ -117,29 +126,56 @@ function markdownToSafeHtml(md: string): string {
   return html.join('\n');
 }
 
-export function loadLegalDocument(slug: LegalDocSlug): LegalDocumentData {
-  const filePath = path.join(process.cwd(), 'content', 'legal', `${slug}.md`);
-  const branding = getTenantBranding();
-  const contactEmail = process.env.CONTACT_EMAIL?.trim() || 'support@tuanmjnh.dev';
-
+function parseLocalizedDoc(
+  filePath: string,
+  fallbackTitle: string,
+  brandName: string,
+  contactEmail: string
+): LocalizedLegalContent {
   let raw = '';
   try {
     raw = fs.readFileSync(filePath, 'utf8');
   } catch {
-    raw = `# ${slug === 'privacy-policy' ? 'Privacy Policy' : 'Terms of Service'}\n\nDocument unavailable.`;
+    raw = `# ${fallbackTitle}\n\nDocument unavailable.`;
   }
 
   const resolved = raw
-    .replace(/\{\{BRAND_NAME\}\}/g, branding.brand.name)
+    .replace(/\{\{BRAND_NAME\}\}/g, brandName)
     .replace(/\{\{CONTACT_EMAIL\}\}/g, contactEmail);
 
   const firstHeading = resolved.match(/^#\s+(.+)$/m)?.[1]?.trim();
-  const title = firstHeading || (slug === 'privacy-policy' ? 'Privacy Policy' : 'Terms of Service');
+  const title = firstHeading || fallbackTitle;
+
+  return {
+    title,
+    html: markdownToSafeHtml(resolved),
+  };
+}
+
+export function loadLegalDocument(slug: LegalDocSlug): LegalDocumentData {
+  const baseDir = path.join(process.cwd(), 'content', 'legal');
+  const branding = getTenantBranding();
+  const contactEmail = process.env.CONTACT_EMAIL?.trim() || 'support@tuanmjnh.dev';
+
+  const enFallback = slug === 'privacy-policy' ? 'Privacy Policy' : 'Terms of Service';
+  const viFallback = slug === 'privacy-policy' ? 'Chính sách bảo mật' : 'Điều khoản sử dụng';
+
+  const en = parseLocalizedDoc(
+    path.join(baseDir, `${slug}.md`),
+    enFallback,
+    branding.brand.name,
+    contactEmail
+  );
+  const viPath = path.join(baseDir, `${slug}.vi.md`);
+  const vi = fs.existsSync(viPath)
+    ? parseLocalizedDoc(viPath, viFallback, branding.brand.name, contactEmail)
+    : en;
 
   return {
     slug,
-    title,
-    html: markdownToSafeHtml(resolved),
+    title: en.title,
+    html: en.html,
     updatedAt: '2026-11-27',
+    locales: { en, vi },
   };
 }

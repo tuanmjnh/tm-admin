@@ -155,8 +155,8 @@ export function Page({
   const hasFooter = Boolean(footerLeft || footerRight || totalCount !== undefined || loading);
 
   return (
-    <div className="flex min-h-full shrink-0 flex-col">
-      <div className="flex shrink-0 flex-col gap-3 px-4 pt-4 pb-3 sm:px-6 md:flex-row md:items-center md:justify-between">
+    <div className="flex min-h-full min-w-0 shrink-0 flex-col">
+      <div className="flex shrink-0 flex-col gap-3 px-3.5 pt-4 pb-3 sm:px-6 lg:flex-row lg:items-center lg:justify-between">
         <div className="min-w-0">
           <h1 className="font-display text-sm font-medium tracking-tight text-slate-900 dark:text-slate-50 sm:text-base">
             {title}
@@ -169,14 +169,14 @@ export function Page({
         </div>
 
         {actions.length > 0 && (
-          <div className="hidden shrink-0 md:flex md:items-center">
+          <div className="hidden shrink-0 lg:flex lg:items-center">
             <HeaderActions actions={actions} />
           </div>
         )}
       </div>
 
       {hasToolbar && (
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-y border-[var(--tm-hairline)] bg-white/40 px-4 py-2.5 dark:bg-white/[0.015] sm:px-6">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-y border-[var(--tm-hairline)] bg-white/40 px-3.5 py-2.5 dark:bg-white/[0.015] sm:px-6">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
             {onSearchChange !== undefined && (
               <div className="relative min-w-[140px] flex-1 sm:max-w-xs">
@@ -216,7 +216,7 @@ export function Page({
         </div>
       )}
 
-      <div className="mx-auto w-full max-w-[1600px] grow shrink-0 px-4 py-4 pb-16 sm:px-6 md:pb-6">
+      <div className="mx-auto w-full min-w-0 max-w-[var(--tm-page-max-w,1800px)] grow shrink-0 px-3.5 py-4 pb-20 sm:px-6 lg:pb-6">
         {children}
       </div>
 
@@ -230,7 +230,7 @@ export function Page({
             records: t('recordsCount'),
             loading: locale === 'vi' ? 'Đang tải...' : 'Loading...',
           }}
-          className="hidden shrink-0 px-4 py-2.5 sm:px-6 md:flex"
+          className="hidden shrink-0 px-4 py-2.5 sm:px-6 lg:flex"
         />
       )}
     </div>

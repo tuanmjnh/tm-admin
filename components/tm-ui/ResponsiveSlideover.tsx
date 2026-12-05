@@ -3,19 +3,23 @@
 import React, { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowLeft, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { useI18n } from './I18nProvider';
+import { useTheme } from './ThemeProvider';
 
 interface ResponsiveSlideoverProps {
   open: boolean;
   onClose: () => void;
   title: string;
   description?: string;
+  icon?: React.ComponentType<{ className?: string }>;
   size?: 'sm' | 'md' | 'lg';
   footer?: React.ReactNode;
   headerRight?: React.ReactNode;
+  mobileBackButton?: boolean;
+  disableBackdropClose?: boolean;
   children: React.ReactNode;
 }
 
@@ -30,23 +34,30 @@ export function ResponsiveSlideover({
   onClose,
   title,
   description,
+  icon: Icon,
   size = 'md',
   footer,
   headerRight,
+  mobileBackButton = true,
+  disableBackdropClose = false,
   children,
 }: ResponsiveSlideoverProps) {
   const { t } = useI18n();
+  const { appearance } = useTheme();
+  const isRightHand = appearance.mobileHandMode === 'right';
 
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !disableBackdropClose) onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  }, [open, onClose, disableBackdropClose]);
 
   if (typeof document === 'undefined') return null;
+
+  const showFooter = Boolean(footer) || mobileBackButton;
 
   return createPortal(
     <AnimatePresence>
@@ -62,7 +73,9 @@ export function ResponsiveSlideover({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.16 }}
-            onClick={onClose}
+            onClick={() => {
+              if (!disableBackdropClose) onClose();
+            }}
             className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs"
           />
 
@@ -77,16 +90,15 @@ export function ResponsiveSlideover({
             )}
           >
             <header className="flex min-h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--tm-hairline)] px-4 py-2 sm:min-h-14 sm:px-6">
-              <div className="flex min-w-0 items-center gap-2">
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={onClose}
-                  aria-label={t('close')}
-                  className="-ml-1 shrink-0 sm:hidden"
-                >
-                  <ArrowLeft />
-                </Button>
+              <div className="flex min-w-0 items-center gap-2.5">
+                {Icon && (
+                  <div
+                    className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-subtle)] text-indigo-600 dark:text-indigo-400 lg:flex"
+                    aria-hidden="true"
+                  >
+                    <Icon className="h-4 w-4" />
+                  </div>
+                )}
                 <div className="min-w-0">
                   <h2 className="font-display truncate text-sm font-medium tracking-tight text-slate-900 dark:text-slate-50 sm:text-base">
                     {title}
@@ -104,9 +116,10 @@ export function ResponsiveSlideover({
                 <Button
                   variant="ghost"
                   size="icon"
+                  disabled={disableBackdropClose}
                   onClick={onClose}
                   aria-label={t('close')}
-                  className="hidden sm:inline-flex"
+                  className="hidden lg:inline-flex"
                 >
                   <X />
                 </Button>
@@ -117,9 +130,40 @@ export function ResponsiveSlideover({
               {children}
             </div>
 
-            {footer && (
-              <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/50 px-4 py-3 sm:px-6">
-                {footer}
+            {showFooter && (
+              <footer
+                className={cn(
+                  'shrink-0 items-center gap-2 border-t border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/50 px-4 py-2.5 pb-safe sm:px-6',
+                  footer ? 'flex justify-between lg:justify-end' : 'flex lg:hidden',
+                  isRightHand ? 'flex-row-reverse lg:flex-row' : 'flex-row'
+                )}
+              >
+                {mobileBackButton && (
+                  <Button
+                    variant="outline"
+                    size="md"
+                    disabled={disableBackdropClose}
+                    onClick={onClose}
+                    className="shrink-0 gap-1.5 lg:hidden"
+                  >
+                    {isRightHand ? (
+                      <>
+                        <span>{t('mobileBackBtn')}</span>
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </>
+                    ) : (
+                      <>
+                        <ArrowLeft className="h-3.5 w-3.5" />
+                        <span>{t('mobileBackBtn')}</span>
+                      </>
+                    )}
+                  </Button>
+                )}
+                {footer && (
+                  <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2 lg:flex-initial">
+                    {footer}
+                  </div>
+                )}
               </footer>
             )}
           </motion.div>
