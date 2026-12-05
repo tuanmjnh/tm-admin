@@ -1,0 +1,7 @@
+allowBuilds:
+  '@google/genai': true
+  '@tailwindcss/oxide': true
+  protobufjs: true
+  re2: true
+minimumReleaseAgeExclude:
+  - '@tuanmjnh/tm-chrome-ai@0.3.0'
