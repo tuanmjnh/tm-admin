@@ -40,7 +40,11 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
-import { transformRichTextHybrid, type EditorAiAction } from '@/lib/hybridAi';
+import {
+  CHROME_AI_ERROR_KEY_MAP,
+  transformRichTextHybrid,
+  type EditorAiAction,
+} from '@/lib/hybridAi';
 import { DropdownMenu } from './DropdownMenu';
 import { useI18n } from './I18nProvider';
 import type { EditorEngine, PageAction } from './types';
@@ -281,7 +285,10 @@ export function RichTextEditor({
         language: effectiveLang,
       });
       if (!res.ok || !res.html) {
-        const msg = res.error || t('editorAiFailed');
+        const msg =
+          res.error ||
+          (res.chromeErrorCode ? t(CHROME_AI_ERROR_KEY_MAP[res.chromeErrorCode]) : '') ||
+          t('editorAiFailed');
         setAiStatus({ tone: 'error', text: msg });
         onAiNotice?.(msg);
         return;

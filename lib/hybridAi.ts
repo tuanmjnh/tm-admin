@@ -1,15 +1,75 @@
 'use client';
 
 import {
+  CHROME_AI_ERROR_CODES,
   checkChromeLocalAIStatus,
   extractJSON,
-  proofread,
-  rewrite,
-  summarize,
+  smartRouter,
+  toChromeAIError,
   translateObject,
+  type ChromeAIErrorCode,
 } from '@tuanmjnh/tm-chrome-ai';
 import { apiFetch } from '@/lib/apiClient';
+import type { MessageKey } from '@/lib/i18n/messages';
 import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
+
+export const CHROME_AI_ERROR_KEY_MAP: Record<ChromeAIErrorCode, MessageKey> = {
+  [CHROME_AI_ERROR_CODES.UNSUPPORTED]: 'chromeAiErrUnsupported',
+  [CHROME_AI_ERROR_CODES.UNAVAILABLE]: 'chromeAiErrUnavailable',
+  [CHROME_AI_ERROR_CODES.NEEDS_DOWNLOAD]: 'chromeAiErrNeedsDownload',
+  [CHROME_AI_ERROR_CODES.DOWNLOADING]: 'chromeAiErrDownloading',
+  [CHROME_AI_ERROR_CODES.ABORTED]: 'chromeAiErrAborted',
+  [CHROME_AI_ERROR_CODES.QUOTA_EXCEEDED]: 'chromeAiErrQuotaExceeded',
+  [CHROME_AI_ERROR_CODES.TRANSLATION_FAILED]: 'chromeAiErrTranslationFailed',
+  [CHROME_AI_ERROR_CODES.JSON_PARSE_FAILED]: 'chromeAiErrJsonParseFailed',
+  [CHROME_AI_ERROR_CODES.EXTENSION_POPUP_BLOCKED]: 'chromeAiErrPopupBlocked',
+  [CHROME_AI_ERROR_CODES.INVALID_INPUT]: 'chromeAiErrInvalidInput',
+  [CHROME_AI_ERROR_CODES.UNKNOWN]: 'chromeAiErrUnknown',
+};
+
+export interface ResolvedChromeAiError {
+  code: ChromeAIErrorCode;
+  messageKey: MessageKey;
+  defaultMessage: string;
+  messageParams?: Record<string, string | number>;
+  fallbackSuggested: boolean;
+}
+
+/**
+ * Normalizes any thrown Chrome Built-in AI error into a structured `ChromeAIErrorCode`
+ * and matching app i18n `MessageKey` (supports tm-chrome-ai 0.3.0 i18n error codes).
+ */
+export function resolveChromeAiError(err: unknown): ResolvedChromeAiError {
+  const normalized = toChromeAIError(err);
+  const messageKey = CHROME_AI_ERROR_KEY_MAP[normalized.code] ?? 'chromeAiErrUnknown';
+  return {
+    code: normalized.code,
+    messageKey,
+    defaultMessage: normalized.message,
+    messageParams: normalized.messageParams,
+    fallbackSuggested: normalized.fallbackSuggested,
+  };
+}
+
+/**
+ * Formats a Chrome Built-in AI error using the active app i18n translator (`vi` / `en`),
+ * preserving relevant context parameters (e.g. task/API name) and code when helpful.
+ */
+export function formatChromeAiError(
+  err: unknown,
+  t: (key: MessageKey) => string
+): string {
+  const info = resolveChromeAiError(err);
+  const base = t(info.messageKey) || info.defaultMessage;
+  const target =
+    info.messageParams?.apiName ??
+    info.messageParams?.taskType ??
+    info.messageParams?.model;
+  if (target) {
+    return `${base} (${String(target)})`;
+  }
+  return base;
+}
 
 const PREFER_CHROME_AI_KEY = 'tm-admin-prefer-chrome-ai';
 
@@ -46,6 +106,7 @@ export interface ProductSeoHybridResult {
   providerLabel?: string;
   data?: ProductSeoHybridData;
   error?: string;
+  chromeErrorCode?: ChromeAIErrorCode;
 }
 
 export interface EditorTransformHybridInput {
@@ -60,6 +121,7 @@ export interface EditorTransformHybridResult {
   providerLabel?: string;
   html?: string;
   error?: string;
+  chromeErrorCode?: ChromeAIErrorCode;
 }
 
 export interface CmsTranslateInput {
@@ -86,6 +148,7 @@ export interface CmsTranslateResult {
   providerLabel?: string;
   data?: CmsTranslateData;
   error?: string;
+  chromeErrorCode?: ChromeAIErrorCode;
 }
 
 export function getPreferChromeLocalAI(): boolean {
@@ -354,6 +417,7 @@ async function tryChromeLocalProductSeo(
 export async function generateProductSeoHybrid(
   input: ProductSeoHybridInput
 ): Promise<ProductSeoHybridResult> {
+  let chromeErrorCode: ChromeAIErrorCode | undefined;
   if (getPreferChromeLocalAI()) {
     try {
       const localData = await tryChromeLocalProductSeo(input);
@@ -361,11 +425,12 @@ export async function generateProductSeoHybrid(
         return {
           ok: true,
           source: 'chrome-local',
-          providerLabel: 'Chrome Local AI',
+          providerLabel: 'Chrome Local AI · Gemini Nano',
           data: localData,
         };
       }
-    } catch {
+    } catch (err) {
+      chromeErrorCode = resolveChromeAiError(err).code;
       // Fall back transparently to configured server AI provider
     }
   }
@@ -390,6 +455,7 @@ export async function generateProductSeoHybrid(
       return {
         ok: false,
         error: typeof payload?.error === 'string' ? payload.error : undefined,
+        chromeErrorCode,
       };
     }
     return {
@@ -399,13 +465,13 @@ export async function generateProductSeoHybrid(
       data: payload.data as ProductSeoHybridData,
     };
   } catch {
-    return { ok: false };
+    return { ok: false, chromeErrorCode };
   }
 }
 
 async function tryChromeLocalEditorTransform(
   input: EditorTransformHybridInput
-): Promise<string | null> {
+): Promise<{ html: string; providerLabel: string } | null> {
   const plainText = htmlToPlainText(input.html);
   if (!plainText) return null;
   const language = input.language ?? 'vi';
@@ -430,7 +496,7 @@ async function tryChromeLocalEditorTransform(
     );
     const blocks = Array.isArray(translated.blocks) ? translated.blocks : [];
     const html = reassembleHtmlSegments(segments, blocks);
-    return html || null;
+    return html ? { html, providerLabel: 'Chrome Local AI · Translator' } : null;
   }
 
   if (input.action === 'summarize') {
@@ -446,17 +512,20 @@ async function tryChromeLocalEditorTransform(
       const tr = await translateObject({ text: plainText }, 'vi', 'en');
       sourceForSummarizer = tr.text || plainText;
     }
-    const summaryEn = await summarize(sourceForSummarizer, {
+    const dispatched = await smartRouter.summarize(sourceForSummarizer, {
       type: 'key-points',
       length: 'medium',
       format: 'plain-text',
     });
+    const summaryEn = dispatched.result;
     if (!summaryEn.trim()) return null;
-    if (language === 'vi') {
-      const back = await translateObject({ text: summaryEn }, 'en', 'vi');
-      return plainTextToHtml(back.text || summaryEn) || null;
-    }
-    return plainTextToHtml(summaryEn) || null;
+    const html =
+      language === 'vi'
+        ? plainTextToHtml((await translateObject({ text: summaryEn }, 'en', 'vi')).text || summaryEn)
+        : plainTextToHtml(summaryEn);
+    return html
+      ? { html, providerLabel: `Chrome Local AI · ${dispatched.apiUsed}` }
+      : null;
   }
 
   if (input.action === 'rewrite') {
@@ -472,26 +541,33 @@ async function tryChromeLocalEditorTransform(
       const tr = await translateObject({ text: plainText }, 'vi', 'en');
       sourceForRewriter = tr.text || plainText;
     }
-    const rewrittenEn = await rewrite(sourceForRewriter, {
+    const dispatched = await smartRouter.rewrite(sourceForRewriter, {
       tone: 'as-is',
       length: 'as-is',
       format: 'plain-text',
     });
+    const rewrittenEn = dispatched.result;
     if (!rewrittenEn.trim()) return null;
-    if (language === 'vi') {
-      const back = await translateObject({ text: rewrittenEn }, 'en', 'vi');
-      return plainTextToHtml(back.text || rewrittenEn) || null;
-    }
-    return plainTextToHtml(rewrittenEn) || null;
+    const html =
+      language === 'vi'
+        ? plainTextToHtml((await translateObject({ text: rewrittenEn }, 'en', 'vi')).text || rewrittenEn)
+        : plainTextToHtml(rewrittenEn);
+    return html
+      ? { html, providerLabel: `Chrome Local AI · ${dispatched.apiUsed}` }
+      : null;
   }
 
   if (input.action === 'proofread' && language === 'en') {
-    const result = await proofread(plainText);
+    const dispatched = await smartRouter.proofread(plainText);
     const corrected =
-      typeof result?.correctedInput === 'string' && result.correctedInput.trim()
-        ? result.correctedInput
+      typeof dispatched.result?.correctedInput === 'string' &&
+      dispatched.result.correctedInput.trim()
+        ? dispatched.result.correctedInput
         : '';
-    return corrected ? plainTextToHtml(corrected) : null;
+    const html = corrected ? plainTextToHtml(corrected) : '';
+    return html
+      ? { html, providerLabel: `Chrome Local AI · ${dispatched.apiUsed}` }
+      : null;
   }
 
   return null;
@@ -499,23 +575,26 @@ async function tryChromeLocalEditorTransform(
 
 /**
  * Hybrid AI RichTextEditor transform (Summarize, Rewrite, Proofread, Translate VI<->EN).
- * Runs locally on Chrome Built-in AI when preferred & ready, otherwise falls back to `/api/ai/assist`.
+ * Runs locally on Chrome Built-in AI (preferring lightweight Small Expert Models via `smartRouter`)
+ * when preferred & ready, otherwise falls back to `/api/ai/assist`.
  */
 export async function transformRichTextHybrid(
   input: EditorTransformHybridInput
 ): Promise<EditorTransformHybridResult> {
+  let chromeErrorCode: ChromeAIErrorCode | undefined;
   if (getPreferChromeLocalAI()) {
     try {
-      const localHtml = await tryChromeLocalEditorTransform(input);
-      if (localHtml) {
+      const localResult = await tryChromeLocalEditorTransform(input);
+      if (localResult) {
         return {
           ok: true,
           source: 'chrome-local',
-          providerLabel: 'Chrome Local AI',
-          html: localHtml,
+          providerLabel: localResult.providerLabel,
+          html: localResult.html,
         };
       }
-    } catch {
+    } catch (err) {
+      chromeErrorCode = resolveChromeAiError(err).code;
       // Fall back transparently to configured server AI provider
     }
   }
@@ -536,6 +615,7 @@ export async function transformRichTextHybrid(
       return {
         ok: false,
         error: typeof payload?.error === 'string' ? payload.error : undefined,
+        chromeErrorCode,
       };
     }
     return {
@@ -545,7 +625,7 @@ export async function transformRichTextHybrid(
       html: sanitizeRichHtml(String(payload.data.html)),
     };
   } catch {
-    return { ok: false };
+    return { ok: false, chromeErrorCode };
   }
 }
 
@@ -594,6 +674,7 @@ async function tryChromeLocalCmsTranslate(
 export async function translateCmsContentHybrid(
   input: CmsTranslateInput
 ): Promise<CmsTranslateResult> {
+  let chromeErrorCode: ChromeAIErrorCode | undefined;
   if (getPreferChromeLocalAI()) {
     try {
       const localData = await tryChromeLocalCmsTranslate(input);
@@ -601,11 +682,12 @@ export async function translateCmsContentHybrid(
         return {
           ok: true,
           source: 'chrome-local',
-          providerLabel: 'Chrome Local AI',
+          providerLabel: 'Chrome Local AI · Translator',
           data: localData,
         };
       }
-    } catch {
+    } catch (err) {
+      chromeErrorCode = resolveChromeAiError(err).code;
       // Fall back transparently to configured server AI provider
     }
   }
@@ -630,6 +712,7 @@ export async function translateCmsContentHybrid(
       return {
         ok: false,
         error: typeof payload?.error === 'string' ? payload.error : undefined,
+        chromeErrorCode,
       };
     }
     return {
@@ -639,6 +722,6 @@ export async function translateCmsContentHybrid(
       data: payload.data as CmsTranslateData,
     };
   } catch {
-    return { ok: false };
+    return { ok: false, chromeErrorCode };
   }
 }

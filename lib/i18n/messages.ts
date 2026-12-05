@@ -755,10 +755,36 @@ export const UI_MESSAGES = {
     chromeAiTestingBtn: 'Đang kiểm tra...',
     chromeAiRecheckBtn: 'Kiểm tra lại',
     chromeAiCompLanguageModel: 'Gemini Nano',
+    chromeAiCompTranslator: 'Dịch thuật (Translator)',
     chromeAiCompViToEn: 'Dịch VI → EN',
     chromeAiCompEnToVi: 'Dịch EN → VI',
-    chromeAiCompSummarizer: 'Tóm tắt',
+    chromeAiCompLanguageDetector: 'Nhận diện ngôn ngữ',
+    chromeAiCompSummarizer: 'Tóm tắt (Summarizer)',
+    chromeAiCompWriter: 'Soạn thảo (Writer)',
+    chromeAiCompRewriter: 'Viết lại (Rewriter)',
     chromeAiCompProofreader: 'Kiểm tra chính tả',
+    chromeAiCatFoundation: 'Nền tảng',
+    chromeAiCatSmallExpert: 'Chuyên biệt nhẹ',
+    chromeAiCatSystemReserved: 'Hệ thống Chrome',
+    chromeAiNoteLanguageModel:
+      'Mô hình đa năng xử lý hội thoại, lên ý tưởng, trích xuất JSON có cấu trúc (chiếm RAM/VRAM lớn nhất ~4 GB).',
+    chromeAiNoteTranslator:
+      'Gói dịch 2 chiều trực tiếp trên máy (hỗ trợ tốt tiếng Việt VI ↔ EN) và dịch JSON đa ngôn ngữ.',
+    chromeAiNoteLanguageDetector:
+      'Tự động nhận diện ngôn ngữ văn bản và độ tin cậy cực nhẹ (~20-40 MB).',
+    chromeAiNoteSummarizer:
+      'Chuyên gia tóm tắt bài viết, mô tả thành ý chính / tiêu đề — nhẹ và nhanh hơn nhiều so với Gemini Nano.',
+    chromeAiNoteWriter:
+      'Bộ LoRA nhẹ chuyên soạn nháp nội dung nhanh theo giọng văn, định dạng và độ dài.',
+    chromeAiNoteRewriter:
+      'Bộ LoRA nhẹ chuyên viết lại câu từ trang trọng hơn, thân thiện hơn hoặc ngắn gọn hơn.',
+    chromeAiNoteProofreader:
+      'Chuyên gia sửa lỗi chính tả, ngữ pháp và dấu câu mà vẫn giữ nguyên phong cách viết.',
+    chromeAiSystemModelsTitle: 'Mô hình nội bộ của Chrome (Chưa mở API công khai)',
+    chromeAiNoteGemma4System:
+      'Mô hình thế hệ mới dùng nội bộ cho tính năng trình duyệt (chống lừa đảo, lịch sử thông minh). Hiện chưa có Web API cho ứng dụng gọi trực tiếp.',
+    chromeAiDownloadOneBtn: 'Tải mô hình này',
+    chromeAiDownloadOneDone: 'Đã tải xong mô hình',
     chromeAiStateAvailable: 'Sẵn sàng',
     chromeAiStateDownloadable: 'Có thể tải',
     chromeAiStateDownloading: 'Đang tải',
@@ -769,6 +795,17 @@ export const UI_MESSAGES = {
     chromeAiToastTestErr: 'Kiểm tra Chrome Built-in AI thất bại',
     chromeAiFallbackNote:
       'Trình duyệt hiện tại chưa bật Chrome Built-in AI — các tính năng AI sẽ tự động chạy qua nhà cung cấp Server AI bên dưới.',
+    chromeAiErrUnsupported: 'Trình duyệt hiện tại không hỗ trợ API Chrome Built-in AI này.',
+    chromeAiErrUnavailable: 'Mô hình Chrome Built-in AI không khả dụng trên thiết bị hoặc cấu hình hiện tại.',
+    chromeAiErrNeedsDownload: 'Mô hình Chrome AI chưa được tải về máy. Hãy bấm tải mô hình trước khi sử dụng.',
+    chromeAiErrDownloading: 'Mô hình Chrome AI đang trong quá trình tải xuống. Vui lòng đợi hoàn tất.',
+    chromeAiErrAborted: 'Yêu cầu Chrome Built-in AI đã bị hủy.',
+    chromeAiErrQuotaExceeded: 'Nội dung đầu vào vượt quá giới hạn ngữ cảnh của Gemini Nano.',
+    chromeAiErrTranslationFailed: 'Dịch thuật cục bộ bằng Chrome Translator thất bại.',
+    chromeAiErrJsonParseFailed: 'Không thể phân tích dữ liệu JSON trả về từ mô hình cục bộ.',
+    chromeAiErrPopupBlocked: 'Chrome chặn tải mô hình trong cửa sổ popup — cần thao tác nhấn trực tiếp trên trang.',
+    chromeAiErrInvalidInput: 'Dữ liệu đầu vào gửi tới Chrome Built-in AI không hợp lệ.',
+    chromeAiErrUnknown: 'Đã xảy ra lỗi không xác định khi chạy Chrome Built-in AI.',
     toastSavedMedia: 'Đã lưu media vào thư viện',
     toastDeletedMedia: 'Đã xóa media khỏi thư viện',
     mediaPickerTitle: 'Chọn từ thư viện media',
@@ -2415,10 +2452,36 @@ export const UI_MESSAGES = {
     chromeAiTestingBtn: 'Testing...',
     chromeAiRecheckBtn: 'Re-check',
     chromeAiCompLanguageModel: 'Gemini Nano',
+    chromeAiCompTranslator: 'Translator',
     chromeAiCompViToEn: 'Translator VI → EN',
     chromeAiCompEnToVi: 'Translator EN → VI',
+    chromeAiCompLanguageDetector: 'Language Detector',
     chromeAiCompSummarizer: 'Summarizer',
+    chromeAiCompWriter: 'Writer',
+    chromeAiCompRewriter: 'Rewriter',
     chromeAiCompProofreader: 'Proofreader',
+    chromeAiCatFoundation: 'Foundation',
+    chromeAiCatSmallExpert: 'Small Expert',
+    chromeAiCatSystemReserved: 'System Reserved',
+    chromeAiNoteLanguageModel:
+      'General-purpose brain for chat, ideation, drafting, and structured JSON extraction (~4 GB RAM/VRAM footprint).',
+    chromeAiNoteTranslator:
+      'Bidirectional on-device translation packs (strong VI ↔ EN support) and i18n JSON localization.',
+    chromeAiNoteLanguageDetector:
+      'Lightweight on-device language identification returning ranked codes and confidence scores (~20-40 MB).',
+    chromeAiNoteSummarizer:
+      'Lightweight summarization expert for key-points, TL;DR, teasers, and headlines — faster than Gemini Nano.',
+    chromeAiNoteWriter:
+      'Lightweight LoRA writer adapter for fast draft generation with tone, format, and length controls.',
+    chromeAiNoteRewriter:
+      'Lightweight LoRA rewriter adapter to adjust tone (more formal/casual) and length (shorter/longer).',
+    chromeAiNoteProofreader:
+      'Lightweight proofreading expert fixing spelling, grammar, and punctuation while preserving author voice.',
+    chromeAiSystemModelsTitle: 'Chrome System-Reserved Models (No Public API)',
+    chromeAiNoteGemma4System:
+      'Next-generation Chrome internal model reserved for browser features (anti-scam, smart history). No public Web API is exposed yet.',
+    chromeAiDownloadOneBtn: 'Download',
+    chromeAiDownloadOneDone: 'Model ready',
     chromeAiStateAvailable: 'Ready',
     chromeAiStateDownloadable: 'Downloadable',
     chromeAiStateDownloading: 'Downloading',
@@ -2429,6 +2492,17 @@ export const UI_MESSAGES = {
     chromeAiToastTestErr: 'Chrome Built-in AI local test failed',
     chromeAiFallbackNote:
       'Chrome Built-in AI is not active in this browser — AI tools will seamlessly fall back to your configured Server AI providers below.',
+    chromeAiErrUnsupported: 'This browser does not support the requested Chrome Built-in AI API.',
+    chromeAiErrUnavailable: 'This Chrome Built-in AI model is unavailable on the current device or configuration.',
+    chromeAiErrNeedsDownload: 'This Chrome AI model needs to be downloaded before use.',
+    chromeAiErrDownloading: 'The Chrome AI model is currently downloading. Please wait for it to finish.',
+    chromeAiErrAborted: 'The Chrome Built-in AI request was aborted.',
+    chromeAiErrQuotaExceeded: 'Input exceeds Gemini Nano context window quota.',
+    chromeAiErrTranslationFailed: 'On-device translation via Chrome Translator failed.',
+    chromeAiErrJsonParseFailed: 'Unable to parse structured JSON returned by the local model.',
+    chromeAiErrPopupBlocked: 'Chrome blocked model download from a popup — trigger download from a direct click on the page.',
+    chromeAiErrInvalidInput: 'Invalid input passed to Chrome Built-in AI.',
+    chromeAiErrUnknown: 'An unknown Chrome Built-in AI error occurred.',
     toastSavedMedia: 'Media saved to library',
     toastDeletedMedia: 'Media deleted from library',
     mediaPickerTitle: 'Select from Media Library',

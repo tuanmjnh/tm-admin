@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { downloadCsv, downloadJson } from '@/lib/csvExport';
-import { translateCmsContentHybrid } from '@/lib/hybridAi';
+import { CHROME_AI_ERROR_KEY_MAP, translateCmsContentHybrid } from '@/lib/hybridAi';
 import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
 import { resolveLocalized, type LocalizedText } from '@/lib/i18n/messages';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
@@ -106,7 +106,11 @@ export function PagesView({
         bodyHtml: sourceBody,
       });
       if (!res.ok || !res.data) {
-        showToast(res.error || t('aiTranslateFailed'));
+        const errMsg =
+          res.error ||
+          (res.chromeErrorCode ? t(CHROME_AI_ERROR_KEY_MAP[res.chromeErrorCode]) : '') ||
+          t('aiTranslateFailed');
+        showToast(errMsg);
         return;
       }
       const { title, seoTitle, seoDescription, bodyHtml } = res.data;

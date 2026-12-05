@@ -28,7 +28,7 @@ import { cn } from '@/lib/utils';
 import { encodeCode39Bars } from '@/lib/barcode';
 import { downloadCsv, downloadJson } from '@/lib/csvExport';
 import { parseProductImportText, SAMPLE_PRODUCTS_JSON } from '@/lib/csvImport';
-import { generateProductSeoHybrid } from '@/lib/hybridAi';
+import { CHROME_AI_ERROR_KEY_MAP, generateProductSeoHybrid } from '@/lib/hybridAi';
 import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
 import { resolveLocalized, type LocalizedText } from '@/lib/i18n/messages';
 import { useAuth } from '@/components/tm-ui/AuthProvider';
@@ -1513,7 +1513,11 @@ export function ProductsView({
                         currentDescription: draftDesc.vi || draftDesc.en || undefined,
                       });
                       if (!res.ok || !res.data) {
-                        showToast(res.error || t('aiAssistError'));
+                        const errMsg =
+                          res.error ||
+                          (res.chromeErrorCode ? t(CHROME_AI_ERROR_KEY_MAP[res.chromeErrorCode]) : '') ||
+                          t('aiAssistError');
+                        showToast(errMsg);
                         return;
                       }
                       const r = res.data;
