@@ -1,0 +1,111 @@
+# MASTER — TM-Admin Audit and Implementation Entrypoint
+
+> Entry point for every AI agent and engineer working on TM-Admin.
+> Read this file first, then the topical documents listed in §3.
+> Audit baselines: `tm-admin` @ `f972cf2c0ae9f70c2542079cc504d383e024ce4c` and `nuxt4-cms` @ `fabe4aa4124d91ce03e1d77db9f0da8c71dd5e3f`, both audited 2026-12-05.
+> This folder is the single home of the audit set, kept in `tm-admin` for working convenience. The canonical copy of the Nuxt audit used to live in `nuxt4-cms/docs/audit/`; that copy was removed and replaced with a pointer to this folder.
+
+## 1. Two repositories, one product decision
+
+| Repository | Stack | Measured size | Role |
+|---|---|---|---|
+| `nuxt4-cms` (`D:\Applications\nuxt4-cms`) | Nuxt 4 + Nitro + MongoDB/Mongoose | 369 API handlers, 44 models, 29 services, 94 pages, 67,035 lines | Candidate foundation of TM-Admin, and the system of record proposed by `nuxt4-cms/docs/ARCHITECTURE_CONSOLIDATION_TM_ADMIN_SITE.md` |
+| `tm-admin` (this repository) | Next.js 15 App Router + React 19 + MongoDB/Mongoose | 99 route handlers, 32 models, no service layer, 9 `page.tsx` | Either the target of a full port (Next-first) or a donor of specific designs (Nuxt-first) |
+
+**Direction is not yet decided.** Decision `D0` in [OWNER_DECISIONS.md](./OWNER_DECISIONS.md) must be answered before schema, API, or module work begins. The evidence-based recommendation is **Nuxt-first**; see [DIRECTION_COMPARISON.md](./DIRECTION_COMPARISON.md) §6.
+
+`Verified`: this repository passes `tsc --noEmit`, `eslint .`, and `check:boundary`; `nuxt4-cms` fails lint (110 errors) and typecheck (34 errors). Neither repository has automated tests or CI.
+
+## 2. What this application is
+
+An admin workspace for a multi-channel retail business: CMS/website content, catalog and POS, orders, inventory, purchasing, finance, HR, shipping, notifications, system configuration and RBAC, plus a customer portal (`/portal`) and a supplier portal (`/supplier`).
+
+- Runtime: Next.js App Router (Node.js runtime for API routes), React 19, TypeScript strict, Tailwind CSS v4 + shadcn/ui.
+- Data: MongoDB/Mongoose (`server/models/`, access via `server/db/mongodb.ts`).
+- Auth: standalone and local — HMAC-SHA256 bearer/cookie plus RBAC read from the `roles` collection.
+- Deployment: Node server (`next start`), with an optional OpenNext/Cloudflare path that is `Not tested`.
+
+## 3. Document map
+
+| Document | Contents | Status |
+|---|---|---|
+| [MASTER.md](./MASTER.md) | Entry point, rules, document map, program status | Current |
+| [TM_ADMIN_STATE_AUDIT.md](./TM_ADMIN_STATE_AUDIT.md) | This repository: runtime baseline, verified metrics, module inventory, model matrix, quality baseline, findings `F-01`…`F-10` | Current (A0) |
+| [NUXT_STATE_AUDIT.md](./NUXT_STATE_AUDIT.md) | `nuxt4-cms`: regenerated metrics, API/model inventory, auth model, findings `N-01`…`N-10` | Current (A0) |
+| [API_INVENTORY.md](./API_INVENTORY.md) | 99 route handlers with methods and guards | Current (A0) |
+| [DIRECTION_COMPARISON.md](./DIRECTION_COMPARISON.md) | Nuxt-first vs Next-first with measured evidence, model parity, cost, reversal triggers | Current (decision input) |
+| [OWNER_DECISIONS.md](./OWNER_DECISIONS.md) | Open decisions `D0`…`D7` with options and recommendation | **All open** |
+| [AUDIT_EXECUTION_LOG.md](./AUDIT_EXECUTION_LOG.md) | Every command run, exit code, and what was deliberately not run | Updated per run |
+| `DATABASE_AUDIT.md` | Model/collection/index/invariant, data risks | Not created (A1) |
+| `API_SECURITY_AUDIT.md` | Auth, session, RBAC, provider secrets, severity backlog | Not created (A1) |
+| `ARCHITECTURE_DECISIONS.md` | ADRs: standalone-first, auth boundary, site boundary, DB ownership | Not created (A2) |
+| `UPGRADE_ROADMAP.md` | Phases with tasks and acceptance criteria | Not created (A2) |
+| `AI_IMPLEMENTATION_RULES.md` | Mandatory rules for agents implementing after A0 | Not created (A2) |
+
+Source material outside this set (read when needed):
+
+- [`../../AGENTS.md`](../../AGENTS.md) — mandatory UI, component, and boundary conventions.
+- [`../architecture/UI_ARCHITECTURE_GUIDE.md`](../architecture/UI_ARCHITECTURE_GUIDE.md), [`../../UI_SHELL_ARCHITECTURE.md`](../../UI_SHELL_ARCHITECTURE.md) — shell and design system.
+- `../migration/*.md` — older migration set (23 models, TM Hub SSO, first-run setup). **Out of sync with source**; see §4.
+- `../api/public-api-contract.md`, `../api/service-api-contract.md` — public and service API contracts.
+- `../integration/app-managed-providers.md`, `../integration/tm-platform-packages.md` — providers and platform packages.
+- Outside this repository: `nuxt4-cms/docs/ARCHITECTURE_CONSOLIDATION_TM_ADMIN_SITE.md` (target architecture) and `nuxt4-cms/docs/blueprint/` (conversion blueprint, 2026-12-04).
+
+## 4. Documentation drift (verified in A0)
+
+Everything below must be treated as historical, not as current behavior.
+
+| Document | What it says | Source reality |
+|---|---|---|
+| `../migration/04-auth-permission-mapping.md` | `/api/auth/setup`, `/api/auth/register-portal`, `/api/auth/hub-callback`; `ADMIN_PASSCODE`, `TM_HUB_*`, `ENFORCE_WORKSPACE_AUTH` | None of these routes or variables exist. Only `/api/auth/{login,logout,me,refresh}`. `server/auth/guard.ts` always fails closed (`isWorkspaceAuthEnforced()` returns `true`) |
+| `../migration/03-data-model-inventory.md` | 23 Mongoose models | **32** models in `server/models/*.ts` |
+| `../migration/02-api-inventory.md` | Partial domain list | Missing `hr/*`, `quotations/*`, `shipping/*`, `redirects`, `seo/audit`, `ai/assist`, `analytics/dashboard`, `customer-segments`, `providers/*`, `system/{seed,migrate,snapshot}`, `v1/webhooks/shipping/[carrierCode]`, `v1/portal/my-quotations` |
+| `../migration/05-env-deployment-inventory.md` | `TM_HUB_*`, `ADMIN_PASSCODE`, `ENFORCE_WORKSPACE_AUTH`, `NEXT_PUBLIC_*` | Not referenced by code. `.env.example` declares 63 keys; code references 28 |
+| `../start/00-IMPLEMENTATION-OVERVIEW.md` | Authentication through TM Hub | Auth is internal and local; see `server/auth/session.ts` |
+| `scripts/verify-core.mjs` | Probes `/api/auth/setup`, `register-portal`, `hub-callback` | Those routes do not exist (the script also asserts they are absent from OpenAPI), so the script needs rework in A1 |
+| `../migration/03` vs `nuxt4-cms/docs/blueprint/02` | 23 models here, 44 models there | Both describe the predecessor; neither matches this repository |
+
+Rule: when documentation contradicts code, **code is the deployed reality** and documentation is history. Record both; never hide the conflict.
+
+## 5. Immutable rules
+
+1. **Standalone-first**: the application must start, authenticate, authorize, and run its business logic against its own MongoDB without TM Hub.
+2. **No mixed UI frameworks**: `@tuanmjnh/tm-ui` is Vue/Nuxt. Never import it into a React app; reuse design tokens and naming only.
+3. **Client/server boundary**: client code (`app/`, `components/`) must not import `@/server/*`, `mongoose`, or secrets. Gate: `pnpm run check:boundary`.
+4. **No demo data at runtime**: screens read and write through real `/api/*` endpoints and show explicit loading and empty states.
+5. **Authorization is enforced on the server**: hiding a menu or a control is not a security boundary.
+6. **Do not reintroduce `@tm/flow-server`** in any form as a required dependency.
+7. **No unapproved schema, auth, or dependency changes** outside an approved phase.
+
+## 6. Prohibitions for audit phases
+
+- No refactoring; no changes to schema, collection, or index; no changes to auth, session, or permissions.
+- No `seed*`, migration, purge, import, or export of the database; no writes of real data.
+- No dependency, lockfile, or package manager changes.
+- No deletion of files, routes, components, or legacy documents.
+- No claim that a feature is "complete" or "production-ready" without runtime evidence.
+- No secrets, connection strings, or customer data in documents or logs.
+
+## 7. Starting a task
+
+1. Read `MASTER.md` (this file) → the relevant state audit → the topical document.
+2. Read `AGENTS.md` before touching UI.
+3. Confirm branch, commit, and working tree; never overwrite uncommitted user changes.
+4. Locate the module owner, API, and model in `API_INVENTORY.md` or the state audits.
+5. Stay in scope. Out-of-scope findings go into the backlog, not into a drive-by fix.
+6. Before reporting completion, run `pnpm exec tsc --noEmit && pnpm run lint && pnpm run check:boundary`.
+7. Report: files changed, commands run with exit codes, and everything not verified.
+
+## 8. Program status
+
+| Phase | Content | Status |
+|---|---|---|
+| A0 | Baseline audit: metrics regenerated, gates run, inventories built, direction compared | **Done as an audit** |
+| A0+ | Quality gate: fix 34 type errors and 110 lint errors in `nuxt4-cms`, add CI | **Not started — blocking A1 under recommendation D7=A** |
+| A1 | Identity and authorization contract | Not started (needs D0–D2, D7) |
+| A2 | Module registry, ADRs, roadmap, agent rules | Not started |
+| A3 | Public DTO contracts for TM-Site | Not started |
+| A4 | TM-Site BFF and commerce journeys | Not started |
+| A5 | Hardening: tests, CI, observability, runbooks | Not started |
+
+The earlier five-phase plan recorded in `../start/` and the conversion blueprint in `nuxt4-cms/docs/blueprint/` predate the direction comparison. They remain readable history; they are not the active plan.
