@@ -23,8 +23,8 @@ function escapeRegex(value: string): string {
 
 /**
  * Authenticated Customer Portal self-service order history.
- * Strictly derives ownership from the verified Bearer session (email or linked customer code)
- * and never accepts client-supplied owner filters.
+ * Ownership resolves only from the verified session's account id or linked customer code
+ * (S-14, D1 = A) — never from the account email and never from a client-supplied filter.
  */
 export async function GET(req: NextRequest) {
   const requestId = getRequestId(req);
@@ -68,14 +68,9 @@ export async function GET(req: NextRequest) {
     const Customer = getCustomerModel(conn);
     const Order = getOrderModel(conn);
 
-    const matchClauses: Record<string, unknown>[] = [];
-    if (auth.user.email) {
-      matchClauses.push({
-        customerEmail: { $regex: `^${escapeRegex(auth.user.email)}$`, $options: 'i' },
-      });
-    }
-
-    // Resolve linked Customer record strictly from verified session hubUserId/email/code
+    // Resolve the customer strictly from the verified session: account id or linked code.
+    // The account email is never a key (S-14): matching it here let an account whose email
+    // equalled a customer's email read that customer's orders.
     const customerQuery: Record<string, unknown>[] = [];
     if (auth.user.id) {
       customerQuery.push({ hubUserId: auth.user.id });
@@ -83,20 +78,20 @@ export async function GET(req: NextRequest) {
     if (auth.user.linkedEntityCode) {
       customerQuery.push({ customerCode: auth.user.linkedEntityCode.toUpperCase() });
     }
-    if (auth.user.email) {
-      customerQuery.push({ email: auth.user.email.toLowerCase() });
-    }
 
-    if (customerQuery.length > 0) {
-      const customerDoc = await Customer.findOne({ $or: customerQuery }).lean();
-      if (customerDoc?.phone) {
-        matchClauses.push({ customerPhone: customerDoc.phone });
-      }
-      if (customerDoc?.email && customerDoc.email !== auth.user.email) {
-        matchClauses.push({
-          customerEmail: { $regex: `^${escapeRegex(customerDoc.email)}$`, $options: 'i' },
-        });
-      }
+    const customerDoc =
+      customerQuery.length > 0 ? await Customer.findOne({ $or: customerQuery }).lean() : null;
+
+    // Orders carry snapshot contact fields, so they are matched on the resolved customer's
+    // own phone/email — attributes of the identified customer, not lookup keys.
+    const matchClauses: Record<string, unknown>[] = [];
+    if (customerDoc?.phone) {
+      matchClauses.push({ customerPhone: customerDoc.phone });
+    }
+    if (customerDoc?.email) {
+      matchClauses.push({
+        customerEmail: { $regex: `^${escapeRegex(customerDoc.email)}$`, $options: 'i' },
+      });
     }
 
     if (matchClauses.length === 0) {

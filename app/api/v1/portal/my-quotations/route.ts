@@ -18,38 +18,35 @@ function escapeRegex(value: string): string {
 
 async function resolveOwnerClauses(
   conn: NonNullable<Awaited<ReturnType<typeof getMongoConnection>>>,
-  user: { id: string; email?: string; linkedEntityCode?: string }
+  user: { id: string; linkedEntityCode?: string }
 ): Promise<Record<string, unknown>[]> {
   const Customer = getCustomerModel(conn);
   const clauses: Record<string, unknown>[] = [];
 
-  if (user.id) {
-    clauses.push({ hubUserId: user.id });
-  }
-  if (user.email) {
-    clauses.push({
-      customerEmail: { $regex: `^${escapeRegex(user.email)}$`, $options: 'i' },
-    });
-  }
-
+  // Resolve the customer strictly from the verified session: account id or linked code.
+  // The account email is never a key (S-14): matching it let an account whose email
+  // equalled a customer's email read that customer's quotations.
   const customerQuery: Record<string, unknown>[] = [];
   if (user.id) customerQuery.push({ hubUserId: user.id });
   if (user.linkedEntityCode) {
     customerQuery.push({ customerCode: user.linkedEntityCode.toUpperCase() });
   }
-  if (user.email) customerQuery.push({ email: user.email.toLowerCase() });
 
-  if (customerQuery.length > 0) {
-    const customerDoc = await Customer.findOne({ $or: customerQuery }).lean();
-    if (customerDoc) {
-      clauses.push({ customerId: String(customerDoc._id) });
-      if (customerDoc.phone) clauses.push({ customerPhone: customerDoc.phone });
-      if (customerDoc.email) {
-        clauses.push({
-          customerEmail: { $regex: `^${escapeRegex(customerDoc.email)}$`, $options: 'i' },
-        });
-      }
-    }
+  if (customerQuery.length === 0) {
+    return clauses;
+  }
+
+  const customerDoc = await Customer.findOne({ $or: customerQuery }).lean();
+  if (!customerDoc) {
+    return clauses;
+  }
+
+  clauses.push({ customerId: String(customerDoc._id) });
+  if (customerDoc.phone) clauses.push({ customerPhone: customerDoc.phone });
+  if (customerDoc.email) {
+    clauses.push({
+      customerEmail: { $regex: `^${escapeRegex(customerDoc.email)}$`, $options: 'i' },
+    });
   }
 
   return clauses;
@@ -57,8 +54,8 @@ async function resolveOwnerClauses(
 
 /**
  * Authenticated Customer Portal self-service quotations.
- * Strictly scopes ownership to the verified session (hubUserId, email, linked customer)
- * and strips all internal profit/cost/internalNote fields via portalSafe: true.
+ * Ownership scopes to the verified session's account id or linked customer code only
+ * (S-14) and strips all internal profit/cost/internalNote fields via portalSafe: true.
  */
 export async function GET(req: NextRequest) {
   const requestId = getRequestId(req);

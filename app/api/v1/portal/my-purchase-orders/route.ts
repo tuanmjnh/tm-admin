@@ -20,8 +20,8 @@ function formatDate(d: Date | string | null | undefined): string {
 
 /**
  * Authenticated Supplier Portal self-service purchase order history.
- * Strictly resolves the supplier from the verified Bearer session (linkedEntityCode or email)
- * and never trusts client-supplied supplier identifiers.
+ * Resolves the supplier from the session's linked entity code only (S-14) and never
+ * trusts the account email or a client-supplied supplier identifier.
  */
 export async function GET(req: NextRequest) {
   const requestId = getRequestId(req);
@@ -65,12 +65,11 @@ export async function GET(req: NextRequest) {
     const Supplier = getSupplierModel(conn);
     const PurchaseOrder = getPurchaseOrderModel(conn);
 
+    // The account email is never a key (S-14): matching it let an account whose email
+    // equalled a supplier's email read that supplier's purchase orders.
     const supplierCriteria: Record<string, unknown>[] = [];
     if (auth.user.linkedEntityCode) {
       supplierCriteria.push({ supplierCode: auth.user.linkedEntityCode.toUpperCase() });
-    }
-    if (auth.user.email) {
-      supplierCriteria.push({ email: auth.user.email.toLowerCase() });
     }
 
     if (supplierCriteria.length === 0) {

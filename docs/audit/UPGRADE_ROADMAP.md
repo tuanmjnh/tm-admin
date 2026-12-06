@@ -48,12 +48,12 @@ Critical path: **A1 → A3 → A4 → A5**, with **`D4` → A2 registry** in par
 | A1-T6 | Fix `F-02`: `next` and `eslint-config-next` on the same major, so `eslint.ignoreDuringBuilds` can be removed | owner permission for a dependency change | `package.json` shows matching majors; `next.config.ts` no longer ignores ESLint; `pnpm run lint` exit 0 and `pnpm build` reports lint |
 | A1-T7 | Minimal runtime evidence for auth | a running server and MongoDB (local, no seed required if a bootstrap account exists) | Recorded requests with status codes: `GET /api/health` `200`; `POST /api/auth/login` valid `200` + cookie flags (`HttpOnly`, `SameSite`, `Secure` outside localhost); invalid credentials `401`; `GET /api/auth/me` with and without the token; `POST /api/auth/refresh`; `POST /api/auth/logout` then the same token rejected |
 | A1-T8 | Prove the fail-closed paths introduced in `b9c3f7c` | A1-T7 | Production build without `AUTH_SESSION_SECRET` fails to sign (recorded error, not a fallback); a revocation lookup against an unreachable MongoDB yields `401`, not acceptance |
-| A1-T9 | Close `S-14` (new): portal `my-*` routes match by `email` when `linkedEntityCode` is empty | — (`D1`/`D2` decided 2026-12-06) | Either the fallback is removed and the three routes documented, or it is kept and the risk is accepted in writing in [`API_SECURITY_AUDIT.md`](./API_SECURITY_AUDIT.md) |
+| A1-T9 | Close `S-14`: portal `my-*` routes match by `email` when `linkedEntityCode` is empty | — | **Done 2026-12-06** — the account email is no longer a lookup key in `my-orders`, `my-quotations` or `my-purchase-orders`; `S-14` marked fixed in [`API_SECURITY_AUDIT.md`](./API_SECURITY_AUDIT.md). `Not tested` at runtime |
 | A1-T10 | Give `Account.linkedEntityCode` an index | — (`D2` decided 2026-12-06) | Index declared on the model; the three portal queries shown to use it (`explain` on a real database, or an explicit `Not tested` note) |
 
 ### 3.2 Exit criteria
 
-- `D1`, `D2` recorded; `S-14` closed or accepted.
+- `D1`, `D2` recorded; `S-14` closed (2026-12-06).
 - `F-02` fixed, or explicitly deferred by the owner with the deferral recorded.
 - At least one live authentication round trip and the two fail-closed paths recorded in [`AUDIT_EXECUTION_LOG.md`](./AUDIT_EXECUTION_LOG.md).
 - Gate exit 0.
@@ -176,3 +176,4 @@ Critical path: **A1 → A3 → A4 → A5**, with **`D4` → A2 registry** in par
 | 2026-12-06 | `8763c60` | 9 ADRs written; A2 started; registry and `D4` still open |
 | 2026-12-06 | this commit | Roadmap and agent rules written; A2 documentation complete apart from the registry |
 | 2026-12-06 | this commit | `D1 = A` and `D2 = B` decided and recorded; A1-T5 done; A1-T9/A1-T10 unblocked |
+| 2026-12-06 | this commit | A1-T9 done: portal routes no longer resolve a business record by account email (`S-14` fixed) |

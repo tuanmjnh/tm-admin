@@ -106,19 +106,19 @@ Add a new ADR instead of editing an accepted one; when a decision changes, mark 
 
 **Context**: A portal account must resolve to exactly one customer or supplier. The models offer no foreign key between `accounts` and `customers`/`suppliers`.
 
-**Decision**: `Account.linkedEntityCode` (a plain string, uppercased on write) is matched against `Customer.customerCode` or `Supplier.supplierCode`. The three portal `my-*` routes fall back to matching the account email against the business record when the code is empty.
+**Decision**: `Account.linkedEntityCode` (a plain string, uppercased on write) is matched against `Customer.customerCode` or `Supplier.supplierCode`. The three portal `my-*` routes resolve the business record from the session account id or this code only; the account email is not a lookup key (`S-14`, removed 2026-12-06).
 
 **Consequences**:
 
 - Referential integrity is not enforced: an account can point at a code that does not exist, and `linkedEntityCode` has no index although every portal query filters on it.
 - Multiple accounts may share one code, which is what makes several supplier contacts possible without a `SupplierContact` collection (confirmed by `D2 = B`, 2026-12-06).
-- The email fallback means an account whose email equals a supplier's or customer's email can read that party's documents. Recorded as a finding; not fixed because it is an auth change outside an approved phase.
+- An early email fallback let an account whose email equalled a customer's or supplier's email read that party's documents. Removed on 2026-12-06 (`S-14`, A1-T9); the removal is `Partially verified` — read from source, not exercised against a running app.
 
 **Evidence**: `server/models/Account.ts`; `server/models/Customer.ts`; `server/models/Supplier.ts`; `app/api/v1/portal/my-{orders,quotations,purchase-orders}/route.ts`.
 
 **Resolved 2026-12-06**: `D1 = A` — a customer record needs no login, and no `Customer.userId` is introduced (the field does not exist; `hubUserId` is the optional link). `D2 = B` — several supplier contacts are several `Account` rows sharing one `linkedEntityCode`, with no `SupplierContact` collection.
 
-**Still open under this ADR**: the missing `linkedEntityCode` index (A1-T10) and the `email` fallback in the three portal routes (`S-14`, A1-T9). Both are follow-up work, not questions for the owner.
+**Still open under this ADR**: the missing `linkedEntityCode` index (A1-T10) — follow-up work, not a question for the owner.
 
 ---
 

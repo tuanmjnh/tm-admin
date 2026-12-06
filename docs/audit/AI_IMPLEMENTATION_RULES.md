@@ -95,7 +95,7 @@ pnpm exec tsc --noEmit && pnpm run lint && pnpm run check:boundary
 3. If the revocation store is unreachable, treat the session as revoked. Do not add a "fail open for availability" path.
 4. Authorization is server-side. The matrix comes from the account's `role` + `roleCodes` and the `roles` collection, cached 15 s; a role write must invalidate the cache (`S-12`).
 5. Sidebar visibility (`lib/adminRbac.ts`) and API guards read the same module/action constants. When they disagree, the API is correct and the UI is the bug (`F-09` is a known case).
-6. Portal accounts resolve to a business record through `Account.linkedEntityCode` matched against `Customer.customerCode` / `Supplier.supplierCode` (ADR-006). Do not add a new `email`-based match: the existing fallback is a recorded risk (`S-14`).
+6. Portal accounts resolve to a business record through the session account id or `Account.linkedEntityCode` matched against `Customer.customerCode` / `Supplier.supplierCode` (ADR-006). Never make the account email a lookup key: that fallback was removed on 2026-12-06 (`S-14`, A1-T9) and must not come back.
 
 ## 9. Data rules
 

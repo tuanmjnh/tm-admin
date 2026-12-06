@@ -376,3 +376,37 @@ Both decisions were recorded from source. The wording in `OWNER_DECISIONS.md` fo
 - Documentation only: no app start, no HTTP request, no MongoDB connection, no `pnpm test`, no build, no index created.
 - `S-14` and A1-T10 are unblocked, not done: the `email` fallback and the missing `linkedEntityCode` index are unchanged in code.
 - `F-02`, the runtime auth evidence gap and `D3`–`D5` are unchanged.
+
+## Entry 010 — 2026-12-06 — A1-T9: portal `my-*` routes stop resolving by account email
+
+### Work done
+
+| File | Change |
+|---|---|
+| `app/api/v1/portal/my-orders/route.ts` | Customer resolution uses only `hubUserId = session.id` or `customerCode = linkedEntityCode`; the account-email clause and the `email = session.email` clause on `Customer` are gone. Orders are still matched on the resolved customer's own `phone`/`email` snapshot, because `Order` stores no customer id |
+| `app/api/v1/portal/my-quotations/route.ts` | `resolveOwnerClauses` takes `{ id, linkedEntityCode }`; both session-email clauses removed (the direct `customerEmail` clause and `{ email }` in the `Customer` query). No `Customer` match now yields no clauses, so `GET` returns an empty list and `POST` returns 404 |
+| `app/api/v1/portal/my-purchase-orders/route.ts` | Supplier criteria come from `linkedEntityCode` only; the `{ email }` criterion removed |
+| `docs/audit/API_SECURITY_AUDIT.md` | **S-14** added to the findings table as fixed, and the §3.2 portal bullet rewritten to describe id/code resolution |
+| `docs/audit/ARCHITECTURE_DECISIONS.md` | ADR-006 decision text, the email-fallback consequence and the "still open" note updated — the fallback is no longer current behaviour |
+| `docs/audit/AI_IMPLEMENTATION_RULES.md` | Portal rule 6 forbids reintroducing an email lookup key |
+| `docs/audit/UPGRADE_ROADMAP.md` | A1-T9 done; A1 exit criterion updated; status log row added |
+| `docs/audit/MASTER.md` | §8 A1 line: `S-14` fixed; the `linkedEntityCode` index and runtime evidence still open |
+
+### Behaviour change
+
+An account with `role: 'customer'`/`'supplier'` and an empty `linkedEntityCode`, whose only link was a matching email, now receives nothing (orders/quotations: empty list; supplier POs: empty list; quotation actions: 404). That is the intended fail-closed outcome of `S-14` and `D1 = A`/`D2 = B`, not a regression to fix by adding a match.
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `pnpm exec tsc --noEmit` | 0 | no output |
+| `pnpm run lint` | 0 | no output |
+| `pnpm run check:boundary` | 0 | 111 files, 0 violations |
+
+### Limitations
+
+- **Not tested**: no portal request was executed. No account without `linkedEntityCode` was signed in, so the empty-result and 404 paths are read from source, not observed.
+- **Not tested**: the `hubUserId` path, which is kept as the account-id link and is not part of `S-14`.
+- No database was read, so it is `Unknown` whether production accounts currently rely on the email fallback; if they do, they lose portal access until `linkedEntityCode` is set.
+- A1-T10 (the `linkedEntityCode` index) is still open.

@@ -90,7 +90,7 @@ Role documents are cached in process for **15 s** (`RBAC_CACHE_TTL_MS`), invalid
 - `requireRootUser` guards `system/seed` and `system/snapshot` and the destructive branch of `products/bulk`.
 - `requirePermission` guards `accounts/*` and `system/maintenance|migrate`.
 - `requireAdminOrServiceKey` guards the three `/api/v1/service/*` routes (`X-Service-Key` ≥ 16 chars, SHA-256 digest compared with `timingSafeEqual`) **or** a `root`/`admin` session.
-- `/api/v1/portal/*` uses `requireAuthenticatedUser` and then filters by the **authenticated** identity (`email` / `hubUserId` / `linkedEntityCode` / `customerCode`) — never by a client-supplied id. Verified in `my-orders`, and the same shape in `my-purchase-orders` / `my-quotations`.
+- `/api/v1/portal/*` uses `requireAuthenticatedUser` and then resolves the business record from the **session account id** (`Customer.hubUserId`) or the **linked code** (`Account.linkedEntityCode` → `Customer.customerCode` / `Supplier.supplierCode`) — never from the account email (**S-14**, fixed 2026-12-06) and never from a client-supplied id. Documents are then matched on the resolved customer's own `phone`/`email` snapshot, which is an attribute of the identified customer, not a lookup key. Verified in `my-orders`, and the same shape in `my-purchase-orders` / `my-quotations`.
 
 ### 3.3 Routes without a workspace guard
 
@@ -171,6 +171,7 @@ Limitation: state is per Node process. With several instances or a serverless de
 | S-11 | **Low** | `getAuthenticatedUser()` (synchronous, **skips persistent revocation**) is still exported; a future caller would bypass the DB revocation check | `server/auth/session.ts`; no call site existed | **Fixed** 2026-12-06 — export removed |
 | S-12 | **Low** | `staff` permission matrix comes from `roles`, but `resetUserPermissions`-style revocation is only cache-deep (15 s) — a demotion takes up to 15 s per process, longer across instances | `RBAC_CACHE_TTL_MS` | Verified |
 | S-13 | **Low** | `next.config.ts` sets `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy` but no `Content-Security-Policy`, no `Strict-Transport-Security` and no frame-ancestors/`X-Frame-Options`, so embedding and most XSS payload classes are unmitigated at the header layer | `next.config.ts` `headers()` | Verified |
+| S-14 | **Medium** | Portal `my-orders` / `my-quotations` / `my-purchase-orders` matched the business record by the **session account's email** when `linkedEntityCode` was empty, so an account whose email equalled a customer's or supplier's email could read that party's orders, quotations or purchase orders | `app/api/v1/portal/my-{orders,quotations,purchase-orders}/route.ts` | **Fixed** 2026-12-06: resolution uses only the session account id (`hubUserId`) or `linkedEntityCode`; the account email is no longer a key. `Not tested` at runtime — no portal request was executed |
 
 Cross-reference: **R-05** (notifications are workspace-wide) and **R-10** (PII unencrypted) in [DATABASE_AUDIT.md](./DATABASE_AUDIT.md) are also security-relevant.
 
