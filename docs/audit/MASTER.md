@@ -45,8 +45,8 @@ An admin workspace for a multi-channel retail business: CMS/website content, cat
 | [../deployment/RUNBOOK.md](../deployment/RUNBOOK.md) | Install, build/start, probes, seeding, secret rotation, incident playbooks, rollback | Current (A1, `Not tested` runtime) |
 | [../TESTING.md](../TESTING.md) | The static gate, the 25-case live smoke test and its coverage gaps, manual pre-ship checks | Current (A1) |
 | [ARCHITECTURE_DECISIONS.md](./ARCHITECTURE_DECISIONS.md) | 9 ADRs: Next-first, standalone identity, MongoDB as system of record, client boundary, server-side RBAC, code-string portal binding, encrypted provider secrets, fail-closed auth, Node runtime | Current (A2, partial: `D4` ADR pending) |
-| `UPGRADE_ROADMAP.md` | Phases with tasks and acceptance criteria | Not created (A2) |
-| `AI_IMPLEMENTATION_RULES.md` | Mandatory rules for agents implementing after A0 | Not created (A2) |
+| [UPGRADE_ROADMAP.md](./UPGRADE_ROADMAP.md) | A1–A5 tasks with acceptance criteria, decision gates, backlog, verification protocol | Current (A2) |
+| [AI_IMPLEMENTATION_RULES.md](./AI_IMPLEMENTATION_RULES.md) | Mandatory rules for agents implementing after A0: read order, forbidden actions, gate, evidence, API/data/UI/portal rules | Current (A2) |
 
 Source material outside this set (read when needed):
 
@@ -111,7 +111,7 @@ Rule: when documentation contradicts code, **code is the deployed reality** and 
 | A0 | Baseline audit: metrics regenerated, gates run, inventories built, direction compared | **Done as an audit** |
 | A0+ | Quality gate: fix 34 type errors and 110 lint errors in `nuxt4-cms`, add CI | **Done 2026-12-06** — `pnpm run lint` exit 0, `pnpm run typecheck` exit 0, `.github/workflows/ci.yml` added |
 | A1 | Identity and authorization contract | **In progress** — `DATABASE_AUDIT.md`, `API_SECURITY_AUDIT.md`, `architecture/AUTH_AND_RBAC.md`, `ENVIRONMENT.md` written; `F-01`, `F-03`, `F-04`, `S-02` fixed. Identity/schema decisions `D1`, `D2` still open |
-| A2 | Module registry, ADRs, roadmap, agent rules | **Started** — 9 ADRs in `ARCHITECTURE_DECISIONS.md`; module registry waits on `D4`, roadmap and agent rules not written |
+| A2 | Module registry, ADRs, roadmap, agent rules | **In progress** — 9 ADRs, `UPGRADE_ROADMAP.md`, `AI_IMPLEMENTATION_RULES.md` written; module registry and its ADR wait on `D4`; `F-08`, `F-09`, `F-10` open |
 | A3 | Public DTO contracts for TM-Site | Not started |
 | A4 | TM-Site BFF and commerce journeys | Not started |
 | A5 | Hardening: tests, CI, observability, runbooks | Not started |

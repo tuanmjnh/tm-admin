@@ -314,3 +314,31 @@ A1 moved from reading to repair. Four findings were closed in source, the supers
 - `scripts/verify-core.mjs` was edited but **not run**: it needs `TEST_BASE_URL` pointing at a live server with MongoDB.
 - `MONGODB_DB`-only-in-seed and the 29/27 variable split were measured with `grep`; no `.env` file was read and no deployed environment was inspected.
 - `docs/migration/00`, `01`, `02`, `03`, `05`, `06` still drift; only `04` was in scope here.
+
+## Entry 008 — 2026-12-06 — A2 documentation: roadmap and agent rules
+
+### Work done
+
+| File | Change |
+|---|---|
+| `docs/audit/UPGRADE_ROADMAP.md` | **New.** A1–A5 with stable task ids, per-task acceptance criteria and blockers; phase map with entry/exit criteria; backlog for every finding not owned by a phase task (`S-01`…`S-13`, `R-01`, `R-05`…`R-08`, `R-10`); decision gates; verification protocol; status log |
+| `docs/audit/AI_IMPLEMENTATION_RULES.md` | **New.** Read order, scope discipline, forbidden actions, the gate, evidence labelling, client/server boundary, API route rules, auth rules, data rules, UI rules, documentation rules, commit rules, pre-completion checklist |
+| `docs/audit/MASTER.md` | §3 links both new documents; §8 A2 moved from `Started` to `In progress` with the registry still waiting on `D4` |
+| `docs/README.md` | `audit/` folder row lists the two new documents |
+
+Both documents were derived from source and the existing audit set: `AGENTS.md`, `MASTER.md` §5–§6, `MODULE_SPECS.md`, `TESTING.md`, `ARCHITECTURE_DECISIONS.md` and the finding tables. `next.config.ts` was read to confirm `eslint.ignoreDuringBuilds: true` (the basis of `F-02`'s "a green build proves nothing about lint").
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `pnpm exec tsc --noEmit` | 0 | no output |
+| `pnpm run lint` | 0 | no output |
+| `pnpm run check:boundary` | 0 | 111 files, 0 violations |
+
+### Limitations
+
+- Documentation only: no app start, no HTTP request, no MongoDB connection, no `pnpm test`, no build.
+- Every acceptance criterion in `UPGRADE_ROADMAP.md` is unproven by construction — the file defines what proof would look like, it does not supply it.
+- `D1`–`D5`, `F-02` and the runtime evidence gap are unchanged.
+- Entries 008 onward are the only record of the rounds after Entry 007; the intermediate commits (`9f1ca8e`, `c458bf4`, `8763c60`) are documented in their own commit messages and in the documents they changed, not in separate log entries.
