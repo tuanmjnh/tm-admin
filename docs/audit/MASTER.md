@@ -1,6 +1,7 @@
 # MASTER — TM-Admin Audit and Implementation Entrypoint
 
 > Entry point for every AI agent and engineer working on TM-Admin.
+> The whole documentation set is self-contained: see [`../README.md`](../README.md) for the map of every document kept in this repository.
 > Read this file first, then the topical documents listed in §3.
 > Audit baselines: `tm-admin` @ `f972cf2c0ae9f70c2542079cc504d383e024ce4c` and `nuxt4-cms` @ `fabe4aa4124d91ce03e1d77db9f0da8c71dd5e3f`, both audited 2026-12-05.
 > This folder is the single home of the audit set, kept in `tm-admin` for working convenience. The canonical copy of the Nuxt audit used to live in `nuxt4-cms/docs/audit/`; that copy was removed and replaced with a pointer to this folder.
@@ -49,7 +50,8 @@ Source material outside this set (read when needed):
 - `../migration/*.md` — older migration set (23 models, TM Hub SSO, first-run setup). **Out of sync with source**; see §4.
 - `../api/public-api-contract.md`, `../api/service-api-contract.md` — public and service API contracts.
 - `../integration/app-managed-providers.md`, `../integration/tm-platform-packages.md` — providers and platform packages.
-- Outside this repository: `nuxt4-cms/docs/ARCHITECTURE_CONSOLIDATION_TM_ADMIN_SITE.md` (target architecture) and `nuxt4-cms/docs/blueprint/` (conversion blueprint, 2026-12-04).
+- [`../reference/nuxt4-cms/`](../reference/nuxt4-cms/) — in-repository snapshot of the `nuxt4-cms` docs (commit `f2192f9`, copied 2026-12-06): `ARCHITECTURE.md`, `ARCHITECTURE_CONSOLIDATION_TM_ADMIN_SITE.md` (target architecture), `API_REFERENCE.md`, `AUTH_SESSIONS.md`, `ENVIRONMENT.md`, `PWA.md`, `blueprint/00`…`06` (conversion blueprint, 2026-12-04) and every `modules/*.md`. No sibling checkout is needed to read them; see [`../README.md`](../README.md) for the full map.
+- [`../README.md`](../README.md) — portable documentation map: reading order, status of every document, and portability rules.
 
 ## 4. Documentation drift (verified in A0)
 
