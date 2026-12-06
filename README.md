@@ -14,6 +14,7 @@ Hệ thống quản trị doanh nghiệp, thương mại đa kênh, nội dung �
 - [Kiểm thử & Kiểm tra chất lượng](#kiểm-thử--kiểm-tra-chất-lượng)
 - [Hệ thống API](#hệ-thống-api)
 - [Bảo mật & Phân quyền (Root vs Admin)](#bảo-mật--phân-quyền-root-vs-admin)
+- [Tài liệu kỹ thuật & Kiến trúc](#tài-liệu-kỹ-thuật--kiến-trúc)
 - [Giấy phép (License)](#giấy-phép-license)
 
 ---
@@ -141,9 +142,9 @@ Toàn bộ khóa bí mật chỉ được đọc ở phía server; **không** d�
 | `TM_TENANT_CODE` | Tùy chọn | Mã tenant hiện tại (mặc định: `default`). |
 | `TM_SITE_ALLOWED_ORIGINS` | Tùy chọn | Danh sách origin được phép gọi CORS (phân cách bằng dấu phẩy). |
 | `MONGODB_URI` | Có | Connection string MongoDB / MongoDB Atlas. |
-| `MONGODB_DB_NAME` | Có | Tên database MongoDB (mặc định: `tm-admin`). |
+| `MONGODB_DB_NAME` | Tùy chọn | Tên database MongoDB (nếu bỏ trống sẽ lấy từ `MONGODB_URI`). |
 | `MONGODB_AUTH_SOURCE` | Tùy chọn | Database xác thực MongoDB (mặc định: `admin`). |
-| `AUTH_SESSION_SECRET` | Khuyến nghị | Khóa ký phiên đăng nhập (>= 32 ký tự trên production). |
+| `AUTH_SESSION_SECRET` | **Bắt buộc trên production** | Khóa ký phiên đăng nhập (>= 32 ký tự trên production; fail-closed nếu thiếu). |
 | `TM_PROVIDER_SECRET_KEY` | Khuyến nghị | Khóa mã hóa AES-256-GCM cho API Key nhà cung cấp lưu trong MongoDB. |
 | `TM_ADMIN_SERVICE_KEY` | Tùy chọn | Khóa xác thực header `X-Service-Key` cho `/api/v1/service/*`. |
 | `SEED_ROOT_EMAIL`, `SEED_ROOT_USERNAME`, `SEED_ROOT_NAME`, `SEED_ROOT_PASSWORD` | Khi chạy Seed | Thông tin tài khoản `root` khởi tạo qua CLI (để trống mật khẩu sẽ tự sinh mật khẩu mạnh). |
@@ -186,6 +187,18 @@ Toàn bộ khóa bí mật chỉ được đọc ở phía server; **không** d�
   - Mật khẩu băm bằng `crypto.scryptSync` và đối chiếu thời gian hằng số (`crypto.timingSafeEqual`).
   - Nội dung Rich Text được lọc sạch qua `lib/sanitizeHtml.ts`.
   - Tài khoản `root` hoạt động cuối cùng luôn được bảo vệ khỏi việc vô hiệu hóa hoặc xóa.
+
+---
+
+## Tài liệu kỹ thuật & Kiến trúc
+
+Điểm vào duy nhất cho toàn bộ tài liệu dự án là [`docs/README.md`](docs/README.md) (bộ tài liệu tự khép kín, không cần checkout ngoài):
+
+- **Quy chuẩn & điểm vào AI/Dev**: [`AGENTS.md`](AGENTS.md), [`docs/audit/MASTER.md`](docs/audit/MASTER.md), [`docs/audit/AI_IMPLEMENTATION_RULES.md`](docs/audit/AI_IMPLEMENTATION_RULES.md).
+- **Quyết định & Lộ trình**: [`docs/audit/OWNER_DECISIONS.md`](docs/audit/OWNER_DECISIONS.md) (`D0 = B` Next-first, `D1 = A`, `D2 = B`, `D6 = A`, `D7 = A`), [`docs/audit/ARCHITECTURE_DECISIONS.md`](docs/audit/ARCHITECTURE_DECISIONS.md) (9 ADRs), [`docs/audit/UPGRADE_ROADMAP.md`](docs/audit/UPGRADE_ROADMAP.md).
+- **Kiểm toán & Hợp đồng kiến trúc**: [`docs/audit/DATABASE_AUDIT.md`](docs/audit/DATABASE_AUDIT.md), [`docs/audit/API_SECURITY_AUDIT.md`](docs/audit/API_SECURITY_AUDIT.md), [`docs/audit/API_INVENTORY.md`](docs/audit/API_INVENTORY.md), [`docs/architecture/AUTH_AND_RBAC.md`](docs/architecture/AUTH_AND_RBAC.md), [`docs/architecture/MODULE_SPECS.md`](docs/architecture/MODULE_SPECS.md), [`docs/architecture/UI_ARCHITECTURE_GUIDE.md`](docs/architecture/UI_ARCHITECTURE_GUIDE.md).
+- **Môi trường, Kiểm thử & Vận hành**: [`docs/ENVIRONMENT.md`](docs/ENVIRONMENT.md), [`docs/TESTING.md`](docs/TESTING.md), [`docs/deployment/RUNBOOK.md`](docs/deployment/RUNBOOK.md).
+- **Tài liệu tham chiếu `nuxt4-cms` (chỉ đọc)**: [`docs/reference/README.md`](docs/reference/README.md) và `docs/reference/nuxt4-cms/`.
 
 ---
 

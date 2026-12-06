@@ -3,7 +3,7 @@
 > Scope: how `tm-admin` authenticates a request and authorises it, as implemented in this repository.
 > Basis: source reading on 2026-12-06, `tm-admin` @ `b9c3f7c`, plus the dead-export cleanup of the same day. No app, database, or HTTP request was exercised; every statement is `Verified` against source unless labelled otherwise.
 > Supersedes the authentication sections of `../migration/04-auth-permission-mapping.md` (which described a TM-Hub SSO design that does not exist).
-> Related: [`../audit/API_SECURITY_AUDIT.md`](../audit/API_SECURITY_AUDIT.md) (findings `S-01`…`S-13`), [`../ENVIRONMENT.md`](../ENVIRONMENT.md) (variables), [`../../server/auth/session.ts`](../../server/auth/session.ts), [`../../server/auth/guard.ts`](../../server/auth/guard.ts), [`../../server/policies/permissions.ts`](../../server/policies/permissions.ts).
+> Related: [`../audit/API_SECURITY_AUDIT.md`](../audit/API_SECURITY_AUDIT.md) (findings `S-01`…`S-14`), [`../ENVIRONMENT.md`](../ENVIRONMENT.md) (variables), [`../../server/auth/session.ts`](../../server/auth/session.ts), [`../../server/auth/guard.ts`](../../server/auth/guard.ts), [`../../server/policies/permissions.ts`](../../server/policies/permissions.ts).
 
 ## 1. Model in one paragraph
 

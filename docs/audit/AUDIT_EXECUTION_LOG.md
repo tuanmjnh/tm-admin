@@ -440,3 +440,34 @@ An account with `role: 'customer'`/`'supplier'` and an empty `linkedEntityCode`,
 - **Not tested**: no database was opened, so `listIndexes` was never called and it is `Unknown` whether `accounts.linkedEntityCode_1` exists in the live deployment.
 - **Not tested**: no `explain()` was run on the three portal queries, so their use of the index is `Inferred`. If the index is absent, those queries still work — they just scan.
 - **Inferred**: index creation relies on Mongoose `autoIndex`, which `server/db/mongodb.ts` does not set to `false`; a deployment that disables it at the driver/URI level would need the index created manually.
+
+---
+
+## Entry 012 — 2026-12-06 — Sync AI entry points and close small doc drift in `tm-admin`
+
+### Work done
+
+| File | Change |
+|---|---|
+| `AGENTS.md` | Updated the mandatory reading list at the top so AI agents read `docs/README.md`, `docs/audit/{MASTER,AI_IMPLEMENTATION_RULES,OWNER_DECISIONS,ARCHITECTURE_DECISIONS,UPGRADE_ROADMAP,DATABASE_AUDIT,API_SECURITY_AUDIT,API_INVENTORY}.md`, `docs/architecture/{AUTH_AND_RBAC,MODULE_SPECS,UI_ARCHITECTURE_GUIDE}.md`, `docs/{ENVIRONMENT,TESTING}.md`, `docs/deployment/RUNBOOK.md`, and `docs/reference/README.md` (`docs/reference/nuxt4-cms/`) rather than starting from the historical `docs/start/00-IMPLEMENTATION-OVERVIEW.md`; added §5 notes for Node runtime, fail-closed standalone auth and portal `linkedEntityCode` scoping (`S-14`/`A1-T9`/`A1-T10`) |
+| `README.md` | Added a `Tài liệu kỹ thuật & Kiến trúc` section linking the authoritative `docs/` set; updated `AUTH_SESSION_SECRET` (required in production, fail-closed) and `MONGODB_DB_NAME` (optional, falls back to URI) to match `docs/ENVIRONMENT.md` |
+| `docs/README.md` | Updated consolidated baseline commit from `b1d933d` to `58dd58b`; added portability rule 5 warning agents not to read the pre-consolidation root `nuxt4-cms/` directory instead of `docs/reference/nuxt4-cms/` |
+| `docs/audit/MASTER.md` | Updated `API_SECURITY_AUDIT.md` summary in §3 (`S-01`…`S-14`, noting fixed `S-02`/`S-11`/`S-14`) and noted in §3 outside-sources that the root `nuxt4-cms/` folder is superseded by `docs/reference/nuxt4-cms/` |
+| `docs/audit/AI_IMPLEMENTATION_RULES.md` | Updated §4 boundary file baseline (`58dd58b`) and §9.2 to reflect that `Account.linkedEntityCode` was indexed in `A1-T10` (`58dd58b`), with `explain()` on a live database still `Not tested` |
+| `docs/audit/UPGRADE_ROADMAP.md` | Updated basis and §2 phase map to `58dd58b` (`A1` notes `S-14`/`A1-T9` and `A1-T10`), and replaced `"this commit"` placeholders in §11 status log with `d094433`, `c95cf68`, `ee16223`, `58dd58b` |
+| `docs/architecture/AUTH_AND_RBAC.md` | Updated header cross-reference from `S-01`…`S-13` to `S-01`…`S-14` |
+| `docs/reference/README.md` | Clarified that `nuxt4-cms/audit/README.md` inside the snapshot keeps `nuxt4-cms`'s pre-`D0 = B` wording while `docs/audit/OWNER_DECISIONS.md` is authoritative, and that root `nuxt4-cms/` is superseded by `docs/reference/nuxt4-cms/` |
+| `docs/audit/AUDIT_EXECUTION_LOG.md` | This entry |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `pnpm exec tsc --noEmit` | 0 | no output |
+| `pnpm run lint` | 0 | no output |
+| `pnpm run check:boundary` | 0 | 111 files, 0 violations |
+
+### Limitations
+
+- Documentation only: `nuxt4-cms` (`D:\Applications\nuxt4-cms`) was not edited (`D6 = A`).
+- No app start, no `pnpm build`, no `pnpm test`, no database connection, and no `explain()` was executed; runtime behaviour remains `Not tested`.

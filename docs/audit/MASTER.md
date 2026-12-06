@@ -38,7 +38,7 @@ An admin workspace for a multi-channel retail business: CMS/website content, cat
 | [OWNER_DECISIONS.md](./OWNER_DECISIONS.md) | Decisions `D0`…`D7` with options; `D0 = B` makes `tm-admin` the working repository | `D0`, `D1`, `D2`, `D6`, `D7` decided; `D3`–`D5` open |
 | [AUDIT_EXECUTION_LOG.md](./AUDIT_EXECUTION_LOG.md) | Every command run, exit code, and what was deliberately not run | Updated per run |
 | [DATABASE_AUDIT.md](./DATABASE_AUDIT.md) | 32 models, collections, indexes, invariants, data risks `R-01`…`R-10` | Current (A1) |
-| [API_SECURITY_AUDIT.md](./API_SECURITY_AUDIT.md) | Auth, session, RBAC, rate limits, provider secrets, severity backlog `S-01`…`S-13` | Current (A1) |
+| [API_SECURITY_AUDIT.md](./API_SECURITY_AUDIT.md) | Auth, session, RBAC, rate limits, provider secrets, severity backlog `S-01`…`S-14` (`S-02`, `S-11`, `S-14` fixed) | Current (A1) |
 | [../architecture/AUTH_AND_RBAC.md](../architecture/AUTH_AND_RBAC.md) | The implemented auth contract: four routes, token, revocation, roles, guards, rate limits, gaps | Current (A1) |
 | [../architecture/MODULE_SPECS.md](../architecture/MODULE_SPECS.md) | Screen inventory: 9 pages, 27 view files, tab↔view↔capability↔API mapping, states, unrouted panels | Current (A1) |
 | [../ENVIRONMENT.md](../ENVIRONMENT.md) | Every environment variable: read by code, declared only, and failure modes | Current (A1) |
@@ -56,7 +56,7 @@ Source material outside this set (read when needed):
 - `../migration/*.md` — older migration set (23 models, TM Hub SSO, first-run setup). **Out of sync with source**; see §4.
 - `../api/public-api-contract.md`, `../api/service-api-contract.md` — public and service API contracts.
 - `../integration/app-managed-providers.md`, `../integration/tm-platform-packages.md` — providers and platform packages.
-- [`../reference/nuxt4-cms/`](../reference/nuxt4-cms/) — in-repository snapshot of the `nuxt4-cms` docs (commit `f2192f9`, copied 2026-12-06): `ARCHITECTURE.md`, `ARCHITECTURE_CONSOLIDATION_TM_ADMIN_SITE.md` (target architecture), `API_REFERENCE.md`, `AUTH_SESSIONS.md`, `ENVIRONMENT.md`, `PWA.md`, `blueprint/00`…`06` (conversion blueprint, 2026-12-04) and every `modules/*.md`. No sibling checkout is needed to read them; see [`../README.md`](../README.md) for the full map.
+- [`../reference/nuxt4-cms/`](../reference/nuxt4-cms/) — in-repository snapshot of the `nuxt4-cms` docs (commit `f2192f9`, copied 2026-12-06): `ARCHITECTURE.md`, `ARCHITECTURE_CONSOLIDATION_TM_ADMIN_SITE.md` (target architecture), `API_REFERENCE.md`, `AUTH_SESSIONS.md`, `ENVIRONMENT.md`, `PWA.md`, `blueprint/00`…`06` (conversion blueprint, 2026-12-04) and every `modules/*.md`. No sibling checkout is needed to read them; see [`../README.md`](../README.md) for the full map. (The older `../../nuxt4-cms/` folder at the repository root is a pre-consolidation copy superseded by `../reference/nuxt4-cms/`.)
 - [`../README.md`](../README.md) — portable documentation map: reading order, status of every document, and portability rules.
 
 ## 4. Documentation drift (verified in A0)

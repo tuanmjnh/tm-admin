@@ -1,10 +1,22 @@
 # AGENTS.md — Quy chuẩn bắt buộc cho dự án TM-Admin
 
-Mọi AI coding agent và lập trình viên khi làm việc trên `tm-admin` **BẮT BUỘC** tuân thủ đầy đủ kiến trúc UI, tái sử dụng component, danh sách `GridList`, Form, Overlays và ranh giới Client/Server được quy định trong tài liệu này và:
+Mọi AI coding agent và lập trình viên khi làm việc trên `tm-admin` **BẮT BUỘC** tuân thủ đầy đủ kiến trúc, quy tắc thực thi, hợp đồng API/Auth/Data và ranh giới Client/Server trong bộ tài liệu chính thức của dự án.
 
-- [docs/architecture/UI_ARCHITECTURE_GUIDE.md](docs/architecture/UI_ARCHITECTURE_GUIDE.md)
-- [docs/integration/app-managed-providers.md](docs/integration/app-managed-providers.md)
-- [docs/start/00-IMPLEMENTATION-OVERVIEW.md](docs/start/00-IMPLEMENTATION-OVERVIEW.md)
+### Thứ tự đọc bắt buộc trước khi sửa code
+
+1. [docs/README.md](docs/README.md) — Bản đồ toàn bộ bộ tài liệu tự khép kín (`tm-admin` là repo làm việc chính theo quyết định `D0 = B` Next-first; `nuxt4-cms` chỉ là tham chiếu read-only theo `D6 = A`).
+2. [docs/audit/MASTER.md](docs/audit/MASTER.md) — Điểm vào chương trình (phase `A0`–`A5`), 7 quy tắc bất biến (§5) và bảng tài liệu đã lệch (§4).
+3. [docs/audit/AI_IMPLEMENTATION_RULES.md](docs/audit/AI_IMPLEMENTATION_RULES.md) — Quy tắc bắt buộc cho AI agent: kỷ luật phạm vi, điều cấm (§3), gate kiểm tra (§4), nhãn bằng chứng (§5), quy tắc API/Auth/Data/UI/Docs/Commit.
+4. [docs/audit/OWNER_DECISIONS.md](docs/audit/OWNER_DECISIONS.md) & [docs/audit/ARCHITECTURE_DECISIONS.md](docs/audit/ARCHITECTURE_DECISIONS.md) — Các quyết định đã chốt (`D0 = B`, `D1 = A`, `D2 = B`, `D6 = A`, `D7 = A`), các cổng quyết định đang mở (`D3`–`D5`) và 9 ADR (`ADR-001`–`ADR-009`).
+5. [docs/audit/UPGRADE_ROADMAP.md](docs/audit/UPGRADE_ROADMAP.md) — Lộ trình từng task `A1`–`A5`, tiêu chí nghiệm thu và backlog findings (`F-*`, `S-*`, `R-*`).
+6. Tài liệu kỹ thuật & kiểm toán chuyên đề theo vùng cần sửa:
+   - Bảo mật & dữ liệu: [docs/audit/DATABASE_AUDIT.md](docs/audit/DATABASE_AUDIT.md), [docs/audit/API_SECURITY_AUDIT.md](docs/audit/API_SECURITY_AUDIT.md), [docs/audit/API_INVENTORY.md](docs/audit/API_INVENTORY.md).
+   - Kiến trúc ứng dụng: [docs/architecture/AUTH_AND_RBAC.md](docs/architecture/AUTH_AND_RBAC.md), [docs/architecture/MODULE_SPECS.md](docs/architecture/MODULE_SPECS.md), [docs/architecture/UI_ARCHITECTURE_GUIDE.md](docs/architecture/UI_ARCHITECTURE_GUIDE.md).
+   - Môi trường, kiểm thử & vận hành: [docs/ENVIRONMENT.md](docs/ENVIRONMENT.md), [docs/TESTING.md](docs/TESTING.md), [docs/deployment/RUNBOOK.md](docs/deployment/RUNBOOK.md), [docs/deployment/tenant-deployment.md](docs/deployment/tenant-deployment.md).
+   - Tích hợp & hợp đồng dữ liệu: [docs/integration/app-managed-providers.md](docs/integration/app-managed-providers.md), [docs/integration/tm-platform-packages.md](docs/integration/tm-platform-packages.md), [docs/data/company-brand-contract.md](docs/data/company-brand-contract.md), [docs/data/content-contract.md](docs/data/content-contract.md).
+7. Tài liệu tham chiếu domain của `nuxt4-cms` (chỉ đọc): [docs/reference/README.md](docs/reference/README.md) và `docs/reference/nuxt4-cms/` (bao gồm `ARCHITECTURE.md`, `ARCHITECTURE_CONSOLIDATION_TM_ADMIN_SITE.md`, `blueprint/00`–`06` và `modules/*.md`). **Không** chỉnh sửa bất kỳ file nào trong repo `nuxt4-cms`, và **không** đọc nhầm bản sao cũ `nuxt4-cms/` ở thư mục gốc.
+
+> **Lưu ý tài liệu lịch sử:** `docs/migration/*` và `docs/start/*` (bao gồm [docs/start/00-IMPLEMENTATION-OVERVIEW.md](docs/start/00-IMPLEMENTATION-OVERVIEW.md)) là tài liệu lịch sử và lệch một phần so với code hiện tại (ngoại trừ `migration/04` và phần auth của `start/00` đã được viết lại theo standalone auth). Khi tài liệu mâu thuẫn với source code, **source code là sự thật hiện hành**.
 
 ---
 
@@ -74,8 +86,13 @@ Mọi AI coding agent và lập trình viên khi làm việc trên `tm-admin` **
 1. **Dữ liệu thật từ MongoDB (Không dùng Demo Data trong runtime)**:
    - Không khởi tạo state nghiệp vụ bằng dữ liệu giả `INITIAL_*`. Mọi màn hình đọc/ghi trực tiếp qua `/api/*` tới MongoDB (`sen-tuan`), hiển thị trạng thái loading/empty rõ ràng.
    - Các serializer ở backend phải tương thích an toàn với dữ liệu thực tế (ví dụ dữ liệu kế thừa từ `nuxt4-cms` trong `sen-tuan`).
-2. **Ranh giới Client / Server**:
-   - Client (`app/`, `components/`) tuyệt đối không import `@/server/*`, `mongoose` hoặc secrets.
+2. **Ranh giới Client / Server & Runtime**:
+   - Client (`app/` trừ `app/api/`, `components/`, `lib/`) tuyệt đối không import `@/server/*`, `mongoose`, `node:crypto` hoặc đọc secrets.
    - Không đặt `output: 'standalone'` hoặc `transpilePackages: ['motion']` trong `next.config.ts`.
-3. **Kiểm tra bắt buộc sau mỗi lần sửa**:
-   - Chạy `pnpm exec tsc --noEmit && pnpm run lint && pnpm run check:boundary` và đảm bảo thoát với code `0`, 0 lỗi, 0 cảnh báo.
+   - Mọi API route handler khai báo `export const runtime = 'nodejs'`, kiểm tra guard phân quyền trước khi đọc body (`requireWorkspacePermission`, `requirePermission`, `requireRootUser`, `requireAdminOrServiceKey`, `requireAuthenticatedUser`), và không bao giờ trả nguyên Mongoose document ra response công khai.
+3. **Auth standalone & Portal fail-closed**:
+   - Hệ thống dùng standalone auth nội bộ (4 routes `/api/auth/{login,logout,me,refresh}`), production bắt buộc có `AUTH_SESSION_SECRET` (>= 32 ký tự, fail-closed nếu thiếu) và `revoked_sessions` fail-closed khi lỗi DB.
+   - Các portal route (`/api/v1/portal/my-*`) chỉ resolve bản ghi khách hàng/nhà cung cấp qua session account id (`hubUserId`) hoặc `Account.linkedEntityCode` (đã có index không duy nhất theo `D2 = B`); tuyệt đối không fallback tìm theo `email` tài khoản.
+4. **Kiểm tra bắt buộc sau mỗi lần sửa**:
+   - Chạy `pnpm exec tsc --noEmit && pnpm run lint && pnpm run check:boundary` và đảm bảo thoát với code `0`, 0 lỗi, 0 vi phạm boundary (khôi phục `tsconfig.tsbuildinfo` nếu `tsc` làm thay đổi ngoài ý muốn).
+   - Cập nhật [docs/audit/AUDIT_EXECUTION_LOG.md](docs/audit/AUDIT_EXECUTION_LOG.md) và các bảng trạng thái liên quan theo quy định trong [docs/audit/AI_IMPLEMENTATION_RULES.md](docs/audit/AI_IMPLEMENTATION_RULES.md).

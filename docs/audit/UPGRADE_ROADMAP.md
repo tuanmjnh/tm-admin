@@ -1,7 +1,7 @@
 # Upgrade Roadmap
 
 > The active plan for `tm-admin`, derived from the phase map in [`MASTER.md`](./MASTER.md) §8 and the findings in [`TM_ADMIN_STATE_AUDIT.md`](./TM_ADMIN_STATE_AUDIT.md), [`API_SECURITY_AUDIT.md`](./API_SECURITY_AUDIT.md) and [`DATABASE_AUDIT.md`](./DATABASE_AUDIT.md).
-> Basis: `tm-admin` `8763c60`, read 2026-12-06. Nothing here was executed against a running app, a database or an API; every acceptance criterion is written so that a future run can prove it.
+> Basis: `tm-admin` `58dd58b`, read 2026-12-06. Nothing here was executed against a running app, a database or an API; every acceptance criterion is written so that a future run can prove it.
 > Companion documents: [`ARCHITECTURE_DECISIONS.md`](./ARCHITECTURE_DECISIONS.md) (what must not change), [`AI_IMPLEMENTATION_RULES.md`](./AI_IMPLEMENTATION_RULES.md) (how to change it), [`../TESTING.md`](../TESTING.md) (how to prove it), [`../deployment/RUNBOOK.md`](../deployment/RUNBOOK.md) (how to operate it).
 
 ## 1. How to read this roadmap
@@ -24,11 +24,11 @@ Rules of the road:
 
 ## 2. Phase map
 
-| Phase | Outcome | Status at `8763c60` | Entry condition | Exit criteria |
+| Phase | Outcome | Status at `58dd58b` | Entry condition | Exit criteria |
 |---|---|---|---|---|
 | A0 | Baseline audit and direction | **Done as an audit** | — | Audits written, direction chosen |
 | A0+ | Gate green in the working repository | **Done** (`tsc`/`lint`/`boundary` exit 0; no CI) | — | Gate green locally |
-| A1 | Identity and authorization contract | **In progress** — 4 documents written, `F-01`/`F-03`/`F-04`/`S-02` fixed, `D1`/`D2` recorded; no runtime evidence | — (`D1`/`D2` decided 2026-12-06) | §3 exit criteria |
+| A1 | Identity and authorization contract | **In progress** — 4 documents written, `F-01`/`F-03`/`F-04`/`S-02`/`S-14` fixed, `Account.linkedEntityCode` indexed (`A1-T10`), `D1`/`D2` recorded; `F-02` and runtime evidence (`A1-T7`/`A1-T8`) still open | — (`D1`/`D2` decided 2026-12-06) | §3 exit criteria |
 | A2 | ADRs, roadmap, agent rules, module registry | **In progress** — 9 ADRs, roadmap (this file), agent rules; registry blocked | `D4` for the registry only | §4 exit criteria |
 | A3 | Public DTO contract for TM-Site | **Not started** | `D3`, `D5`, A1 | §5 exit criteria |
 | A4 | TM-Site BFF and commerce journeys | **Not started** | A3 | §6 exit criteria |
@@ -174,7 +174,7 @@ Critical path: **A1 → A3 → A4 → A5**, with **`D4` → A2 registry** in par
 | Date | Commit | Change |
 |---|---|---|
 | 2026-12-06 | `8763c60` | 9 ADRs written; A2 started; registry and `D4` still open |
-| 2026-12-06 | this commit | Roadmap and agent rules written; A2 documentation complete apart from the registry |
-| 2026-12-06 | this commit | `D1 = A` and `D2 = B` decided and recorded; A1-T5 done; A1-T9/A1-T10 unblocked |
-| 2026-12-06 | this commit | A1-T9 done: portal routes no longer resolve a business record by account email (`S-14` fixed) |
-| 2026-12-06 | this commit | A1-T10 done: `accounts.linkedEntityCode` indexed (non-unique); index use and creation not verified on a live database |
+| 2026-12-06 | `d094433` | Roadmap and agent rules written; A2 documentation complete apart from the registry |
+| 2026-12-06 | `c95cf68` | `D1 = A` and `D2 = B` decided and recorded; A1-T5 done; A1-T9/A1-T10 unblocked |
+| 2026-12-06 | `ee16223` | A1-T9 done: portal routes no longer resolve a business record by account email (`S-14` fixed) |
+| 2026-12-06 | `58dd58b` | A1-T10 done: `accounts.linkedEntityCode` indexed (non-unique); index use and creation not verified on a live database |

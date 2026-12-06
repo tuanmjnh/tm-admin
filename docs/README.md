@@ -4,7 +4,7 @@
 > referenced here lives inside `tm-admin/docs/`, so a clone of this repository is
 > self-sufficient: no sibling checkout, no absolute drive path, no private notes.
 >
-> Last consolidated: 2026-12-06 (`tm-admin` `b1d933d`, `nuxt4-cms` snapshot `f2192f9`).
+> Last consolidated: 2026-12-06 (`tm-admin` `58dd58b`, `nuxt4-cms` snapshot `f2192f9`).
 
 ## 1. Read in this order
 
@@ -52,4 +52,5 @@ recommendation that the decision overrode.
 2. Do not add machine-specific paths (`D:\...`, `C:\Users\...`). Name the repository instead, for example `nuxt4-cms/app/components`.
 3. Source references for `nuxt4-cms` code (`app/...`, `server/...`) are valid only where that repository is checked out; the documentation snapshot does not include source.
 4. Edit `nuxt4-cms` documents in `nuxt4-cms` and re-copy them here with the command in [`reference/README.md`](reference/README.md); do not edit the snapshot in place.
-5. Keep secrets out of every file here: no `.env` values, connection strings, tokens or customer records.
+5. Do not read the pre-consolidation `../nuxt4-cms/` directory at the repository root: it predates the snapshot consolidation (`ARCHITECTURE_CONSOLIDATION_TM_ADMIN_SITE.md`, `audit/README.md`, `AGENTS.md` and the `D0 = B` `INDEX.md` are missing there). Use [`reference/nuxt4-cms/`](reference/nuxt4-cms/) as the single in-repo reference copy.
+6. Keep secrets out of every file here: no `.env` values, connection strings, tokens or customer records.

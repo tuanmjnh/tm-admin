@@ -54,7 +54,7 @@ Run before reporting any change:
 pnpm exec tsc --noEmit && pnpm run lint && pnpm run check:boundary
 ```
 
-- All three must exit `0`; boundary must report `0` violations across the scanned files (111 at `8763c60`).
+- All three must exit `0`; boundary must report `0` violations across the scanned files (111 at `58dd58b`).
 - `check:all` runs the same three; either form is acceptable, but report the command you ran.
 - `tsc` may rewrite the tracked `tsconfig.tsbuildinfo`; restore it if the file was unchanged before.
 - A `git commit --no-verify`-style skip of the gate is a failed task, not a shortcut.
@@ -100,7 +100,7 @@ pnpm exec tsc --noEmit && pnpm run lint && pnpm run check:boundary
 ## 9. Data rules
 
 1. One system of record: MongoDB. No cache, queue or second store is authoritative (ADR-003). There is no service layer, so a rule shared by two routes must be extracted deliberately.
-2. Indexes: every new query path that filters or sorts at scale needs an index declared on the model, and `DATABASE_AUDIT.md` updated. `Account.linkedEntityCode` is the open example.
+2. Indexes: every new query path that filters or sorts at scale needs an index declared on the model, and `DATABASE_AUDIT.md` updated. `Account.linkedEntityCode` gained its non-unique index in `A1-T10` (`58dd58b`); `explain()` verification on a live database remains `Not tested`.
 3. Money: the codebase mixes integer minor units and plain numbers (`R-06`). Copy the convention of the module you are editing; do not introduce a third one.
 4. Soft delete is inconsistent (`R-08`). Follow the collection's existing behaviour; do not add a new `isDeleted` field without a written decision.
 5. Denormalised counters (`Customer.totalSpent`, `Product.stock`, `Supplier.debtBalance`, `Role.memberCount`) have no reconciliation job (`R-04`). If you change a counter, update every writer and note the gap.
