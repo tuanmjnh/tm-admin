@@ -15,6 +15,7 @@
 | 3 | [`audit/OWNER_DECISIONS.md`](audit/OWNER_DECISIONS.md) | Decisions `D0`…`D7`; `D0 = B` makes `tm-admin` the working repository. |
 | 4 | [`reference/nuxt4-cms/ARCHITECTURE.md`](reference/nuxt4-cms/ARCHITECTURE.md) | Runtime, layers, data flows of the reference repository. |
 | 5 | The module document for the domain you are implementing, in [`reference/nuxt4-cms/modules/`](reference/nuxt4-cms/modules/). | Domain rules to consult; this repository is where they are implemented. |
+| 6 | [`TM-SITE-BUILD-SPEC.md`](TM-SITE-BUILD-SPEC.md) | Target blueprint for the separate TM-Site Next.js storefront, including the API boundary, reusable shadcn/ui architecture, SEO and Light/Dark design system. |
 
 ## 2. What each folder holds
 
@@ -29,6 +30,7 @@
 | `api/` | Historical | `public-api-contract.md`, `service-api-contract.md` |
 | `integration/` | Authoritative | `app-managed-providers.md`, `tm-platform-packages.md` |
 | `data/` | Authoritative | `content-contract.md`, `company-brand-contract.md` |
+| [`TM-SITE-BUILD-SPEC.md`](TM-SITE-BUILD-SPEC.md) | **Target specification** | Separate TM-Site storefront architecture, Next.js/React/shadcn/ui stack, Linear Flat Glassmorphism + Bento UI, API integration boundary, SEO, phases and AI-agent rules. Not evidence that the Site APIs are implemented. |
 | `deployment/` | Authoritative | `tenant-deployment.md`, `RUNBOOK.md` (install, probes, seeding, secret rotation, incidents, rollback) |
 | [`TESTING.md`](TESTING.md) | **Authoritative for `tm-admin`** | The static gate, the 25-case live smoke test, what it proves, coverage gaps, manual pre-ship checks |
 | `migration/` | **Partly out of sync** | `00`…`06` migration inventory; `04` was rewritten to the verified standalone auth contract on 2026-12-06, the rest still drift — see `audit/MASTER.md` §4 |
