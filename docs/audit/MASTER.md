@@ -14,7 +14,7 @@
 
 **Direction decided: Nuxt-first.** The owner accepted `D0 = A` and `D7 = A` on 2026-12-05 (see [OWNER_DECISIONS.md](./OWNER_DECISIONS.md)). `nuxt4-cms` is TM-Admin and the system of record; this repository is a read-only donor, and port work into it is frozen except the four artifacts listed in [DIRECTION_COMPARISON.md](./DIRECTION_COMPARISON.md) §5. `D1`–`D6` remain open.
 
-`Verified`: this repository passes `tsc --noEmit`, `eslint .`, and `check:boundary`; `nuxt4-cms` fails lint (110 errors) and typecheck (34 errors). Neither repository has automated tests or CI.
+`Verified` (2026-12-06): this repository passes `tsc --noEmit`, `eslint .`, and `check:boundary`; `nuxt4-cms` now passes `pnpm run lint` and `pnpm run typecheck` and has a CI workflow (`.github/workflows/ci.yml`). Neither repository has automated tests.
 
 ## 2. What this application is
 

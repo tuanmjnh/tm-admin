@@ -23,10 +23,10 @@ The two directions are mutually exclusive for planning purposes: they define dif
 | Business service layer | **29** services + 3 modules | **none**; logic inside route handlers | `ls server/services`, `find app/api -name route.ts` |
 | Pages / views | 94 pages, 201 components, 68 composables, 23 stores | 9 `page.tsx`, 27 views, monolith shell | `find` counts; `AdminWorkspace.tsx` 3,035 lines |
 | Source size (`server` + frontend) | 67,035 lines (`.ts` + `.vue`) | 46,567 lines in top-level `app` + `components` `.tsx` | `wc -l` |
-| Typecheck | **FAIL** — 34 errors, exit 2 | **PASS** — exit 0 | `pnpm run typecheck` vs `pnpm exec tsc --noEmit` |
-| Lint | **FAIL** — 110 errors, exit 1 | **PASS** — exit 0 | `pnpm run lint` in both |
+| Typecheck | **PASS** — exit 0 since 2026-12-06 (was 34 errors at audit time) | **PASS** — exit 0 | `pnpm run typecheck` vs `pnpm exec tsc --noEmit` |
+| Lint | **PASS** — exit 0 since 2026-12-06 (was 110 errors at audit time) | **PASS** — exit 0 | `pnpm run lint` in both |
 | Architecture boundary check | not configured | **PASS** — 111 files, 0 violations | `pnpm run check:boundary` |
-| Tests / CI | 0 tests, no CI | 0 tests, no CI | both repos |
+| Tests / CI | 0 tests, CI added 2026-12-06 | 0 tests, no CI | both repos |
 | Auth model | JWT access + refresh, `UserSession` device rows, TOTP (`otplib`), passkeys (`@simplewebauthn/server`), centralized RBAC by route path | scrypt + HMAC bearer, `RevokedSession`, TM-Hub SSO adapter, 14×5 RBAC, per-route guards (68 call sites) | middleware vs `server/auth/*` |
 | Authorization failure mode | fail-closed for known prefixes, **fail-open** for unknown paths | fail-closed per route, **fail-open** for routes without a guard | `1.auth.ts` prefix test vs guard call sites |
 | Rich text | real TipTap (`@tiptap/vue-3 3.32`) | custom `contentEditable` + `execCommand`, regex sanitizer | dependencies; blueprint §2 |

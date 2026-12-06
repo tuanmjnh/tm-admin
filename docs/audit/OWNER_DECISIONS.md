@@ -97,7 +97,7 @@ Consequences accepted: A1 is blocked until `pnpm run typecheck` and `pnpm run li
 ```
 
 
-`nuxt4-cms` currently fails typecheck (34 errors) and lint (110 errors), with no tests and no CI.
+At decision time `nuxt4-cms` failed typecheck (34 errors) and lint (110 errors), with no tests and no CI. Status 2026-12-06: both gates exit 0 locally and `.github/workflows/ci.yml` exists; there are still no automated tests.
 
 - Option A (recommended): fix `N-01`/`N-02` and add a CI job that runs typecheck + lint before A1 starts.
 - Option B: proceed to A1 with the gate red and repair later.

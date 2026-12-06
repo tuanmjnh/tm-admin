@@ -114,6 +114,8 @@ Consequences worth recording:
 
 ## 6. Quality baseline (red)
 
+> Snapshot at `fabe4aa`. Status 2026-12-06: `N-01` and `N-02` are resolved — `pnpm run lint` and `pnpm run typecheck` both exit 0, and `.github/workflows/ci.yml` runs them. `N-03` (no automated tests) is still open. See `AUDIT_EXECUTION_LOG.md` Entry 004.
+
 | Gate | Command | Result |
 |---|---|---|
 | Lint | `pnpm run lint` (`eslint .`) | **FAIL** — exit 1, 110 errors, 0 warnings |
