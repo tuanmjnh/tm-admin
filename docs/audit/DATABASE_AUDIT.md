@@ -3,6 +3,7 @@
 > Scope: `server/models/*.ts` and the raw-collection access in `server/db/`, `app/api/`, `lib/`.
 > Method: static reading only (no database connection, no write, no migration, no seed).
 > Baseline: `tm-admin` @ `86d4157` (audit baseline `f972cf2`), read 2026-12-06.
+> Changed after the baseline: `accounts.linkedEntityCode` gained a non-unique index on 2026-12-06 (`A1-T10`).
 > Related: [TM_ADMIN_STATE_AUDIT.md](./TM_ADMIN_STATE_AUDIT.md), [API_SECURITY_AUDIT.md](./API_SECURITY_AUDIT.md), [MASTER.md](./MASTER.md).
 
 Labels used: **Verified** (read directly in source), **Partially verified** (source read, runtime behaviour not exercised), **Inferred** (concluded from code shape), **Unknown** / **Not tested**.
@@ -35,7 +36,7 @@ Two facts drive everything below:
 
 | Model / collection | Key fields | Indexes | Notes |
 |---|---|---|---|
-| `Account` / `accounts` | `email` (lowercase), `username?`, `displayName`, `passwordHash`, `role` (`root\|admin\|staff\|customer\|supplier`), `roleCodes[]`, `linkedEntityCode`, `active`, `lastLoginAt` | unique `email`; unique sparse `username` | No `isDeleted`; deactivation is `active: false`. `passwordHash` is scrypt (`server/auth/password.ts`) |
+| `Account` / `accounts` | `email` (lowercase), `username?`, `displayName`, `passwordHash`, `role` (`root\|admin\|staff\|customer\|supplier`), `roleCodes[]`, `linkedEntityCode`, `active`, `lastLoginAt` | unique `email`; unique sparse `username`; `linkedEntityCode` (non-unique, added 2026-12-06 — `A1-T10`) | No `isDeleted`; deactivation is `active: false`. `passwordHash` is scrypt (`server/auth/password.ts`). The `linkedEntityCode` index is deliberately non-unique — several accounts may share one code (`D2 = B`) — and every account created without a code stores `''`, so that value has one large but small-key index entry. `Not tested`: no `explain()` was run against a live database |
 | `Role` / `roles` | `code` (lowercase), `name`, `description`, `isSystem`, `memberCount`, `permissions` (`Map<string, string[]>`) | unique `code` | `memberCount` is stored, not derived — it can drift from `accounts.roleCodes` |
 | `RevokedSession` / `revoked_sessions` | `jti`, `expiresAt`, `revokedBy`, `reason` | unique `jti`; TTL on `expiresAt` (`expireAfterSeconds: 0`) | TTL monitor runs about once per minute, so an expired marker can outlive its token briefly (harmless) |
 | `AuditLog` / `audit_logs` | `module` (7-value enum), `action`, `summary`, `actor`, `targetCode`, `severity` | `createdAt: -1`; `{module, createdAt: -1}`; `module` single-field | `actor` defaults to a person's name string, not an account id — not joinable to `accounts` |
@@ -129,6 +130,7 @@ Consequence: deleting a `Product`, `Customer` or `Supplier` leaves orphaned stri
 | Slug uniqueness per locale for products and posts | unique sparse slug index | Verified (schema) |
 | Slug uniqueness for static pages | **not enforced** (non-unique index) | Verified |
 | Session revocation is durable | `revoked_sessions` + TTL, checked before every guarded request | Verified (code path) |
+| A portal account resolves its business record by an indexed code | `accounts.linkedEntityCode` index (`A1-T10`) | Verified (schema); index use by the portal queries is **Not tested** |
 | Audit trail on mutations | `AuditLog.create` in shipping webhook, orders, finance, products | Partially verified — many mutation routes write no audit row |
 
 ---
@@ -168,3 +170,4 @@ None of the above is done in this audit; no schema, index, migration or data was
 - **Not tested**: no document counts, no orphan counts, no duplicate detection on non-unique slugs/phones/urls.
 - **Inferred**: the `accounts` collection name is Mongoose's default pluralisation of `Account` (no explicit `collection:` option).
 - **Not tested**: TTL behaviour, because it depends on the server's TTL monitor interval.
+- **Not tested**: the `accounts.linkedEntityCode` index declared on 2026-12-06 (`A1-T10`) was not confirmed on a live database and no `explain()` was run on the three portal queries, so whether MongoDB actually uses it is `Inferred`. The declaration is `Verified` in `server/models/Account.ts`; creation depends on Mongoose `autoIndex`, which `server/db/mongodb.ts` does not disable.

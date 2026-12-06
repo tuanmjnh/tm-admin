@@ -44,7 +44,9 @@ const AccountSchema = new Schema<AccountDoc>(
       type: [String],
       default: [],
     },
-    linkedEntityCode: { type: String, default: '', trim: true },
+    // Portal accounts resolve their business record through this code (ADR-006, A1-T10).
+    // Non-unique: several accounts may point at one supplier/customer (D2 = B).
+    linkedEntityCode: { type: String, default: '', trim: true, index: true },
     active: { type: Boolean, default: true },
     lastLoginAt: { type: Date },
   },

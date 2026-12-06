@@ -118,7 +118,7 @@ Add a new ADR instead of editing an accepted one; when a decision changes, mark 
 
 **Resolved 2026-12-06**: `D1 = A` — a customer record needs no login, and no `Customer.userId` is introduced (the field does not exist; `hubUserId` is the optional link). `D2 = B` — several supplier contacts are several `Account` rows sharing one `linkedEntityCode`, with no `SupplierContact` collection.
 
-**Still open under this ADR**: the missing `linkedEntityCode` index (A1-T10) — follow-up work, not a question for the owner.
+**Nothing is open under this ADR**: the email fallback was removed (`S-14`, A1-T9) and `accounts.linkedEntityCode` is indexed (`A1-T10`) as of 2026-12-06. Both changes are `Verified` in source and `Not tested` at runtime; the index was not confirmed with `explain()` on a live database.
 
 ---
 

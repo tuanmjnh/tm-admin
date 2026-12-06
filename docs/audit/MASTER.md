@@ -110,7 +110,7 @@ Rule: when documentation contradicts code, **code is the deployed reality** and 
 |---|---|---|
 | A0 | Baseline audit: metrics regenerated, gates run, inventories built, direction compared | **Done as an audit** |
 | A0+ | Quality gate: fix 34 type errors and 110 lint errors in `nuxt4-cms`, add CI | **Done 2026-12-06** — `pnpm run lint` exit 0, `pnpm run typecheck` exit 0, `.github/workflows/ci.yml` added |
-| A1 | Identity and authorization contract | **In progress** — `DATABASE_AUDIT.md`, `API_SECURITY_AUDIT.md`, `architecture/AUTH_AND_RBAC.md`, `ENVIRONMENT.md` written; `F-01`, `F-03`, `F-04`, `S-02` fixed. `D1 = A` and `D2 = B` recorded 2026-12-06; `S-14` (portal email fallback) fixed 2026-12-06; the `linkedEntityCode` index and all runtime auth evidence still open |
+| A1 | Identity and authorization contract | **In progress** — `DATABASE_AUDIT.md`, `API_SECURITY_AUDIT.md`, `architecture/AUTH_AND_RBAC.md`, `ENVIRONMENT.md` written; `F-01`, `F-03`, `F-04`, `S-02` fixed. `D1 = A` and `D2 = B` recorded 2026-12-06; `S-14` (portal email fallback) fixed 2026-12-06 and `linkedEntityCode` indexed 2026-12-06 (no `explain` run); all runtime auth evidence still open |
 | A2 | Module registry, ADRs, roadmap, agent rules | **In progress** — 9 ADRs, `UPGRADE_ROADMAP.md`, `AI_IMPLEMENTATION_RULES.md` written; module registry and its ADR wait on `D4`; `F-08`, `F-09`, `F-10` open |
 | A3 | Public DTO contracts for TM-Site | Not started |
 | A4 | TM-Site BFF and commerce journeys | Not started |

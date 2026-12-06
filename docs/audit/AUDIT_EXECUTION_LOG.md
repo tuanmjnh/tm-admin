@@ -410,3 +410,33 @@ An account with `role: 'customer'`/`'supplier'` and an empty `linkedEntityCode`,
 - **Not tested**: the `hubUserId` path, which is kept as the account-id link and is not part of `S-14`.
 - No database was read, so it is `Unknown` whether production accounts currently rely on the email fallback; if they do, they lose portal access until `linkedEntityCode` is set.
 - A1-T10 (the `linkedEntityCode` index) is still open.
+
+## Entry 011 — 2026-12-06 — A1-T10: `accounts.linkedEntityCode` indexed
+
+### Work done
+
+| File | Change |
+|---|---|
+| `server/models/Account.ts` | `linkedEntityCode` gains `index: true` (non-unique) with a comment naming ADR-006, A1-T10 and `D2 = B` |
+| `docs/audit/DATABASE_AUDIT.md` | `Account` index cell now lists `linkedEntityCode`; an invariant row for the indexed portal lookup; a baseline change note; two new `Not tested` limitations |
+| `docs/audit/UPGRADE_ROADMAP.md` | A1-T10 done; A1 exit criterion updated; status log row added |
+| `docs/audit/ARCHITECTURE_DECISIONS.md` | ADR-006 closes with no open follow-up |
+| `docs/audit/MASTER.md` | §8 A1 line |
+
+### Why non-unique
+
+`D2 = B` allows several accounts to share one `linkedEntityCode` (one supplier, several contacts), so a unique index would break account creation. `sparse` was rejected: `linkedEntityCode` has `default: ''`, and a sparse index still indexes empty strings, so it saves nothing.
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `pnpm exec tsc --noEmit` | 0 | no output |
+| `pnpm run lint` | 0 | no output |
+| `pnpm run check:boundary` | 0 | 111 files, 0 violations |
+
+### Limitations
+
+- **Not tested**: no database was opened, so `listIndexes` was never called and it is `Unknown` whether `accounts.linkedEntityCode_1` exists in the live deployment.
+- **Not tested**: no `explain()` was run on the three portal queries, so their use of the index is `Inferred`. If the index is absent, those queries still work — they just scan.
+- **Inferred**: index creation relies on Mongoose `autoIndex`, which `server/db/mongodb.ts` does not set to `false`; a deployment that disables it at the driver/URI level would need the index created manually.
