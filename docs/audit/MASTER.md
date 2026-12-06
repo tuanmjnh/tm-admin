@@ -40,6 +40,7 @@ An admin workspace for a multi-channel retail business: CMS/website content, cat
 | [DATABASE_AUDIT.md](./DATABASE_AUDIT.md) | 32 models, collections, indexes, invariants, data risks `R-01`…`R-10` | Current (A1) |
 | [API_SECURITY_AUDIT.md](./API_SECURITY_AUDIT.md) | Auth, session, RBAC, rate limits, provider secrets, severity backlog `S-01`…`S-13` | Current (A1) |
 | [../architecture/AUTH_AND_RBAC.md](../architecture/AUTH_AND_RBAC.md) | The implemented auth contract: four routes, token, revocation, roles, guards, rate limits, gaps | Current (A1) |
+| [../architecture/MODULE_SPECS.md](../architecture/MODULE_SPECS.md) | Screen inventory: 9 pages, 27 view files, tab↔view↔capability↔API mapping, states, unrouted panels | Current (A1) |
 | [../ENVIRONMENT.md](../ENVIRONMENT.md) | Every environment variable: read by code, declared only, and failure modes | Current (A1) |
 | `ARCHITECTURE_DECISIONS.md` | ADRs: standalone-first, auth boundary, site boundary, DB ownership | Not created (A2) |
 | `UPGRADE_ROADMAP.md` | Phases with tasks and acceptance criteria | Not created (A2) |
@@ -62,7 +63,7 @@ Everything below must be treated as historical, not as current behavior.
 
 | Document | What it says | Source reality |
 |---|---|---|
-| `../migration/04-auth-permission-mapping.md` | `/api/auth/setup`, `/api/auth/register-portal`, `/api/auth/hub-callback`; `ADMIN_PASSCODE`, `TM_HUB_*`, `ENFORCE_WORKSPACE_AUTH` | None of these routes or variables exist. Only `/api/auth/{login,logout,me,refresh}`. `server/auth/guard.ts` always fails closed (`isWorkspaceAuthEnforced()` returns `true`). **Fixed 2026-12-06**: rewritten to the verified standalone contract |
+| `../migration/04-auth-permission-mapping.md` | `/api/auth/setup`, `/api/auth/register-portal`, `/api/auth/hub-callback`; `ADMIN_PASSCODE`, `TM_HUB_*`, `ENFORCE_WORKSPACE_AUTH` | None of these routes or variables exist. Only `/api/auth/{login,logout,me,refresh}`. `server/auth/guard.ts` always fails closed and has no bypass flag. **Fixed 2026-12-06**: rewritten to the verified standalone contract |
 | `../migration/03-data-model-inventory.md` | 23 Mongoose models | **32** models in `server/models/*.ts` |
 | `../migration/02-api-inventory.md` | Partial domain list | Missing `hr/*`, `quotations/*`, `shipping/*`, `redirects`, `seo/audit`, `ai/assist`, `analytics/dashboard`, `customer-segments`, `providers/*`, `system/{seed,migrate,snapshot}`, `v1/webhooks/shipping/[carrierCode]`, `v1/portal/my-quotations` |
 | `../migration/05-env-deployment-inventory.md` | `TM_HUB_*`, `ADMIN_PASSCODE`, `ENFORCE_WORKSPACE_AUTH`, `NEXT_PUBLIC_*` | Not referenced by code. `.env.example` declares 65 keys; code references 28 |

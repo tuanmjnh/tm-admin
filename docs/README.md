@@ -24,6 +24,7 @@
 | `reference/nuxt4-cms/` | **Snapshot, read-only** | Full documentation of the reference repository (`nuxt4-cms`): architecture, API reference, auth, environment, deployment, PWA, blueprint `00`…`06`, all module docs, its `AGENTS.md` | [`reference/README.md`](reference/README.md) records provenance and how to refresh |
 | `architecture/UI_ARCHITECTURE_GUIDE.md` | **Authoritative for `tm-admin`** | Component inventory, `GridList`, desktop/mobile context menus, tokens |
 | `architecture/AUTH_AND_RBAC.md` | **Authoritative for `tm-admin`** | The implemented auth contract: four routes, session token, revocation, roles, guards, rate limits, gaps |
+| `architecture/MODULE_SPECS.md` | **Authoritative for `tm-admin`** | Every screen: 9 pages, 27 view files, route↔tab↔view mapping, tab capability vs API module, loading/empty states, unrouted panels |
 | [`ENVIRONMENT.md`](ENVIRONMENT.md) | **Authoritative for `tm-admin`** | Every environment variable: read by code, declared only, failure modes, secret policy |
 | `api/` | Historical | `public-api-contract.md`, `service-api-contract.md` |
 | `integration/` | Authoritative | `app-managed-providers.md`, `tm-platform-packages.md` |

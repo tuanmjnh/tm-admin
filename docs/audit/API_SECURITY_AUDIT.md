@@ -28,7 +28,7 @@ Labels: **Verified** (read in source), **Partially verified** (source read, not 
 | Security headers | `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`; **no CSP, HSTS or frame-ancestors** | Verified |
 | Automated security tests | none | Verified |
 
-The security model is **standalone and fail-closed**: it does not depend on TM Hub, and `isWorkspaceAuthEnforced()` returns `true` unconditionally (`server/auth/guard.ts`), so there is no unauthenticated preview path.
+The security model is **standalone and fail-closed**: it does not depend on TM Hub, and its guards deny by default with no bypass or preview flag (`server/auth/guard.ts`), so there is no unauthenticated preview path.
 
 ---
 
@@ -168,7 +168,7 @@ Limitation: state is per Node process. With several instances or a serverless de
 | S-08 | **Medium** | Public order/supplier lookup authenticates with `orderCode` + **last 4 phone digits**: a 10 000-combination space at 20 req/min per IP is enumerable over time | `v1/public/orders/lookup`, `v1/public/supplier/orders` | Partially verified |
 | S-09 | **Low-Medium** | The audit trail is incomplete: `AuditLog` rows are written by some mutations (orders, finance, shipping webhook, products) but not uniformly across the 68 guarded routes | `getAuditLogModel` usage grep | Partially verified |
 | S-10 | **Low-Medium** | `AuditLog.actor` is a display-name string, not an account id, so entries cannot be reliably attributed or joined | `server/models/AuditLog.ts` | Verified |
-| S-11 | **Low** | `getAuthenticatedUser()` (synchronous, **skips persistent revocation**) is still exported; a future caller would bypass the DB revocation check | `server/auth/session.ts:314`; no current call site | Verified |
+| S-11 | **Low** | `getAuthenticatedUser()` (synchronous, **skips persistent revocation**) is still exported; a future caller would bypass the DB revocation check | `server/auth/session.ts`; no call site existed | **Fixed** 2026-12-06 — export removed |
 | S-12 | **Low** | `staff` permission matrix comes from `roles`, but `resetUserPermissions`-style revocation is only cache-deep (15 s) — a demotion takes up to 15 s per process, longer across instances | `RBAC_CACHE_TTL_MS` | Verified |
 | S-13 | **Low** | `next.config.ts` sets `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy` but no `Content-Security-Policy`, no `Strict-Transport-Security` and no frame-ancestors/`X-Frame-Options`, so embedding and most XSS payload classes are unmitigated at the header layer | `next.config.ts` `headers()` | Verified |
 
@@ -180,7 +180,7 @@ Cross-reference: **R-05** (notifications are workspace-wide) and **R-10** (PII u
 
 Worth keeping when the identity layer is reworked:
 
-- Fail-closed guard: `isWorkspaceAuthEnforced()` is unconditionally `true`.
+- Fail-closed guard: every guard denies by default; the unused `isWorkspaceAuthEnforced()` helper was removed on 2026-12-06.
 - Constant-time comparisons everywhere (signature, service key, password, carrier secrets).
 - Timing-equalised login for unknown identifiers.
 - Bearer tokens are never written to `localStorage` by design (`lib/apiClient.ts` keeps them in memory synced with `AuthProvider`).
@@ -198,7 +198,7 @@ Worth keeping when the identity layer is reworked:
 3. Move rate limiting to a shared store (Redis/D1/Upstash) with a documented trusted-proxy rule — **S-03**, **S-04**.
 4. Add a key-rotation routine for provider secrets (re-encrypt with `v2:` while keeping `v1:` readable) — **S-06**.
 5. Write `AuditLog` from a single middleware/helper on every guarded mutation, keyed by account id — **S-09**, **S-10**.
-6. Delete or document `getAuthenticatedUser()` — **S-11**.
+6. ~~Delete or document `getAuthenticatedUser()`~~ — **S-11 done** 2026-12-06: the dead exports and the `hubRoles` alias were removed.
 7. Add MFA/passkey options only if the owner approves a scope change — **S-01**.
 8. Add a CSP, HSTS and frame-ancestors policy to `next.config.ts` — **S-13**.
 

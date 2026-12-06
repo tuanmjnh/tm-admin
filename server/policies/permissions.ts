@@ -106,7 +106,7 @@ export async function getKnownDbRoleCodes(conn?: Connection | null): Promise<Set
  * Hard security invariant: only `root` receives permanent `delete` capabilities.
  */
 export async function resolveUserPermissions(
-  user: { role: AccountRole; roleCodes?: string[]; hubRoles?: string[] },
+  user: { role: AccountRole; roleCodes?: string[] },
   conn?: Connection | null
 ): Promise<PermissionMatrix> {
   if (user.role === 'root') {
@@ -120,11 +120,7 @@ export async function resolveUserPermissions(
   }
 
   const cache = await getDbRoleMatrixCache(conn);
-  const assignedCodes = Array.isArray(user.roleCodes)
-    ? user.roleCodes
-    : Array.isArray(user.hubRoles)
-      ? user.hubRoles
-      : [];
+  const assignedCodes = Array.isArray(user.roleCodes) ? user.roleCodes : [];
 
   const candidateCodes = Array.from(
     new Set(
@@ -165,7 +161,7 @@ export async function resolveUserPermissions(
  * Hard security invariant: `action === 'delete'` is strictly denied unless `user.role === 'root'`.
  */
 export async function canUserPerform(
-  user: { role: AccountRole; roleCodes?: string[]; hubRoles?: string[] },
+  user: { role: AccountRole; roleCodes?: string[] },
   moduleName: PolicyModule,
   action: PolicyAction,
   conn?: Connection | null

@@ -1,7 +1,7 @@
 # Authentication and RBAC — Current Behaviour
 
 > Scope: how `tm-admin` authenticates a request and authorises it, as implemented in this repository.
-> Basis: source reading on 2026-12-06, `tm-admin` @ `d7d04c0`. No app, database, or HTTP request was exercised; every statement is `Verified` against source unless labelled otherwise.
+> Basis: source reading on 2026-12-06, `tm-admin` @ `b9c3f7c`, plus the dead-export cleanup of the same day. No app, database, or HTTP request was exercised; every statement is `Verified` against source unless labelled otherwise.
 > Supersedes the authentication sections of `../migration/04-auth-permission-mapping.md` (which described a TM-Hub SSO design that does not exist).
 > Related: [`../audit/API_SECURITY_AUDIT.md`](../audit/API_SECURITY_AUDIT.md) (findings `S-01`…`S-13`), [`../ENVIRONMENT.md`](../ENVIRONMENT.md) (variables), [`../../server/auth/session.ts`](../../server/auth/session.ts), [`../../server/auth/guard.ts`](../../server/auth/guard.ts), [`../../server/policies/permissions.ts`](../../server/policies/permissions.ts).
 
@@ -96,7 +96,7 @@ There is no CSRF token; the cookie is `SameSite=None` when served over HTTPS, so
 
 Public by design (no session guard): the eight `/api/v1/public/*` routes, `/api/media/file/[...path]` (served with `Content-Security-Policy: sandbox` and a safe-path resolver), `/api/health`, `/api/ready`, and `/api/v1/openapi`.
 
-`isWorkspaceAuthEnforced()` is a constant `true`; there is no unauthenticated preview mode.
+There is no bypass or preview flag: the guards deny by default. The former `isWorkspaceAuthEnforced()` helper (always `true`, never called) was removed on 2026-12-06.
 
 ## 8. Passwords and account provisioning
 
@@ -117,5 +117,5 @@ Fixed-window, per-IP (`x-forwarded-for` first hop, then `x-real-ip`), in-process
 | — | No automated auth tests; `scripts/verify-core.mjs` needs a running server and MongoDB | Open (`F-05`) |
 | — | Rate limiting is in-process, not shared across instances | Open (documented in `API_SECURITY_AUDIT.md`) |
 | — | No MFA/TOTP, no password-policy enforcement beyond length 8 on seeded accounts | Open |
-| — | `getAuthenticatedUser()` (synchronous, skips persistent revocation) is still exported with no caller | Dead export |
+| `S-11` | Dead auth exports: `getAuthenticatedUser()` (synchronous, skipped persistent revocation), `revokeSessionToken()` (memory-only) and `isWorkspaceAuthEnforced()`, plus the unreachable deprecated `hubRoles` alias | **Fixed** 2026-12-06 — removed from `session.ts` / `guard.ts` / `permissions.ts` |
 | — | No runtime evidence: nobody has signed in against a live database in this audit programme | `Not tested` |

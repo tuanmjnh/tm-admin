@@ -31,11 +31,6 @@ export function invalidateWorkspaceAuthCache(): void {
   invalidateRbacCache();
 }
 
-export async function isWorkspaceAuthEnforced(): Promise<boolean> {
-  // TM-Admin enforces authenticated standalone MongoDB sessions on all workspace endpoints (fail-closed)
-  return true;
-}
-
 const MUTATION_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 export function isCrossOriginCookieMutation(req: NextRequest): boolean {

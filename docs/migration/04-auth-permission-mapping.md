@@ -35,7 +35,7 @@ There is one mode: **standalone local authentication**.
 
 - Workspace APIs call `requireWorkspacePermission(req, module, action, requestId)` (`server/auth/guard.ts`): cross-origin cookie mutation → 403, missing/invalid/expired/revoked token → 401, denied matrix entry → 403. **68 of 99 route files** use it (121 call sites).
 - `requirePermission` covers `accounts*`, `system/maintenance`, `system/migrate`; `requireRootUser` covers `system/seed` and `system/snapshot`; `requireAdminOrServiceKey` covers four `/api/v1/service/*` routes (`X-Service-Key` ≥ 16 chars, constant-time compare, **or** a `root`/`admin` session); `requireAuthenticatedUser` covers the three portal `my-*` routes; the shipping webhook uses an HMAC signature with a ±5-minute window.
-- `isWorkspaceAuthEnforced()` is a constant `true`: there is no unauthenticated bypass.
+- The guards deny by default: there is no bypass flag and no unauthenticated preview mode.
 - Permissions are resolved on the server (`resolveUserPermissions`, `canUserPerform`) from the account's `role`, `roleCodes`, and the `roles` collection, so a role or permission sent by the browser is never trusted. Only `root` holds `delete`; this is checked before any matrix lookup.
 - Public by design: eight `/api/v1/public/*` routes, `/api/media/file/[...path]` (sandboxed CSP, safe-path resolver), `/api/health`, `/api/ready`, `/api/v1/openapi`.
 

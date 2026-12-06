@@ -17,8 +17,6 @@ export interface SessionUser {
   displayName: string;
   role: AccountRole;
   roleCodes: string[];
-  /** @deprecated Kept as read-only alias for backwards compatibility with older callers. */
-  hubRoles?: string[];
   linkedEntityCode: string;
   provider: 'local';
 }
@@ -105,11 +103,7 @@ export function toTmAuthSession(user: SessionUser | null, expiresAt?: string): A
 export function signSessionToken(user: SessionUser): { token: string; expiresAt: string } {
   const nowSec = Math.floor(Date.now() / 1000);
   const exp = nowSec + SESSION_TTL_SEC;
-  const normalizedRoles = Array.isArray(user.roleCodes)
-    ? user.roleCodes.filter(Boolean)
-    : Array.isArray(user.hubRoles)
-      ? user.hubRoles.filter(Boolean)
-      : [];
+  const normalizedRoles = Array.isArray(user.roleCodes) ? user.roleCodes.filter(Boolean) : [];
 
   const payload: TokenPayload = {
     sub: user.id,
@@ -213,14 +207,6 @@ export async function verifySessionTokenVerified(
   return verified;
 }
 
-export function revokeSessionToken(token: string): void {
-  const verified = verifySessionToken(token);
-  if (!verified) return;
-  const store = getRevokedStore();
-  store.set(verified.jti, verified.exp);
-  pruneRevokedMemoryStore();
-}
-
 export async function revokeSessionTokenPersistent(
   token: string,
   revokedBy = '',
@@ -311,12 +297,6 @@ export function attachSessionCookie(
 export function clearSessionCookie(res: NextResponse, req?: NextRequest): NextResponse {
   res.cookies.set(SESSION_COOKIE_NAME, '', buildSessionCookieOptions(req, 0));
   return res;
-}
-
-export function getAuthenticatedUser(req: NextRequest): SessionUser | null {
-  const token = extractBearerToken(req);
-  if (!token) return null;
-  return verifySessionToken(token)?.user ?? null;
 }
 
 export async function getAuthenticatedUserVerified(req: NextRequest): Promise<SessionUser | null> {
