@@ -7,6 +7,7 @@ import {
   type InquiryDoc,
 } from '@/server/models/Inquiry';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { updateInquirySchema } from '@/server/validation/schemas';
 
@@ -68,6 +69,15 @@ export async function PATCH(
         { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'content',
+      action: 'Cập nhật yêu cầu tư vấn',
+      summary: `${updated.ticketCode ?? id} (${updated.status})`,
+      targetCode: updated.ticketCode ?? id,
+      severity: 'info',
+      requestId,
+    });
     return NextResponse.json(
       {
         connected: true,
@@ -122,6 +132,15 @@ export async function DELETE(
         { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'content',
+      action: 'Xóa yêu cầu tư vấn',
+      summary: `${deleted.ticketCode ?? id}`,
+      targetCode: deleted.ticketCode ?? id,
+      severity: 'warning',
+      requestId,
+    });
     return NextResponse.json(
       { connected: true, deleted: true },
       { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }

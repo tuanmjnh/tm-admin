@@ -17,6 +17,9 @@ export interface StaticPageDoc {
   editorPreference: 'tiptap' | 'tinymce';
   showInSitemap: boolean;
   author: string;
+  isDeleted?: boolean;
+  deletedAt?: Date | null;
+  deletedBy?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -53,6 +56,9 @@ const staticPageSchema = new Schema<StaticPageDoc>(
     },
     showInSitemap: { type: Boolean, default: true },
     author: { type: String, default: 'Minh Tuấn', trim: true },
+    isDeleted: { type: Boolean, default: false, index: true },
+    deletedAt: { type: Date, default: null },
+    deletedBy: { type: String, default: '' },
   },
   {
     timestamps: true,

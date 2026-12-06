@@ -7,6 +7,7 @@ import {
   type ShippingCarrierDoc,
 } from '@/server/models/ShippingCarrier';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { createShippingCarrierSchema } from '@/server/validation/schemas';
 
@@ -101,6 +102,16 @@ export async function POST(req: NextRequest) {
       settings: parsed.data.settings,
       credentials: encryptedCreds,
       webhookUrlPath: `/api/v1/webhooks/shipping/${parsed.data.code}`,
+    });
+
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'orders',
+      action: 'Thêm hãng vận chuyển',
+      summary: `${created.code} · ${created.title}`,
+      targetCode: created.code,
+      severity: 'info',
+      requestId,
     });
 
     return NextResponse.json(

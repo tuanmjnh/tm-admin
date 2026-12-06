@@ -323,8 +323,7 @@ export function PostsView({
     let wasUntitled = false;
     if (!Object.values(nextTitle).some((v) => v.trim())) {
       wasUntitled = true;
-      nextTitle[defaultContentLocale] =
-        locale === 'vi' ? 'Bài viết chưa đặt tiêu đề' : 'Untitled article';
+      nextTitle[defaultContentLocale] = t('postUntitledFallback');
     }
 
     for (const lang of enabledLanguages) {
@@ -381,12 +380,10 @@ export function PostsView({
 
     const formatApiError = (status: number, rawError?: string) => {
       if (status === 409) {
-        return locale === 'vi'
-          ? 'Đường dẫn (slug) bài viết đã tồn tại, vui lòng đổi slug khác.'
-          : 'This URL slug already exists for this language.';
+        return t('postSlugConflictError');
       }
       if (rawError) return rawError;
-      return locale === 'vi' ? 'Không thể lưu bài viết lên máy chủ.' : 'Unable to save article.';
+      return t('postSaveServerError');
     };
 
     setIsSavingPost(true);
@@ -450,11 +447,7 @@ export function PostsView({
         setEditorModalOpen(false);
       }
     } catch {
-      showToast(
-        locale === 'vi'
-          ? 'Lỗi kết nối máy chủ khi lưu bài viết.'
-          : 'Network error while saving article.'
-      );
+      showToast(t('postSaveNetworkError'));
     } finally {
       setIsSavingPost(false);
     }
@@ -730,7 +723,7 @@ export function PostsView({
         rowActions={(item) => [
           {
             id: 'preview',
-            label: locale === 'vi' ? 'Xem nhanh (Slideover)' : 'Quick view',
+            label: t('postQuickView'),
             icon: Eye,
             onSelect: () => setPreviewPost(item),
           },
@@ -761,11 +754,7 @@ export function PostsView({
                       setPosts((prev) =>
                         prev.map((p) => (p.id === item.id ? { ...p, status: prevStatus } : p))
                       );
-                      showToast(
-                        locale === 'vi'
-                          ? 'Không thể cập nhật trạng thái bài viết.'
-                          : 'Unable to update article status.'
-                      );
+                      showToast(t('postStatusUpdateError'));
                       return;
                     }
                     const data = await res.json().catch(() => null);
@@ -778,11 +767,7 @@ export function PostsView({
                     setPosts((prev) =>
                       prev.map((p) => (p.id === item.id ? { ...p, status: prevStatus } : p))
                     );
-                    showToast(
-                      locale === 'vi'
-                        ? 'Lỗi kết nối khi cập nhật trạng thái.'
-                        : 'Connection error updating status.'
-                    );
+                    showToast(t('postStatusNetworkError'));
                   });
               } else {
                 showToast(t('toastUpdatedStatus'));
@@ -838,16 +823,8 @@ export function PostsView({
             </article>
           );
         }}
-        emptyTitle={
-          posts.length === 0 ? (locale === 'vi' ? 'Chưa có bài viết nào' : 'No articles yet') : undefined
-        }
-        emptyDescription={
-          posts.length === 0
-            ? locale === 'vi'
-              ? 'Bắt đầu tạo bài viết đa ngôn ngữ đầu tiên để quản lý nội dung và xuất bản lên website.'
-              : 'Create your first multi-language article to manage and publish content.'
-            : undefined
-        }
+        emptyTitle={posts.length === 0 ? t('postEmptyTitle') : undefined}
+        emptyDescription={posts.length === 0 ? t('postEmptyDesc') : undefined}
         emptyAction={
           posts.length === 0 && !search.trim() && statusFilter === 'all' ? (
             <Button size="md" onClick={openCreatePost}>
@@ -979,11 +956,7 @@ export function PostsView({
               {t('close')}
             </Button>
             <Button size="lg" disabled={isSavingPost} onClick={() => void handleSavePost()}>
-              {isSavingPost
-                ? locale === 'vi'
-                  ? 'Đang lưu...'
-                  : 'Saving...'
-                : t('savePost')}
+              {isSavingPost ? t('postSaving') : t('savePost')}
             </Button>
           </>
         }
@@ -1090,20 +1063,20 @@ export function PostsView({
               </label>
               <label className="block">
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  {locale === 'vi' ? 'Định dạng bài viết' : 'Post format'}
+                  {t('postFieldFormat')}
                 </span>
                 <AppSelect
                   value={draftFormat}
                   onChange={(e) => setDraftFormat(e.target.value as PostFormatType)}
                   className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
                 >
-                  <option value="standard">Chuẩn (Standard)</option>
-                  <option value="gallery">Thư viện ảnh (Gallery)</option>
-                  <option value="video">Video</option>
-                  <option value="audio">Audio / Podcast</option>
-                  <option value="quote">Trích dẫn (Quote)</option>
-                  <option value="link">Liên kết (Link)</option>
-                  <option value="dynamic">Tùy biến (Dynamic)</option>
+                  <option value="standard">{t('postFormatStandard')}</option>
+                  <option value="gallery">{t('postFormatGallery')}</option>
+                  <option value="video">{t('postFormatVideo')}</option>
+                  <option value="audio">{t('postFormatAudio')}</option>
+                  <option value="quote">{t('postFormatQuote')}</option>
+                  <option value="link">{t('postFormatLink')}</option>
+                  <option value="dynamic">{t('postFormatDynamic')}</option>
                 </AppSelect>
               </label>
               <label className="block">
@@ -1124,7 +1097,7 @@ export function PostsView({
 
             <label className="block sm:col-span-2">
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {locale === 'vi' ? 'Tóm tắt ngắn' : 'Excerpt'} ({editingLocale.toUpperCase()})
+                {t('postFieldExcerpt')} ({editingLocale.toUpperCase()})
               </span>
               <AppTextarea
                 rows={2}
@@ -1133,18 +1106,14 @@ export function PostsView({
                 onChange={(e) =>
                   setDraftExcerpt((prev) => ({ ...prev, [editingLocale]: e.target.value }))
                 }
-                placeholder={
-                  locale === 'vi'
-                    ? 'Mô tả ngắn hiển thị trên thẻ bài viết & SEO...'
-                    : 'Short summary for cards & SEO...'
-                }
+                placeholder={t('postExcerptPlaceholder')}
                 className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white p-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
               />
             </label>
 
             <label className="block">
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {locale === 'vi' ? 'Ảnh đại diện (Thumbnail URL)' : 'Thumbnail URL'}
+                {t('postFieldThumbnailUrl')}
               </span>
               <AppInput
                 type="url"
@@ -1157,7 +1126,7 @@ export function PostsView({
             </label>
             <label className="block">
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {locale === 'vi' ? 'Thẻ (Tags, phân cách bằng dấu phẩy)' : 'Tags (comma separated)'}
+                {t('postFieldTags')}
               </span>
               <AppInput
                 type="text"
@@ -1172,9 +1141,7 @@ export function PostsView({
             {draftFormat === 'gallery' && (
               <label className="block sm:col-span-2">
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  {locale === 'vi'
-                    ? 'Danh sách URL ảnh thư viện (mỗi dòng 1 URL)'
-                    : 'Gallery image URLs (one per line)'}
+                  {t('postFieldGalleryUrls')}
                 </span>
                 <AppTextarea
                   rows={3}
@@ -1211,7 +1178,7 @@ export function PostsView({
               <>
                 <label className="block">
                   <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                    {locale === 'vi' ? 'Nội dung trích dẫn' : 'Quote text'}
+                    {t('postFieldQuoteText')}
                   </span>
                   <AppInput
                     type="text"
@@ -1225,7 +1192,7 @@ export function PostsView({
                 </label>
                 <label className="block">
                   <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                    {locale === 'vi' ? 'Tác giả trích dẫn' : 'Quote author'}
+                    {t('postFieldQuoteAuthor')}
                   </span>
                   <AppInput
                     type="text"
@@ -1241,7 +1208,7 @@ export function PostsView({
             {draftFormat === 'link' && (
               <label className="block sm:col-span-2">
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  {locale === 'vi' ? 'Liên kết đích (External Link URL)' : 'External Link URL'}
+                  {t('postFieldExternalLink')}
                 </span>
                 <AppInput
                   type="url"
@@ -1287,11 +1254,7 @@ export function PostsView({
               .then((res) => {
                 if (!res.ok) {
                   setPosts((prev) => [deletedPost, ...prev]);
-                  showToast(
-                    locale === 'vi'
-                      ? 'Không thể xóa bài viết khỏi cơ sở dữ liệu.'
-                      : 'Unable to delete article from database.'
-                  );
+                  showToast(t('postDeleteServerError'));
                   return;
                 }
                 onRecordAudit('content', t('actionDelete'), deletedTitle, targetId, 'warning');
@@ -1299,11 +1262,7 @@ export function PostsView({
               })
               .catch(() => {
                 setPosts((prev) => [deletedPost, ...prev]);
-                showToast(
-                  locale === 'vi'
-                    ? 'Lỗi kết nối khi xóa bài viết.'
-                    : 'Network error deleting article.'
-                );
+                showToast(t('postDeleteNetworkError'));
               });
           } else {
             onRecordAudit('content', t('actionDelete'), deletedTitle, targetId, 'warning');

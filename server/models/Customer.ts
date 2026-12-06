@@ -18,6 +18,9 @@ export interface CustomerDoc {
   totalSpent: number;
   note: string;
   active: boolean;
+  isDeleted?: boolean;
+  deletedAt?: Date | null;
+  deletedBy?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -37,12 +40,18 @@ const customerSchema = new Schema<CustomerDoc>(
     totalSpent: { type: Number, default: 0, min: 0 },
     note: { type: String, default: '' },
     active: { type: Boolean, default: true },
+    isDeleted: { type: Boolean, default: false, index: true },
+    deletedAt: { type: Date, default: null },
+    deletedBy: { type: String, default: '' },
   },
   { timestamps: true, collection: 'customers' }
 );
 
+customerSchema.index({ createdAt: -1 });
+customerSchema.index({ isDeleted: 1, createdAt: -1 });
 customerSchema.index({ segment: 1, totalSpent: -1 });
 customerSchema.index({ phone: 1 });
+customerSchema.index({ email: 1 });
 
 export function getCustomerModel(conn: Connection): Model<CustomerDoc> {
   return (

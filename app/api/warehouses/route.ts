@@ -6,6 +6,7 @@ import {
   type WarehouseDoc,
 } from '@/server/models/Warehouse';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { createWarehouseSchema } from '@/server/validation/schemas';
 
@@ -87,6 +88,15 @@ export async function POST(req: NextRequest) {
     const created = await Warehouse.create({
       ...parsed.data,
       code: parsed.data.code.toUpperCase(),
+    });
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'products',
+      action: 'Tạo kho hàng',
+      summary: `${created.code} · ${created.name}`,
+      targetCode: created.code,
+      severity: 'info',
+      requestId,
     });
     return NextResponse.json(
       {

@@ -723,7 +723,7 @@ export function QuickSettingsSlideover({
           <section className="space-y-2.5 border-t border-slate-200/80 pt-5 dark:border-white/[0.07]">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-xs font-medium text-slate-900 dark:text-slate-100">
-                {locale === 'vi' ? 'Cài đặt ứng dụng (PWA)' : 'Install App (PWA)'}
+                {t('qsPwaTitle')}
               </h3>
               <span
                 className={cn(

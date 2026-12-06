@@ -1,5 +1,5 @@
 import 'server-only';
-import type { NextRequest } from 'next/server';
+import { NextResponse, type NextRequest } from 'next/server';
 
 interface BucketEntry {
   timestamps: number[];
@@ -70,4 +70,32 @@ export function checkRateLimit(
     remaining: Math.max(0, maxRequests - entry.timestamps.length),
     retryAfterSec: 0,
   };
+}
+
+/**
+ * Convenience wrapper that enforces `checkRateLimit` and returns a standardized
+ * 429 JSON response with `Retry-After`, `Cache-Control: no-store`, and `X-Request-Id`.
+ */
+export function enforceRateLimit(
+  req: NextRequest,
+  bucket: string,
+  maxRequests: number,
+  windowMs: number,
+  requestId?: string
+): NextResponse | null {
+  const rl = checkRateLimit(req, bucket, maxRequests, windowMs);
+  if (rl.allowed) return null;
+
+  const headers: Record<string, string> = {
+    'Retry-After': String(rl.retryAfterSec),
+    'Cache-Control': 'no-store',
+  };
+  if (requestId) {
+    headers['X-Request-Id'] = requestId;
+  }
+
+  return NextResponse.json(
+    { error: 'Too many requests. Please slow down.' },
+    { status: 429, headers }
+  );
 }

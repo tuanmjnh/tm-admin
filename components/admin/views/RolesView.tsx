@@ -454,7 +454,9 @@ export function RolesView({
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-slate-200/80 bg-slate-50/70 text-slate-500 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-slate-400">
-                    <th className="px-4 py-2.5 font-medium">{t('auditColModule')}</th>
+                    <th className="sticky left-0 z-10 border-r border-[var(--tm-hairline)] bg-slate-50 px-4 py-2.5 font-medium dark:bg-[#141822]">
+                      {t('auditColModule')}
+                    </th>
                     {ALL_ACTIONS.map((act) => (
                       <th key={act} className="w-20 px-2 py-2.5 text-center font-medium">
                         {actionLabels[act]}
@@ -469,9 +471,9 @@ export function RolesView({
                     return (
                       <tr
                         key={mod}
-                        className="h-12 transition-colors hover:bg-slate-50/80 dark:hover:bg-white/[0.02]"
+                        className="group h-12 transition-colors hover:bg-slate-50/80 dark:hover:bg-white/[0.02]"
                       >
-                        <td className="px-4 py-2.5">
+                        <td className="sticky left-0 z-10 border-r border-[var(--tm-hairline)] bg-white px-4 py-2.5 transition-colors group-hover:bg-slate-50 dark:bg-[#0e1118] dark:group-hover:bg-[#141822]">
                           <button
                             type="button"
                             disabled={selectedRole.isSystem}

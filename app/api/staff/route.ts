@@ -2,7 +2,15 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { getStaffModel, type StaffDoc } from '@/server/models/Staff';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
+import {
+  applySearchFilter,
+  buildPaginationMeta,
+  parseListQuery,
+  pickAllowedParam,
+  pickTrimmedParam,
+} from '@/server/api/listQuery';
 import { createStaffSchema } from '@/server/validation/schemas';
 
 export const runtime = 'nodejs';
@@ -41,20 +49,74 @@ export async function GET(req: NextRequest) {
   const auth = await requireWorkspacePermission(req, 'staff', 'view', requestId);
   if (!auth.ok) return auth.response;
 
+  const query = parseListQuery(req.nextUrl.searchParams, {
+    defaultLimit: 300,
+    maxLimit: 500,
+    defaultSort: { createdAt: -1 },
+    sortMap: {
+      createdAt: 'createdAt',
+      fullName: 'fullName',
+      staffCode: 'staffCode',
+      baseSalary: 'baseSalary',
+      department: 'department',
+      status: 'status',
+    },
+  });
+
   const conn = await getMongoConnection();
   if (!conn) {
-    return NextResponse.json({ connected: false, items: [] }, { status: 200, headers: baseHeaders });
+    return NextResponse.json(
+      {
+        connected: false,
+        items: [],
+        ...buildPaginationMeta(0, query.page, query.limit),
+      },
+      { status: 200, headers: baseHeaders }
+    );
   }
 
   try {
+    const { searchParams } = req.nextUrl;
+    const filter: Record<string, unknown> = {};
+    const status = pickAllowedParam(
+      searchParams,
+      'status',
+      new Set(['active', 'on_leave', 'inactive'])
+    );
+    const workStatus = pickAllowedParam(
+      searchParams,
+      'workStatus',
+      new Set(['probation', 'official', 'resigned'])
+    );
+    const department = pickTrimmedParam(searchParams, 'department', 64);
+    if (status) filter.status = status;
+    if (workStatus) filter.workStatus = workStatus;
+    if (department) filter.department = department;
+    applySearchFilter(filter, query.q, [
+      'staffCode',
+      'fullName',
+      'department',
+      'position',
+      'phone',
+      'email',
+    ]);
+
     const Staff = getStaffModel(conn);
-    const docs = await Staff.find().sort({ createdAt: -1 }).limit(300).lean();
+    const [docs, total] = await Promise.all([
+      Staff.find(filter)
+        .sort(query.sort)
+        .skip(query.skip)
+        .limit(query.limit)
+        .lean(),
+      Staff.countDocuments(filter),
+    ]);
     return NextResponse.json(
       {
         connected: true,
         items: docs.map((d) =>
           serializeStaff(d as unknown as StaffDoc & { _id: { toString: () => string } })
         ),
+        ...buildPaginationMeta(total, query.page, query.limit),
       },
       { headers: baseHeaders }
     );
@@ -116,6 +178,16 @@ export async function POST(req: NextRequest) {
       ...parsed.data,
       allowance: allowanceSum,
       joinedAt: parsed.data.joinedAt || fallbackJoin,
+    });
+
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'staff',
+      action: 'Tạo nhân sự',
+      summary: `${created.staffCode} · ${created.fullName}`,
+      targetCode: created.staffCode,
+      severity: 'info',
+      requestId,
     });
 
     return NextResponse.json(

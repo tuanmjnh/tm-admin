@@ -5,6 +5,7 @@ import { getOrderModel } from '@/server/models/Order';
 import { getShippingCarrierModel } from '@/server/models/ShippingCarrier';
 import { getShipmentModel, serializeShipment, type ShipmentDoc } from '@/server/models/Shipment';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { updateShipmentSchema } from '@/server/validation/schemas';
 
@@ -96,6 +97,16 @@ export async function PATCH(
       }
     }
 
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'orders',
+      action: 'Cập nhật vận đơn',
+      summary: `${updated.code} · ${updated.status}`,
+      targetCode: updated.code,
+      severity: 'info',
+      requestId,
+    });
+
     return NextResponse.json(
       {
         connected: true,
@@ -139,6 +150,15 @@ export async function DELETE(
     if (!deleted) {
       return NextResponse.json({ error: 'Shipment not found' }, { status: 404, headers });
     }
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'orders',
+      action: 'Xóa vận đơn',
+      summary: `${deleted.code ?? id}`,
+      targetCode: deleted.code ?? id,
+      severity: 'warning',
+      requestId,
+    });
     return NextResponse.json({ connected: true, deletedId: id }, { headers });
   } catch (err) {
     logServerEvent('error', 'shipping.shipments.delete_failed', requestId, {

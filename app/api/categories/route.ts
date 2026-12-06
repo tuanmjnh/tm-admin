@@ -5,6 +5,7 @@ import { normalizeLocalizedRecord } from '@/server/db/legacyCompat';
 import { getCategoryModel, type CategoryDoc } from '@/server/models/Category';
 import { buildSlugIndex } from '@/server/models/Post';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { createCategorySchema } from '@/server/validation/schemas';
 
@@ -68,7 +69,7 @@ export async function GET(req: NextRequest) {
   }
 
   const typeParam = req.nextUrl.searchParams.get('type');
-  const filter: Record<string, unknown> = {};
+  const filter: Record<string, unknown> = { isDeleted: { $ne: true } };
   if (typeParam === 'post' || typeParam === 'product') {
     filter.type = typeParam;
   }
@@ -142,6 +143,16 @@ export async function POST(req: NextRequest) {
       parentId: parsed.data.parentId ?? null,
       sortOrder: parsed.data.sortOrder,
       active: parsed.data.active,
+    });
+
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'content',
+      action: 'Tạo danh mục',
+      summary: `${parsed.data.name?.vi || parsed.data.name?.en || created._id.toString()} (${parsed.data.type})`,
+      targetCode: created._id.toString(),
+      severity: 'info',
+      requestId,
     });
 
     return NextResponse.json(

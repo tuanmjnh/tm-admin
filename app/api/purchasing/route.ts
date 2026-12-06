@@ -14,6 +14,13 @@ import { getSupplierModel } from '@/server/models/Supplier';
 import { getWarehouseModel } from '@/server/models/Warehouse';
 import { requireWorkspacePermission } from '@/server/auth/guard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
+import {
+  applySearchFilter,
+  buildPaginationMeta,
+  parseListQuery,
+  pickAllowedParam,
+  pickTrimmedParam,
+} from '@/server/api/listQuery';
 import { createPurchaseOrderSchema } from '@/server/validation/schemas';
 
 export const runtime = 'nodejs';
@@ -111,18 +118,56 @@ export async function GET(req: NextRequest) {
   const auth = await requireWorkspacePermission(req, 'purchasing', 'view', requestId);
   if (!auth.ok) return auth.response;
 
+  const query = parseListQuery(req.nextUrl.searchParams, {
+    defaultLimit: 300,
+    maxLimit: 500,
+    defaultSort: { createdAt: -1 },
+    sortMap: {
+      createdAt: 'createdAt',
+      updatedAt: 'updatedAt',
+      total: 'total',
+      poCode: 'poCode',
+      status: 'status',
+    },
+  });
+
   const conn = await getMongoConnection();
   if (!conn) {
-    return NextResponse.json({ connected: false, items: [] }, { status: 200, headers: baseHeaders });
+    return NextResponse.json(
+      {
+        connected: false,
+        items: [],
+        ...buildPaginationMeta(0, query.page, query.limit),
+      },
+      { status: 200, headers: baseHeaders }
+    );
   }
 
   try {
+    const { searchParams } = req.nextUrl;
+    const filter: Record<string, unknown> = { isDeleted: { $ne: true } };
+    const status = pickAllowedParam(
+      searchParams,
+      'status',
+      new Set(['draft', 'ordered', 'partial', 'received', 'cancelled'])
+    );
+    const supplierId = pickTrimmedParam(searchParams, 'supplierId', 64);
+    const warehouseId = pickTrimmedParam(searchParams, 'warehouseId', 64);
+    if (status) filter.status = status;
+    if (supplierId) filter.supplierId = supplierId;
+    if (warehouseId) filter.warehouseId = warehouseId;
+    applySearchFilter(filter, query.q, ['poCode', 'supplierName', 'warehouseName', 'note']);
+
     const PurchaseOrder = getPurchaseOrderModel(conn);
     const Supplier = getSupplierModel(conn);
-    const docs = await PurchaseOrder.find({ isDeleted: { $ne: true } })
-      .sort({ createdAt: -1 })
-      .limit(300)
-      .lean();
+    const [docs, total] = await Promise.all([
+      PurchaseOrder.find(filter)
+        .sort(query.sort)
+        .skip(query.skip)
+        .limit(query.limit)
+        .lean(),
+      PurchaseOrder.countDocuments(filter),
+    ]);
 
     const supplierObjectIds = Array.from(
       new Set(
@@ -156,6 +201,7 @@ export async function GET(req: NextRequest) {
             supplierNameById
           )
         ),
+        ...buildPaginationMeta(total, query.page, query.limit),
       },
       { headers: baseHeaders }
     );

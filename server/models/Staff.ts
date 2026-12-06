@@ -65,7 +65,9 @@ const staffSchema = new Schema<StaffDoc>(
   { timestamps: true, collection: 'staff' }
 );
 
+staffSchema.index({ createdAt: -1 });
 staffSchema.index({ status: 1, department: 1 });
+staffSchema.index({ department: 1, createdAt: -1 });
 staffSchema.index({ hubUserId: 1 }, { sparse: true });
 
 export function getStaffModel(conn: Connection): Model<StaffDoc> {

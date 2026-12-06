@@ -608,5 +608,219 @@ An account with `role: 'customer'`/`'supplier'` and an empty `linkedEntityCode`,
 - **Production-only header**: `Strict-Transport-Security` is configured for `NODE_ENV === 'production'` in `next.config.ts` and therefore not emitted by the local `next dev` server.
 - External `tm-site` repository (Phase A4) remains skipped per owner instruction; `nuxt4-cms` (`D6 = A`) was not touched.
 
+---
+
+## Entry 017 — 2026-12-06 — UI Responsive Pass 1 (Mobile 375–430px, Tablet 768–1279px, POS ergonomics, Roles sticky column)
+
+### Work done
+
+| File | Change |
+|---|---|
+| `components/tm-ui/BentoGrid.tsx` | Lowered 12-column grid and `BentoCard` span breakpoint from `xl:` (1280px) to `lg:` (1024px) so landscape tablets (1024–1180px) render 2-column Bento layouts (e.g. POS catalog + register) side by side |
+| `components/admin/AdminWorkspace.tsx`, `components/tm-ui/Page.tsx` | Enabled the left sidebar at `md:flex` (768px+), defaulting `expanded` mode to a 64px rail on portrait tablets (`768–1023px`) with tablet-aware toggle & hover flyout (`md:block`), moved the one-hand mobile bottom bar & nav sheet to `< 768px` (`md:hidden`), and synced `Page.tsx` (`HeaderActions`, `ListFooter`, bottom padding `md:pb-6`) and toast offset (`md:bottom-6`) |
+| `components/admin/views/CustomersView.tsx`, `components/admin/views/ProductsView.tsx`, `components/admin/views/MenusView.tsx` | Made rigid 3/4-column mobile grids responsive: `CustomersView` stats (`grid-cols-1 sm:grid-cols-3`), `ProductsView` price/cost/stock (`grid-cols-1 sm:grid-cols-3`) and stock preset strip (`grid-cols-2 sm:grid-cols-4`), `MenusView` link-source tabs (`grid-cols-2 sm:grid-cols-4`) |
+| `components/admin/views/PosView.tsx` | Made payment method selector `grid-cols-1 sm:grid-cols-3`, enlarged cart `+/-`/delete buttons from `h-7 w-7` to `h-10 w-10` (40px touch target), hid the duplicate inline right register card below `lg:` (`hidden lg:flex lg:flex-col`), and added a sticky mobile/tablet bottom checkout bar (`lg:hidden`) opening `ResponsiveSlideover` |
+| `components/admin/views/RolesView.tsx` | Added `sticky left-0 z-10` with opaque surface backgrounds and right hairline border to the module column in the permissions matrix table |
+| `eslint.config.mjs` | Restored `nuxt4-cms-main/**` in `ignores` (dropped in `ee0acd5`, matching `tsconfig.json` and `.gitignore`) so `pnpm run lint` scans only `tm-admin` |
+| `docs/audit/AUDIT_EXECUTION_LOG.md` | This entry |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `pnpm run check:all` (`tsc --noEmit && eslint . && node scripts/check-client-boundary.mjs && node --test scripts/test-unit.mjs`) | 0 | `tsc` 0 errors, `eslint` 0 errors / 0 warnings, `check:boundary` 114 files / 0 violations, `test-unit` **8/8 passed** |
+
+### Limitations
+
+- **Not tested in a live browser**: visual layout at 375px / 768px / 1024px / 1440px was verified from source and CSS breakpoints; no headless Chromium / Playwright screenshot run was executed.
+- Also note: automated inspection confirmed `ProvidersView`, `PurchasingView`, and `RedirectsView` already pass `rowActions` and `{actionsMenu}` through `GridList` (which delegates to `<RowActions />`), so no changes were needed there.
+
+---
+
+## Entry 018 — 2026-12-06 — Modularize `AdminWorkspace.tsx` & extract shell i18n strings
+
+### Work done
+
+| File | Change |
+|---|---|
+| `components/admin/views/DashboardView.tsx` | Extracted the Dashboard tab (KPI cards, `/api/analytics/dashboard` fetch, revenue chart with local `chartRange`, operational summary, recent posts, CSV/JSON export actions) into a dedicated dynamically imported view |
+| `components/admin/views/LanguagesView.tsx` | Extracted the Languages tab (languages table, CSV/JSON export, and `ResponsiveSlideover` add-language flow) into a dedicated dynamically imported view |
+| `components/admin/AdminNotificationsSlideover.tsx` | Extracted the header notification bell slideover into a dedicated dynamically imported component (`ssr: false`) |
+| `components/admin/AdminWorkspace.tsx`, `components/tm-ui/Page.tsx`, `lib/i18n/messages.ts` | Replaced all inline `locale === 'vi'` UI strings in `AdminWorkspace.tsx` and `Page.tsx` with 15 bilingual keys in `lib/i18n/messages.ts`; shrunk `AdminWorkspace.tsx` from 3,151 lines to 2,429 lines |
+| `docs/architecture/MODULE_SPECS.md`, `docs/audit/AUDIT_EXECUTION_LOG.md` | Updated Dashboard/Languages view entries and logged this run |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `pnpm run check:all` (`tsc --noEmit && eslint . && node scripts/check-client-boundary.mjs && node --test scripts/test-unit.mjs`) | 0 | `tsc` 0 errors, `eslint` 0 errors / 0 warnings, `check:boundary` 117 files / 0 violations, `test-unit` **8/8 passed** |
+
+### Limitations
+
+- **Not tested in a live browser**: chunk loading for `DashboardView`, `LanguagesView`, and `AdminNotificationsSlideover` was verified via TypeScript/ESLint/unit suite, not via a live browser click-through.
+- Inline `locale === 'vi'` strings in feature views (`ProductsView.tsx`, `PostsView.tsx`, `NotificationsView.tsx`, `ProvidersView.tsx`, `SeedStudioPanel.tsx`, etc.) and `ProductsView.tsx` sub-component splitting remain for the next pass.
+
+---
+
+## Entry 019 — 2026-12-06 — Split `ProductsView.tsx` overlays & extract `prod*` i18n keys
+
+### Work done
+
+| File | Change |
+|---|---|
+| `components/admin/views/products/ProductPreviewSlideover.tsx` | Extracted Quick View product slideover (189 lines) |
+| `components/admin/views/products/ProductStockSlideover.tsx` | Extracted Quick Stock adjustment slideover (95 lines) |
+| `components/admin/views/products/ProductImportModal.tsx` | Extracted Bulk CSV Import modal with sample CSV download & preview (298 lines) |
+| `components/admin/views/products/ProductBarcodeSlideover.tsx` | Extracted Code-39 barcode & printable price label slideover (145 lines) |
+| `components/admin/views/products/ProductFormModal.tsx` | Extracted full multi-language Product Editor modal + embedded `MediaPickerModal` (1,360 lines) |
+| `components/admin/views/ProductsView.tsx` | Shrunk from 2,726 lines to 838 lines by dynamically importing the 5 overlay sub-components (`ssr: false`) and clearing remaining inline `locale === 'vi'` checks (`0` matches remaining across all 6 product view files) |
+| `lib/i18n/messages.ts` | Added 56 `prod*` bilingual (`vi` / `en`) keys (`prodQuickView` through `prodKeywordsLabel`) |
+| `docs/audit/AUDIT_EXECUTION_LOG.md` | Logged this run |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `pnpm.cmd --dir "d:\Applications\tm-admin" run check:all` (`tsc --noEmit && eslint . && node scripts/check-client-boundary.mjs && node --test scripts/test-unit.mjs`) | 0 | `tsc` 0 errors, `eslint` 0 errors / 0 warnings, `check:boundary` 122 files / 0 violations, `test-unit` **8/8 passed** |
+
+### Limitations
+
+- **Not tested in a live browser**: dynamic overlay loading and interactions (`ProductPreviewSlideover`, `ProductStockSlideover`, `ProductImportModal`, `ProductBarcodeSlideover`, `ProductFormModal`) were verified by static checks and unit tests, not live browser runtime clicks.
+- Remaining inline `locale === 'vi'` checks in other active feature views (`PostsView`, `NotificationsView`, `MenusView`, `RedirectsView`, `ProvidersView`, etc.) and server-side API upgrades remain for subsequent steps.
+
+---
+
+## Entry 020 — 2026-12-06 — Extract inline UI i18n from `PostsView`, `NotificationsView`, `AccountsPanel`, `MenusView`
+
+### Work done
+
+| File | Change |
+|---|---|
+| `lib/i18n/messages.ts` | Added 94 bilingual (`vi` / `en`) keys: 28 `post*`, 22 `notif*`, 13 `acct*`, and 31 `menu*` |
+| `components/admin/views/PostsView.tsx` | Replaced inline UI `locale === 'vi'` strings with `post*` keys from `useI18n()` (remaining matches are only numeric `toLocaleString` and content translation locale checks) |
+| `components/admin/views/NotificationsView.tsx` | Replaced all 22 inline `locale === 'vi'` UI strings with `notif*` keys (`0` matches remaining) |
+| `components/admin/views/AccountsPanel.tsx` | Removed `isVi` flag and replaced all UI ternaries with `acct*` keys (only 2 `toLocaleString` date formats remain) |
+| `components/admin/views/MenusView.tsx` | Removed `isVi` flag and replaced all 21 `isVi ?` UI ternaries with `menu*` keys (`0` matches remaining) |
+| `docs/audit/AUDIT_EXECUTION_LOG.md` | Logged this run |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `pnpm.cmd --dir "d:\Applications\tm-admin" run check:all` (`tsc --noEmit && eslint . && node scripts/check-client-boundary.mjs && node --test scripts/test-unit.mjs`) | 0 | `tsc` 0 errors, `eslint` 0 errors / 0 warnings, `check:boundary` 122 files / 0 violations, `test-unit` **8/8 passed** |
+
+### Limitations
+
+- **Not tested in a live browser**: bilingual rendering across `vi` / `en` switches in `PostsView`, `NotificationsView`, `AccountsPanel`, and `MenusView` was verified via TypeScript/ESLint/unit checks, not live UI click-through.
+- Remaining `isVi` / `locale === 'vi'` UI strings in `ProvidersView.tsx` (61 `isVi ?`), `SettingsView.tsx`, `PagesView.tsx`, `CategoriesView.tsx`, `PosView.tsx`, `OrdersView.tsx`, `QuickSettingsSlideover.tsx` (and unrouted `SeedStudioPanel.tsx` / `SystemMaintenancePanel.tsx`), plus Backend Priority 1 API upgrades remain for the next steps.
+
+---
+
+## Entry 021 — 2026-12-06 — Complete active UI i18n cleanup across `ProvidersView` & remaining 9 views
+
+### Work done
+
+| File | Change |
+|---|---|
+| `lib/i18n/messages.ts` | Added 115 bilingual (`vi` / `en`) keys: 89 `prov*` + 26 keys across Settings, Pages, Categories, POS, Orders, Finance, Inventory, Staff, and QuickSettings |
+| `components/admin/views/ProvidersView.tsx` | Removed `isVi` flag and replaced all UI ternaries with `prov*` keys (only 6 DTO field/date-formatting lookups remain) |
+| `components/admin/views/SettingsView.tsx`, `PagesView.tsx`, `CategoriesView.tsx`, `PosView.tsx`, `OrdersView.tsx`, `FinanceView.tsx`, `InventoryView.tsx`, `StaffView.tsx`, `QuickSettingsSlideover.tsx` | Moved all hardcoded UI `locale === 'vi'` ternaries into `lib/i18n/messages.ts` (`0` remaining in `PosView`, `OrdersView`, `FinanceView`, `StaffView`, `QuickSettingsSlideover`; remaining matches in the others are only DTO field lookups, numeric `toLocaleString`, or AI content translation direction checks) |
+| `docs/audit/AUDIT_EXECUTION_LOG.md` | Logged this run |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `pnpm.cmd --dir "d:\Applications\tm-admin" run check:all` (`tsc --noEmit && eslint . && node scripts/check-client-boundary.mjs && node --test scripts/test-unit.mjs`) | 0 | `tsc` 0 errors, `eslint` 0 errors / 0 warnings, `check:boundary` 122 files / 0 violations, `test-unit` **8/8 passed** |
+
+### Limitations
+
+- **Not tested in a live browser**: bilingual rendering across `vi` / `en` switches in the updated views was verified via static checks and unit tests, not live UI click-through.
+- Unrouted/internal utility panels (`SeedStudioPanel.tsx`, `SystemMaintenancePanel.tsx`) and non-admin surfaces (`SupplierPortal.tsx`, `CustomerPortal.tsx`, `PWAInstallButton.tsx`, `AppLoadingScreen.tsx`) still contain inline `locale === 'vi'` checks; next sequential focus moves to **Backend Priority 1** (server-side pagination/search + MongoDB indexes, shared AuditLog/RateLimit, and R-04/R-08).
+
+---
+
+## Entry 022 — 2026-12-06 — Server-side pagination, search, whitelisted sorting & MongoDB indexes (Step 6A)
+
+### Work done
+
+| File | Change |
+|---|---|
+| `server/api/listQuery.ts` | Created shared server list query helper (`parseListQuery` delegating to `@tuanmjnh/tm-core`'s `clampPagination`, `applySearchFilter` with safe regex escaping, `resolveSortSpec` against per-route field whitelists, `buildPaginationMeta`, `pickAllowedParam`, `pickTrimmedParam`) |
+| `app/api/orders/route.ts`, `app/api/products/route.ts`, `app/api/customers/route.ts`, `app/api/posts/route.ts`, `app/api/media/route.ts`, `app/api/inventory/movements/route.ts`, `app/api/finance/route.ts`, `app/api/audit/route.ts`, `app/api/notifications/route.ts`, `app/api/purchasing/route.ts`, `app/api/quotations/route.ts`, `app/api/staff/route.ts` | Upgraded all 12 GET handlers to accept `page`, `limit`, `q`, `sort`, `dir`/`sortDir`, plus route-specific allowlisted filters, returning `{ items, total, page, limit, totalPages, hasMore }` (preserving `stats`/`providers` on `/api/media` and legacy default limits when `page`/`limit` are omitted) |
+| `server/models/Order.ts`, `Product.ts`, `Customer.ts`, `Post.ts`, `MediaAsset.ts`, `StockMovement.ts`, `FinanceTransaction.ts`, `AuditLog.ts`, `Notification.ts`, `PurchaseOrder.ts`, `Quotation.ts`, `Staff.ts` | Added compound and single-field MongoDB indexes matching default sorts, soft-delete flags (`isDeleted`), and filter queries |
+| `scripts/test-unit.mjs` | Added unit test covering `parseListQuery`, bounds clamping, prototype/whitelist sort protection, regex escaping, `buildPaginationMeta`, and parameter pickers |
+| `docs/audit/AUDIT_EXECUTION_LOG.md` | Logged this run |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `pnpm.cmd --dir "d:\Applications\tm-admin" run check:all` (`tsc --noEmit && eslint . && node scripts/check-client-boundary.mjs && node --test scripts/test-unit.mjs`) | 0 | `tsc` 0 errors, `eslint` 0 errors / 0 warnings, `check:boundary` 122 files / 0 violations, `test-unit` **9/9 passed** |
+
+### Limitations
+
+- **Not tested against live MongoDB**: Mongoose query filters, index creation, and live HTTP round-trips against a running MongoDB instance were not executed in this sandbox; pagination helper behavior is verified via isolated unit tests and TypeScript/ESLint checks.
+- **Step 6B** (unified AuditLog & RateLimit across mutation APIs) and **Step 6C** (R-04 Purchasing/Inventory/Debt reconciliation + R-08 Trash/Restore) remain for subsequent steps.
+
+---
+
+## Entry 023 — 2026-12-06 — Centralize write RateLimit & expand `recordAuditLog` coverage (Step 6B)
+
+### Work done
+
+| File | Change |
+|---|---|
+| `server/security/rateLimit.ts` | Added `enforceRateLimit` returning a standardized `429` `NextResponse` with `Retry-After`, `Cache-Control: no-store`, and `X-Request-Id` |
+| `server/auth/guard.ts` | Centralized per-IP sliding-window write rate limiting (`enforceMutationRateLimit` — `120` writes/60s per path/method bucket) across `requireAuthenticatedUser`, `requireRootUser`, `requireAdminUser`, `requirePermission`, `requireWorkspacePermission`, and `requireAdminOrServiceKey` (`0` unprotected mutating endpoints out of `77` mutating route files) |
+| `app/api/v1/webhooks/shipping/[carrierCode]/route.ts` | Added explicit `enforceRateLimit` guard (`120/60s`) on carrier webhook ingestion |
+| `45` business CRUD/admin route files across `orders`, `products`, `inventory/movements`, `warehouses`, `finance`, `customers`, `customer-segments`, `promotions`, `suppliers`, `inquiries`, `shipping/*`, `posts`, `pages`, `categories`, `media*`, `menus*`, `redirects`, `staff`, `hr/*`, `roles`, `languages`, `providers`, `settings/modules`, `system/seed` | Wired `recordAuditLog(conn, ...)` on create/update/delete/sync/seed mutations (bringing AuditLog coverage from `22/77` to **`67/77`** mutating route files; the remaining `10` are auth session endpoints, AI/calc/test helpers, notification toggles, and public inquiry intake) |
+| `scripts/test-unit.mjs` | Added unit test verifying `enforceRateLimit` (`429`, `Retry-After`, `X-Request-Id`) and guard-level write rate-limit enforcement vs `GET` pass-through |
+| `docs/audit/AUDIT_EXECUTION_LOG.md` | Logged this run |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `pnpm.cmd --dir "d:\Applications\tm-admin" run check:all` (`tsc --noEmit && eslint . && node scripts/check-client-boundary.mjs && node --test scripts/test-unit.mjs`) | 0 | `tsc` 0 errors, `eslint` 0 errors / 0 warnings, `check:boundary` 122 files / 0 violations, `test-unit` **10/10 passed** |
+
+### Limitations
+
+- **Not tested against live HTTP / MongoDB**: Rate limiting was verified in isolated unit tests and AuditLog calls were verified via TypeScript/ESLint static checks rather than live multi-request HTTP load against a running MongoDB server.
+- **Step 6C** (R-04 Purchasing/Inventory/Debt reconciliation & R-08 Trash/Restore) remains for the next step.
+
+---
+
+## Entry 024 — 2026-12-06 — Implement full R-04 reconciliation & R-08 Soft-Delete / Trash API (Step 6C)
+
+### Work done
+
+| File | Change |
+|---|---|
+| `server/reconciliation/reconcileCounters.ts` | Extracted and expanded R-04 counter reconciliation (`reconcileAllCounters`) covering `Role.memberCount`, `Customer.totalSpent` & `totalOrders`, `Supplier.debtBalance` (PO inflows minus completed supplier payments), `Product.stock`/`status` (variable variant sum + non-negative clamp + active/out_of_stock sync + `StockMovement` ledger drift diagnostic), and `Order.paidAmount`/`paymentStatus` |
+| `app/api/system/maintenance/route.ts` | Wired `action: 'reconcile_counters'` (`dryRun` supported) to `reconcileAllCounters` with summary `AuditLog` persistence |
+| `server/models/Role.ts`, `Customer.ts`, `PurchaseOrder.ts`, `Product.ts`, `Post.ts`, `StaticPage.ts`, `Category.ts`, `Quotation.ts`, `CustomerSegment.ts`, `ContentRedirect.ts` | Standardized `isDeleted`, `deletedAt`, and `deletedBy` soft-delete schema fields across all 10 Trash-enabled collections (including fixing the schema gap on `Role`) |
+| `server/trash/trashRegistry.ts`, `app/api/system/trash/route.ts` | Built unified R-08 Trash service & admin/root API (`GET /api/system/trash` lists soft-deleted items & counts; `POST /api/system/trash` supports `restore` for `admin`/`root` and permanent `purge` for `root` only, with `AuditLog` tracking) |
+| `app/api/products/route.ts`, `posts/route.ts`, `pages/route.ts`, `categories/route.ts` & `app/api/{products,customers,purchasing,quotations,posts,pages,categories,customer-segments,roles}/[id]/route.ts` | Filtered active lists on `{ isDeleted: { $ne: true } }` and switched default `DELETE` handlers to soft-delete (retaining `?permanent=true` for immediate purge) |
+| `docs/audit/DATABASE_AUDIT.md`, `docs/audit/AI_IMPLEMENTATION_RULES.md`, `docs/audit/AUDIT_EXECUTION_LOG.md` | Documented written R-04/R-08 decisions & updated risk statuses |
+| `scripts/test-unit.mjs` | Added 2 unit tests covering R-04 `reconcileAllCounters` (`dryRun` & repair) and R-08 `trashRegistry` (`list`, `restore`, `purge`) |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `pnpm.cmd --dir "d:\Applications\tm-admin" run check:all` (`tsc --noEmit && eslint . && node scripts/check-client-boundary.mjs && node --test scripts/test-unit.mjs`) | 0 | `tsc` 0 errors, `eslint` 0 errors / 0 warnings, `check:boundary` 122 files / 0 violations, `test-unit` **12/12 passed** |
+
+### Limitations
+
+- **Not tested against live MongoDB**: Reconciliation and Trash/Restore routes were verified with TypeScript/ESLint and isolated model-stub unit tests, not against a live MongoDB database or browser UI.
+- Admin UI views currently operate on existing `DELETE` responses (now soft-deleting on the backend) without adding a dedicated Trash management tab yet unless requested next.
+
+
+
+
+
+
+
 
 

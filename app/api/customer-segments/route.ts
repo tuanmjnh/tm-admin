@@ -5,6 +5,7 @@ import {
   serializeCustomerSegment,
 } from '@/server/models/CustomerSegment';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { createCustomerSegmentSchema } from '@/server/validation/schemas';
 
@@ -95,6 +96,16 @@ export async function POST(req: NextRequest) {
       sort: parsed.data.sort,
       active: parsed.data.active,
       isDeleted: false,
+    });
+
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'orders',
+      action: 'Tạo phân khúc khách hàng',
+      summary: `${parsed.data.code} · ${parsed.data.title || parsed.data.code}`,
+      targetCode: parsed.data.code,
+      severity: 'info',
+      requestId,
     });
 
     return NextResponse.json(

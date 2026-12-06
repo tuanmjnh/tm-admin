@@ -31,7 +31,7 @@ The two legal documents are read from the repository at request time (`force-dyn
 
 ## 3. Admin workspace modules
 
-27 files exist in `components/admin/views/`: **24 tab views**, **1 child panel** (`AccountsPanel`, rendered inside `RolesView`) and **2 panels that nothing imports** (`SeedStudioPanel`, `SystemMaintenancePanel`). The dashboard and the languages screen have no view file — both are inline in `AdminWorkspace`.
+30 files exist in `components/admin/views/`: **26 tab views** (now including dynamically loaded `DashboardView.tsx` and `LanguagesView.tsx`, plus `ModuleRegistryPanel.tsx`), **1 child panel** (`AccountsPanel`, rendered inside `RolesView`) and **2 panels that nothing imports** (`SeedStudioPanel`, `SystemMaintenancePanel`).
 
 `Capability` is the sidebar gate from `TAB_REQUIRED_CAPABILITY`; `API` is the module/action pair the route handler enforces.
 
@@ -39,7 +39,7 @@ The two legal documents are read from the repository at request time (`force-dyn
 
 | Module | Path | View | Capability | API (module.action) |
 |---|---|---|---|---|
-| Dashboard | `/` | inline in `AdminWorkspace` | — (any signed-in user) | `orders.view` (`/api/analytics/dashboard`) |
+| Dashboard | `/` | `DashboardView.tsx` | — (any signed-in user) | `orders.view` (`/api/analytics/dashboard`) |
 | POS | `/pos` | `PosView.tsx` | `pos.view` | `orders.create`, `finance.create`, `promotions.edit` |
 | Orders | `/orders` | `OrdersView.tsx` | `orders.view` | `orders.view/create/edit` |
 | Shipping | `/shipping` | `ShippingView.tsx` | `shipping.view` | `shipping.view/create/edit/delete` |
@@ -115,7 +115,7 @@ The two legal documents are read from the repository at request time (`force-dyn
 | AI Providers | `/ai-providers` | `ProvidersView.tsx` (`group="ai"`) | `settings.view` | `settings.view/edit` |
 | Storage & Integrations | `/infra-providers` | `ProvidersView.tsx` (`group="infra"`) | `settings.view` | `settings.view/edit` |
 | Company config | `/settings` | `SettingsView.tsx` | `settings.view` | `workspace_settings.view` (GET), `settings.edit` (PUT) |
-| Languages | `/languages` | inline in `AdminWorkspace` | `settings.view` | `GET /api/languages` (public), `POST`/`PATCH` → `settings.edit` |
+| Languages | `/languages` | `LanguagesView.tsx` | `settings.view` | `GET /api/languages` (public), `POST`/`PATCH` → `settings.edit` |
 
 **Notifications.** Notification feed (`/api/notifications`, `PATCH/DELETE /api/notifications/{id}`) plus the public push-config probe (`/api/v1/public/push-config`) to show whether web push is configured. Note the data lives under the `orders` module while the tab itself is open to every signed-in workspace user — an invoice/order notification stream.
 
@@ -127,7 +127,7 @@ The two legal documents are read from the repository at request time (`force-dyn
 
 **Company config.** Branding, legal identity, tax and invoice settings, held as `companyForm`/`configForm` in the shell; saving is the shell's `handleSaveSettings` → `PUT /api/settings` (`settings.edit`). "Manage languages" switches to the languages tab.
 
-**Languages.** Inline table in `AdminWorkspace`: reads `/api/languages` (public, used for i18n hydration), adds with `POST /api/languages`, toggles with `PATCH /api/languages/{code}` — both `settings.edit`. `PRESET_EXTRA_LANGUAGES` seeds the add dialog.
+**Languages.** Dynamically loaded `LanguagesView.tsx`: reads `/api/languages` (public, used for i18n hydration), adds with `POST /api/languages`, toggles with `PATCH /api/languages/{code}` — both `settings.edit`. `PRESET_EXTRA_LANGUAGES` seeds the add dialog.
 
 ### 3.4 View files that no route renders
 

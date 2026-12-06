@@ -36,6 +36,7 @@ const notificationSchema = new Schema<NotificationDoc>(
   { timestamps: true, collection: 'notifications' }
 );
 
+notificationSchema.index({ createdAt: -1 });
 notificationSchema.index({ read: 1, createdAt: -1 });
 notificationSchema.index({ category: 1, createdAt: -1 });
 

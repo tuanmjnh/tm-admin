@@ -4,6 +4,7 @@ import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { buildSlugIndex, getPostModel, mapToRecord, type PostDoc } from '@/server/models/Post';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { updatePostSchema } from '@/server/validation/schemas';
 
@@ -115,6 +116,15 @@ export async function PATCH(
     }
 
     const doc = updated as unknown as PostDoc & { _id: { toString: () => string } };
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'content',
+      action: 'Cập nhật bài viết',
+      summary: `${doc.category} (${id})`,
+      targetCode: id,
+      severity: 'info',
+      requestId,
+    });
     return NextResponse.json(
       {
         connected: true,
@@ -188,15 +198,37 @@ export async function DELETE(
 
   try {
     const Post = getPostModel(conn);
-    const deleted = await Post.findByIdAndDelete(id).lean();
+    const permanent = req.nextUrl.searchParams.get('permanent') === 'true';
+    const deleted = permanent
+      ? await Post.findByIdAndDelete(id).lean()
+      : await Post.findOneAndUpdate(
+          { _id: id, isDeleted: { $ne: true } },
+          {
+            $set: {
+              isDeleted: true,
+              deletedAt: new Date(),
+              deletedBy: auth.user.displayName || auth.user.email || '',
+            },
+          },
+          { new: true }
+        ).lean();
     if (!deleted) {
       return NextResponse.json(
         { error: 'Article not found' },
         { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'content',
+      action: permanent ? 'Xóa vĩnh viễn bài viết' : 'Chuyển bài viết vào thùng rác',
+      summary: `${id}`,
+      targetCode: id,
+      severity: 'warning',
+      requestId,
+    });
     return NextResponse.json(
-      { connected: true, deletedId: id },
+      { connected: true, deletedId: id, softDeleted: !permanent },
       { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   } catch (err) {

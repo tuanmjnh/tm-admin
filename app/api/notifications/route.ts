@@ -6,6 +6,12 @@ import {
 } from '@/server/models/Notification';
 import { requireWorkspacePermission } from '@/server/auth/guard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
+import {
+  applySearchFilter,
+  buildPaginationMeta,
+  parseListQuery,
+  pickAllowedParam,
+} from '@/server/api/listQuery';
 import { createNotificationSchema } from '@/server/validation/schemas';
 
 export const runtime = 'nodejs';
@@ -39,14 +45,59 @@ export async function GET(req: NextRequest) {
   const auth = await requireWorkspacePermission(req, 'orders', 'view', requestId);
   if (!auth.ok) return auth.response;
 
+  const query = parseListQuery(req.nextUrl.searchParams, {
+    defaultLimit: 150,
+    maxLimit: 500,
+    defaultSort: { createdAt: -1 },
+    sortMap: {
+      createdAt: 'createdAt',
+      read: 'read',
+      category: 'category',
+      severity: 'severity',
+    },
+  });
+
   const conn = await getMongoConnection();
   if (!conn) {
-    return NextResponse.json({ connected: false, items: [] }, { status: 200, headers: baseHeaders });
+    return NextResponse.json(
+      {
+        connected: false,
+        items: [],
+        ...buildPaginationMeta(0, query.page, query.limit),
+      },
+      { status: 200, headers: baseHeaders }
+    );
   }
 
   try {
+    const { searchParams } = req.nextUrl;
+    const filter: Record<string, unknown> = {};
+    const category = pickAllowedParam(
+      searchParams,
+      'category',
+      new Set(['order', 'inventory', 'finance', 'system'])
+    );
+    const severity = pickAllowedParam(
+      searchParams,
+      'severity',
+      new Set(['info', 'warning', 'success'])
+    );
+    const readParam = searchParams.get('read');
+    if (category) filter.category = category;
+    if (severity) filter.severity = severity;
+    if (readParam === 'true') filter.read = true;
+    if (readParam === 'false') filter.read = false;
+    applySearchFilter(filter, query.q, ['title', 'message', 'actor']);
+
     const Notification = getNotificationModel(conn);
-    const docs = await Notification.find().sort({ createdAt: -1 }).limit(150).lean();
+    const [docs, total] = await Promise.all([
+      Notification.find(filter)
+        .sort(query.sort)
+        .skip(query.skip)
+        .limit(query.limit)
+        .lean(),
+      Notification.countDocuments(filter),
+    ]);
     return NextResponse.json(
       {
         connected: true,
@@ -55,6 +106,7 @@ export async function GET(req: NextRequest) {
             d as unknown as NotificationDoc & { _id: { toString: () => string } }
           )
         ),
+        ...buildPaginationMeta(total, query.page, query.limit),
       },
       { headers: baseHeaders }
     );

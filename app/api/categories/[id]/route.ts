@@ -5,6 +5,7 @@ import { normalizeLocalizedRecord } from '@/server/db/legacyCompat';
 import { getCategoryModel, type CategoryDoc } from '@/server/models/Category';
 import { buildSlugIndex } from '@/server/models/Post';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { updateCategorySchema } from '@/server/validation/schemas';
 
@@ -87,6 +88,15 @@ export async function PATCH(
     }
 
     const doc = updated as unknown as CategoryDoc & { _id: { toString: () => string } };
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'content',
+      action: 'Cập nhật danh mục',
+      summary: `${doc.type} (${id})`,
+      targetCode: id,
+      severity: 'info',
+      requestId,
+    });
     return NextResponse.json(
       {
         connected: true,
@@ -147,18 +157,43 @@ export async function DELETE(
 
   try {
     const Category = getCategoryModel(conn);
-    const deleted = await Category.findByIdAndDelete(id).lean();
+    const permanent = req.nextUrl.searchParams.get('permanent') === 'true';
+    const deleted = permanent
+      ? await Category.findByIdAndDelete(id).lean()
+      : await Category.findOneAndUpdate(
+          { _id: id, isDeleted: { $ne: true } },
+          {
+            $set: {
+              isDeleted: true,
+              deletedAt: new Date(),
+              deletedBy: auth.user.displayName || auth.user.email || '',
+            },
+          },
+          { new: true }
+        ).lean();
     if (!deleted) {
       return NextResponse.json(
         { error: 'Category not found' },
         { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
-    // Promote any direct subcategories to top-level to prevent dangling parent references
-    await Category.updateMany({ parentId: id }, { $set: { parentId: null } }).catch(() => {});
+    if (permanent) {
+      // Promote any direct subcategories to top-level to prevent dangling parent references
+      await Category.updateMany({ parentId: id }, { $set: { parentId: null } }).catch(() => {});
+    }
+
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'content',
+      action: permanent ? 'Xóa vĩnh viễn danh mục' : 'Chuyển danh mục vào thùng rác',
+      summary: `${id}`,
+      targetCode: id,
+      severity: 'warning',
+      requestId,
+    });
 
     return NextResponse.json(
-      { connected: true, deletedId: id },
+      { connected: true, deletedId: id, softDeleted: !permanent },
       { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   } catch (err) {

@@ -41,6 +41,7 @@ const financeTransactionSchema = new Schema<FinanceTransactionDoc>(
   { timestamps: true, collection: 'finance_transactions' }
 );
 
+financeTransactionSchema.index({ txDate: -1, createdAt: -1 });
 financeTransactionSchema.index({ type: 1, txDate: -1 });
 financeTransactionSchema.index({ status: 1, txDate: -1 });
 

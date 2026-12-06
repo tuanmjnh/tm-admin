@@ -6,6 +6,7 @@ import {
   type InquiryDoc,
 } from '@/server/models/Inquiry';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { createInquirySchema } from '@/server/validation/schemas';
 
@@ -88,6 +89,15 @@ export async function POST(req: NextRequest) {
     const created = await Inquiry.create({
       ...parsed.data,
       ticketCode: generateTicketCode(),
+    });
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'content',
+      action: 'Tạo yêu cầu tư vấn',
+      summary: `${created.ticketCode} · ${created.customerName}`,
+      targetCode: created.ticketCode,
+      severity: 'info',
+      requestId,
     });
     return NextResponse.json(
       {

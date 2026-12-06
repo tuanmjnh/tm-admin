@@ -7,6 +7,13 @@ import {
 } from '@/server/models/AuditLog';
 import { requireWorkspacePermission } from '@/server/auth/guard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
+import {
+  applySearchFilter,
+  buildPaginationMeta,
+  parseListQuery,
+  pickAllowedParam,
+  pickTrimmedParam,
+} from '@/server/api/listQuery';
 import { createAuditLogSchema } from '@/server/validation/schemas';
 
 export const runtime = 'nodejs';
@@ -18,20 +25,60 @@ export async function GET(req: NextRequest) {
   const auth = await requireWorkspacePermission(req, 'audit', 'view', requestId);
   if (!auth.ok) return auth.response;
 
+  const query = parseListQuery(req.nextUrl.searchParams, {
+    defaultLimit: 200,
+    maxLimit: 500,
+    defaultSort: { createdAt: -1 },
+    sortMap: {
+      createdAt: 'createdAt',
+      module: 'module',
+      severity: 'severity',
+    },
+  });
+
   const conn = await getMongoConnection();
   if (!conn) {
-    return NextResponse.json({ connected: false, items: [] }, { status: 200, headers: baseHeaders });
+    return NextResponse.json(
+      {
+        connected: false,
+        items: [],
+        ...buildPaginationMeta(0, query.page, query.limit),
+      },
+      { status: 200, headers: baseHeaders }
+    );
   }
 
   try {
+    const { searchParams } = req.nextUrl;
+    const filter: Record<string, unknown> = {};
+    const mod = pickTrimmedParam(searchParams, 'module', 32);
+    const severity = pickAllowedParam(
+      searchParams,
+      'severity',
+      new Set(['info', 'warning', 'critical'])
+    );
+    const actorId = pickTrimmedParam(searchParams, 'actorId', 64);
+    if (mod) filter.module = mod;
+    if (severity) filter.severity = severity;
+    if (actorId) filter.actorId = actorId;
+    applySearchFilter(filter, query.q, ['actor', 'action', 'target', 'detail', 'module']);
+
     const AuditLog = getAuditLogModel(conn);
-    const docs = await AuditLog.find({}).sort({ createdAt: -1 }).limit(200).lean();
+    const [docs, total] = await Promise.all([
+      AuditLog.find(filter)
+        .sort(query.sort)
+        .skip(query.skip)
+        .limit(query.limit)
+        .lean(),
+      AuditLog.countDocuments(filter),
+    ]);
     return NextResponse.json(
       {
         connected: true,
         items: docs.map((d) =>
           serializeAuditLog(d as unknown as AuditLogDoc & { _id: { toString: () => string } })
         ),
+        ...buildPaginationMeta(total, query.page, query.limit),
       },
       { headers: baseHeaders }
     );

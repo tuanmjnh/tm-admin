@@ -134,7 +134,7 @@ export function Page({
   children,
 }: PageProps) {
   const { setActions } = useMobileBar();
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
 
   const usePopover = filterPopover ?? (filterCount !== undefined && filterCount > 1);
 
@@ -169,7 +169,7 @@ export function Page({
         </div>
 
         {actions.length > 0 && (
-          <div className="hidden shrink-0 lg:flex lg:items-center">
+          <div className="hidden shrink-0 md:flex md:items-center">
             <HeaderActions actions={actions} />
           </div>
         )}
@@ -196,10 +196,10 @@ export function Page({
             {filters && (
               <FilterPopover
                 popover={usePopover}
-                label={locale === 'vi' ? 'Bộ lọc' : 'Filters'}
+                label={t('filterPopoverBtn')}
                 activeCount={activeFilterCount}
                 onReset={onResetFilters}
-                resetLabel={locale === 'vi' ? 'Đặt lại' : 'Reset'}
+                resetLabel={t('resetBtnLabel')}
               >
                 {filters}
               </FilterPopover>
@@ -216,7 +216,7 @@ export function Page({
         </div>
       )}
 
-      <div className="mx-auto w-full min-w-0 max-w-[var(--tm-page-max-w,1800px)] grow shrink-0 px-3.5 py-4 pb-20 sm:px-6 lg:pb-6">
+      <div className="mx-auto w-full min-w-0 max-w-[var(--tm-page-max-w,1800px)] grow shrink-0 px-3.5 py-4 pb-20 sm:px-6 md:pb-6">
         {children}
       </div>
 
@@ -228,9 +228,9 @@ export function Page({
           right={footerRight}
           labels={{
             records: t('recordsCount'),
-            loading: locale === 'vi' ? 'Đang tải...' : 'Loading...',
+            loading: t('loading'),
           }}
-          className="hidden shrink-0 px-4 py-2.5 sm:px-6 lg:flex"
+          className="hidden shrink-0 px-4 py-2.5 sm:px-6 md:flex"
         />
       )}
     </div>

@@ -9,6 +9,7 @@ import {
   type StaticPageDoc,
 } from '@/server/models/StaticPage';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { updateStaticPageSchema } from '@/server/validation/schemas';
 
@@ -86,6 +87,15 @@ export async function PATCH(
         { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'content',
+      action: 'Cập nhật trang tĩnh',
+      summary: `${id}`,
+      targetCode: id,
+      severity: 'info',
+      requestId,
+    });
     return NextResponse.json(
       {
         connected: true,
@@ -140,15 +150,37 @@ export async function DELETE(
 
   try {
     const StaticPage = getStaticPageModel(conn);
-    const deleted = await StaticPage.findByIdAndDelete(id).lean();
+    const permanent = req.nextUrl.searchParams.get('permanent') === 'true';
+    const deleted = permanent
+      ? await StaticPage.findByIdAndDelete(id).lean()
+      : await StaticPage.findOneAndUpdate(
+          { _id: id, isDeleted: { $ne: true } },
+          {
+            $set: {
+              isDeleted: true,
+              deletedAt: new Date(),
+              deletedBy: auth.user.displayName || auth.user.email || '',
+            },
+          },
+          { new: true }
+        ).lean();
     if (!deleted) {
       return NextResponse.json(
         { error: 'Page not found' },
         { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'content',
+      action: permanent ? 'Xóa vĩnh viễn trang tĩnh' : 'Chuyển trang tĩnh vào thùng rác',
+      summary: `${id}`,
+      targetCode: id,
+      severity: 'warning',
+      requestId,
+    });
     return NextResponse.json(
-      { connected: true, deleted: true },
+      { connected: true, deleted: true, softDeleted: !permanent },
       { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   } catch (err) {

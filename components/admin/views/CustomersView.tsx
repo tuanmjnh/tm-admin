@@ -875,7 +875,7 @@ export function CustomersView({
       >
         {detailCustomer && (
           <div className="space-y-4">
-            <div className="grid grid-cols-3 gap-3 rounded-xl border border-slate-200/80 bg-slate-50/60 p-3.5 dark:border-white/10 dark:bg-white/[0.02]">
+            <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200/80 bg-slate-50/60 p-3.5 sm:grid-cols-3 dark:border-white/10 dark:bg-white/[0.02]">
               <div>
                 <p className="text-xs text-slate-500 dark:text-slate-400">{t('colTotalOrders')}</p>
                 <p className="mt-1 font-mono text-base font-medium tabular-nums text-slate-900 dark:text-white">

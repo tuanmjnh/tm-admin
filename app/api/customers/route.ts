@@ -3,7 +3,14 @@ import { Types } from 'mongoose';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { getCustomerModel, type CustomerDoc } from '@/server/models/Customer';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
+import {
+  applySearchFilter,
+  buildPaginationMeta,
+  parseListQuery,
+  pickAllowedParam,
+} from '@/server/api/listQuery';
 import { createCustomerSchema } from '@/server/validation/schemas';
 
 export const runtime = 'nodejs';
@@ -114,17 +121,62 @@ export async function GET(req: NextRequest) {
   const auth = await requireWorkspacePermission(req, 'customers', 'view', requestId);
   if (!auth.ok) return auth.response;
 
+  const query = parseListQuery(req.nextUrl.searchParams, {
+    defaultLimit: 300,
+    maxLimit: 500,
+    defaultSort: { createdAt: -1 },
+    sortMap: {
+      createdAt: 'createdAt',
+      updatedAt: 'updatedAt',
+      totalSpent: 'totalSpent',
+      totalOrders: 'totalOrders',
+      loyaltyPoints: 'loyaltyPoints',
+      name: 'name',
+      customerCode: 'customerCode',
+    },
+  });
+
   const conn = await getMongoConnection();
   if (!conn) {
-    return NextResponse.json({ connected: false, items: [] }, { status: 200, headers: baseHeaders });
+    return NextResponse.json(
+      {
+        connected: false,
+        items: [],
+        ...buildPaginationMeta(0, query.page, query.limit),
+      },
+      { status: 200, headers: baseHeaders }
+    );
   }
 
   try {
+    const { searchParams } = req.nextUrl;
+    const filter: Record<string, unknown> = { isDeleted: { $ne: true } };
+    const segment = pickAllowedParam(
+      searchParams,
+      'segment',
+      new Set(['retail', 'vip', 'wholesale'])
+    );
+    const activeParam = searchParams.get('active');
+    if (segment) filter.segment = segment;
+    if (activeParam === 'true') filter.active = true;
+    if (activeParam === 'false') filter.active = false;
+    applySearchFilter(filter, query.q, [
+      'customerCode',
+      'name',
+      'phone',
+      'email',
+      'address',
+    ]);
+
     const Customer = getCustomerModel(conn);
-    const docs = await Customer.find({ isDeleted: { $ne: true } })
-      .sort({ createdAt: -1 })
-      .limit(300)
-      .lean();
+    const [docs, total] = await Promise.all([
+      Customer.find(filter)
+        .sort(query.sort)
+        .skip(query.skip)
+        .limit(query.limit)
+        .lean(),
+      Customer.countDocuments(filter),
+    ]);
 
     const userObjectIds = Array.from(
       new Set(
@@ -176,6 +228,7 @@ export async function GET(req: NextRequest) {
             userById
           )
         ),
+        ...buildPaginationMeta(total, query.page, query.limit),
       },
       { headers: baseHeaders }
     );
@@ -225,6 +278,15 @@ export async function POST(req: NextRequest) {
     const created = await Customer.create({
       customerCode,
       ...parsed.data,
+    });
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'orders',
+      action: 'Tạo khách hàng',
+      summary: `${customerCode} · ${parsed.data.name}`,
+      targetCode: customerCode,
+      severity: 'info',
+      requestId,
     });
     return NextResponse.json(
       {

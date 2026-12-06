@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { mapToRecord } from '@/server/models/Post';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 
 export const runtime = 'nodejs';
@@ -73,6 +74,16 @@ export async function PATCH(
       return NextResponse.json({ error: 'Menu group not found' }, { status: 404, headers: baseHeaders });
     }
 
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'menus',
+      action: 'Cập nhật nhóm menu',
+      summary: `${id}`,
+      targetCode: id,
+      severity: 'info',
+      requestId,
+    });
+
     return NextResponse.json(
       {
         connected: true,
@@ -128,6 +139,15 @@ export async function DELETE(
     if (res.matchedCount === 0) {
       return NextResponse.json({ error: 'Menu group not found' }, { status: 404, headers: baseHeaders });
     }
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'menus',
+      action: 'Xóa nhóm menu',
+      summary: `${id}`,
+      targetCode: id,
+      severity: 'warning',
+      requestId,
+    });
     return NextResponse.json({ connected: true, ok: true }, { headers: baseHeaders });
   } catch (err) {
     logServerEvent('error', 'menu_groups.delete_failed', requestId, {

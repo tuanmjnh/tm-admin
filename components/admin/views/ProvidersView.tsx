@@ -94,11 +94,11 @@ function formatContextWindow(tokens?: number): string | null {
   return `${tokens} ctx`;
 }
 
-function formatSyncedTime(iso: string | null, isVi: boolean): string | null {
+function formatSyncedTime(iso: string | null, locale: string): string | null {
   if (!iso) return null;
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) return null;
-  return parsed.toLocaleString(isVi ? 'vi-VN' : 'en-US', {
+  return parsed.toLocaleString(locale === 'vi' ? 'vi-VN' : 'en-US', {
     day: '2-digit',
     month: '2-digit',
     hour: '2-digit',
@@ -108,7 +108,6 @@ function formatSyncedTime(iso: string | null, isVi: boolean): string | null {
 
 export function ProvidersView({ group, showToast }: ProvidersViewProps) {
   const { locale, t } = useI18n();
-  const isVi = locale === 'vi';
 
   const [items, setItems] = useState<ProviderAdminDTO[]>([]);
   const [connectedDb, setConnectedDb] = useState<boolean>(true);
@@ -148,7 +147,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
         cache: 'no-store',
       });
       if (!res.ok) {
-        showToast(isVi ? 'Không thể tải cấu hình provider' : 'Failed to load providers');
+        showToast(t('provLoadError'));
         return;
       }
       const data = await res.json();
@@ -156,11 +155,11 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
       setDbReason(typeof data.dbReason === 'string' ? data.dbReason : null);
       setItems(Array.isArray(data.items) ? (data.items as ProviderAdminDTO[]) : []);
     } catch {
-      showToast(isVi ? 'Lỗi kết nối khi tải provider' : 'Network error loading providers');
+      showToast(t('provLoadNetworkError'));
     } finally {
       setLoading(false);
     }
-  }, [group, isVi, showToast]);
+  }, [group, showToast, t]);
 
   useEffect(() => {
     let cancelled = false;
@@ -318,17 +317,11 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
         }
         if (!res.ok) {
           if (res.status === 503 && data.connected === false) {
-            showToast(
-              isVi
-                ? 'Chưa kết nối MongoDB nên chưa thể lưu cấu hình vào Database'
-                : 'MongoDB is not connected; unable to persist configuration'
-            );
+            showToast(t('provNoMongoError'));
           } else {
             showToast(
               data.error ||
-                (isVi
-                  ? `Lưu cấu hình thất bại (HTTP ${res.status})`
-                  : `Failed to save (HTTP ${res.status})`)
+                t('provSaveHttpError').replace('{status}', String(res.status))
             );
           }
           return false;
@@ -339,26 +332,20 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
         }
         showToast(
           clearSecrets.length > 0
-            ? isVi
-              ? 'Đã ngắt kết nối và xóa key khỏi Database'
-              : 'Disconnected and cleared DB secret'
+            ? t('provDisconnectedToast')
             : data.persisted === 'session'
-              ? isVi
-                ? 'Đã lưu cấu hình tạm thời cho phiên hiện tại'
-                : 'Saved configuration for current session'
-              : isVi
-                ? 'Đã lưu cấu hình provider'
-                : 'Provider configuration saved'
+              ? t('provSavedSessionToast')
+              : t('provSavedToast')
         );
         return true;
       } catch {
-        showToast(isVi ? 'Lỗi kết nối máy chủ' : 'Server connection error');
+        showToast(t('provServerConnError'));
         return false;
       } finally {
         setSaving(false);
       }
     },
-    [group, isVi, showToast]
+    [group, showToast, t]
   );
 
   const handleLoadProviderModels = useCallback(
@@ -385,10 +372,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
         });
         const data = await res.json();
         if (!res.ok || !data.ok) {
-          showToast(
-            data.error ||
-              (isVi ? 'Không thể tải danh sách model từ provider' : 'Failed to load models from provider')
-          );
+          showToast(data.error || t('provLoadModelsError'));
           return;
         }
         const loadedModels = Array.isArray(data.models)
@@ -443,17 +427,15 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
         });
 
         showToast(
-          isVi
-            ? `Đã tải ${loadedModels.length} model từ cấu hình provider`
-            : `Loaded ${loadedModels.length} models from provider`
+          t('provLoadedModelsToast').replace('{n}', String(loadedModels.length))
         );
       } catch {
-        showToast(isVi ? 'Lỗi kết nối khi tải danh sách model' : 'Network error loading models');
+        showToast(t('provLoadModelsNetError'));
       } finally {
         setLoadingModelsKey(null);
       }
     },
-    [addModalOpen, editingKey, isVi, selectedAddKey, showToast]
+    [addModalOpen, editingKey, selectedAddKey, showToast, t]
   );
 
   const openModelPicker = useCallback(
@@ -485,11 +467,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
           config: { ...prev.config, defaultModel: chosenId },
         }));
         setModelPicker(null);
-        showToast(
-          isVi
-            ? `Đã chọn model mặc định: ${chosenId}`
-            : `Selected default model: ${chosenId}`
-        );
+        showToast(t('provSelectedDefaultModelToast').replace('{id}', chosenId));
         return;
       }
 
@@ -510,7 +488,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
         setModelPicker(null);
       }
     },
-    [handleSave, isVi, items, modelPicker, showToast]
+    [handleSave, items, modelPicker, showToast, t]
   );
 
   const handleTestProvider = useCallback(
@@ -533,13 +511,13 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
       } catch {
         setTestResults((prev) => ({
           ...prev,
-          [key]: { ok: false, message: isVi ? 'Lỗi kết nối' : 'Connection error' },
+          [key]: { ok: false, message: t('provTestConnError') },
         }));
       } finally {
         setTestingKey(null);
       }
     },
-    [isVi]
+    [t]
   );
 
   const stats = useMemo(() => {
@@ -558,7 +536,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
     () => [
       {
         id: 'refresh-providers',
-        label: isVi ? 'Làm mới' : 'Refresh',
+        label: t('provActionRefresh'),
         icon: RefreshCw,
         tone: 'neutral' as const,
         disabled: loading,
@@ -566,7 +544,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
       },
       {
         id: 'add-provider',
-        label: isVi ? 'Thêm Provider' : 'Add Provider',
+        label: t('provActionAdd'),
         icon: Plus,
         tone: 'primary' as const,
         primary: true,
@@ -574,7 +552,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
         onSelect: openAddModal,
       },
     ],
-    [addProviderOptions.length, isVi, loadProviders, loading, openAddModal]
+    [addProviderOptions.length, loadProviders, loading, openAddModal, t]
   );
 
   const editingItem = useMemo(
@@ -634,7 +612,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
       ? def.configFields.filter((f) => f.key !== 'defaultModel')
       : def.configFields;
     const isSyncingModels = loadingModelsKey === def.key;
-    const syncedLabel = formatSyncedTime(draft.modelsSyncedAt, isVi);
+    const syncedLabel = formatSyncedTime(draft.modelsSyncedAt, locale);
     const currentDraftModel = (draft.config.defaultModel ?? '').trim();
     const previewModels = (() => {
       const base = draft.models.slice(0, 6);
@@ -651,10 +629,10 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
         <div className="flex items-center justify-between rounded-xl border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/60 px-3.5 py-2.5">
           <div>
             <p className="text-xs font-medium text-slate-900 dark:text-slate-100">
-              {isVi ? 'Kích hoạt Provider' : 'Enable Provider'}
+              {t('provEnableTitle')}
             </p>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              {isVi ? 'Cho phép hệ thống sử dụng cấu hình này tại runtime' : 'Allow runtime usage'}
+              {t('provEnableDesc')}
             </p>
           </div>
           <Switch
@@ -668,7 +646,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
             {regularConfigFields.map((field) => (
               <div key={field.key} className="space-y-1.5">
                 <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                  {isVi ? field.labelVi : field.label}
+                  {locale === 'vi' ? field.labelVi : field.label}
                 </span>
                 {field.type === 'select' && field.options ? (
                   <Select
@@ -721,7 +699,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-200">
                   <KeyRound className="h-3.5 w-3.5 text-indigo-500" />
-                  {isVi ? field.labelVi : field.label}
+                  {locale === 'vi' ? field.labelVi : field.label}
                 </span>
                 {status?.configured ? (
                   <StatusBadge
@@ -731,7 +709,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
                   />
                 ) : (
                   <StatusBadge
-                    label={isVi ? 'Chưa có key' : 'Not configured'}
+                    label={t('provKeyNotConfigured')}
                     tone="neutral"
                     className="text-[10px]"
                   />
@@ -742,9 +720,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
                 value={draft.secrets[field.key] ?? ''}
                 placeholder={
                   status?.configured
-                    ? isVi
-                      ? 'Nhập key mới để ghi đè (để trống nếu giữ nguyên)'
-                      : 'Enter new key to override (leave blank to keep)'
+                    ? t('provOverrideKeyPlaceholder')
                     : field.placeholder || '••••••••'
                 }
                 onChange={(e) =>
@@ -767,17 +743,13 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-800 dark:text-slate-100">
                     <Layers className="h-3.5 w-3.5 text-indigo-500" />
-                    {isVi ? 'Model mặc định & Danh sách model' : 'Default Model & Model List'}
+                    {t('provDefaultModelSectionLabel')}
                   </span>
                   <StatusBadge
                     label={
                       draft.modelsSyncedAt
-                        ? isVi
-                          ? `${draft.models.length} model • Đã đồng bộ`
-                          : `${draft.models.length} models • Synced`
-                        : isVi
-                          ? `${draft.models.length} model gợi ý`
-                          : `${draft.models.length} presets`
+                        ? t('provModelsSyncedCount').replace('{n}', String(draft.models.length))
+                        : t('provModelsPresetCount').replace('{n}', String(draft.models.length))
                     }
                     tone={draft.modelsSyncedAt ? 'info' : 'neutral'}
                     className="font-mono text-[10px]"
@@ -785,12 +757,8 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
                 </div>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
                   {syncedLabel
-                    ? isVi
-                      ? `Cập nhật danh sách lúc ${syncedLabel}`
-                      : `Synced at ${syncedLabel}`
-                    : isVi
-                      ? 'Nhấn "Tải cấu hình" để lấy danh sách model mới nhất trực tiếp từ provider.'
-                      : 'Click "Load Config" to fetch available models directly from the provider.'}
+                    ? t('provModelsSyncedAt').replace('{time}', syncedLabel)
+                    : t('provModelsHint')}
                 </p>
               </div>
 
@@ -809,13 +777,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
               >
                 <RefreshCw className={cn('h-3.5 w-3.5', isSyncingModels && 'animate-spin')} />
                 <span>
-                  {isSyncingModels
-                    ? isVi
-                      ? 'Đang tải...'
-                      : 'Loading...'
-                    : isVi
-                      ? 'Tải cấu hình'
-                      : 'Load Config'}
+                  {isSyncingModels ? t('provLoading') : t('provLoadConfig')}
                 </span>
               </Button>
             </div>
@@ -826,8 +788,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
                   type="text"
                   value={draft.config.defaultModel ?? ''}
                   placeholder={
-                    defaultModelField?.placeholder ||
-                    (isVi ? 'Nhập hoặc chọn model mặc định...' : 'Enter or pick default model...')
+                    defaultModelField?.placeholder || t('provDefaultModelPlaceholder')
                   }
                   onChange={(e) =>
                     setDraft((prev) => ({
@@ -847,9 +808,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
               >
                 <Layers className="h-3.5 w-3.5" />
                 <span>
-                  {isVi
-                    ? `Chọn model (${draft.models.length})`
-                    : `Pick Model (${draft.models.length})`}
+                  {t('provPickModelCount').replace('{n}', String(draft.models.length))}
                 </span>
               </Button>
             </div>
@@ -889,9 +848,10 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
                       className="inline-flex items-center gap-1 rounded-md border border-dashed border-[var(--tm-hairline-strong)] px-2 py-1 text-[11px] font-normal text-indigo-600 transition-colors hover:bg-indigo-500/10 dark:text-indigo-300 cursor-pointer"
                     >
                       <span>
-                        {isVi
-                          ? `+${draft.models.length - previewModels.length} model khác`
-                          : `+${draft.models.length - previewModels.length} more`}
+                        {t('provMoreModelsCount').replace(
+                          '{n}',
+                          String(draft.models.length - previewModels.length)
+                        )}
                       </span>
                       <ChevronRight className="h-3 w-3" />
                     </button>
@@ -905,29 +865,15 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
     );
   };
 
-  const title =
-    group === 'ai'
-      ? isVi
-        ? 'Quản trị Nhà cung cấp AI'
-        : 'AI Providers & API Keys'
-      : isVi
-        ? 'Lưu trữ, Google & Tích hợp Hạ tầng'
-        : 'Storage, Google & Infrastructure Providers';
+  const title = group === 'ai' ? t('provTitleAi') : t('provTitleInfra');
 
-  const subtitle =
-    group === 'ai'
-      ? isVi
-        ? 'Danh sách các AI Provider đang kết nối. Tải cấu hình, chọn model mặc định và quản lý API Key ngay trên giao diện.'
-        : 'Connected AI providers. Load models, select default models, and manage API keys dynamically.'
-      : isVi
-        ? 'Danh sách các tích hợp hạ tầng đang kết nối (Cloudinary, Cloudflare R2 / S3, Google, SMTP, VAPID).'
-        : 'Connected storage (Cloudinary, Cloudflare R2 / S3), Google, messaging, and infrastructure integrations.';
+  const subtitle = group === 'ai' ? t('provSubtitleAi') : t('provSubtitleInfra');
 
   const providerColumns = useMemo<GridColumn<ProviderGridRow>[]>(() => {
     const baseCols: GridColumn<ProviderGridRow>[] = [
       {
         key: 'name',
-        label: isVi ? 'Nhà cung cấp' : 'Provider',
+        label: t('provColProvider'),
         render: (item) => (
           <div className="flex items-center gap-2.5 min-w-0">
             <ProviderBadge providerKey={item.key} display="icon" size="sm" />
@@ -936,7 +882,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
                 {item.name}
               </p>
               <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
-                {isVi ? item.descriptionVi : item.description}
+                {locale === 'vi' ? item.descriptionVi : item.description}
               </p>
             </div>
           </div>
@@ -944,7 +890,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
       },
       {
         key: 'badge',
-        label: isVi ? 'Loại' : 'Type',
+        label: t('provColType'),
         render: (item) => <StatusBadge label={item.badge} tone="neutral" />,
       },
     ];
@@ -952,7 +898,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
     if (group === 'ai') {
       baseCols.push({
         key: 'model',
-        label: isVi ? 'Model mặc định & Danh sách' : 'Default Model & List',
+        label: t('provColDefaultModel'),
         render: (item) => {
           const isSyncing = loadingModelsKey === item.key;
           const modelCount = item.models?.length ?? 0;
@@ -967,14 +913,10 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
                 type="button"
                 onClick={() => openModelPicker(item.key, 'list')}
                 className="group inline-flex min-w-0 max-w-[240px] items-center gap-1.5 rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/70 px-2 py-1 text-left transition-colors hover:border-indigo-500/40 hover:bg-indigo-500/5 cursor-pointer"
-                title={
-                  isVi
-                    ? 'Nhấn để mở danh sách và chọn model mặc định'
-                    : 'Click to open model list and pick default model'
-                }
+                title={t('provOpenModelListHint')}
               >
                 <span className="truncate font-mono text-[11px] text-slate-800 dark:text-slate-200">
-                  {currentModel || (isVi ? 'Chưa chọn model' : 'No model')}
+                  {currentModel || t('provNoModelShort')}
                 </span>
                 <span className="shrink-0 rounded border border-[var(--tm-hairline)] bg-[var(--tm-surface-solid)] px-1.5 py-0.2 font-mono text-[10px] text-slate-500 group-hover:text-indigo-600 dark:text-slate-400 dark:group-hover:text-indigo-300">
                   {modelCount}
@@ -985,8 +927,8 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
                 variant="outline"
                 size="icon-sm"
                 disabled={isSyncing}
-                title={isVi ? 'Tải cấu hình & danh sách model' : 'Load config & model list'}
-                aria-label={isVi ? 'Tải cấu hình' : 'Load config'}
+                title={t('provLoadConfigAndModelsHint')}
+                aria-label={t('provLoadConfig')}
                 onClick={() => void handleLoadProviderModels(item.key, { persist: true })}
               >
                 <Download className={cn(isSyncing && 'animate-bounce')} />
@@ -1000,13 +942,13 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
     baseCols.push(
       {
         key: 'secrets',
-        label: isVi ? 'Nguồn Key' : 'Credential Source',
+        label: t('provColCredentialSource'),
         render: (item) => {
           const entries = Object.entries(item.secrets).filter(([, st]) => st.configured);
           if (entries.length === 0) {
             return (
               <StatusBadge
-                label={isVi ? 'Chưa có key' : 'Not configured'}
+                label={t('provKeyNotConfigured')}
                 tone="neutral"
               />
             );
@@ -1023,18 +965,10 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
       },
       {
         key: 'status',
-        label: isVi ? 'Trạng thái' : 'Status',
+        label: t('provColStatus'),
         render: (item) => (
           <StatusBadge
-            label={
-              item.enabled
-                ? isVi
-                  ? 'Hoạt động'
-                  : 'Active'
-                : isVi
-                  ? 'Tạm tắt'
-                  : 'Paused'
-            }
+            label={item.enabled ? t('provStateActive') : t('provStatePaused')}
             tone={item.enabled ? 'success' : 'neutral'}
             dot
           />
@@ -1043,7 +977,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
     );
 
     return baseCols;
-  }, [group, handleLoadProviderModels, isVi, loadingModelsKey, openModelPicker]);
+  }, [group, handleLoadProviderModels, loadingModelsKey, locale, openModelPicker, t]);
 
   const buildProviderRowActions = useCallback(
     (item: ProviderGridRow): PageAction[] => {
@@ -1052,13 +986,13 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
         actions.push(
           {
             id: 'select-model',
-            label: isVi ? 'Chọn model mặc định' : 'Select Default Model',
+            label: t('provRowSelectModel'),
             icon: Layers,
             onSelect: () => openModelPicker(item.key, 'list'),
           },
           {
             id: 'load-models',
-            label: isVi ? 'Tải cấu hình / model' : 'Load Config / Models',
+            label: t('provRowLoadModels'),
             icon: Download,
             disabled: loadingModelsKey === item.key,
             onSelect: () => void handleLoadProviderModels(item.key, { persist: true }),
@@ -1069,20 +1003,20 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
       actions.push(
         {
           id: 'configure',
-          label: isVi ? 'Cập nhật cấu hình' : 'Configure',
+          label: t('provRowConfigure'),
           icon: Edit3,
           onSelect: () => openEditSlideover(item),
         },
         {
           id: 'test',
-          label: isVi ? 'Kiểm tra kết nối' : 'Test Connection',
+          label: t('provRowTest'),
           icon: Sparkles,
           disabled: testingKey === item.key,
           onSelect: () => void handleTestProvider(item.key),
         },
         {
           id: 'disconnect',
-          label: isVi ? 'Ngắt kết nối' : 'Disconnect',
+          label: t('provRowDisconnect'),
           icon: Trash2,
           tone: 'danger',
           onSelect: () => setDisconnectTarget(item),
@@ -1095,17 +1029,17 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
       group,
       handleLoadProviderModels,
       handleTestProvider,
-      isVi,
       loadingModelsKey,
       openEditSlideover,
       openModelPicker,
+      t,
       testingKey,
     ]
   );
 
   const pickerDef = modelPicker ? definitionsByKey.get(modelPicker.key) ?? null : null;
   const isPickerSyncing = Boolean(modelPicker && loadingModelsKey === modelPicker.key);
-  const pickerSyncedLabel = formatSyncedTime(activePickerSyncedAt, isVi);
+  const pickerSyncedLabel = formatSyncedTime(activePickerSyncedAt, locale);
 
   return (
     <Page
@@ -1115,13 +1049,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
       search={search}
       onSearchChange={setSearch}
       searchPlaceholder={
-        group === 'ai'
-          ? isVi
-            ? 'Tìm theo tên provider hoặc model mặc định...'
-            : 'Search providers or default models...'
-          : isVi
-            ? 'Tìm theo tên hoặc mã provider...'
-            : 'Search providers...'
+        group === 'ai' ? t('provSearchAiPlaceholder') : t('provSearchInfraPlaceholder')
       }
       viewMode={viewMode}
       onViewModeChange={setViewMode}
@@ -1134,7 +1062,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
           <BentoCard span={3} spanSm={3}>
             <div className="flex items-center justify-between">
               <span className="text-xs text-slate-500 dark:text-slate-400">
-                {isVi ? 'Đã kết nối' : 'Connected'}
+                {t('provStatConnected')}
               </span>
               {group === 'ai' ? (
                 <Bot className="h-4 w-4 text-indigo-500" />
@@ -1150,7 +1078,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
           <BentoCard span={3} spanSm={3}>
             <div className="flex items-center justify-between">
               <span className="text-xs text-slate-500 dark:text-slate-400">
-                {isVi ? 'Đang hoạt động' : 'Active'}
+                {t('provStatActive')}
               </span>
               <Zap className="h-4 w-4 text-emerald-500" />
             </div>
@@ -1162,7 +1090,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
           <BentoCard span={3} spanSm={3}>
             <div className="flex items-center justify-between">
               <span className="text-xs text-slate-500 dark:text-slate-400">
-                {isVi ? 'Ghi đè Database' : 'DB Override'}
+                {t('provStatDbOverride')}
               </span>
               <Database className="h-4 w-4 text-cyan-500" />
             </div>
@@ -1174,7 +1102,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
           <BentoCard span={3} spanSm={3}>
             <div className="flex items-center justify-between">
               <span className="text-xs text-slate-500 dark:text-slate-400">
-                {isVi ? 'Dự phòng .env' : '.env Fallback'}
+                {t('provStatEnvFallback')}
               </span>
               <ShieldCheck className="h-4 w-4 text-amber-500" />
             </div>
@@ -1211,13 +1139,9 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
         {!loading && connectedItems.length === 0 ? (
           <EmptyState
             icon={group === 'ai' ? Bot : Cloud}
-            title={isVi ? 'Chưa có provider nào được kết nối' : 'No providers connected yet'}
-            description={
-              isVi
-                ? 'Nhấn "Thêm Provider" để kết nối và lưu API Key trực tiếp trong Database.'
-                : 'Click "Add Provider" to configure and store API keys dynamically.'
-            }
-            actionLabel={isVi ? 'Thêm Provider' : 'Add Provider'}
+            title={t('provEmptyTitle')}
+            description={t('provEmptyDesc')}
+            actionLabel={t('provActionAdd')}
             actionIcon={Plus}
             onAction={openAddModal}
           />
@@ -1229,12 +1153,8 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
             loading={loading}
             onRowClick={openEditSlideover}
             rowActions={buildProviderRowActions}
-            emptyTitle={isVi ? 'Không tìm thấy provider phù hợp' : 'No matching providers'}
-            emptyDescription={
-              isVi
-                ? 'Thử đổi từ khóa tìm kiếm hoặc kết nối nhà cung cấp mới.'
-                : 'Try adjusting your search or add a new provider.'
-            }
+            emptyTitle={t('provNoMatchTitle')}
+            emptyDescription={t('provNoMatchDesc')}
             renderCard={(item, actionsMenu) => {
               const testResult = testResults[item.key];
               const secretEntries = Object.entries(item.secrets).filter(([, st]) => st.configured);
@@ -1258,7 +1178,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
                             {item.name}
                           </h3>
                           <p className="mt-0.5 line-clamp-2 text-[11px] text-slate-500 dark:text-slate-400">
-                            {isVi ? item.descriptionVi : item.description}
+                            {locale === 'vi' ? item.descriptionVi : item.description}
                           </p>
                         </div>
                       </div>
@@ -1269,15 +1189,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
 
                     <div className="flex flex-wrap items-center gap-1.5">
                       <StatusBadge
-                        label={
-                          item.enabled
-                            ? isVi
-                              ? 'Hoạt động'
-                              : 'Active'
-                            : isVi
-                              ? 'Tạm tắt'
-                              : 'Paused'
-                        }
+                        label={item.enabled ? t('provStateActive') : t('provStatePaused')}
                         tone={item.enabled ? 'success' : 'neutral'}
                         dot
                       />
@@ -1292,10 +1204,10 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
                         <div className="flex items-center justify-between gap-2">
                           <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-300">
                             <Layers className="h-3.5 w-3.5 text-indigo-500" />
-                            {isVi ? 'Model mặc định & Danh sách' : 'Default Model & List'}
+                            {t('provColDefaultModel')}
                           </span>
                           <StatusBadge
-                            label={isVi ? `${modelCount} model` : `${modelCount} models`}
+                            label={t('provCardModelCount').replace('{n}', String(modelCount))}
                             tone={item.modelsSyncedAt ? 'info' : 'neutral'}
                             className="font-mono text-[10px]"
                           />
@@ -1307,10 +1219,10 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
                           className="flex w-full items-center justify-between gap-2 rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-solid)] px-2.5 py-1.5 text-left transition-colors hover:border-indigo-500/40 hover:bg-indigo-500/5 cursor-pointer"
                         >
                           <span className="truncate font-mono text-[11px] text-slate-800 dark:text-slate-100">
-                            {defaultModel || (isVi ? 'Chưa chọn model mặc định' : 'Select default model')}
+                            {defaultModel || t('provSelectDefaultModelShort')}
                           </span>
                           <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-indigo-600 dark:text-indigo-400">
-                            <span>{isVi ? 'Chọn' : 'Pick'}</span>
+                            <span>{t('provPickShort')}</span>
                             <ChevronRight className="h-3.5 w-3.5" />
                           </span>
                         </button>
@@ -1367,16 +1279,12 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
         onClose={() => {
           if (!modelPicker) setAddModalOpen(false);
         }}
-        title={isVi ? 'Thêm kết nối Provider' : 'Connect New Provider'}
-        description={
-          isVi
-            ? 'Chọn nhà cung cấp, nhập API Key và tải cấu hình model để lưu vào hệ thống'
-            : 'Select a provider and configure its credentials and default model'
-        }
+        title={t('provAddTitle')}
+        description={t('provAddDesc')}
         footer={
           <>
             <Button variant="outline" size="lg" onClick={() => setAddModalOpen(false)}>
-              {isVi ? 'Hủy' : 'Cancel'}
+              {t('provCancel')}
             </Button>
             <Button
               size="lg"
@@ -1390,13 +1298,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
             >
               <Save className="h-3.5 w-3.5" />
               <span>
-                {saving
-                  ? isVi
-                    ? 'Đang lưu...'
-                    : 'Saving...'
-                  : isVi
-                    ? 'Kết nối & Lưu'
-                    : 'Connect & Save'}
+                {saving ? t('provSaving') : t('provConnectSave')}
               </span>
             </Button>
           </>
@@ -1405,7 +1307,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
         <div className="space-y-4">
           <div className="space-y-1.5">
             <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-              {isVi ? 'Chọn Provider' : 'Select Provider'}
+              {t('provSelectProviderLabel')}
             </span>
             <Select
               value={
@@ -1417,7 +1319,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
             >
               <SelectTrigger className="h-9">
                 <SelectValue
-                  placeholder={isVi ? 'Chọn nhà cung cấp...' : 'Select a provider...'}
+                  placeholder={t('provSelectProviderPlaceholder')}
                 />
               </SelectTrigger>
               <SelectContent>
@@ -1446,14 +1348,18 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
         onClose={() => {
           if (!modelPicker) setEditingKey(null);
         }}
-        title={editingItem ? `${isVi ? 'Cập nhật' : 'Update'}: ${editingItem.name}` : ''}
+        title={editingItem ? `${t('provUpdatePrefix')}: ${editingItem.name}` : ''}
         description={
-          editingItem ? (isVi ? editingItem.descriptionVi : editingItem.description) : undefined
+          editingItem
+            ? locale === 'vi'
+              ? editingItem.descriptionVi
+              : editingItem.description
+            : undefined
         }
         footer={
           <>
             <Button variant="outline" size="lg" onClick={() => setEditingKey(null)}>
-              {isVi ? 'Đóng' : 'Close'}
+              {t('provClose')}
             </Button>
             <Button
               size="lg"
@@ -1467,13 +1373,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
             >
               <Save className="h-3.5 w-3.5" />
               <span>
-                {saving
-                  ? isVi
-                    ? 'Đang lưu...'
-                    : 'Saving...'
-                  : isVi
-                    ? 'Lưu thay đổi'
-                    : 'Save Changes'}
+                {saving ? t('provSaving') : t('provSaveChanges')}
               </span>
             </Button>
           </>
@@ -1494,18 +1394,10 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
         bodyClassName="flex flex-col overflow-hidden"
         title={
           pickerDef
-            ? isVi
-              ? `Chọn model mặc định — ${pickerDef.name}`
-              : `Select Default Model — ${pickerDef.name}`
-            : isVi
-              ? 'Chọn model mặc định'
-              : 'Select Default Model'
+            ? t('provModelPickerTitleNamed').replace('{name}', pickerDef.name)
+            : t('provModelPickerTitle')
         }
-        description={
-          isVi
-            ? 'Tìm kiếm trong danh sách model và chọn model mặc định cho provider.'
-            : 'Search available models and select the default model for this provider.'
-        }
+        description={t('provModelPickerDesc')}
         headerRight={
           modelPicker ? (
             <Button
@@ -1523,13 +1415,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
             >
               <RefreshCw className={cn(isPickerSyncing && 'animate-spin')} />
               <span>
-                {isPickerSyncing
-                  ? isVi
-                    ? 'Đang tải...'
-                    : 'Loading...'
-                  : isVi
-                    ? 'Tải cấu hình'
-                    : 'Load Config'}
+                {isPickerSyncing ? t('provLoading') : t('provLoadConfig')}
               </span>
             </Button>
           ) : undefined
@@ -1540,7 +1426,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
               {modelPicker?.selectedModelId ? (
                 <div className="flex min-w-0 items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
                   <span className="shrink-0 text-slate-500 dark:text-slate-400">
-                    {isVi ? 'Đang chọn:' : 'Selected:'}
+                    {t('provSelectedColon')}
                   </span>
                   <span
                     title={modelPicker.selectedModelId}
@@ -1551,7 +1437,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
                 </div>
               ) : (
                 <span className="text-xs text-slate-400">
-                  {isVi ? 'Chưa chọn model' : 'No model selected'}
+                  {t('provNoModelShort')}
                 </span>
               )}
             </div>
@@ -1567,7 +1453,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
               >
                 <Check />
                 <span>
-                  {saving ? (isVi ? 'Đang lưu...' : 'Saving...') : t('saveModel')}
+                  {saving ? t('provSaving') : t('saveModel')}
                 </span>
               </Button>
             </div>
@@ -1584,18 +1470,14 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
                 showCount={false}
                 value={modelSearch}
                 onChange={(e) => setModelSearch(e.target.value)}
-                placeholder={
-                  isVi
-                    ? 'Tìm theo mã model, tên hoặc nhà phát triển...'
-                    : 'Search by model ID, name, or owner...'
-                }
+                placeholder={t('provSearchModelsPlaceholder')}
                 className="h-9 w-full rounded-lg border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] pl-8 pr-8 text-xs text-slate-900 placeholder:text-slate-400 outline-none focus:border-indigo-500 dark:text-slate-100"
               />
               {modelSearch && (
                 <button
                   type="button"
                   onClick={() => setModelSearch('')}
-                  aria-label={isVi ? 'Xóa tìm kiếm' : 'Clear search'}
+                  aria-label={t('provClearSearchAria')}
                   className="absolute right-2 top-1/2 z-10 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-slate-400 hover:bg-[var(--tm-surface-subtle)] hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
                 >
                   <X className="h-3.5 w-3.5" />
@@ -1605,9 +1487,9 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
 
             <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
               <span className="font-mono tabular-nums">
-                {isVi
-                  ? `Hiển thị ${filteredPickerModels.length} / ${activePickerModels.length} model`
-                  : `Showing ${filteredPickerModels.length} / ${activePickerModels.length} models`}
+                {t('provShowingModelsCount')
+                  .replace('{shown}', String(filteredPickerModels.length))
+                  .replace('{total}', String(activePickerModels.length))}
               </span>
               {pickerSyncedLabel && (
                 <StatusBadge
@@ -1636,7 +1518,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
               )}
             >
               <span className="min-w-0 truncate">
-                {isVi ? 'Dùng mã model tùy chỉnh: ' : 'Use custom model ID: '}
+                {t('provUseCustomModel')}
                 <span className="font-mono text-indigo-600 dark:text-indigo-300">
                   {modelSearch.trim()}
                 </span>
@@ -1649,13 +1531,9 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
           {activePickerModels.length === 0 ? (
             <EmptyState
               icon={Layers}
-              title={isVi ? 'Chưa có danh sách model' : 'No models loaded yet'}
-              description={
-                isVi
-                  ? 'Nhấn "Tải cấu hình" để lấy danh sách model khả dụng từ provider.'
-                  : 'Click "Load Config" to fetch available models from this provider.'
-              }
-              actionLabel={isVi ? 'Tải cấu hình' : 'Load Config'}
+              title={t('provNoModelsLoadedTitle')}
+              description={t('provNoModelsLoadedDesc')}
+              actionLabel={t('provLoadConfig')}
               actionIcon={RefreshCw}
               onAction={() => {
                 if (!modelPicker) return;
@@ -1669,14 +1547,12 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
             />
           ) : filteredPickerModels.length === 0 ? (
             <div className="rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 px-4 py-8 text-center text-xs text-slate-500 dark:text-slate-400">
-              {isVi
-                ? 'Không tìm thấy model phù hợp với từ khóa. Bạn có thể chọn dùng mã model tùy chỉnh ở trên.'
-                : 'No matching models found. You can select the custom model ID above.'}
+              {t('provNoModelsMatchMsg')}
             </div>
           ) : (
             <div
               role="listbox"
-              aria-label={isVi ? 'Danh sách model' : 'Model list'}
+              aria-label={t('provModelListAria')}
               className="min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/35 p-1.5 space-y-1"
             >
               {filteredPickerModels.map((model) => {
@@ -1741,12 +1617,8 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
                           <StatusBadge
                             label={
                               isSavedDefault
-                                ? isVi
-                                  ? 'Mặc định'
-                                  : 'Default'
-                                : isVi
-                                  ? 'Đang chọn'
-                                  : 'Selected'
+                                ? t('provBadgeDefault')
+                                : t('provBadgeSelected')
                             }
                             tone="accent"
                             className="text-[10px]"
@@ -1755,7 +1627,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
                         </>
                       ) : isSavedDefault ? (
                         <StatusBadge
-                          label={isVi ? 'Hiện tại' : 'Current'}
+                          label={t('provBadgeCurrent')}
                           tone="neutral"
                           className="text-[10px]"
                         />
@@ -1773,15 +1645,13 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
       <ConfirmModal
         open={Boolean(disconnectTarget)}
         onClose={() => setDisconnectTarget(null)}
-        title={isVi ? 'Ngắt kết nối Provider?' : 'Disconnect Provider?'}
+        title={t('provDisconnectTitle')}
         message={
           disconnectTarget
-            ? isVi
-              ? `Tắt "${disconnectTarget.name}" và xóa các API Key lưu trong Database (giá trị .env nếu có vẫn giữ làm dự phòng).`
-              : `Disable "${disconnectTarget.name}" and clear stored Database API keys.`
+            ? t('provDisconnectDesc').replace('{name}', disconnectTarget.name)
             : ''
         }
-        confirmLabel={isVi ? 'Ngắt kết nối' : 'Disconnect'}
+        confirmLabel={t('provDisconnectConfirm')}
         variant="warning"
         icon={Unplug}
         onConfirm={() => {

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { getSupplierModel, type SupplierDoc } from '@/server/models/Supplier';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { createSupplierSchema } from '@/server/validation/schemas';
 
@@ -114,6 +115,15 @@ export async function POST(req: NextRequest) {
     const created = await Supplier.create({
       supplierCode,
       ...parsed.data,
+    });
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'orders',
+      action: 'Tạo nhà cung cấp',
+      summary: `${supplierCode} · ${parsed.data.name}`,
+      targetCode: supplierCode,
+      severity: 'info',
+      requestId,
     });
     return NextResponse.json(
       {

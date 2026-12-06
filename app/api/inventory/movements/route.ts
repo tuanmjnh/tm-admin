@@ -8,7 +8,15 @@ import {
   type StockMovementDoc,
 } from '@/server/models/StockMovement';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
+import {
+  applySearchFilter,
+  buildPaginationMeta,
+  parseListQuery,
+  pickAllowedParam,
+  pickTrimmedParam,
+} from '@/server/api/listQuery';
 import { createStockMovementSchema } from '@/server/validation/schemas';
 
 export const runtime = 'nodejs';
@@ -32,17 +40,62 @@ export async function GET(req: NextRequest) {
   const auth = await requireWorkspacePermission(req, 'inventory', 'view', requestId);
   if (!auth.ok) return auth.response;
 
+  const query = parseListQuery(req.nextUrl.searchParams, {
+    defaultLimit: 200,
+    maxLimit: 500,
+    defaultSort: { createdAt: -1 },
+    sortMap: {
+      createdAt: 'createdAt',
+      quantityDelta: 'quantityDelta',
+      balanceAfter: 'balanceAfter',
+      movementCode: 'movementCode',
+    },
+  });
+
   const conn = await getMongoConnection();
   if (!conn) {
     return NextResponse.json(
-      { connected: false, items: [] },
+      {
+        connected: false,
+        items: [],
+        ...buildPaginationMeta(0, query.page, query.limit),
+      },
       { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
   try {
+    const { searchParams } = req.nextUrl;
+    const filter: Record<string, unknown> = {};
+    const type = pickAllowedParam(
+      searchParams,
+      'type',
+      new Set(['import', 'export', 'transfer', 'adjust'])
+    );
+    const warehouseId = pickTrimmedParam(searchParams, 'warehouseId', 64);
+    const productId = pickTrimmedParam(searchParams, 'productId', 64);
+    if (type) filter.type = type;
+    if (warehouseId) filter.warehouseId = warehouseId;
+    if (productId) filter.productId = productId;
+    applySearchFilter(filter, query.q, [
+      'movementCode',
+      'productSku',
+      'productName',
+      'warehouseName',
+      'referenceCode',
+      'actor',
+      'note',
+    ]);
+
     const StockMovement = getStockMovementModel(conn);
-    const docs = await StockMovement.find().sort({ createdAt: -1 }).limit(200).lean();
+    const [docs, total] = await Promise.all([
+      StockMovement.find(filter)
+        .sort(query.sort)
+        .skip(query.skip)
+        .limit(query.limit)
+        .lean(),
+      StockMovement.countDocuments(filter),
+    ]);
     return NextResponse.json(
       {
         connected: true,
@@ -51,6 +104,7 @@ export async function GET(req: NextRequest) {
             d as unknown as StockMovementDoc & { _id: { toString: () => string } }
           )
         ),
+        ...buildPaginationMeta(total, query.page, query.limit),
       },
       { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
@@ -199,6 +253,16 @@ export async function POST(req: NextRequest) {
         },
       ]);
 
+      await recordAuditLog(conn, {
+        user: auth.user,
+        module: 'products',
+        action: 'Điều chuyển kho',
+        summary: `${data.productSku || data.productName} (${data.warehouseName} → ${data.toWarehouseName || data.toWarehouseId}, SL ${data.quantity})`,
+        targetCode: baseCode,
+        severity: 'info',
+        requestId,
+      });
+
       return NextResponse.json(
         {
           connected: true,
@@ -234,6 +298,16 @@ export async function POST(req: NextRequest) {
       referenceCode: data.referenceCode,
       note: data.note,
       actor: data.actor || auth.user.displayName || 'Hệ thống',
+    });
+
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'products',
+      action: 'Phiếu kho',
+      summary: `${created.movementCode} · ${data.type} ${data.productSku || data.productName} (${quantityDelta >= 0 ? `+${quantityDelta}` : quantityDelta})`,
+      targetCode: created.movementCode,
+      severity: 'info',
+      requestId,
     });
 
     return NextResponse.json(

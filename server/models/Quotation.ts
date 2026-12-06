@@ -51,6 +51,8 @@ export interface QuotationDoc {
   internalNote: string;
   createdBy: string;
   isDeleted: boolean;
+  deletedAt?: Date | null;
+  deletedBy?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -105,6 +107,8 @@ const quotationSchema = new Schema<QuotationDoc>(
     internalNote: { type: String, default: '' },
     createdBy: { type: String, default: '' },
     isDeleted: { type: Boolean, default: false, index: true },
+    deletedAt: { type: Date, default: null },
+    deletedBy: { type: String, default: '' },
   },
   {
     timestamps: true,
@@ -112,6 +116,8 @@ const quotationSchema = new Schema<QuotationDoc>(
   }
 );
 
+quotationSchema.index({ isDeleted: 1, createdAt: -1 });
+quotationSchema.index({ isDeleted: 1, status: 1, createdAt: -1 });
 quotationSchema.index({ status: 1, createdAt: -1 });
 quotationSchema.index({ customerEmail: 1, createdAt: -1 });
 

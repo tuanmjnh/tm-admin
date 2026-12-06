@@ -5,6 +5,7 @@ import { getFinanceTransactionModel } from '@/server/models/FinanceTransaction';
 import { getOrderModel } from '@/server/models/Order';
 import { getSupplierModel } from '@/server/models/Supplier';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { recordFinancePaymentSchema } from '@/server/validation/schemas';
 
@@ -100,6 +101,16 @@ export async function POST(req: NextRequest) {
         txDate: new Date(),
       });
 
+      await recordAuditLog(conn, {
+        user: auth.user,
+        module: 'finance',
+        action: 'Thu công nợ đơn hàng',
+        summary: `${tx.txCode} · ${order.orderCode} (${appliedAmount.toLocaleString('vi-VN')} ₫)`,
+        targetCode: tx.txCode,
+        severity: 'info',
+        requestId,
+      });
+
       return NextResponse.json(
         {
           connected: true,
@@ -161,6 +172,16 @@ export async function POST(req: NextRequest) {
       status: 'completed',
       note: note || `Chi trả công nợ nhà cung cấp ${supplier.name}`,
       txDate: new Date(),
+    });
+
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'finance',
+      action: 'Chi công nợ NCC',
+      summary: `${tx.txCode} · ${supplier.supplierCode} (${appliedAmount.toLocaleString('vi-VN')} ₫)`,
+      targetCode: tx.txCode,
+      severity: 'info',
+      requestId,
     });
 
     return NextResponse.json(

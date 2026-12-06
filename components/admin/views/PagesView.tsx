@@ -202,7 +202,7 @@ export function PagesView({
     const nextSeoDesc: LocalizedText = { ...draftSeoDesc };
 
     if (!Object.values(nextTitle).some((v) => v.trim())) {
-      nextTitle[defaultContentLocale] = locale === 'vi' ? 'Trang mới chưa đặt tên' : 'Untitled page';
+      nextTitle[defaultContentLocale] = t('pageUntitledFallback');
     }
 
     for (const lang of enabledLanguages) {
@@ -448,16 +448,14 @@ export function PagesView({
   const currentSeoTitlePreview =
     draftSeoTitle[editLocale]?.trim() ||
     draftTitle[editLocale]?.trim() ||
-    (locale === 'vi' ? 'Tiêu đề trang hiển thị trên tìm kiếm' : 'Page title in search results');
+    t('pageSeoTitleFallback');
 
   const currentSeoSlugPreview =
     draftSlug[editLocale]?.trim() || slugifyText(draftTitle[editLocale] ?? '') || 'trang-moi';
 
   const currentSeoDescPreview =
     draftSeoDesc[editLocale]?.trim() ||
-    (locale === 'vi'
-      ? 'Mô tả ngắn giúp khách hàng nắm bắt nhanh nội dung trang.'
-      : 'Concise summary displayed below the page link in search engines.');
+    t('pageSeoDescFallback');
 
   return (
     <Page
@@ -504,7 +502,7 @@ export function PagesView({
         rowActions={(item) => [
           {
             id: 'preview',
-            label: locale === 'vi' ? 'Xem nhanh & SEO' : 'Quick preview & SEO',
+            label: t('pageQuickViewSeo'),
             icon: Eye,
             onSelect: () => setPreviewPage(item),
           },

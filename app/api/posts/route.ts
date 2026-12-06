@@ -3,7 +3,15 @@ import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { buildSlugIndex, getPostModel, mapToRecord, type PostDoc } from '@/server/models/Post';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
+import {
+  applySearchFilter,
+  buildPaginationMeta,
+  parseListQuery,
+  pickAllowedParam,
+  pickTrimmedParam,
+} from '@/server/api/listQuery';
 import { createPostSchema } from '@/server/validation/schemas';
 
 export const runtime = 'nodejs';
@@ -63,23 +71,74 @@ export async function GET(req: NextRequest) {
   const auth = await requireWorkspacePermission(req, 'content', 'view', requestId);
   if (!auth.ok) return auth.response;
 
+  const query = parseListQuery(req.nextUrl.searchParams, {
+    defaultLimit: 200,
+    maxLimit: 500,
+    defaultSort: { updatedAt: -1 },
+    sortMap: {
+      updatedAt: 'updatedAt',
+      createdAt: 'createdAt',
+      views: 'views',
+      status: 'status',
+      category: 'category',
+    },
+  });
+
   const conn = await getMongoConnection();
   if (!conn) {
     return NextResponse.json(
-      { connected: false, items: [] },
+      {
+        connected: false,
+        items: [],
+        ...buildPaginationMeta(0, query.page, query.limit),
+      },
       { status: 200, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
   try {
+    const { searchParams } = req.nextUrl;
+    const filter: Record<string, unknown> = { isDeleted: { $ne: true } };
+    const status = pickAllowedParam(
+      searchParams,
+      'status',
+      new Set(['published', 'draft', 'scheduled'])
+    );
+    const format = pickAllowedParam(
+      searchParams,
+      'format',
+      new Set(['standard', 'gallery', 'video', 'audio', 'quote', 'link', 'dynamic'])
+    );
+    const category = pickTrimmedParam(searchParams, 'category', 64);
+    if (status) filter.status = status;
+    if (format) filter.format = format;
+    if (category) filter.category = category;
+    applySearchFilter(filter, query.q, [
+      'category',
+      'author',
+      'tags',
+      'title.vi',
+      'title.en',
+      'slug.vi',
+      'slug.en',
+    ]);
+
     const Post = getPostModel(conn);
-    const docs = await Post.find().sort({ updatedAt: -1 }).limit(200).lean();
+    const [docs, total] = await Promise.all([
+      Post.find(filter)
+        .sort(query.sort)
+        .skip(query.skip)
+        .limit(query.limit)
+        .lean(),
+      Post.countDocuments(filter),
+    ]);
     return NextResponse.json(
       {
         connected: true,
         items: docs.map((d) =>
           serializePost(d as unknown as PostDoc & { _id: { toString: () => string } })
         ),
+        ...buildPaginationMeta(total, query.page, query.limit),
       },
       { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
@@ -145,6 +204,16 @@ export async function POST(req: NextRequest) {
       tags: parsed.data.tags ?? [],
       author: parsed.data.author,
       views: 0,
+    });
+
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'content',
+      action: 'Tạo bài viết',
+      summary: `${parsed.data.title?.vi || parsed.data.title?.en || created._id.toString()}`,
+      targetCode: created._id.toString(),
+      severity: 'info',
+      requestId,
     });
 
     return NextResponse.json(

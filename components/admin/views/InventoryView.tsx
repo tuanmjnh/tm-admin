@@ -920,7 +920,7 @@ export function InventoryView({
             rowActions={(item) => [
               {
                 id: 'view',
-                label: locale === 'vi' ? 'Xem chi tiết' : 'View details',
+                label: t('invViewDetails'),
                 icon: Eye,
                 onSelect: () => setDetailMovement(item),
               },

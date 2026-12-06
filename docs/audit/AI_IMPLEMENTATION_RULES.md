@@ -102,8 +102,8 @@ pnpm exec tsc --noEmit && pnpm run lint && pnpm run check:boundary
 1. One system of record: MongoDB. No cache, queue or second store is authoritative (ADR-003). There is no service layer, so a rule shared by two routes must be extracted deliberately.
 2. Indexes: every new query path that filters or sorts at scale needs an index declared on the model, and `DATABASE_AUDIT.md` updated. `Account.linkedEntityCode` gained its non-unique index in `A1-T10` (`58dd58b`); `explain()` verification on a live database remains `Not tested`.
 3. Money: the codebase mixes integer minor units and plain numbers (`R-06`). Copy the convention of the module you are editing; do not introduce a third one.
-4. Soft delete is inconsistent (`R-08`). Follow the collection's existing behaviour; do not add a new `isDeleted` field without a written decision.
-5. Denormalised counters (`Customer.totalSpent`, `Product.stock`, `Supplier.debtBalance`, `Role.memberCount`) have no reconciliation job (`R-04`). If you change a counter, update every writer and note the gap.
+4. Soft delete (`R-08`): standardized `isDeleted`/`deletedAt`/`deletedBy` on the 10 Trash-enabled models (`Product`, `Customer`, `PurchaseOrder`, `Quotation`, `Post`, `StaticPage`, `Category`, `CustomerSegment`, `ContentRedirect`, `Role`) via `server/trash/trashRegistry.ts` and `/api/system/trash`; always filter `{ isDeleted: { $ne: true } }` on queries against them and never hard-delete unless `?permanent=true` or `purge` is requested by `root`.
+5. Denormalised counters (`R-04`): `server/reconciliation/reconcileCounters.ts` (`POST /api/system/maintenance` `action: 'reconcile_counters'`) covers `Role.memberCount`, `Customer.totalSpent`/`totalOrders`, `Supplier.debtBalance`, `Product.stock`/`status`, and `Order.paidAmount`/`paymentStatus`. Whenever you mutate a counter, update every writer and verify against `reconcileAllCounters`.
 6. PII is stored unencrypted (`R-10`). Never widen what a non-privileged role can read, and never log a phone number, email or address.
 
 ## 10. UI rules

@@ -5,6 +5,7 @@ import { getOrderModel } from '@/server/models/Order';
 import { getShippingCarrierModel } from '@/server/models/ShippingCarrier';
 import { getShipmentModel, serializeShipment, type ShipmentDoc } from '@/server/models/Shipment';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { createShipmentSchema } from '@/server/validation/schemas';
 
@@ -128,6 +129,16 @@ export async function POST(req: NextRequest) {
         { $set: { status: 'shipping' } }
       );
     }
+
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'orders',
+      action: 'Tạo vận đơn',
+      summary: `${code} · ${created.orderCode} (${carrierName})`,
+      targetCode: code,
+      severity: 'info',
+      requestId,
+    });
 
     return NextResponse.json(
       {

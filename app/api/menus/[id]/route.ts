@@ -7,6 +7,7 @@ import {
   type MenuItemDoc,
 } from '@/server/models/MenuItem';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { updateMenuItemSchema } from '@/server/validation/schemas';
 
@@ -77,6 +78,16 @@ export async function PATCH(
       );
     }
 
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'menus',
+      action: 'Cập nhật mục menu',
+      summary: `${id}`,
+      targetCode: id,
+      severity: 'info',
+      requestId,
+    });
+
     return NextResponse.json(
       {
         connected: true,
@@ -133,6 +144,16 @@ export async function DELETE(
     }
     // Promote any direct child items to top-level to prevent dangling parent references
     await MenuItem.updateMany({ parentId: id }, { $set: { parentId: null } }).catch(() => {});
+
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'menus',
+      action: 'Xóa mục menu',
+      summary: `${id}`,
+      targetCode: id,
+      severity: 'warning',
+      requestId,
+    });
 
     return NextResponse.json(
       { connected: true, deletedId: id },

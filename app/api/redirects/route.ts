@@ -7,6 +7,7 @@ import {
   serializeContentRedirect,
 } from '@/server/models/ContentRedirect';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { createContentRedirectSchema } from '@/server/validation/schemas';
 
@@ -174,6 +175,16 @@ export async function POST(req: NextRequest) {
       isActive: parsed.data.active,
       hits: 0,
       note: parsed.data.note,
+    });
+
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'content',
+      action: 'Tạo chuyển hướng SEO',
+      summary: `${fromPath} → ${toPath} (${parsed.data.statusCode})`,
+      targetCode: fromPath,
+      severity: 'info',
+      requestId,
     });
 
     return NextResponse.json(

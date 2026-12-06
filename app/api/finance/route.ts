@@ -5,7 +5,14 @@ import {
   type FinanceTransactionDoc,
 } from '@/server/models/FinanceTransaction';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
+import {
+  applySearchFilter,
+  buildPaginationMeta,
+  parseListQuery,
+  pickAllowedParam,
+} from '@/server/api/listQuery';
 import { createFinanceTxSchema } from '@/server/validation/schemas';
 
 export const runtime = 'nodejs';
@@ -40,23 +47,67 @@ export async function GET(req: NextRequest) {
   const auth = await requireWorkspacePermission(req, 'finance', 'view', requestId);
   if (!auth.ok) return auth.response;
 
+  const query = parseListQuery(req.nextUrl.searchParams, {
+    defaultLimit: 300,
+    maxLimit: 500,
+    defaultSort: { txDate: -1, createdAt: -1 },
+    sortMap: {
+      txDate: { txDate: -1, createdAt: -1 },
+      createdAt: 'createdAt',
+      amount: 'amount',
+      txCode: 'txCode',
+    },
+  });
+
   const conn = await getMongoConnection();
   if (!conn) {
     return NextResponse.json(
-      { connected: false, items: [] },
+      {
+        connected: false,
+        items: [],
+        ...buildPaginationMeta(0, query.page, query.limit),
+      },
       { status: 200, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
   try {
+    const { searchParams } = req.nextUrl;
+    const filter: Record<string, unknown> = {};
+    const type = pickAllowedParam(searchParams, 'type', new Set(['income', 'expense']));
+    const status = pickAllowedParam(searchParams, 'status', new Set(['completed', 'pending']));
+    const paymentMethod = pickAllowedParam(
+      searchParams,
+      'paymentMethod',
+      new Set(['cash', 'bank_transfer', 'card'])
+    );
+    if (type) filter.type = type;
+    if (status) filter.status = status;
+    if (paymentMethod) filter.paymentMethod = paymentMethod;
+    applySearchFilter(filter, query.q, [
+      'txCode',
+      'category',
+      'referenceCode',
+      'counterparty',
+      'note',
+    ]);
+
     const FinanceTx = getFinanceTransactionModel(conn);
-    const docs = await FinanceTx.find().sort({ txDate: -1, createdAt: -1 }).limit(300).lean();
+    const [docs, total] = await Promise.all([
+      FinanceTx.find(filter)
+        .sort(query.sort)
+        .skip(query.skip)
+        .limit(query.limit)
+        .lean(),
+      FinanceTx.countDocuments(filter),
+    ]);
     return NextResponse.json(
       {
         connected: true,
         items: docs.map((d) =>
           serializeTx(d as unknown as FinanceTransactionDoc & { _id: { toString: () => string } })
         ),
+        ...buildPaginationMeta(total, query.page, query.limit),
       },
       { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
@@ -114,6 +165,16 @@ export async function POST(req: NextRequest) {
       ...parsed.data,
       txDate: new Date(),
     });
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'finance',
+      action: parsed.data.type === 'income' ? 'Tạo phiếu thu' : 'Tạo phiếu chi',
+      summary: `${txCode} · ${parsed.data.category} (${parsed.data.amount.toLocaleString('vi-VN')} ₫)`,
+      targetCode: txCode,
+      severity: 'info',
+      requestId,
+    });
+
     return NextResponse.json(
       {
         connected: true,

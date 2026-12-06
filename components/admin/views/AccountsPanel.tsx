@@ -72,7 +72,6 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
   const { locale, t } = useI18n();
   const { user, isRoot, isAdminOrRoot } = useAuth();
   const isAdmin = isAdminOrRoot;
-  const isVi = locale === 'vi';
 
   const [accounts, setAccounts] = useState<SystemAccountItem[]>([]);
   const [dbRoles, setDbRoles] = useState<RoleOptionItem[]>([]);
@@ -240,24 +239,20 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
   const handleSave = async () => {
     setFormError('');
     if (!draftName.trim()) {
-      setFormError(isVi ? 'Vui lòng nhập họ tên.' : 'Full name is required.');
+      setFormError(t('acctNameRequired'));
       return;
     }
     if (!editing) {
       if (!draftEmail.trim()) {
-        setFormError(isVi ? 'Vui lòng nhập email.' : 'Email is required.');
+        setFormError(t('acctEmailRequired'));
         return;
       }
       if (draftPassword.length < 8) {
-        setFormError(
-          isVi ? 'Mật khẩu phải có ít nhất 8 ký tự.' : 'Password must be at least 8 characters.'
-        );
+        setFormError(t('acctPasswordMinLength'));
         return;
       }
     } else if (draftPassword && draftPassword.length < 8) {
-      setFormError(
-        isVi ? 'Mật khẩu mới phải có ít nhất 8 ký tự.' : 'New password must be at least 8 characters.'
-      );
+      setFormError(t('acctNewPasswordMinLength'));
       return;
     }
 
@@ -286,12 +281,12 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
         }
         setAccounts((prev) => [data.item as SystemAccountItem, ...prev]);
         onRecordAudit?.(
-          isVi ? 'Tạo tài khoản' : 'Create account',
+          t('acctAuditCreate'),
           `${data.item.email} (${data.item.role})`,
           data.item.linkedEntityCode || data.item.email,
           draftRole === 'root' || draftRole === 'admin' ? 'critical' : 'warning'
         );
-        showToast(isVi ? 'Đã tạo tài khoản mới' : 'Account created');
+        showToast(t('acctToastCreated'));
         setFormOpen(false);
       } else {
         const isSelf = user?.id === editing.id;
@@ -593,7 +588,7 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
             </Button>
             <Button size="sm" onClick={openCreate}>
               <UserPlus className="h-3.5 w-3.5" />
-              <span>{isVi ? 'Tạo tài khoản' : 'New Account'}</span>
+              <span>{t('acctNewButton')}</span>
             </Button>
           </div>
         </div>
@@ -615,11 +610,7 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
           }}
           rowActions={buildRowActions}
           emptyTitle={t('accountsEmpty')}
-          emptyDescription={
-            isVi
-              ? 'Chưa có tài khoản phù hợp. Bấm "Tạo tài khoản" để cấp tài khoản mới.'
-              : 'No matching accounts. Click "New Account" to create one.'
-          }
+          emptyDescription={t('acctEmptyDesc')}
           renderCard={(acc, actionsMenu) => {
             const isSelf = user?.id === acc.id;
             const lockedByRoot = acc.role === 'root' && !isRoot;
@@ -690,13 +681,7 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
       <ResponsiveSlideover
         open={formOpen}
         onClose={() => setFormOpen(false)}
-        title={
-          editing
-            ? t('accountsEditTitle')
-            : isVi
-              ? 'Tạo tài khoản mới'
-              : 'Create Account'
-        }
+        title={editing ? t('accountsEditTitle') : t('acctCreateTitle')}
         size="sm"
         footer={
           <>
@@ -736,7 +721,7 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
 
           <label className="block">
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-              {isVi ? 'Tên đăng nhập (tùy chọn)' : 'Username (optional)'}
+              {t('acctUsernameOptional')}
             </span>
             <AppInput
               type="text"
@@ -761,16 +746,12 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
 
           <label className="block">
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-              {editing
-                ? isVi
-                  ? 'Đặt lại mật khẩu (bỏ trống nếu giữ nguyên)'
-                  : 'Reset Password (leave blank to keep current)'
-                : t('authFieldPassword')}
+              {editing ? t('acctResetPasswordLabel') : t('authFieldPassword')}
             </span>
             <AppPasswordInput
               value={draftPassword}
               onChange={(e) => setDraftPassword(e.target.value)}
-              placeholder={isVi ? 'Tối thiểu 8 ký tự' : 'At least 8 characters'}
+              placeholder={t('acctPasswordPlaceholder')}
               className="mt-1.5 h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
             />
           </label>
@@ -795,7 +776,7 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
           {draftRole === 'staff' && dbRoles.length > 0 && (
             <div className="space-y-1.5">
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {isVi ? 'Nhóm vai trò phân quyền (RBAC)' : 'Assigned RBAC Role Groups'}
+                {t('acctRbacRolesLabel')}
               </span>
               <div className="flex flex-wrap gap-1.5 rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] p-2">
                 {dbRoles

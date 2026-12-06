@@ -7,6 +7,7 @@ import {
   type RoleDoc,
 } from '@/server/models/Role';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { invalidateRbacCache } from '@/server/policies/permissions';
 import { createRoleSchema } from '@/server/validation/schemas';
@@ -121,6 +122,15 @@ export async function POST(req: NextRequest) {
       isSystem: false,
     });
     invalidateRbacCache();
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'settings',
+      action: 'Tạo vai trò RBAC',
+      summary: `${created.code} · ${created.name}`,
+      targetCode: created.code,
+      severity: 'warning',
+      requestId,
+    });
     return NextResponse.json(
       {
         connected: true,

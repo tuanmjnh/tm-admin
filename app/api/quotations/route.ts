@@ -9,6 +9,13 @@ import {
 } from '@/server/models/Quotation';
 import { requireWorkspacePermission } from '@/server/auth/guard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
+import {
+  applySearchFilter,
+  buildPaginationMeta,
+  parseListQuery,
+  pickAllowedParam,
+  pickTrimmedParam,
+} from '@/server/api/listQuery';
 import { createQuotationSchema } from '@/server/validation/schemas';
 
 export const runtime = 'nodejs';
@@ -26,17 +33,61 @@ export async function GET(req: NextRequest) {
   const auth = await requireWorkspacePermission(req, 'orders', 'view', requestId);
   if (!auth.ok) return auth.response;
 
+  const query = parseListQuery(req.nextUrl.searchParams, {
+    defaultLimit: 300,
+    maxLimit: 500,
+    defaultSort: { createdAt: -1 },
+    sortMap: {
+      createdAt: 'createdAt',
+      updatedAt: 'updatedAt',
+      total: 'total',
+      quoteCode: 'quoteCode',
+      status: 'status',
+    },
+  });
+
   const conn = await getMongoConnection();
   if (!conn) {
-    return NextResponse.json({ connected: false, items: [] }, { status: 200, headers: baseHeaders });
+    return NextResponse.json(
+      {
+        connected: false,
+        items: [],
+        ...buildPaginationMeta(0, query.page, query.limit),
+      },
+      { status: 200, headers: baseHeaders }
+    );
   }
 
   try {
+    const { searchParams } = req.nextUrl;
+    const filter: Record<string, unknown> = { isDeleted: { $ne: true } };
+    const status = pickAllowedParam(
+      searchParams,
+      'status',
+      new Set(['draft', 'sent', 'accepted', 'rejected', 'expired', 'converted'])
+    );
+    const channel = pickAllowedParam(searchParams, 'channel', new Set(['admin', 'portal']));
+    const customerId = pickTrimmedParam(searchParams, 'customerId', 64);
+    if (status) filter.status = status;
+    if (channel) filter.channel = channel;
+    if (customerId) filter.customerId = customerId;
+    applySearchFilter(filter, query.q, [
+      'quoteCode',
+      'customerName',
+      'customerPhone',
+      'customerEmail',
+      'customerNote',
+    ]);
+
     const Quotation = getQuotationModel(conn);
-    const docs = await Quotation.find({ isDeleted: { $ne: true } })
-      .sort({ createdAt: -1 })
-      .limit(300)
-      .lean();
+    const [docs, total] = await Promise.all([
+      Quotation.find(filter)
+        .sort(query.sort)
+        .skip(query.skip)
+        .limit(query.limit)
+        .lean(),
+      Quotation.countDocuments(filter),
+    ]);
 
     return NextResponse.json(
       {
@@ -46,6 +97,7 @@ export async function GET(req: NextRequest) {
             doc as unknown as Record<string, unknown> & { _id: { toString: () => string } }
           )
         ),
+        ...buildPaginationMeta(total, query.page, query.limit),
       },
       { headers: baseHeaders }
     );

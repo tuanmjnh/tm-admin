@@ -350,15 +350,38 @@ export async function DELETE(
 
   try {
     const PurchaseOrder = getPurchaseOrderModel(conn);
-    const deleted = await PurchaseOrder.findByIdAndDelete(id).lean();
+    const permanent = req.nextUrl.searchParams.get('permanent') === 'true';
+    const deleted = permanent
+      ? await PurchaseOrder.findByIdAndDelete(id).lean()
+      : await PurchaseOrder.findOneAndUpdate(
+          { _id: id, isDeleted: { $ne: true } },
+          {
+            $set: {
+              isDeleted: true,
+              deletedAt: new Date(),
+              deletedBy: auth.user.displayName || auth.user.email || '',
+            },
+          },
+          { new: true }
+        ).lean();
     if (!deleted) {
       return NextResponse.json(
         { error: 'Purchase order not found' },
         { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
+    await getAuditLogModel(conn)
+      .create({
+        module: 'products',
+        action: permanent ? 'po_purged' : 'po_trashed',
+        summary: `${permanent ? 'Xóa vĩnh viễn' : 'Chuyển thùng rác'} phiếu nhập ${deleted.poCode ?? id}`,
+        actor: auth.user?.displayName || auth.user?.email || 'Hệ thống',
+        targetCode: deleted.poCode ?? id,
+        severity: 'warning',
+      })
+      .catch(() => {});
     return NextResponse.json(
-      { connected: true, deleted: true },
+      { connected: true, deleted: true, softDeleted: !permanent },
       { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   } catch (err) {

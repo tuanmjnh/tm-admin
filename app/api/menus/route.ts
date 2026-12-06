@@ -7,6 +7,7 @@ import {
 } from '@/server/models/MenuItem';
 import { mapToRecord } from '@/server/models/Post';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { createMenuItemSchema } from '@/server/validation/schemas';
 
@@ -110,6 +111,15 @@ export async function POST(req: NextRequest) {
     const created = await MenuItem.create({
       ...parsed.data,
       menu: parsed.data.menuId ?? null,
+    });
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'menus',
+      action: 'Tạo mục menu',
+      summary: `${parsed.data.label?.vi || parsed.data.label?.en || created._id.toString()}`,
+      targetCode: created._id.toString(),
+      severity: 'info',
+      requestId,
     });
     return NextResponse.json(
       {

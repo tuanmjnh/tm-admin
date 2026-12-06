@@ -1,7 +1,7 @@
 'use client';
 
 import { apiFetch } from '@/lib/apiClient';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
@@ -18,8 +18,6 @@ import {
   ClipboardList,
   Compass,
   Cpu,
-  Download,
-  FileJson,
   FileText,
   FolderTree,
   Globe,
@@ -46,7 +44,6 @@ import {
   ShieldCheck,
   ShoppingBag,
   SlidersHorizontal,
-  Star,
   Store,
   Tag,
   Truck,
@@ -57,8 +54,7 @@ import {
   X,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { downloadCsv, downloadJson } from '@/lib/csvExport';
-import { PRESET_EXTRA_LANGUAGES, resolveLocalized } from '@/lib/i18n/messages';
+import { resolveLocalized } from '@/lib/i18n/messages';
 import {
   DEFAULT_SYSTEM_CONFIG,
   formatMoneyWithConfig,
@@ -92,12 +88,8 @@ import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { useMobileBar } from '@/components/tm-ui/MobileBarContext';
 import { Page } from '@/components/tm-ui/Page';
 import { BottomActionSheet } from '@/components/tm-ui/ResponsiveModal';
-import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
-import { RowActions } from '@/components/tm-ui/RowActions';
-import { StatusBadge } from '@/components/tm-ui/StatusBadge';
 import { useTheme } from '@/components/tm-ui/ThemeProvider';
 import { ViewLoadingSkeleton } from '@/components/tm-ui/ViewLoadingSkeleton';
-import type { PageAction } from '@/components/tm-ui/types';
 import {
   type AuditLogItem,
   type CategoryItem,
@@ -113,8 +105,6 @@ import {
   type PromotionItem,
   type PurchaseOrderItem,
   type QuotationItem,
-  formatVnd,
-  type DashboardAnalyticsData,
   type RoleItem,
   type StaffItem,
   type StaticPageItem,
@@ -126,7 +116,6 @@ import type { CommandItem } from './CommandPalette';
 import type { CompanyFormData } from './views/SettingsView';
 import type { ContentPost } from './views/PostsView';
 import { Button } from '@/components/ui/button';
-import { AppInput } from '@/components/ui/input';
 import {
   Tooltip,
   TooltipContent,
@@ -151,6 +140,17 @@ const QuickSettingsSlideover = dynamic(
   () => import('./QuickSettingsSlideover').then((m) => m.QuickSettingsSlideover),
   { ssr: false }
 );
+const AdminNotificationsSlideover = dynamic(
+  () => import('./AdminNotificationsSlideover').then((m) => m.AdminNotificationsSlideover),
+  { ssr: false }
+);
+
+const DashboardView = dynamic(() => import('./views/DashboardView').then((m) => m.DashboardView), {
+  loading: loadingView,
+});
+const LanguagesView = dynamic(() => import('./views/LanguagesView').then((m) => m.LanguagesView), {
+  loading: loadingView,
+});
 
 const AuditLogView = dynamic(() => import('./views/AuditLogView').then((m) => m.AuditLogView), {
   loading: loadingView,
@@ -277,6 +277,20 @@ const TAB_ENDPOINTS: Record<NavTab, readonly string[]> = {
   languages: ['/api/posts'],
 };
 
+const TABLET_RAIL_MEDIA_QUERY = '(min-width: 768px) and (max-width: 1023px)';
+
+function subscribeTabletRailViewport(onStoreChange: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const mql = window.matchMedia(TABLET_RAIL_MEDIA_QUERY);
+  mql.addEventListener('change', onStoreChange);
+  return () => mql.removeEventListener('change', onStoreChange);
+}
+
+function getTabletRailViewportSnapshot(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.matchMedia(TABLET_RAIL_MEDIA_QUERY).matches;
+}
+
 export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -292,12 +306,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
     locale,
     setLocale,
     t,
-    contentLanguages,
-    enabledLanguages,
     defaultContentLocale,
-    addContentLanguage,
-    toggleContentLanguage,
-    setDefaultContentLanguage,
   } = useI18n();
   const { actions: mobileBarActions } = useMobileBar();
 
@@ -353,8 +362,24 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
     }
   }, [authPermissions, isAdminRole, isStaffRole, routeTab, router]);
 
-  const { appearance, cycleSidebarMode } = useTheme();
+  const { appearance, cycleSidebarMode, updateAppearance } = useTheme();
   const sidebarMode = appearance.sidebarMode;
+  const isTabletRailViewport = useSyncExternalStore(
+    subscribeTabletRailViewport,
+    getTabletRailViewportSnapshot,
+    () => false
+  );
+  const effectiveSidebarMode =
+    isTabletRailViewport && sidebarMode === 'expanded' ? 'rail' : sidebarMode;
+  const handleSidebarToggle = useCallback(() => {
+    if (isTabletRailViewport) {
+      updateAppearance({
+        sidebarMode: effectiveSidebarMode === 'rail' ? 'hidden' : 'expanded',
+      });
+      return;
+    }
+    cycleSidebarMode();
+  }, [cycleSidebarMode, effectiveSidebarMode, isTabletRailViewport, updateAppearance]);
   const isRightHand = appearance.mobileHandMode === 'right';
   const [railFlyout, setRailFlyout] = useState<{
     groupId: string;
@@ -392,10 +417,10 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (sidebarMode !== 'rail') {
+    if (effectiveSidebarMode !== 'rail') {
       setRailFlyout(null);
     }
-  }, [sidebarMode]);
+  }, [effectiveSidebarMode]);
 
   useEffect(() => {
     if (!railFlyout) return;
@@ -440,10 +465,6 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
   const [mobileOverflowOpen, setMobileOverflowOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
-
-  // Dashboard
-  const [chartRange, setChartRange] = useState<'7d' | '30d'>('7d');
-  const [dashAnalytics, setDashAnalytics] = useState<DashboardAnalyticsData | null>(null);
 
   // Domain collections
   const [posts, setPosts] = useState<ContentPost[]>([]);
@@ -495,10 +516,6 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
   });
   const [configForm, setConfigForm] = useState<SystemConfigData>(DEFAULT_SYSTEM_CONFIG);
 
-  // Add Language Slideover
-  const [addLangSlideoverOpen, setAddLangSlideoverOpen] = useState(false);
-  const [newLangCode, setNewLangCode] = useState('');
-  const [newLangName, setNewLangName] = useState('');
   const [dbConnected, setDbConnected] = useState(false);
 
   const loadedEndpointsRef = useRef<Set<string>>(new Set());
@@ -945,45 +962,6 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
   const navItems = navGroups.flatMap((g) => flattenNavGroupItems(g));
   const activeBreadcrumb = findNavBreadcrumbPath(navGroups, activeTab);
 
-  const statusMeta: Record<ContentPost['status'], { text: string; color: string }> = {
-    published: { text: t('statusPublished'), color: 'text-emerald-600 dark:text-emerald-400' },
-    draft: { text: t('statusDraft'), color: 'text-slate-500 dark:text-slate-400' },
-    scheduled: { text: t('statusScheduled'), color: 'text-amber-600 dark:text-amber-400' },
-  };
-
-
-
-  const missingTranslationsCount = useMemo(() => {
-    return posts.filter((p) =>
-      enabledLanguages.some((l) => !p.title[l.code]?.trim())
-    ).length;
-  }, [posts, enabledLanguages]);
-
-  const translationCoveragePct = useMemo(() => {
-    const totalSlots = posts.length * enabledLanguages.length;
-    if (totalSlots === 0) return 100;
-    let filled = 0;
-    for (const p of posts) {
-      for (const l of enabledLanguages) {
-        if (p.title[l.code]?.trim()) filled++;
-      }
-    }
-    return Math.round((filled / totalSlots) * 100);
-  }, [posts, enabledLanguages]);
-
-  const totalRevenue = useMemo(
-    () =>
-      orders
-        .filter((o) => o.status !== 'cancelled')
-        .reduce((sum, o) => sum + o.total, 0),
-    [orders]
-  );
-
-  const completedOrdersCount = useMemo(
-    () => orders.filter((o) => o.status === 'completed').length,
-    [orders]
-  );
-
   const pendingOrdersCount = useMemo(
     () => orders.filter((o) => o.status === 'pending').length,
     [orders]
@@ -1038,27 +1016,6 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
     window.setTimeout(() => setIsLoadingList(false), 650);
   }, [dbConnected, fetchEndpoints]);
 
-  const handleAddCustomLanguage = async (preset?: {
-    code: string;
-    name: string;
-    nativeName: string;
-  }) => {
-    const payload = preset ?? {
-      code: newLangCode,
-      name: newLangName || newLangCode.toUpperCase(),
-      nativeName: newLangName || newLangCode.toUpperCase(),
-    };
-    const ok = await addContentLanguage(payload);
-    if (ok) {
-      showToast(t('toastAddedLanguage'));
-      setNewLangCode('');
-      setNewLangName('');
-      setAddLangSlideoverOpen(false);
-    } else {
-      showToast(t('langAlreadyExists'));
-    }
-  };
-
   const handleSaveSettings = useCallback(
     async (scope: 'company' | 'config') => {
       if (dbConnected) {
@@ -1088,120 +1045,6 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
     [dbConnected, companyForm, configForm, locale, recordAudit]
   );
 
-  // Page Actions per active tab
-  const dashboardActions: PageAction[] = useMemo(
-    () => [
-      {
-        id: 'new-post',
-        label: t('actionNewPost'),
-        icon: Plus,
-        primary: true,
-        onSelect: () => {
-          setActiveTab('content');
-          setPostCreateSignal((n) => n + 1);
-        },
-      },
-      {
-        id: 'go-config',
-        label: t('actionSettings'),
-        icon: Settings,
-        primary: true,
-        tone: 'neutral',
-        onSelect: () => setActiveTab('company-config'),
-      },
-      {
-        id: 'export-summary',
-        label: t('actionExportCsv'),
-        icon: Download,
-        onSelect: () => {
-          downloadCsv(
-            'tm-admin-orders-summary.csv',
-            [
-              t('colOrderCode'),
-              t('colCustomer'),
-              t('colTotal'),
-              t('colPayment'),
-              t('colStatus'),
-              t('colUpdated'),
-            ],
-            orders.map((o) => [
-              o.orderCode,
-              o.customerName,
-              o.total,
-              o.paymentStatus,
-              o.status,
-              o.createdAt,
-            ])
-          );
-          showToast(t('toastCsvDownloaded'));
-        },
-      },
-      {
-        id: 'export-summary-json',
-        label: t('actionExportJson'),
-        icon: FileJson,
-        onSelect: () => {
-          downloadJson('tm-admin-orders-summary.json', {
-            exportedAt: new Date().toISOString(),
-            totalOrders: orders.length,
-            totalRevenue,
-            items: orders,
-          });
-          showToast(t('toastJsonDownloaded'));
-        },
-      },
-    ],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [locale, orders, totalRevenue]
-  );
-
-  const languageActions: PageAction[] = useMemo(
-    () => [
-      {
-        id: 'add-language',
-        label: t('actionAddLanguage'),
-        icon: Plus,
-        primary: true,
-        onSelect: () => setAddLangSlideoverOpen(true),
-      },
-      {
-        id: 'export-languages-csv',
-        label: t('actionExportCsv'),
-        icon: Download,
-        onSelect: () => {
-          downloadCsv(
-            'tm-admin-languages.csv',
-            [t('langColCode'), t('langColName'), t('langColRole'), t('langColState')],
-            contentLanguages.map((l) => [
-              l.code,
-              `${l.nativeName} (${l.name})`,
-              l.isDefault ? t('langRoleDefault') : t('langRoleSecondary'),
-              l.enabled ? t('langStateActive') : t('langStateDisabled'),
-            ])
-          );
-          showToast(t('toastCsvDownloaded'));
-        },
-      },
-      {
-        id: 'export-languages-json',
-        label: t('actionExportJson'),
-        icon: FileJson,
-        onSelect: () => {
-          downloadJson('tm-admin-languages.json', {
-            exportedAt: new Date().toISOString(),
-            total: contentLanguages.length,
-            items: contentLanguages,
-          });
-          showToast(t('toastJsonDownloaded'));
-        },
-      },
-    ],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [locale, contentLanguages]
-  );
-
-
-
   const mobileQuickTabs = (() => {
     const preferredOrder: NavTab[] = ['dashboard', 'pos', 'orders', 'products', 'content'];
     const picked: typeof navItems = [];
@@ -1215,20 +1058,6 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
     }
     return picked;
   })();
-
-  useEffect(() => {
-    if (!isAuthSignedIn || activeTab !== 'dashboard') return;
-    let cancelled = false;
-    void apiFetch('/api/analytics/dashboard')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: DashboardAnalyticsData | null) => {
-        if (!cancelled && data) setDashAnalytics(data);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [isAuthSignedIn, activeTab]);
 
   const activeNavLabel = navItems.find((n) => n.id === activeTab)?.label ?? t('navOverview');
   const activeNavSubtitleMap: Record<NavTab, string> = {
@@ -1255,14 +1084,8 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
     notifications: t('notificationsSubtitle'),
     audit: t('auditSubtitle'),
     roles: t('rolesSubtitle'),
-    'ai-providers':
-      locale === 'vi'
-        ? 'Quản lý các nhà cung cấp AI và mô hình xử lý trên thiết bị'
-        : 'Manage AI providers and on-device model capabilities',
-    'infra-providers':
-      locale === 'vi'
-        ? 'Kết nối kho lưu trữ hình ảnh, tệp tin và dịch vụ tích hợp'
-        : 'Configure media storage providers and external integrations',
+    'ai-providers': t('navSubAiProviders'),
+    'infra-providers': t('navSubInfraProviders'),
     'company-config': t('navSubSettings'),
     languages: t('languagesSubtitle'),
   };
@@ -1270,17 +1093,6 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
   const activeRailGroup = railFlyout
     ? navGroups.find((g) => g.id === railFlyout.groupId) ?? null
     : null;
-  const rawSeries =
-    chartRange === '7d'
-      ? (dashAnalytics?.series7d ?? [])
-      : (dashAnalytics?.series30d ?? []);
-  const maxSeriesRevenue = Math.max(1, ...rawSeries.map((pt) => pt.revenue));
-  const chartData = rawSeries.map((pt) => ({
-    label: pt.label,
-    orders: pt.orders,
-    revenue: pt.revenue,
-    pct: pt.revenue > 0 ? Math.max(8, Math.round((pt.revenue / maxSeriesRevenue) * 100)) : 4,
-  }));
 
   if (routeTab === null) {
     return <>{children}</>;
@@ -1313,23 +1125,11 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
           </div>
 
           <h1 className="font-display text-xl font-semibold tracking-tight text-slate-900 dark:text-white">
-            {isPortalOnlyRole
-              ? locale === 'vi'
-                ? 'Khu vực quản trị nội bộ'
-                : 'Internal Admin Workspace'
-              : locale === 'vi'
-                ? 'Yêu cầu đăng nhập quản trị'
-                : 'Workspace Sign-In Required'}
+            {isPortalOnlyRole ? t('authGatePortalTitle') : t('authGateRequiredTitle')}
           </h1>
 
           <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-            {isPortalOnlyRole
-              ? locale === 'vi'
-                ? 'Tài khoản hiện tại chỉ áp dụng cho cổng đối tác/khách hàng. Vui lòng chuyển sang cổng phù hợp hoặc đăng xuất để đổi sang tài khoản quản trị.'
-                : 'Your current account is scoped to the external portal. Open your portal below or sign out to switch to a staff or admin account.'
-              : locale === 'vi'
-                ? 'Hệ thống quản trị đã được bảo vệ bằng tài khoản. Vui lòng đăng nhập để truy cập dữ liệu vận hành, đơn hàng và cấu hình doanh nghiệp.'
-                : 'This workspace is protected by account authentication. Sign in with an administrator or staff account to access operational data and settings.'}
+            {isPortalOnlyRole ? t('authGatePortalDesc') : t('authGateRequiredDesc')}
           </p>
 
           <div className="mt-6 flex flex-col gap-2.5">
@@ -1342,12 +1142,8 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                 >
                   <LogIn className="h-4 w-4" />
                   {authUser?.role === 'supplier'
-                    ? locale === 'vi'
-                      ? 'Mở Cổng Nhà cung cấp'
-                      : 'Open Supplier Portal'
-                    : locale === 'vi'
-                      ? 'Mở Cổng Khách hàng'
-                      : 'Open Customer Portal'}
+                    ? t('authGateOpenSupplierPortal')
+                    : t('authGateOpenCustomerPortal')}
                 </button>
                 <button
                   type="button"
@@ -1357,7 +1153,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                   className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/[0.08]"
                 >
                   <LogOut className="h-4 w-4" />
-                  {locale === 'vi' ? 'Đăng xuất & đổi tài khoản' : 'Sign out & switch account'}
+                  {t('authGateSwitchAccount')}
                 </button>
               </>
             ) : (
@@ -1367,7 +1163,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                 className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 text-sm font-medium text-white transition-colors hover:bg-slate-800 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-100"
               >
                 <LogIn className="h-4 w-4" />
-                {locale === 'vi' ? 'Đăng nhập TM-Admin' : 'Sign in to TM-Admin'}
+                {t('authGateSignInAdmin')}
               </button>
             )}
           </div>
@@ -1378,14 +1174,14 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
               onClick={() => router.push('/portal')}
               className="transition-colors hover:text-slate-900 dark:hover:text-white"
             >
-              {locale === 'vi' ? 'Cổng Khách hàng' : 'Customer Portal'}
+              {t('authGateCustomerPortalLink')}
             </button>
             <button
               type="button"
               onClick={() => router.push('/supplier')}
               className="transition-colors hover:text-slate-900 dark:hover:text-white"
             >
-              {locale === 'vi' ? 'Cổng Nhà cung cấp' : 'Supplier Portal'}
+              {t('authGateSupplierPortalLink')}
             </button>
           </div>
 
@@ -1419,31 +1215,31 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
       </AnimatePresence>
       <AppBackdrop grid />
 
-      {/* Desktop Left Sidebar — 3 Modes: Expanded (244px) | Rail (64px) | Hidden (0px) */}
-      {sidebarMode !== 'hidden' && (
+      {/* Desktop & Tablet Left Sidebar — 3 Modes: Expanded (244px on lg+) | Rail (64px, default on md tablet) | Hidden (0px) */}
+      {effectiveSidebarMode !== 'hidden' && (
         <aside
           className={cn(
-            'relative z-20 hidden h-full min-h-0 shrink-0 flex-col overflow-hidden border-r border-[var(--tm-hairline)] bg-white/75 backdrop-blur-md transition-[width] duration-200 dark:bg-[#0e1117]/80 lg:flex',
-            sidebarMode === 'rail' ? 'w-[64px]' : 'w-[244px]'
+            'relative z-20 hidden h-full min-h-0 shrink-0 flex-col overflow-hidden border-r border-[var(--tm-hairline)] bg-white/75 backdrop-blur-md transition-[width] duration-200 dark:bg-[#0e1117]/80 md:flex',
+            effectiveSidebarMode === 'rail' ? 'w-[64px]' : 'w-[64px] lg:w-[244px]'
           )}
         >
           <div
             className={cn(
               'flex h-14 shrink-0 items-center border-b border-slate-200/70 dark:border-white/[0.07]',
-              sidebarMode === 'rail' ? 'justify-center px-2' : 'px-3.5'
+              effectiveSidebarMode === 'rail' ? 'justify-center px-2' : 'justify-center px-2 lg:justify-start lg:px-3.5'
             )}
           >
             <Link href="/" className="flex min-w-0 items-center gap-2.5" title={t('brand')}>
               <BrandIcon size="md" />
-              {sidebarMode === 'expanded' && (
-                <span className="font-display truncate text-[15px] font-medium tracking-tight text-slate-900 dark:text-white">
+              {effectiveSidebarMode === 'expanded' && (
+                <span className="font-display hidden truncate text-[15px] font-medium tracking-tight text-slate-900 dark:text-white lg:inline">
                   {t('brand')}
                 </span>
               )}
             </Link>
           </div>
 
-          {sidebarMode === 'expanded' ? (
+          {effectiveSidebarMode === 'expanded' ? (
             <>
               <AdminExpandedSidebarNav
                 groups={navGroups}
@@ -1565,9 +1361,9 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
         </aside>
       )}
 
-      {/* Desktop Rail Hover Flyout Popover (Portal to body; pure fixed outer wrapper with pl-2 hover bridge so unlayered .glass-panel never overrides position: fixed) */}
+      {/* Desktop & Tablet Rail Hover Flyout Popover (Portal to body; pure fixed outer wrapper with pl-2 hover bridge so unlayered .glass-panel never overrides position: fixed) */}
       {typeof document !== 'undefined' &&
-        sidebarMode === 'rail' &&
+        effectiveSidebarMode === 'rail' &&
         railFlyout &&
         activeRailGroup &&
         createPortal(
@@ -1577,7 +1373,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
             onMouseEnter={cancelCloseRailFlyout}
             onMouseLeave={scheduleCloseRailFlyout}
             style={{ top: railFlyout.top, left: railFlyout.left }}
-            className="fixed z-[110] hidden pl-2 lg:block"
+            className="fixed z-[110] hidden pl-2 md:block"
           >
             <AdminRailFlyoutContent
               group={activeRailGroup}
@@ -1593,13 +1389,13 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
           document.body
         )}
 
-      {/* Mobile Navigation Bottom Sheet (< 1024px, 2-column grid + 1-hand bottom Back bar) */}
+      {/* Mobile Navigation Bottom Sheet (< 768px, 2-column grid + 1-hand bottom Back bar) */}
       {typeof document !== 'undefined' &&
         createPortal(
           <AnimatePresence>
             {mobileMenuOpen && (
               <div
-                className="fixed inset-0 z-50 flex items-end justify-center lg:hidden"
+                className="fixed inset-0 z-50 flex items-end justify-center md:hidden"
                 role="dialog"
                 aria-modal="true"
                 aria-label={t('mobileNavTitle')}
@@ -1739,19 +1535,19 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                   <Button
                     variant="outline"
                     size="icon"
-                    onClick={cycleSidebarMode}
+                    onClick={handleSidebarToggle}
                     aria-label={
-                      sidebarMode === 'expanded'
+                      effectiveSidebarMode === 'expanded'
                         ? t('sidebarActionToRail')
-                        : sidebarMode === 'rail'
+                        : effectiveSidebarMode === 'rail'
                           ? t('sidebarActionToHidden')
                           : t('sidebarActionToExpanded')
                     }
-                    className="hidden shrink-0 lg:inline-flex"
+                    className="hidden shrink-0 md:inline-flex"
                   >
-                    {sidebarMode === 'expanded' ? (
+                    {effectiveSidebarMode === 'expanded' ? (
                       <PanelLeftClose />
-                    ) : sidebarMode === 'rail' ? (
+                    ) : effectiveSidebarMode === 'rail' ? (
                       <PanelLeftDashed />
                     ) : (
                       <PanelLeftOpen />
@@ -1759,9 +1555,9 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent side="bottom" align="start">
-                  {sidebarMode === 'expanded'
+                  {effectiveSidebarMode === 'expanded'
                     ? t('sidebarActionToRail')
-                    : sidebarMode === 'rail'
+                    : effectiveSidebarMode === 'rail'
                       ? t('sidebarActionToHidden')
                       : t('sidebarActionToExpanded')}
                 </TooltipContent>
@@ -1940,260 +1736,24 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
         ) : (
         <>
         {activeTab === 'dashboard' && (
-          <Page
-            title={t('overviewTitle')}
-            subtitle={t('overviewSubtitle')}
-            actions={dashboardActions}
-          >
-            <BentoGrid>
-              <BentoCard span={3} spanSm={3} blur>
-                <div className="pt-3.5">
-                  <p className="text-xs text-slate-500 dark:text-slate-400">{t('kpiRevenue')}</p>
-                  <p className="mt-1.5 font-display text-2xl font-semibold tracking-tight tabular-nums text-slate-900 dark:text-white">
-                    {formatMoneyWithConfig(totalRevenue, configForm)}
-                  </p>
-                  <p className="mt-1 text-xs text-emerald-600 dark:text-emerald-400">
-                    {t('kpiRevenueDelta')}
-                  </p>
-                </div>
-              </BentoCard>
-
-              <BentoCard span={3} spanSm={3} blur>
-                <div className="pt-3.5">
-                  <p className="text-xs text-slate-500 dark:text-slate-400">{t('kpiOrders')}</p>
-                  <p className="mt-1.5 font-display text-2xl font-semibold tracking-tight tabular-nums text-slate-900 dark:text-white">
-                    {completedOrdersCount} / {orders.length}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                    {t('kpiOrdersDelta')}
-                  </p>
-                </div>
-              </BentoCard>
-
-              <BentoCard span={3} spanSm={3} blur>
-                <div className="pt-3.5">
-                  <p className="text-xs text-slate-500 dark:text-slate-400">{t('kpiPosts')}</p>
-                  <p className="mt-1.5 font-display text-2xl font-semibold tracking-tight tabular-nums text-slate-900 dark:text-white">
-                    {posts.filter((p) => p.status === 'published').length} / {posts.length}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                    {t('kpiPostsSub')}
-                  </p>
-                </div>
-              </BentoCard>
-
-              <BentoCard span={3} spanSm={3} blur>
-                <div className="pt-3.5">
-                  <p className="text-xs text-slate-500 dark:text-slate-400">{t('kpiLanguages')}</p>
-                  <p className="mt-1.5 font-display text-2xl font-semibold tracking-tight tabular-nums text-slate-900 dark:text-white">
-                    {enabledLanguages.length}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                    {t('kpiLanguagesSub')}: {translationCoveragePct}%
-                  </p>
-                </div>
-              </BentoCard>
-
-              <BentoCard
-                span={8}
-                spanSm={6}
-                title={t('chartTitle')}
-                subtitle={t('chartSubtitle')}
-                action={
-                  <div className="inline-flex items-center rounded-lg border border-slate-200/80 bg-slate-100/80 p-0.5 dark:border-white/10 dark:bg-white/[0.04]">
-                    <button
-                      type="button"
-                      onClick={() => setChartRange('7d')}
-                      className={cn(
-                        'h-6 rounded-md px-2 text-[11px] font-medium transition-colors',
-                        chartRange === '7d'
-                          ? 'bg-white text-slate-900 shadow-xs dark:bg-white/12 dark:text-white'
-                          : 'text-slate-500 dark:text-slate-400'
-                      )}
-                    >
-                      {t('range7d')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setChartRange('30d')}
-                      className={cn(
-                        'h-6 rounded-md px-2 text-[11px] font-medium transition-colors',
-                        chartRange === '30d'
-                          ? 'bg-white text-slate-900 shadow-xs dark:bg-white/12 dark:text-white'
-                          : 'text-slate-500 dark:text-slate-400'
-                      )}
-                    >
-                      {t('range30d')}
-                    </button>
-                  </div>
-                }
-              >
-                <div className="mt-3 flex h-44 items-end gap-2.5 sm:gap-4">
-                  {chartData.length === 0 ? (
-                    <div className="flex h-full w-full items-center justify-center text-xs text-slate-500 dark:text-slate-400">
-                      {t('dashAnalyticsRealBadge')}
-                    </div>
-                  ) : (
-                    chartData.map((bar) => (
-                      <div
-                        key={bar.label}
-                        className="flex flex-1 flex-col items-center gap-2"
-                        title={`${bar.label}: ${formatVnd(bar.revenue, locale)}`}
-                      >
-                        <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
-                          {bar.orders}
-                        </span>
-                        <div className="flex h-32 w-full items-end rounded-md bg-slate-200/60 p-1 dark:bg-white/[0.04]">
-                          <div
-                            style={{ height: `${bar.pct}%` }}
-                            className="w-full rounded-sm bg-indigo-600/85 transition-all duration-200 dark:bg-indigo-500/80"
-                          />
-                        </div>
-                        <span className="truncate text-[11px] text-slate-600 dark:text-slate-400">
-                          {bar.label}
-                        </span>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </BentoCard>
-
-              <BentoCard
-                span={4}
-                spanSm={6}
-                title={t('opsTitle')}
-                subtitle={t('opsSubtitle')}
-              >
-                <div className="divide-y divide-slate-200/70 text-xs dark:divide-white/[0.06]">
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('orders')}
-                    className="flex w-full items-center justify-between py-2.5 text-left transition-colors hover:text-indigo-600 dark:hover:text-indigo-400"
-                  >
-                    <span className="text-slate-600 dark:text-slate-300">
-                      {t('opsPendingOrders')}
-                    </span>
-                    <span className="font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
-                      {pendingOrdersCount}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('shipping')}
-                    className="flex w-full items-center justify-between py-2.5 text-left transition-colors hover:text-indigo-600 dark:hover:text-indigo-400"
-                  >
-                    <span className="text-slate-600 dark:text-slate-300">
-                      {t('dashOpsActiveShipments')}
-                    </span>
-                    <span className="font-mono font-medium tabular-nums text-sky-600 dark:text-sky-400">
-                      {dashAnalytics?.summary.activeShipments ?? 0}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('products')}
-                    className="flex w-full items-center justify-between py-2.5 text-left transition-colors hover:text-indigo-600 dark:hover:text-indigo-400"
-                  >
-                    <span className="text-slate-600 dark:text-slate-300">{t('opsLowStock')}</span>
-                    <span className="font-mono font-medium tabular-nums text-amber-600 dark:text-amber-400">
-                      {lowStockCount}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('finance')}
-                    className="flex w-full items-center justify-between py-2.5 text-left transition-colors hover:text-indigo-600 dark:hover:text-indigo-400"
-                  >
-                    <span className="text-slate-600 dark:text-slate-300">
-                      {t('dashOpsNetCashflow30d')}
-                    </span>
-                    <span className="font-mono font-medium tabular-nums text-emerald-600 dark:text-emerald-400">
-                      {formatVnd(dashAnalytics?.summary.netCashflow30d ?? 0, locale)}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('finance')}
-                    className="flex w-full items-center justify-between py-2.5 text-left transition-colors hover:text-indigo-600 dark:hover:text-indigo-400"
-                  >
-                    <span className="text-slate-600 dark:text-slate-300">
-                      {t('dashOpsReceivables')}
-                    </span>
-                    <span className="font-mono font-medium tabular-nums text-amber-600 dark:text-amber-400">
-                      {formatVnd(dashAnalytics?.summary.receivablesTotal ?? 0, locale)}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('content')}
-                    className="flex w-full items-center justify-between py-2.5 text-left transition-colors hover:text-indigo-600 dark:hover:text-indigo-400"
-                  >
-                    <span className="text-slate-600 dark:text-slate-300">
-                      {t('opsMissingTranslations')}
-                    </span>
-                    <span className="font-mono font-medium tabular-nums text-indigo-600 dark:text-indigo-400">
-                      {missingTranslationsCount}
-                    </span>
-                  </button>
-                </div>
-              </BentoCard>
-
-              <BentoCard
-                span={12}
-                spanSm={6}
-                solid
-                title={t('recentPostsTitle')}
-                subtitle={t('recentPostsSubtitle')}
-                action={
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('content')}
-                    className="text-xs font-medium text-indigo-600 hover:text-indigo-500 dark:text-indigo-400"
-                  >
-                    {t('viewAll')}
-                  </button>
-                }
-                flush
-              >
-                <div className="divide-y divide-slate-200/70 dark:divide-white/[0.06]">
-                  {posts.slice(0, 4).map((post) => (
-                    <button
-                      key={post.id}
-                      type="button"
-                      onClick={() => {
-                        setActiveTab('content');
-                        setPostPreviewRequest({ post, seq: Date.now() });
-                      }}
-                      className="flex min-h-[54px] w-full items-center justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-slate-50/90 dark:hover:bg-white/[0.025]"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate text-[13px] font-medium text-slate-900 dark:text-slate-100">
-                          {resolveLocalized(post.title, locale, defaultContentLocale)}
-                        </p>
-                        <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-                          <span>{post.category}</span>
-                          <span aria-hidden="true">·</span>
-                          <span className={statusMeta[post.status].color}>
-                            {statusMeta[post.status].text}
-                          </span>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-mono text-[11px]">
-                            {enabledLanguages
-                              .filter((l) => post.title[l.code]?.trim())
-                              .map((l) => l.code.toUpperCase())
-                              .join(' / ')}
-                          </span>
-                        </p>
-                      </div>
-                      <span className="shrink-0 font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">
-                        {post.updatedAt}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </BentoCard>
-            </BentoGrid>
-          </Page>
+          <DashboardView
+            posts={posts}
+            orders={orders}
+            configForm={configForm}
+            isAuthSignedIn={isAuthSignedIn}
+            pendingOrdersCount={pendingOrdersCount}
+            lowStockCount={lowStockCount}
+            onNavigate={setActiveTab}
+            onCreatePost={() => {
+              setActiveTab('content');
+              setPostCreateSignal((n) => n + 1);
+            }}
+            onPreviewPost={(post) => {
+              setActiveTab('content');
+              setPostPreviewRequest({ post, seq: Date.now() });
+            }}
+            showToast={showToast}
+          />
         )}
 
         {/* TAB: POS COUNTER SALES */}
@@ -2520,120 +2080,18 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
 
         {/* TAB 4: DYNAMIC MULTI-LANGUAGE MANAGEMENT */}
         {activeTab === 'languages' && (
-          <Page
-            title={t('languagesTitle')}
-            subtitle={t('languagesSubtitle')}
-            actions={languageActions}
-          >
-            <BentoGrid>
-              <BentoCard
-                span={12}
-                spanSm={6}
-                solid
-                title={t('langListTitle')}
-                subtitle={t('langListSubtitle')}
-                flush
-              >
-                <div className="overflow-x-auto">
-                  <table className="w-full border-collapse text-left text-[13px]">
-                    <thead>
-                      <tr className="border-b border-slate-200/80 bg-slate-50/70 text-xs font-medium text-slate-500 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-slate-400">
-                        <th className="px-4 py-2.5 font-medium">{t('langColName')}</th>
-                        <th className="px-4 py-2.5 font-medium">{t('langColCode')}</th>
-                        <th className="px-4 py-2.5 font-medium">{t('langColCoverage')}</th>
-                        <th className="px-4 py-2.5 font-medium">{t('langColRole')}</th>
-                        <th className="px-4 py-2.5 font-medium">{t('langColState')}</th>
-                        <th className="w-12 px-4 py-2.5 text-right" />
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200/70 dark:divide-white/[0.06]">
-                      {contentLanguages.map((lang) => {
-                        const translatedCount = posts.filter((p) =>
-                          p.title[lang.code]?.trim()
-                        ).length;
-                        const pct =
-                          posts.length > 0 ? Math.round((translatedCount / posts.length) * 100) : 0;
-
-                        const langRowActions: PageAction[] = [
-                          {
-                            id: 'set-default',
-                            label: t('langSetDefault'),
-                            icon: Star,
-                            disabled: lang.isDefault,
-                            onSelect: () => {
-                              setDefaultContentLanguage(lang.code);
-                              showToast(t('toastUpdatedDefaultLang'));
-                            },
-                          },
-                          {
-                            id: 'toggle-enabled',
-                            label: lang.enabled ? t('langDisable') : t('langEnable'),
-                            icon: Globe,
-                            disabled: lang.isDefault,
-                            onSelect: () => {
-                              toggleContentLanguage(lang.code);
-                              showToast(t('toastToggledLang'));
-                            },
-                          },
-                        ];
-
-                        return (
-                          <tr
-                            key={lang.code}
-                            className="h-12 transition-colors hover:bg-slate-50/80 dark:hover:bg-white/[0.025]"
-                          >
-                            <td className="px-4 py-2.5 font-medium text-slate-900 dark:text-slate-100">
-                              <span>{lang.nativeName}</span>
-                              <span className="ml-2 text-xs font-normal text-slate-400">
-                                {lang.name}
-                              </span>
-                            </td>
-                            <td className="px-4 py-2.5 font-mono text-xs text-slate-600 dark:text-slate-300">
-                              {lang.code}
-                            </td>
-                            <td className="px-4 py-2.5 font-mono text-xs tabular-nums text-slate-600 dark:text-slate-300">
-                              {translatedCount}/{posts.length} ({pct}%)
-                            </td>
-                            <td className="px-4 py-2.5 text-xs">
-                              <StatusBadge
-                                label={lang.isDefault ? t('langRoleDefault') : t('langRoleSecondary')}
-                                tone={lang.isDefault ? 'accent' : 'neutral'}
-                              />
-                            </td>
-                            <td className="px-4 py-2.5 text-xs">
-                              <StatusBadge
-                                label={lang.enabled ? t('langStateActive') : t('langStateDisabled')}
-                                tone={lang.enabled ? 'success' : 'neutral'}
-                                dot
-                              />
-                            </td>
-                            <td className="px-4 py-2.5 text-right">
-                              <RowActions
-                                actions={langRowActions}
-                                label={t('rowActionsLabel')}
-                                sheetTitle={lang.nativeName}
-                              />
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </BentoCard>
-            </BentoGrid>
-          </Page>
+          <LanguagesView posts={posts} showToast={showToast} />
         )}
         </>
         )}
         </div>
       </div>
 
-      {/* One-Hand Mobile Bottom Bar (< 1024px) — Nav Cluster (Menu + Top 3 Tabs) + Page Actions */}
+      {/* One-Hand Mobile Bottom Bar (< 768px) — Nav Cluster (Menu + Top 3 Tabs) + Page Actions */}
       <nav
         aria-label={t('mobileNavTitle')}
         className={cn(
-          'tm-chrome-glass fixed inset-x-0 bottom-0 z-30 flex items-center justify-between gap-2 border-t border-[var(--tm-hairline-strong)] px-2 pt-1.5 pb-safe lg:hidden',
+          'tm-chrome-glass fixed inset-x-0 bottom-0 z-30 flex items-center justify-between gap-2 border-t border-[var(--tm-hairline-strong)] px-2 pt-1.5 pb-safe md:hidden',
           isRightHand ? 'flex-row-reverse' : 'flex-row'
         )}
       >
@@ -2727,170 +2185,21 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
 
 
 
-      {/* ADD LANGUAGE SLIDEOVER */}
-      <ResponsiveSlideover
-        open={addLangSlideoverOpen}
-        onClose={() => setAddLangSlideoverOpen(false)}
-        title={t('langQuickAddTitle')}
-        description={t('langQuickAddSubtitle')}
-        size="sm"
-        footer={
-          <>
-            <Button variant="outline" size="md" onClick={() => setAddLangSlideoverOpen(false)}>
-              {t('cancel')}
-            </Button>
-            <Button
-              size="md"
-              disabled={!newLangCode.trim()}
-              onClick={() => handleAddCustomLanguage()}
-            >
-              {t('langAddBtn')}
-            </Button>
-          </>
-        }
-      >
-        <div className="space-y-5">
-          <div className="grid grid-cols-1 gap-2">
-            {PRESET_EXTRA_LANGUAGES.map((preset) => {
-              const exists = contentLanguages.some((l) => l.code === preset.code);
-              return (
-                <button
-                  key={preset.code}
-                  type="button"
-                  disabled={exists}
-                  onClick={() => handleAddCustomLanguage(preset)}
-                  className="flex h-10 items-center justify-between rounded-md border border-slate-200/90 px-3 text-left text-xs transition-colors hover:bg-slate-50 disabled:opacity-45 dark:border-white/10 dark:hover:bg-white/[0.04]"
-                >
-                  <div>
-                    <span className="font-medium text-slate-900 dark:text-slate-100">
-                      {preset.nativeName}
-                    </span>
-                    <span className="ml-2 text-xs text-slate-500 dark:text-slate-400">
-                      {preset.name}
-                    </span>
-                  </div>
-                  <span className="font-mono text-xs text-indigo-600 dark:text-indigo-400">
-                    {exists ? '✓' : `+ ${preset.code}`}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="space-y-3 border-t border-slate-200/80 pt-4 dark:border-white/10">
-            <label className="block">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('langCustomCode')}
-              </span>
-              <AppInput
-                type="text"
-                value={newLangCode}
-                onChange={(e) => setNewLangCode(e.target.value)}
-                placeholder="th, id, es..."
-                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-              />
-            </label>
-            <label className="block">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('langCustomName')}
-              </span>
-              <AppInput
-                type="text"
-                value={newLangName}
-                onChange={(e) => setNewLangName(e.target.value)}
-                placeholder="Tiếng Thái / Español..."
-                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-              />
-            </label>
-          </div>
-        </div>
-      </ResponsiveSlideover>
-
-
-
       {/* QUICK NOTIFICATIONS BELL SLIDEOVER */}
-      <ResponsiveSlideover
-        open={notiSlideoverOpen}
-        onClose={() => setNotiSlideoverOpen(false)}
-        title={t('notificationsTitle')}
-        description={
-          unreadNotificationsCount > 0
-            ? `${unreadNotificationsCount} ${t('notiUnreadOnly').toLowerCase()}`
-            : t('notificationsSubtitle')
-        }
-        size="sm"
-        footer={
-          <>
-            {unreadNotificationsCount > 0 && (
-              <Button
-                variant="outline"
-                size="md"
-                onClick={() => void handleMarkAllNotificationsRead()}
-              >
-                {t('actionMarkAllRead')}
-              </Button>
-            )}
-            <Button
-              size="md"
-              onClick={() => {
-                setNotiSlideoverOpen(false);
-                setActiveTab('notifications');
-              }}
-            >
-              {t('viewAll')}
-            </Button>
-          </>
-        }
-      >
-        {notifications.length === 0 ? (
-          <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
-            {t('notiEmpty')}
-          </div>
-        ) : (
-          <div className="divide-y divide-slate-200/70 dark:divide-white/[0.06]">
-            {notifications.slice(0, 8).map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => void handleToggleNotificationRead(item)}
-                className="flex w-full items-start gap-3 py-3 text-left transition-colors hover:bg-slate-50/70 dark:hover:bg-white/[0.02]"
-              >
-                <span
-                  aria-hidden="true"
-                  className={cn(
-                    'mt-1.5 h-2 w-2 shrink-0 rounded-full',
-                    item.read
-                      ? 'bg-slate-300 dark:bg-slate-700'
-                      : item.severity === 'warning'
-                        ? 'bg-amber-500'
-                        : item.severity === 'success'
-                          ? 'bg-emerald-500'
-                          : 'bg-indigo-500'
-                  )}
-                />
-                <div className="min-w-0 flex-1">
-                  <p
-                    className={cn(
-                      'text-xs font-medium',
-                      item.read
-                        ? 'text-slate-600 dark:text-slate-400'
-                        : 'text-slate-900 dark:text-slate-100'
-                    )}
-                  >
-                    {item.title}
-                  </p>
-                  <p className="mt-0.5 line-clamp-2 text-xs text-slate-500 dark:text-slate-400">
-                    {item.message}
-                  </p>
-                  <p className="mt-1 font-mono text-[11px] tabular-nums text-slate-400 dark:text-slate-500">
-                    {item.actor} · {item.createdAt}
-                  </p>
-                </div>
-              </button>
-            ))}
-          </div>
-        )}
-      </ResponsiveSlideover>
+      {notiSlideoverOpen && (
+        <AdminNotificationsSlideover
+          open={notiSlideoverOpen}
+          onClose={() => setNotiSlideoverOpen(false)}
+          notifications={notifications}
+          unreadCount={unreadNotificationsCount}
+          onMarkAllRead={() => void handleMarkAllNotificationsRead()}
+          onToggleRead={(item) => void handleToggleNotificationRead(item)}
+          onViewAll={() => {
+            setNotiSlideoverOpen(false);
+            setActiveTab('notifications');
+          }}
+        />
+      )}
 
       {/* QUICK SETTINGS & APPEARANCE SLIDEOVER */}
       {quickSettingsOpen && (
@@ -2965,8 +2274,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
               {
                 id: 'quick-lang',
                 group: 'quick',
-                label:
-                  locale === 'vi' ? 'Switch to English (EN)' : 'Chuyển sang Tiếng Việt (VI)',
+                label: t('cmdSwitchLocaleLabel'),
                 icon: Globe,
                 keywords: 'language ngon ngu vi en',
                 onSelect: () => setLocale(locale === 'vi' ? 'en' : 'vi'),
@@ -3098,7 +2406,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: 8 }}
                 transition={{ duration: 0.16 }}
-                className="fixed right-4 bottom-20 z-[200] flex max-w-md items-center gap-2 rounded-md border border-slate-200 bg-slate-900 px-3.5 py-2.5 text-xs font-normal text-white shadow-2xl dark:border-white/15 dark:bg-white dark:text-slate-950 lg:bottom-6"
+                className="fixed right-4 bottom-20 z-[200] flex max-w-md items-center gap-2 rounded-md border border-slate-200 bg-slate-900 px-3.5 py-2.5 text-xs font-normal text-white shadow-2xl dark:border-white/15 dark:bg-white dark:text-slate-950 md:bottom-6"
               >
                 <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
                 <span className="leading-snug">{toastMessage}</span>

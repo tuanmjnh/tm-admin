@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import type { ProviderGroup } from '@/lib/providerCatalog';
+import { getMongoConnection } from '@/server/db/mongodb';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId } from '@/server/observability/logger';
 import {
   listProvidersForAdmin,
@@ -98,6 +100,19 @@ export async function PUT(req: NextRequest) {
         },
         { status: 503, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
+    }
+
+    if (result.connected) {
+      const conn = await getMongoConnection();
+      await recordAuditLog(conn, {
+        user: guard.user,
+        module: 'settings',
+        action: 'Cập nhật cấu hình Provider',
+        summary: `${parsed.data.key} (enabled=${String(parsed.data.enabled)})`,
+        targetCode: parsed.data.key,
+        severity: 'warning',
+        requestId,
+      });
     }
 
     return NextResponse.json(

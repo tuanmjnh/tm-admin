@@ -741,3 +741,308 @@ test('Deep-grouped admin navigation prunes unauthorized sub-groups and resolves 
     ['orders']
   );
 });
+
+test('Server list query helper: pagination clamping, sort whitelist, regex escaping, and filter pickers', () => {
+  const { withStubs } = createTsHarness();
+  const listQueryMod = withStubs((compile) => compile('server/api/listQuery.ts'));
+
+  // 1. Default pagination preserves legacy cap when params omitted
+  const defaultParsed = listQueryMod.parseListQuery(new URLSearchParams(), {
+    defaultLimit: 300,
+    maxLimit: 500,
+    defaultSort: { createdAt: -1 },
+    sortMap: { createdAt: 'createdAt', total: 'total' },
+  });
+  assert.equal(defaultParsed.page, 1);
+  assert.equal(defaultParsed.limit, 300);
+  assert.equal(defaultParsed.skip, 0);
+  assert.equal(defaultParsed.q, '');
+  assert.deepEqual(defaultParsed.sort, { createdAt: -1 });
+
+  // 2. Clamps negative page, oversized limit, and rejects prototype/non-whitelisted sort keys
+  const clamped = listQueryMod.parseListQuery(
+    new URLSearchParams('page=-5&limit=9999&sort=__proto__&dir=asc&q=%20iphone.pro%2B%20'),
+    {
+      defaultLimit: 200,
+      maxLimit: 500,
+      defaultSort: { updatedAt: -1 },
+      sortMap: { updatedAt: 'updatedAt', price: 'price' },
+    }
+  );
+  assert.equal(clamped.page, 1);
+  assert.equal(clamped.limit, 500);
+  assert.equal(clamped.skip, 0);
+  assert.equal(clamped.q, 'iphone.pro+');
+  assert.deepEqual(clamped.sort, { updatedAt: -1 });
+
+  // 3. Valid whitelisted sort + asc/desc + page calculation
+  const paged = listQueryMod.parseListQuery(
+    new URLSearchParams('page=3&limit=25&sort=price&dir=asc'),
+    {
+      defaultLimit: 300,
+      maxLimit: 500,
+      defaultSort: { updatedAt: -1 },
+      sortMap: { updatedAt: 'updatedAt', price: 'price' },
+    }
+  );
+  assert.equal(paged.page, 3);
+  assert.equal(paged.limit, 25);
+  assert.equal(paged.skip, 50);
+  assert.deepEqual(paged.sort, { price: 1 });
+
+  // 4. Regex escaping prevents ReDoS/special-char interpretation
+  const filter = {};
+  listQueryMod.applySearchFilter(filter, 'SKU-[100]+(test)?', ['sku', 'name.vi']);
+  assert.ok(Array.isArray(filter.$or));
+  assert.equal(filter.$or.length, 2);
+  assert.ok(filter.$or[0].sku instanceof RegExp);
+  assert.equal(filter.$or[0].sku.test('SKU-[100]+(test)?'), true);
+  assert.equal(filter.$or[0].sku.test('SKU-100+test'), false);
+
+  // 5. Pagination metadata & filter pickers
+  assert.deepEqual(listQueryMod.buildPaginationMeta(55, 2, 25), {
+    total: 55,
+    page: 2,
+    limit: 25,
+    totalPages: 3,
+    hasMore: true,
+  });
+  assert.deepEqual(listQueryMod.buildPaginationMeta(0, 1, 25), {
+    total: 0,
+    page: 1,
+    limit: 25,
+    totalPages: 0,
+    hasMore: false,
+  });
+
+  const allowedParams = new URLSearchParams('status=pending&bad=evil&cat=');
+  assert.equal(
+    listQueryMod.pickAllowedParam(allowedParams, 'status', new Set(['pending', 'completed'])),
+    'pending'
+  );
+  assert.equal(
+    listQueryMod.pickAllowedParam(allowedParams, 'bad', new Set(['pending', 'completed'])),
+    null
+  );
+  assert.equal(listQueryMod.pickTrimmedParam(allowedParams, 'cat', 64), null);
+});
+
+test('Mutation guard enforces standardized RateLimit (429 + Retry-After) on write endpoints', async () => {
+  const harness = createTsHarness({
+    'next/server': makeFakeNextServer(),
+    '@/server/auth/session': {
+      getAuthenticatedUserVerified: async () => null,
+    },
+    '@/server/policies/permissions': {
+      canUserPerform: async () => true,
+      invalidateRbacCache: () => {},
+    },
+    '@/server/modules/registry': {
+      isModuleEnabledForTenant: async () => true,
+      invalidateModuleRegistryCache: () => {},
+    },
+  });
+
+  const { rlMod, guard } = harness.withStubs((load) => ({
+    rlMod: load('server/security/rateLimit.ts'),
+    guard: load('server/auth/guard.ts'),
+  }));
+
+  const reqIp = { 'x-forwarded-for': '198.51.100.77' };
+  const fakePost = makeFakeRequest({ method: 'POST', headers: reqIp });
+
+  // 1. enforceRateLimit returns null until limit reached, then 429 with Retry-After + X-Request-Id
+  assert.equal(rlMod.enforceRateLimit(fakePost, 'unit:test-write', 2, 60_000, 'req-1'), null);
+  assert.equal(rlMod.enforceRateLimit(fakePost, 'unit:test-write', 2, 60_000, 'req-2'), null);
+  const throttled = rlMod.enforceRateLimit(fakePost, 'unit:test-write', 2, 60_000, 'req-3');
+  assert.ok(throttled);
+  assert.equal(throttled.status, 429);
+  assert.equal(throttled.headers.get('x-request-id'), 'req-3');
+  assert.ok(Number(throttled.headers.get('retry-after')) >= 1);
+
+  // 2. Guard rate-limits mutations after 120 write calls, while GET remains unthrottled by write limiter
+  const burstIp = { 'x-forwarded-for': '198.51.100.88' };
+  for (let i = 0; i < 120; i += 1) {
+    const res = await guard.requireWorkspacePermission(
+      makeFakeRequest({ method: 'POST', headers: burstIp }),
+      'orders',
+      'create',
+      `burst-${i}`
+    );
+    assert.equal(res.ok, false);
+    assert.equal(res.response.status, 401);
+  }
+  const overLimit = await guard.requireWorkspacePermission(
+    makeFakeRequest({ method: 'POST', headers: burstIp }),
+    'orders',
+    'create',
+    'burst-over'
+  );
+  assert.equal(overLimit.ok, false);
+  assert.equal(overLimit.response.status, 429);
+  assert.equal(overLimit.response.headers.get('x-request-id'), 'burst-over');
+
+  const getStillCheckedNormally = await guard.requireWorkspacePermission(
+    makeFakeRequest({ method: 'GET', headers: burstIp }),
+    'orders',
+    'view',
+    'get-check'
+  );
+  assert.equal(getStillCheckedNormally.ok, false);
+  assert.equal(getStillCheckedNormally.response.status, 401);
+});
+
+test('R-04 reconcileAllCounters reconciles roles, customer totals, supplier debt, product stock/status, and order payments', async () => {
+  const roles = [{ _id: 'r1', code: 'sales', memberCount: 0 }];
+  const accounts = [{ role: 'staff', roleCodes: ['sales'], active: true }];
+  const customers = [
+    { _id: 'c1', customerCode: 'KH-1', phone: '0901234567', email: '', totalSpent: 0, totalOrders: 0 },
+  ];
+  const orders = [
+    { _id: 'o1', customerPhone: '0901234567', customerEmail: '', total: 500000, paidAmount: 0, paymentStatus: 'paid', status: 'completed' },
+  ];
+  const suppliers = [{ _id: 's1', supplierCode: 'NCC-1', name: 'A Co', debtBalance: 999999 }];
+  const purchaseOrders = [
+    { _id: 'po1', supplierId: 's1', status: 'partial', total: 1000000, items: [{ receivedQuantity: 5, unitCost: 100000 }] },
+  ];
+  const supplierPayments = [{ referenceCode: 'NCC-1', counterparty: 'A Co', amount: 200000 }];
+  const products = [
+    { _id: 'p1', productType: 'variable', variants: [{ stock: 3 }, { stock: 4 }], stock: 0, status: 'out_of_stock' },
+  ];
+  const movements = [{ productId: 'p1', movementCode: 'NK-1', type: 'import', quantityDelta: 5 }];
+
+  const makeModel = (rows) => ({
+    find: () => ({
+      select: () => ({ lean: async () => rows }),
+      lean: async () => rows,
+    }),
+    updateOne: async ({ _id }, { $set }) => {
+      const target = rows.find((r) => r._id === _id);
+      if (target) Object.assign(target, $set);
+    },
+  });
+
+  const harness = createTsHarness({
+    '@/server/models/Account': { getAccountModel: () => makeModel(accounts) },
+    '@/server/models/Role': { getRoleModel: () => makeModel(roles) },
+    '@/server/models/Customer': { getCustomerModel: () => makeModel(customers) },
+    '@/server/models/Order': { getOrderModel: () => makeModel(orders) },
+    '@/server/models/Supplier': { getSupplierModel: () => makeModel(suppliers) },
+    '@/server/models/PurchaseOrder': { getPurchaseOrderModel: () => makeModel(purchaseOrders) },
+    '@/server/models/FinanceTransaction': { getFinanceTransactionModel: () => makeModel(supplierPayments) },
+    '@/server/models/Product': { getProductModel: () => makeModel(products) },
+    '@/server/models/StockMovement': { getStockMovementModel: () => makeModel(movements) },
+  });
+
+  const { reconcileAllCounters } = harness.withStubs((load) =>
+    load('server/reconciliation/reconcileCounters.ts')
+  );
+
+  // Dry run reports drift without mutating records
+  const dry = await reconcileAllCounters({}, { dryRun: true });
+  assert.deepEqual(dry, {
+    rolesDrifted: 1,
+    rolesUpdated: 0,
+    customersDrifted: 1,
+    customersUpdated: 0,
+    suppliersDrifted: 1,
+    suppliersUpdated: 0,
+    productsDrifted: 1,
+    productsUpdated: 0,
+    stockLedgerDrifted: 1, // ledger=5 vs recomputed variant sum=7
+    ordersDrifted: 1,
+    ordersUpdated: 0,
+  });
+  assert.equal(suppliers[0].debtBalance, 999999);
+
+  // Apply pass repairs all drifted counters
+  const applied = await reconcileAllCounters({}, { dryRun: false });
+  assert.equal(applied.rolesUpdated, 1);
+  assert.equal(applied.customersUpdated, 1);
+  assert.equal(applied.suppliersUpdated, 1);
+  assert.equal(applied.productsUpdated, 1);
+  assert.equal(applied.ordersUpdated, 1);
+
+  assert.equal(roles[0].memberCount, 1);
+  assert.equal(customers[0].totalSpent, 500000);
+  assert.equal(customers[0].totalOrders, 1);
+  assert.equal(suppliers[0].debtBalance, 300000); // 5*100k - 200k paid
+  assert.equal(products[0].stock, 7);
+  assert.equal(products[0].status, 'active');
+  assert.equal(orders[0].paidAmount, 500000);
+});
+
+test('R-08 trashRegistry lists, restores, and permanently purges soft-deleted items', async () => {
+  const validId = '660000000000000000000123';
+  const productRows = [
+    {
+      _id: validId,
+      sku: 'SKU-DEL-1',
+      name: { vi: 'SP da xoa' },
+      isDeleted: true,
+      deletedAt: new Date('2026-12-06T10:00:00Z'),
+      deletedBy: 'Admin',
+    },
+  ];
+
+  const makeTrashModel = (rows) => ({
+    countDocuments: async (q) => rows.filter((r) => Boolean(r.isDeleted) === Boolean(q.isDeleted)).length,
+    find: (q) => ({
+      sort: () => ({
+        limit: () => ({
+          lean: async () => rows.filter((r) => Boolean(r.isDeleted) === Boolean(q.isDeleted)),
+        }),
+      }),
+    }),
+    findOneAndUpdate: ({ _id, isDeleted }, { $set }) => ({
+      lean: async () => {
+        const found = rows.find((r) => r._id === _id && Boolean(r.isDeleted) === Boolean(isDeleted));
+        if (!found) return null;
+        Object.assign(found, $set);
+        return found;
+      },
+    }),
+    findOneAndDelete: ({ _id, isDeleted }) => ({
+      lean: async () => {
+        const idx = rows.findIndex((r) => r._id === _id && Boolean(r.isDeleted) === Boolean(isDeleted));
+        if (idx < 0) return null;
+        const [removed] = rows.splice(idx, 1);
+        return removed;
+      },
+    }),
+  });
+
+  const emptyModel = () => makeTrashModel([]);
+  const harness = createTsHarness({
+    '@/server/models/Product': { getProductModel: () => makeTrashModel(productRows) },
+    '@/server/models/Customer': { getCustomerModel: emptyModel },
+    '@/server/models/PurchaseOrder': { getPurchaseOrderModel: emptyModel },
+    '@/server/models/Quotation': { getQuotationModel: emptyModel },
+    '@/server/models/Post': { getPostModel: emptyModel },
+    '@/server/models/StaticPage': { getStaticPageModel: emptyModel },
+    '@/server/models/Category': { getCategoryModel: emptyModel },
+    '@/server/models/CustomerSegment': { getCustomerSegmentModel: emptyModel },
+    '@/server/models/ContentRedirect': { getContentRedirectModel: emptyModel },
+    '@/server/models/Role': { getRoleModel: emptyModel },
+  });
+
+  const trashMod = harness.withStubs((load) => load('server/trash/trashRegistry.ts'));
+
+  // 1. List trash items
+  const listed = await trashMod.listTrashItems({}, 'all', 50);
+  assert.equal(listed.total, 1);
+  assert.equal(listed.countsByEntity.product, 1);
+  assert.equal(listed.items[0].code, 'SKU-DEL-1');
+
+  // 2. Restore item clears isDeleted
+  const restored = await trashMod.restoreTrashItem({}, 'product', validId);
+  assert.ok(restored);
+  assert.equal(productRows[0].isDeleted, false);
+  assert.equal((await trashMod.listTrashItems({}, 'all', 50)).total, 0);
+
+  // 3. Re-trash and purge removes permanently
+  productRows[0].isDeleted = true;
+  const purged = await trashMod.purgeTrashItem({}, 'product', validId);
+  assert.ok(purged);
+  assert.equal(productRows.length, 0);
+});

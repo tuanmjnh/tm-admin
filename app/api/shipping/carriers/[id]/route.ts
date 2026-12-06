@@ -8,6 +8,7 @@ import {
   type ShippingCarrierDoc,
 } from '@/server/models/ShippingCarrier';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { updateShippingCarrierSchema } from '@/server/validation/schemas';
 
@@ -99,6 +100,16 @@ export async function PATCH(
       return NextResponse.json({ error: 'Shipping carrier not found' }, { status: 404, headers });
     }
 
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'orders',
+      action: 'Cập nhật hãng vận chuyển',
+      summary: `${updated.code} · ${updated.title}`,
+      targetCode: updated.code,
+      severity: 'info',
+      requestId,
+    });
+
     return NextResponse.json(
       {
         connected: true,
@@ -142,6 +153,15 @@ export async function DELETE(
     if (!deleted) {
       return NextResponse.json({ error: 'Shipping carrier not found' }, { status: 404, headers });
     }
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'orders',
+      action: 'Xóa hãng vận chuyển',
+      summary: `${deleted.code ?? id} · ${deleted.title ?? id}`,
+      targetCode: deleted.code ?? id,
+      severity: 'warning',
+      requestId,
+    });
     return NextResponse.json({ connected: true, deletedId: id }, { headers });
   } catch (err) {
     logServerEvent('error', 'shipping.carriers.delete_failed', requestId, {

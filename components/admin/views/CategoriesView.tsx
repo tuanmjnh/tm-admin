@@ -131,7 +131,7 @@ export function CategoriesView({
     const nextName: LocalizedText = { ...draftName };
     const nextSlug: LocalizedText = { ...draftSlug };
     if (!Object.values(nextName).some((v) => v.trim())) {
-      nextName[defaultContentLocale] = locale === 'vi' ? 'Danh mục mới' : 'New category';
+      nextName[defaultContentLocale] = t('catNewFallback');
     }
     for (const lang of enabledLanguages) {
       const n = nextName[lang.code]?.trim();
@@ -411,14 +411,14 @@ export function CategoriesView({
         <button
           type="button"
           onClick={() => setTreeMode((v) => !v)}
-          title={locale === 'vi' ? 'Cây phân cấp (Kéo thả)' : 'Hierarchy Tree'}
+          title={t('catTreeTitle')}
           className={cn(
             'btn-glass !h-8',
             treeMode && 'border-indigo-500/40 text-indigo-600 dark:text-indigo-300'
           )}
         >
           <FolderTree className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">{locale === 'vi' ? 'Cây' : 'Tree'}</span>
+          <span className="hidden sm:inline">{t('catTreeShort')}</span>
         </button>
       }
       filters={

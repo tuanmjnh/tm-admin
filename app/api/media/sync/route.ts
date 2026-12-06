@@ -9,6 +9,7 @@ import {
   type MediaProvider,
 } from '@/server/models/MediaAsset';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { listCloudinaryResources } from '@/server/media/storage';
 
@@ -288,6 +289,16 @@ export async function POST(req: NextRequest) {
         );
       }
 
+      await recordAuditLog(conn, {
+        user: auth.user,
+        module: 'content',
+        action: 'Đồng bộ media danh mục',
+        summary: `${created} mới / ${discovered.size} nguồn`,
+        targetCode: 'catalog-media-sync',
+        severity: 'info',
+        requestId,
+      });
+
       return NextResponse.json(
         {
           connected: true,
@@ -387,6 +398,16 @@ export async function POST(req: NextRequest) {
         );
       }
     }
+
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'content',
+      action: 'Đồng bộ media Cloudinary',
+      summary: `${created} mới / ${updated} cập nhật (${cloudName})`,
+      targetCode: cloudName,
+      severity: 'info',
+      requestId,
+    });
 
     return NextResponse.json(
       {

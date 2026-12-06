@@ -83,6 +83,7 @@ const mediaAssetSchema = new Schema<MediaAssetDoc>(
   }
 );
 
+mediaAssetSchema.index({ isFavorite: -1, createdAt: -1 });
 mediaAssetSchema.index({ provider: 1, folder: 1, createdAt: -1 });
 mediaAssetSchema.index({ folder: 1, createdAt: -1 });
 mediaAssetSchema.index({ url: 1 });

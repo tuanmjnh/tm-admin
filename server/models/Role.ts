@@ -36,6 +36,9 @@ export interface RoleDoc {
   isSystem: boolean;
   memberCount: number;
   permissions: Map<string, string[]>;
+  isDeleted?: boolean;
+  deletedAt?: Date | null;
+  deletedBy?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -48,6 +51,9 @@ const roleSchema = new Schema<RoleDoc>(
     isSystem: { type: Boolean, default: false },
     memberCount: { type: Number, default: 0, min: 0 },
     permissions: { type: Map, of: [String], default: {} },
+    isDeleted: { type: Boolean, default: false, index: true },
+    deletedAt: { type: Date, default: null },
+    deletedBy: { type: String, default: '' },
   },
   {
     timestamps: true,

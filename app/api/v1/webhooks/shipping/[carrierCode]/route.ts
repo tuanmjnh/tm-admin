@@ -15,6 +15,7 @@ import {
   type ShipmentStatus,
 } from '@/server/models/Shipment';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
+import { enforceRateLimit } from '@/server/security/rateLimit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -57,6 +58,9 @@ export async function POST(
 ) {
   const requestId = getRequestId(req);
   const headers = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
+  const limited = enforceRateLimit(req, 'webhook:shipping', 120, 60_000, requestId);
+  if (limited) return limited;
+
   const { carrierCode: rawCarrierCode } = await context.params;
   const carrierCode = rawCarrierCode.trim().toLowerCase();
 

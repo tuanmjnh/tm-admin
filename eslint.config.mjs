@@ -12,6 +12,7 @@ const compat = new FlatCompat({
 const eslintConfig = [
   {
     ignores: [
+      "nuxt4-cms-main/**",
       ".next/**",
       ".open-next/**",
       ".wrangler/**",

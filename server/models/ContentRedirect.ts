@@ -23,6 +23,8 @@ export interface ContentRedirectDoc {
   hitCount?: number;
   note: string;
   isDeleted?: boolean;
+  deletedAt?: Date | null;
+  deletedBy?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -99,7 +101,9 @@ const contentRedirectSchema = new Schema<ContentRedirectDoc>(
     active: { type: Boolean, default: true, index: true },
     hits: { type: Number, min: 0, default: 0 },
     note: { type: String, default: '', trim: true },
-    isDeleted: { type: Boolean, default: false },
+    isDeleted: { type: Boolean, default: false, index: true },
+    deletedAt: { type: Date, default: null },
+    deletedBy: { type: String, default: '' },
   },
   {
     timestamps: true,

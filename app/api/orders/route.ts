@@ -8,7 +8,14 @@ import { getProductModel } from '@/server/models/Product';
 import { getStockMovementModel } from '@/server/models/StockMovement';
 import { getWarehouseModel } from '@/server/models/Warehouse';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
+import {
+  applySearchFilter,
+  buildPaginationMeta,
+  parseListQuery,
+  pickAllowedParam,
+} from '@/server/api/listQuery';
 import { createOrderSchema } from '@/server/validation/schemas';
 
 export const runtime = 'nodejs';
@@ -54,23 +61,77 @@ export async function GET(req: NextRequest) {
   const auth = await requireWorkspacePermission(req, 'orders', 'view', requestId);
   if (!auth.ok) return auth.response;
 
+  const query = parseListQuery(req.nextUrl.searchParams, {
+    defaultLimit: 300,
+    maxLimit: 500,
+    defaultSort: { createdAt: -1 },
+    sortMap: {
+      createdAt: 'createdAt',
+      updatedAt: 'updatedAt',
+      total: 'total',
+      orderCode: 'orderCode',
+      status: 'status',
+      customerName: 'customerName',
+    },
+  });
+
   const conn = await getMongoConnection();
   if (!conn) {
     return NextResponse.json(
-      { connected: false, items: [] },
+      {
+        connected: false,
+        items: [],
+        ...buildPaginationMeta(0, query.page, query.limit),
+      },
       { status: 200, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
 
   try {
+    const { searchParams } = req.nextUrl;
+    const filter: Record<string, unknown> = {};
+    const status = pickAllowedParam(
+      searchParams,
+      'status',
+      new Set(['pending', 'confirmed', 'shipping', 'completed', 'cancelled'])
+    );
+    const channel = pickAllowedParam(
+      searchParams,
+      'channel',
+      new Set(['pos', 'website', 'wholesale'])
+    );
+    const paymentStatus = pickAllowedParam(
+      searchParams,
+      'paymentStatus',
+      new Set(['unpaid', 'partial', 'paid', 'refunded'])
+    );
+    if (status) filter.status = status;
+    if (channel) filter.channel = channel;
+    if (paymentStatus) filter.paymentStatus = paymentStatus;
+    applySearchFilter(filter, query.q, [
+      'orderCode',
+      'customerName',
+      'customerPhone',
+      'customerEmail',
+      'note',
+    ]);
+
     const Order = getOrderModel(conn);
-    const docs = await Order.find().sort({ createdAt: -1 }).limit(300).lean();
+    const [docs, total] = await Promise.all([
+      Order.find(filter)
+        .sort(query.sort)
+        .skip(query.skip)
+        .limit(query.limit)
+        .lean(),
+      Order.countDocuments(filter),
+    ]);
     return NextResponse.json(
       {
         connected: true,
         items: docs.map((d) =>
           serializeOrder(d as unknown as OrderDoc & { _id: { toString: () => string } })
         ),
+        ...buildPaginationMeta(total, query.page, query.limit),
       },
       { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
@@ -314,6 +375,16 @@ export async function POST(req: NextRequest) {
         });
       }
     }
+
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'orders',
+      action: 'Tạo đơn hàng',
+      summary: `${orderCode} · ${parsed.data.customerName} (${total.toLocaleString('vi-VN')} ₫)`,
+      targetCode: orderCode,
+      severity: 'info',
+      requestId,
+    });
 
     return NextResponse.json(
       {

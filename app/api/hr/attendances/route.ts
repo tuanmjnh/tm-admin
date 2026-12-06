@@ -9,6 +9,7 @@ import {
 } from '@/server/models/Attendance';
 import { getStaffModel } from '@/server/models/Staff';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { upsertAttendanceSchema } from '@/server/validation/schemas';
 
@@ -129,6 +130,16 @@ export async function POST(req: NextRequest) {
       { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true }
     ).lean();
 
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'staff',
+      action: 'Chấm công',
+      summary: `${saved?.staffCode || parsed.data.staffId} (${parsed.data.date})`,
+      targetCode: saved?.staffCode || parsed.data.staffId,
+      severity: 'info',
+      requestId,
+    });
+
     return NextResponse.json(
       {
         connected: true,
@@ -169,6 +180,15 @@ export async function DELETE(req: NextRequest) {
     if (!deleted) {
       return NextResponse.json({ error: 'Attendance record not found' }, { status: 404, headers });
     }
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'staff',
+      action: 'Xóa chấm công',
+      summary: `${deleted.staffCode ?? id} (${deleted.date ?? ''})`,
+      targetCode: deleted.staffCode ?? id,
+      severity: 'warning',
+      requestId,
+    });
     return NextResponse.json({ connected: true, deletedId: id }, { headers });
   } catch (err) {
     logServerEvent('error', 'hr.attendances.delete_failed', requestId, {

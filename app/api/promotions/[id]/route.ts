@@ -7,6 +7,7 @@ import {
   type PromotionDoc,
 } from '@/server/models/Promotion';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { updatePromotionSchema } from '@/server/validation/schemas';
 
@@ -98,6 +99,15 @@ export async function PATCH(
         { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'orders',
+      action: 'Cập nhật khuyến mãi',
+      summary: `${updated.code} · ${updated.name}`,
+      targetCode: updated.code,
+      severity: 'info',
+      requestId,
+    });
     return NextResponse.json(
       {
         connected: true,
@@ -159,6 +169,15 @@ export async function DELETE(
         { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'orders',
+      action: 'Xóa khuyến mãi',
+      summary: `${deleted.code ?? id} · ${deleted.name ?? id}`,
+      targetCode: deleted.code ?? id,
+      severity: 'warning',
+      requestId,
+    });
     return NextResponse.json(
       { connected: true, deleted: true },
       { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }

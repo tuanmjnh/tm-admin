@@ -10,6 +10,9 @@ export interface CategoryDoc {
   parentId: string | null;
   sortOrder: number;
   active: boolean;
+  isDeleted?: boolean;
+  deletedAt?: Date | null;
+  deletedBy?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -31,6 +34,9 @@ const categorySchema = new Schema<CategoryDoc>(
     parentId: { type: String, default: null },
     sortOrder: { type: Number, default: 0 },
     active: { type: Boolean, default: true, index: true },
+    isDeleted: { type: Boolean, default: false, index: true },
+    deletedAt: { type: Date, default: null },
+    deletedBy: { type: String, default: '' },
   },
   {
     timestamps: true,

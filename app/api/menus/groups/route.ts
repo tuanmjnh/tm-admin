@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { mapToRecord } from '@/server/models/Post';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 
 export const runtime = 'nodejs';
@@ -59,6 +60,15 @@ export async function POST(req: NextRequest) {
       updatedAt: now,
     };
     const res = await conn.db.collection('menus').insertOne(doc);
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'menus',
+      action: 'Tạo nhóm menu',
+      summary: `${parsed.data.title?.vi || parsed.data.title?.en || res.insertedId.toString()} (${parsed.data.position})`,
+      targetCode: res.insertedId.toString(),
+      severity: 'info',
+      requestId,
+    });
     return NextResponse.json(
       {
         connected: true,

@@ -279,7 +279,7 @@ export function StaffView({
   const openCreate = () => {
     setEditing(null);
     setDraftName('');
-    setDraftDept(locale === 'vi' ? 'Kinh doanh' : 'Sales');
+    setDraftDept(t('staffDefaultDept'));
     setDraftPos('');
     setDraftPhone('');
     setDraftEmail('');

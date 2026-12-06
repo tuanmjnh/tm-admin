@@ -7,7 +7,13 @@ import {
   type MediaProvider,
 } from '@/server/models/MediaAsset';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
+import {
+  applySearchFilter,
+  buildPaginationMeta,
+  parseListQuery,
+} from '@/server/api/listQuery';
 import { bulkMediaLinksSchema, createMediaSchema } from '@/server/validation/schemas';
 import {
   getMediaProvidersStatus,
@@ -20,10 +26,6 @@ import {
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-
-function escapeRegex(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
 
 function parseTagsCsv(raw: string | null | undefined): string[] {
   if (!raw) return [];
@@ -40,6 +42,19 @@ export async function GET(req: NextRequest) {
   const auth = await requireWorkspacePermission(req, 'content', 'view', requestId);
   if (!auth.ok) return auth.response;
 
+  const query = parseListQuery(req.nextUrl.searchParams, {
+    defaultLimit: 300,
+    maxLimit: 500,
+    defaultSort: { isFavorite: -1, createdAt: -1 },
+    sortMap: {
+      createdAt: 'createdAt',
+      updatedAt: 'updatedAt',
+      sizeKb: 'sizeKb',
+      name: 'name',
+      favorite: { isFavorite: -1, createdAt: -1 },
+    },
+  });
+
   const providers = await getMediaProvidersStatus();
   const conn = await getMongoConnection();
   if (!conn) {
@@ -48,6 +63,11 @@ export async function GET(req: NextRequest) {
         connected: false,
         items: [],
         total: 0,
+        filteredTotal: 0,
+        page: query.page,
+        limit: query.limit,
+        totalPages: 0,
+        hasMore: false,
         stats: { total: 0, totalSizeKb: 0, byProvider: {}, byFolder: {} },
         providers,
       },
@@ -61,9 +81,6 @@ export async function GET(req: NextRequest) {
     const folderParam = (searchParams.get('folder') || '').trim();
     const resourceTypeParam = (searchParams.get('resourceType') || '').trim();
     const favoriteParam = searchParams.get('favorite');
-    const q = (searchParams.get('q') || '').trim();
-    const limitParam = Number(searchParams.get('limit') || 300);
-    const limit = Number.isFinite(limitParam) ? Math.min(Math.max(limitParam, 1), 500) : 300;
 
     const filter: Record<string, unknown> = {};
     if (
@@ -97,23 +114,16 @@ export async function GET(req: NextRequest) {
     if (favoriteParam === 'true') {
       filter.isFavorite = true;
     }
-    if (q) {
-      const rx = new RegExp(escapeRegex(q.slice(0, 100)), 'i');
-      filter.$or = [
-        { name: rx },
-        { url: rx },
-        { originHost: rx },
-        { sourceNote: rx },
-        { tags: rx },
-      ];
-    }
+    applySearchFilter(filter, query.q, ['name', 'url', 'originHost', 'sourceNote', 'tags']);
 
     const MediaAsset = getMediaAssetModel(conn);
-    const [docs, allSummary] = await Promise.all([
+    const [docs, filteredTotal, allSummary] = await Promise.all([
       MediaAsset.find(filter)
-        .sort({ isFavorite: -1, createdAt: -1 })
-        .limit(limit)
+        .sort(query.sort)
+        .skip(query.skip)
+        .limit(query.limit)
         .lean(),
+      MediaAsset.countDocuments(filter),
       MediaAsset.find({}, { provider: 1, folder: 1, sizeKb: 1, url: 1 }).lean(),
     ]);
 
@@ -143,6 +153,7 @@ export async function GET(req: NextRequest) {
       totalSizeKb += serialized.sizeKb;
     }
 
+    const pagination = buildPaginationMeta(filteredTotal, query.page, query.limit);
     return NextResponse.json(
       {
         connected: true,
@@ -150,6 +161,11 @@ export async function GET(req: NextRequest) {
           serializeMediaAsset(d as unknown as MediaAssetDoc & { _id: { toString: () => string } })
         ),
         total: allSummary.length,
+        filteredTotal: pagination.total,
+        page: pagination.page,
+        limit: pagination.limit,
+        totalPages: pagination.totalPages,
+        hasMore: pagination.hasMore,
         stats: {
           total: allSummary.length,
           totalSizeKb,
@@ -303,6 +319,16 @@ export async function POST(req: NextRequest) {
         );
       }
 
+      await recordAuditLog(conn, {
+        user: auth.user,
+        module: 'content',
+        action: 'Tải lên media',
+        summary: `${createdItems.length} tệp (${targetProvider}/${folder})`,
+        targetCode: createdItems[0]?.id ?? targetProvider,
+        severity: 'info',
+        requestId,
+      });
+
       return NextResponse.json(
         {
           connected: true,
@@ -413,6 +439,16 @@ export async function POST(req: NextRequest) {
         );
       }
 
+      await recordAuditLog(conn, {
+        user: auth.user,
+        module: 'content',
+        action: 'Nhập liên kết media hàng loạt',
+        summary: `${createdCount} mới / ${deduplicatedCount} trùng`,
+        targetCode: savedItems[0]?.id ?? 'media-bulk',
+        severity: 'info',
+        requestId,
+      });
+
       return NextResponse.json(
         {
           connected: true,
@@ -499,6 +535,16 @@ export async function POST(req: NextRequest) {
       alt: parsed.data.alt,
       tags: parsed.data.tags,
       uploadedBy: parsed.data.uploadedBy || actorName,
+    });
+
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'content',
+      action: 'Thêm tài nguyên media',
+      summary: `${created.name} (${created.provider})`,
+      targetCode: created._id.toString(),
+      severity: 'info',
+      requestId,
     });
 
     return NextResponse.json(

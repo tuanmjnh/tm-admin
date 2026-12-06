@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireAdminUser, requireAuthenticatedUser } from '@/server/auth/guard';
 import { getMongoConnection } from '@/server/db/mongodb';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import {
   listTenantModuleSettings,
   resetTenantModulesToDefault,
@@ -125,6 +126,15 @@ export async function PATCH(req: NextRequest) {
     const actor = auth.user.displayName || auth.user.email;
     if ('resetDefaults' in parsed.data) {
       const state = await resetTenantModulesToDefault({ updatedBy: actor }, conn);
+      await recordAuditLog(conn, {
+        user: auth.user,
+        module: 'settings',
+        action: 'Khôi phục Module Registry',
+        summary: `Tenant ${state.tenantCode}`,
+        targetCode: state.tenantCode,
+        severity: 'warning',
+        requestId,
+      });
       return NextResponse.json(
         {
           connected: true,
@@ -152,6 +162,16 @@ export async function PATCH(req: NextRequest) {
         { status: result.status, headers: baseHeaders }
       );
     }
+
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'settings',
+      action: parsed.data.enabled ? 'Bật module' : 'Tắt module',
+      summary: `${parsed.data.moduleKey} (${result.tenantCode})`,
+      targetCode: parsed.data.moduleKey,
+      severity: 'warning',
+      requestId,
+    });
 
     return NextResponse.json(
       {

@@ -373,7 +373,7 @@ export function SettingsView({
       },
       {
         id: 'import-settings-json',
-        label: locale === 'vi' ? 'Nhập JSON cấu hình' : 'Import settings JSON',
+        label: t('settingsImportJson'),
         icon: Upload,
         onSelect: () => settingsJsonInputRef.current?.click(),
       },
@@ -1310,7 +1310,7 @@ export function SettingsView({
                 >
                   {Array.from({ length: 12 }, (_, idx) => idx + 1).map((m) => (
                     <option key={m} value={m}>
-                      {locale === 'vi' ? `Tháng ${m}` : `Month ${m}`}
+                      {t('settingsMonthPrefix').replace('{m}', String(m))}
                     </option>
                   ))}
                 </AppSelect>
@@ -1396,13 +1396,7 @@ export function SettingsView({
                         } satisfies PageAction,
                         {
                           id: 'toggle',
-                          label: cur.enabled
-                            ? locale === 'vi'
-                              ? 'Tắt hiển thị'
-                              : 'Disable'
-                            : locale === 'vi'
-                              ? 'Bật hiển thị'
-                              : 'Enable',
+                          label: cur.enabled ? t('settingsToggleDisable') : t('settingsToggleEnable'),
                           icon: Check,
                           onSelect: () => handleToggleCurrency(cur.code),
                         } satisfies PageAction,
@@ -1453,7 +1447,7 @@ export function SettingsView({
                       />
                       <RowActions
                         actions={rowActions}
-                        label={locale === 'vi' ? 'Thao tác' : 'Actions'}
+                        label={t('settingsActionsLabel')}
                         sheetTitle={`${cur.code} — ${cur.name}`}
                       />
                     </div>
@@ -1626,12 +1620,10 @@ export function SettingsView({
         onConfirm={confirmDeleteCurrency}
         variant="danger"
         icon={Trash2}
-        title={locale === 'vi' ? 'Xóa đơn vị tiền tệ?' : 'Delete currency?'}
+        title={t('settingsDeleteCurrencyTitle')}
         message={
           deleteCurrencyCode
-            ? locale === 'vi'
-              ? `Xác nhận xóa tiền tệ ${deleteCurrencyCode} khỏi danh sách tỷ giá hệ thống.`
-              : `Confirm removing currency ${deleteCurrencyCode} from system exchange rates.`
+            ? t('settingsDeleteCurrencyMsg').replace('{code}', deleteCurrencyCode)
             : ''
         }
         confirmLabel={t('deleteConfirmBtn')}
@@ -1647,11 +1639,7 @@ export function SettingsView({
         variant="warning"
         icon={RotateCcw}
         title={t('actionResetDefaults')}
-        message={
-          locale === 'vi'
-            ? 'Khôi phục toàn bộ cấu hình chung, ngôn ngữ, ngày giờ và tiền tệ về mặc định hệ thống? Bạn vẫn cần bấm Lưu để áp dụng.'
-            : 'Reset general, localization, date/time, and currency settings back to system defaults? Remember to Save afterwards.'
-        }
+        message={t('settingsResetDefaultsMsg')}
         confirmLabel={t('actionResetDefaults')}
       />
 

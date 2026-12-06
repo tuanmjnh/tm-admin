@@ -120,11 +120,7 @@ export function OrdersView({
       patch.status !== undefined &&
       patch.status !== 'cancelled'
     ) {
-      showToast(
-        locale === 'vi'
-          ? 'Đơn hàng đã hủy không thể mở lại; hãy tạo đơn mới.'
-          : 'Cancelled orders cannot be reopened; please create a new order.'
-      );
+      showToast(t('orderReopenBlocked'));
       return;
     }
 
@@ -138,11 +134,7 @@ export function OrdersView({
           body: JSON.stringify(patch),
         });
         if (res.status === 409) {
-          showToast(
-            locale === 'vi'
-              ? 'Đơn hàng đã hủy không thể chuyển sang trạng thái khác.'
-              : 'Cancelled orders cannot transition to another status.'
-          );
+          showToast(t('orderTransitionBlocked'));
           return;
         }
       } catch {
@@ -171,11 +163,7 @@ export function OrdersView({
       );
     }
     showToast(
-      isCancelling
-        ? locale === 'vi'
-          ? 'Đã hủy đơn và hoàn kho tự động'
-          : 'Order cancelled and inventory restored'
-        : t('toastUpdatedOrder')
+      isCancelling ? t('orderCancelledRestored') : t('toastUpdatedOrder')
     );
   };
 
@@ -1066,9 +1054,9 @@ export function OrdersView({
         title={t('orderCancelAction')}
         message={
           cancelTarget
-            ? locale === 'vi'
-              ? `Xác nhận hủy đơn hàng ${cancelTarget.orderCode} của "${cancelTarget.customerName}"? Số lượng tồn kho sẽ được hoàn lại tự động.`
-              : `Confirm cancelling order ${cancelTarget.orderCode} for "${cancelTarget.customerName}"? Reserved stock will be restored automatically.`
+            ? t('orderCancelConfirmMsg')
+                .replace('{code}', cancelTarget.orderCode)
+                .replace('{customer}', cancelTarget.customerName)
             : ''
         }
         confirmLabel={t('orderCancelAction')}

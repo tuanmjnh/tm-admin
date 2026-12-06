@@ -25,6 +25,9 @@ export interface PurchaseOrderDoc {
   status: PurchaseOrderStatus;
   receivedAt: Date | null;
   note: string;
+  isDeleted?: boolean;
+  deletedAt?: Date | null;
+  deletedBy?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -58,11 +61,17 @@ const purchaseOrderSchema = new Schema<PurchaseOrderDoc>(
     },
     receivedAt: { type: Date, default: null },
     note: { type: String, default: '' },
+    isDeleted: { type: Boolean, default: false, index: true },
+    deletedAt: { type: Date, default: null },
+    deletedBy: { type: String, default: '' },
   },
   { timestamps: true, collection: 'purchase_orders' }
 );
 
 purchaseOrderSchema.index({ status: 1, createdAt: -1 });
+purchaseOrderSchema.index({ isDeleted: 1, createdAt: -1 });
+purchaseOrderSchema.index({ isDeleted: 1, status: 1, createdAt: -1 });
+purchaseOrderSchema.index({ supplierId: 1, createdAt: -1 });
 
 export function getPurchaseOrderModel(conn: Connection): Model<PurchaseOrderDoc> {
   return (

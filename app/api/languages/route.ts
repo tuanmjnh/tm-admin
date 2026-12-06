@@ -3,6 +3,7 @@ import { getMongoConnection } from '@/server/db/mongodb';
 import { loadCompatLanguages } from '@/server/db/legacyCompat';
 import { getLanguageModel } from '@/server/models/Language';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { createLanguageSchema } from '@/server/validation/schemas';
 
@@ -76,6 +77,16 @@ export async function POST(req: NextRequest) {
       nativeName: parsed.data.nativeName,
       enabled: true,
       isDefault: existingCount === 0,
+    });
+
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'settings',
+      action: 'Thêm ngôn ngữ',
+      summary: `${created.code} · ${created.name}`,
+      targetCode: created.code,
+      severity: 'info',
+      requestId,
     });
 
     return NextResponse.json(

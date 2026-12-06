@@ -6,6 +6,7 @@ import {
   type PromotionDoc,
 } from '@/server/models/Promotion';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { createPromotionSchema } from '@/server/validation/schemas';
 
@@ -98,6 +99,15 @@ export async function POST(req: NextRequest) {
     const created = await Promotion.create({
       ...parsed.data,
       code: parsed.data.code.toUpperCase(),
+    });
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'orders',
+      action: 'Tạo khuyến mãi',
+      summary: `${created.code} · ${created.name}`,
+      targetCode: created.code,
+      severity: 'info',
+      requestId,
     });
     return NextResponse.json(
       {

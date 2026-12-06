@@ -3,6 +3,7 @@ import { Types } from 'mongoose';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { getStaffModel, type StaffDoc } from '@/server/models/Staff';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { updateStaffSchema } from '@/server/validation/schemas';
 
@@ -95,6 +96,15 @@ export async function PATCH(
         { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'staff',
+      action: 'Cập nhật nhân sự',
+      summary: `${updated.staffCode ?? id} · ${updated.fullName}`,
+      targetCode: updated.staffCode ?? id,
+      severity: 'info',
+      requestId,
+    });
     return NextResponse.json(
       {
         connected: true,
@@ -147,6 +157,15 @@ export async function DELETE(
         { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'staff',
+      action: 'Xóa nhân sự',
+      summary: `${deleted.staffCode ?? id} · ${deleted.fullName ?? id}`,
+      targetCode: deleted.staffCode ?? id,
+      severity: 'warning',
+      requestId,
+    });
     return NextResponse.json(
       { connected: true, deleted: true },
       { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }

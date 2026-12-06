@@ -9,6 +9,7 @@ import {
   type PayrollDoc,
 } from '@/server/models/Payroll';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { updatePayrollSchema } from '@/server/validation/schemas';
 
@@ -168,6 +169,16 @@ export async function PATCH(
       );
     }
 
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'finance',
+      action: 'Cập nhật bảng lương',
+      summary: `${updated.staffCode ?? id} (${updated.status})`,
+      targetCode: updated.staffCode ?? id,
+      severity: updated.status === 'paid' ? 'warning' : 'info',
+      requestId,
+    });
+
     return NextResponse.json(
       {
         connected: true,
@@ -220,6 +231,15 @@ export async function DELETE(
     }
 
     await Payroll.findByIdAndDelete(id);
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'finance',
+      action: 'Xóa bảng lương nháp',
+      summary: `${existing.staffCode ?? id}`,
+      targetCode: existing.staffCode ?? id,
+      severity: 'warning',
+      requestId,
+    });
     return NextResponse.json({ connected: true, deletedId: id }, { headers });
   } catch (err) {
     logServerEvent('error', 'hr.payrolls.delete_failed', requestId, {

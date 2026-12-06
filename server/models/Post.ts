@@ -44,6 +44,9 @@ export interface PostDoc {
   editorPreference: 'tiptap' | 'tinymce';
   views: number;
   author: string;
+  isDeleted?: boolean;
+  deletedAt?: Date | null;
+  deletedBy?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -110,6 +113,9 @@ const postSchema = new Schema<PostDoc>(
     },
     views: { type: Number, default: 0 },
     author: { type: String, default: 'Minh Tuấn' },
+    isDeleted: { type: Boolean, default: false, index: true },
+    deletedAt: { type: Date, default: null },
+    deletedBy: { type: String, default: '' },
   },
   {
     timestamps: true,
@@ -119,7 +125,9 @@ const postSchema = new Schema<PostDoc>(
 
 // Fast lookup & uniqueness per locale without hardcoding locale keys
 postSchema.index({ 'slugIndex.locale': 1, 'slugIndex.value': 1 }, { unique: true, sparse: true });
+postSchema.index({ updatedAt: -1 });
 postSchema.index({ status: 1, updatedAt: -1 });
+postSchema.index({ category: 1, status: 1, updatedAt: -1 });
 
 export function buildSlugIndex(slugMap: Record<string, string>): SlugIndexEntry[] {
   const entries: SlugIndexEntry[] = [];

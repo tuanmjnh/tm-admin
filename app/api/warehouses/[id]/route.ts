@@ -7,6 +7,7 @@ import {
   type WarehouseDoc,
 } from '@/server/models/Warehouse';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { updateWarehouseSchema } from '@/server/validation/schemas';
 
@@ -91,6 +92,15 @@ export async function PATCH(
         { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'products',
+      action: 'Cập nhật kho hàng',
+      summary: `${updated.code} · ${updated.name}`,
+      targetCode: updated.code,
+      severity: 'info',
+      requestId,
+    });
     return NextResponse.json(
       {
         connected: true,
@@ -159,6 +169,15 @@ export async function DELETE(
       );
     }
     await Warehouse.findByIdAndDelete(id);
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'products',
+      action: 'Xóa kho hàng',
+      summary: `${existing.code} · ${existing.name}`,
+      targetCode: existing.code,
+      severity: 'warning',
+      requestId,
+    });
     return NextResponse.json(
       { connected: true, deleted: true },
       { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }

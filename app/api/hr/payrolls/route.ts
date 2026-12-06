@@ -9,6 +9,7 @@ import {
 } from '@/server/models/Payroll';
 import { getStaffModel } from '@/server/models/Staff';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { generatePayrollSchema } from '@/server/validation/schemas';
 
@@ -183,6 +184,16 @@ export async function POST(req: NextRequest) {
     }
 
     const finalDocs = await Payroll.find({ month, year }).sort({ staffName: 1 }).lean();
+
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'finance',
+      action: 'Tạo bảng lương',
+      summary: `Kỳ ${month}/${year} (${createdCount} mới, ${updatedCount} cập nhật)`,
+      targetCode: `${year}-${String(month).padStart(2, '0')}`,
+      severity: 'info',
+      requestId,
+    });
 
     return NextResponse.json(
       {

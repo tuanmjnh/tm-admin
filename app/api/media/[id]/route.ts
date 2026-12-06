@@ -7,6 +7,7 @@ import {
   type MediaAssetDoc,
 } from '@/server/models/MediaAsset';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { updateMediaSchema } from '@/server/validation/schemas';
 import {
@@ -101,6 +102,16 @@ export async function PATCH(
       );
     }
 
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'content',
+      action: 'Cập nhật media',
+      summary: `${updated.name ?? id}`,
+      targetCode: id,
+      severity: 'info',
+      requestId,
+    });
+
     return NextResponse.json(
       {
         connected: true,
@@ -175,6 +186,16 @@ export async function DELETE(
     } else if (deleteRemote && deleted.provider === 's3' && storageKey) {
       fileDeleted = await deleteFromS3(storageKey);
     }
+
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'content',
+      action: 'Xóa media',
+      summary: `${deleted.name ?? id} (${deleted.provider})`,
+      targetCode: id,
+      severity: 'warning',
+      requestId,
+    });
 
     return NextResponse.json(
       { connected: true, deletedId: id, fileDeleted },

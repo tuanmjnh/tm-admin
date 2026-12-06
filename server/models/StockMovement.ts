@@ -51,6 +51,8 @@ const stockMovementSchema = new Schema<StockMovementDoc>(
 );
 
 stockMovementSchema.index({ createdAt: -1 });
+stockMovementSchema.index({ type: 1, createdAt: -1 });
+stockMovementSchema.index({ warehouseId: 1, createdAt: -1 });
 
 export function getStockMovementModel(conn: Connection): Model<StockMovementDoc> {
   return (

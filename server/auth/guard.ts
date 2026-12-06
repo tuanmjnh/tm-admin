@@ -1,6 +1,7 @@
 import 'server-only';
 import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
+import { enforceRateLimit } from '@/server/security/rateLimit';
 import {
   getAuthenticatedUserVerified,
   type SessionUser,
@@ -38,6 +39,19 @@ export function invalidateWorkspaceAuthCache(): void {
 
 const MUTATION_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
+function enforceMutationRateLimit(
+  req: NextRequest,
+  bucketSuffix: string,
+  requestId?: string
+): NextResponse | null {
+  if (!MUTATION_METHODS.has(req.method.toUpperCase())) return null;
+  const pathname =
+    typeof req.nextUrl?.pathname === 'string' && req.nextUrl.pathname
+      ? req.nextUrl.pathname
+      : bucketSuffix;
+  return enforceRateLimit(req, `write:${pathname}:${req.method.toUpperCase()}`, 120, 60_000, requestId);
+}
+
 export function isCrossOriginCookieMutation(req: NextRequest): boolean {
   if (!MUTATION_METHODS.has(req.method.toUpperCase())) return false;
   // Bearer-authenticated API calls are not vulnerable to ambient-cookie CSRF
@@ -62,13 +76,16 @@ export function isCrossOriginCookieMutation(req: NextRequest): boolean {
  * Verifies a Bearer/cookie session token (including persistent MongoDB revocation)
  * and returns the authenticated user or a 401 response.
  */
-export async function requireAuthenticatedUser(req: NextRequest): Promise<GuardResult> {
+async function authenticateRequest(
+  req: NextRequest,
+  headers: Record<string, string>
+): Promise<GuardResult> {
   if (isCrossOriginCookieMutation(req)) {
     return {
       ok: false,
       response: NextResponse.json(
         { error: 'Cross-origin cookie mutation rejected' },
-        { status: 403, headers: NO_STORE_HEADERS }
+        { status: 403, headers }
       ),
     };
   }
@@ -78,11 +95,17 @@ export async function requireAuthenticatedUser(req: NextRequest): Promise<GuardR
       ok: false,
       response: NextResponse.json(
         { error: 'Authentication required' },
-        { status: 401, headers: NO_STORE_HEADERS }
+        { status: 401, headers }
       ),
     };
   }
   return { ok: true, user };
+}
+
+export async function requireAuthenticatedUser(req: NextRequest): Promise<GuardResult> {
+  const limited = enforceMutationRateLimit(req, 'authenticated');
+  if (limited) return { ok: false, response: limited };
+  return authenticateRequest(req, NO_STORE_HEADERS);
 }
 
 /**
@@ -96,6 +119,9 @@ export async function requireRootUser(
   const headers: Record<string, string> = requestId
     ? { ...NO_STORE_HEADERS, 'X-Request-Id': requestId }
     : NO_STORE_HEADERS;
+
+  const limited = enforceMutationRateLimit(req, 'root', requestId);
+  if (limited) return { ok: false, response: limited };
 
   if (isCrossOriginCookieMutation(req)) {
     return {
@@ -144,6 +170,9 @@ export async function requireAdminUser(
     ? { ...NO_STORE_HEADERS, 'X-Request-Id': requestId }
     : NO_STORE_HEADERS;
 
+  const limited = enforceMutationRateLimit(req, 'admin', requestId);
+  if (limited) return { ok: false, response: limited };
+
   if (isCrossOriginCookieMutation(req)) {
     return {
       ok: false,
@@ -186,7 +215,10 @@ export async function requirePermission(
   moduleName: PolicyModule,
   action: PolicyAction
 ): Promise<GuardResult> {
-  const auth = await requireAuthenticatedUser(req);
+  const limited = enforceMutationRateLimit(req, `${moduleName}:${action}`);
+  if (limited) return { ok: false, response: limited };
+
+  const auth = await authenticateRequest(req, NO_STORE_HEADERS);
   if (!auth.ok) return auth;
 
   const allowed = await canUserPerform(auth.user, moduleName, action);
@@ -237,6 +269,9 @@ export async function requireWorkspacePermission(
   const headers: Record<string, string> = requestId
     ? { ...NO_STORE_HEADERS, 'X-Request-Id': requestId }
     : NO_STORE_HEADERS;
+
+  const limited = enforceMutationRateLimit(req, `${moduleName}:${action}`, requestId);
+  if (limited) return { ok: false, response: limited };
 
   if (isCrossOriginCookieMutation(req)) {
     return {
@@ -315,6 +350,9 @@ export function verifyServiceKey(req: NextRequest): boolean {
  * 2) Authenticated `root` or `admin` Bearer/cookie session token.
  */
 export async function requireAdminOrServiceKey(req: NextRequest): Promise<ServiceGuardResult> {
+  const limited = enforceMutationRateLimit(req, 'service');
+  if (limited) return { ok: false, response: limited };
+
   if (verifyServiceKey(req)) {
     return { ok: true, mode: 'service-key' };
   }

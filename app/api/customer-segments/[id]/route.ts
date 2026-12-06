@@ -6,6 +6,7 @@ import {
   serializeCustomerSegment,
 } from '@/server/models/CustomerSegment';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { updateCustomerSegmentSchema } from '@/server/validation/schemas';
 
@@ -77,6 +78,16 @@ export async function PATCH(
       return NextResponse.json({ error: 'Segment not found' }, { status: 404, headers: baseHeaders });
     }
 
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'orders',
+      action: 'Cập nhật phân khúc khách hàng',
+      summary: `${updated.code ?? id}`,
+      targetCode: updated.code ?? id,
+      severity: 'info',
+      requestId,
+    });
+
     return NextResponse.json(
       {
         connected: true,
@@ -128,11 +139,33 @@ export async function DELETE(
 
   try {
     const CustomerSegment = getCustomerSegmentModel(conn);
-    const deleted = await CustomerSegment.findByIdAndDelete(id).lean();
+    const permanent = req.nextUrl.searchParams.get('permanent') === 'true';
+    const deleted = permanent
+      ? await CustomerSegment.findByIdAndDelete(id).lean()
+      : await CustomerSegment.findOneAndUpdate(
+          { _id: id, isDeleted: { $ne: true } },
+          {
+            $set: {
+              isDeleted: true,
+              deletedAt: new Date(),
+              deletedBy: auth.user.displayName || auth.user.email || '',
+            },
+          },
+          { new: true }
+        ).lean();
     if (!deleted) {
       return NextResponse.json({ error: 'Segment not found' }, { status: 404, headers: baseHeaders });
     }
-    return NextResponse.json({ connected: true, deleted: true }, { headers: baseHeaders });
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'orders',
+      action: permanent ? 'Xóa vĩnh viễn phân khúc KH' : 'Chuyển phân khúc KH vào thùng rác',
+      summary: `${deleted.code ?? id}`,
+      targetCode: deleted.code ?? id,
+      severity: 'warning',
+      requestId,
+    });
+    return NextResponse.json({ connected: true, deleted: true, softDeleted: !permanent }, { headers: baseHeaders });
   } catch (err) {
     logServerEvent('error', 'customer_segments.delete_failed', requestId, {
       segmentId: id,

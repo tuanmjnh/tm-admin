@@ -8,6 +8,7 @@ import {
   type StaticPageDoc,
 } from '@/server/models/StaticPage';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { createStaticPageSchema } from '@/server/validation/schemas';
 
@@ -37,7 +38,7 @@ export async function GET(req: NextRequest) {
 
   try {
     const StaticPage = getStaticPageModel(conn);
-    const docs = await StaticPage.find().sort({ updatedAt: -1 }).lean();
+    const docs = await StaticPage.find({ isDeleted: { $ne: true } }).sort({ updatedAt: -1 }).lean();
     return NextResponse.json(
       {
         connected: true,
@@ -97,6 +98,15 @@ export async function POST(req: NextRequest) {
       ...parsed.data,
       body: sanitizeLocalizedHtmlMap(parsed.data.body),
       slugIndex: buildSlugIndex(parsed.data.slug),
+    });
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'content',
+      action: 'Tạo trang tĩnh',
+      summary: `${parsed.data.title?.vi || parsed.data.title?.en || created._id.toString()}`,
+      targetCode: created._id.toString(),
+      severity: 'info',
+      requestId,
     });
     return NextResponse.json(
       {

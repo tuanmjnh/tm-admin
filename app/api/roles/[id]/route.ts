@@ -194,13 +194,24 @@ export async function DELETE(
         { status: 403, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
-    await Role.findByIdAndDelete(id);
+    const permanent = req.nextUrl.searchParams.get('permanent') === 'true';
+    if (permanent) {
+      await Role.findByIdAndDelete(id);
+    } else {
+      await Role.findByIdAndUpdate(id, {
+        $set: {
+          isDeleted: true,
+          deletedAt: new Date(),
+          deletedBy: auth.user?.displayName || auth.user?.email || '',
+        },
+      });
+    }
     invalidateRbacCache();
     await getAuditLogModel(conn)
       .create({
         module: 'settings',
-        action: 'role_deleted',
-        summary: `Xóa vai trò tùy chỉnh ${existing.name} (${existing.code})`,
+        action: permanent ? 'role_deleted' : 'role_trashed',
+        summary: `${permanent ? 'Xóa vĩnh viễn' : 'Chuyển thùng rác'} vai trò tùy chỉnh ${existing.name} (${existing.code})`,
         actor: auth.user?.displayName || 'Hệ thống',
         targetCode: existing.code,
         severity: 'warning',
@@ -208,7 +219,7 @@ export async function DELETE(
       .catch(() => {});
 
     return NextResponse.json(
-      { connected: true, deleted: true },
+      { connected: true, deleted: true, softDeleted: !permanent },
       { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   } catch (err) {

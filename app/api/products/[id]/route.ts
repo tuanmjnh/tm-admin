@@ -5,6 +5,7 @@ import { getMongoConnection } from '@/server/db/mongodb';
 import { buildSlugIndex } from '@/server/models/Post';
 import { getProductModel, serializeProduct } from '@/server/models/Product';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { updateProductSchema } from '@/server/validation/schemas';
 import { validateExternalMediaUrl } from '@/server/media/storage';
@@ -99,6 +100,16 @@ export async function PATCH(
         await adjusted.save();
       }
 
+      await recordAuditLog(conn, {
+        user: auth.user,
+        module: 'products',
+        action: 'Điều chỉnh tồn kho',
+        summary: `${adjusted.sku} (${delta >= 0 ? `+${delta}` : delta} → ${adjusted.stock})`,
+        targetCode: adjusted.sku,
+        severity: 'info',
+        requestId,
+      });
+
       return NextResponse.json(
         {
           connected: true,
@@ -174,6 +185,16 @@ export async function PATCH(
       return NextResponse.json({ error: 'Product not found' }, { status: 404, headers: baseHeaders });
     }
 
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'products',
+      action: 'Cập nhật sản phẩm',
+      summary: `${updated.sku} (${id})`,
+      targetCode: updated.sku,
+      severity: 'info',
+      requestId,
+    });
+
     return NextResponse.json(
       {
         connected: true,
@@ -229,12 +250,34 @@ export async function DELETE(
 
   try {
     const Product = getProductModel(conn);
-    const deleted = await Product.findByIdAndDelete(id).lean();
+    const permanent = req.nextUrl.searchParams.get('permanent') === 'true';
+    const deleted = permanent
+      ? await Product.findByIdAndDelete(id).lean()
+      : await Product.findOneAndUpdate(
+          { _id: id, isDeleted: { $ne: true } },
+          {
+            $set: {
+              isDeleted: true,
+              deletedAt: new Date(),
+              deletedBy: auth.user.displayName || auth.user.email || '',
+            },
+          },
+          { new: true }
+        ).lean();
     if (!deleted) {
       return NextResponse.json({ error: 'Product not found' }, { status: 404, headers: baseHeaders });
     }
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'products',
+      action: permanent ? 'Xóa vĩnh viễn sản phẩm' : 'Chuyển sản phẩm vào thùng rác',
+      summary: `${deleted.sku ?? id} (${id})`,
+      targetCode: deleted.sku ?? id,
+      severity: 'warning',
+      requestId,
+    });
     return NextResponse.json(
-      { connected: true, deletedId: id },
+      { connected: true, deletedId: id, softDeleted: !permanent },
       { headers: baseHeaders }
     );
   } catch (err) {

@@ -67,7 +67,6 @@ export function MenusView({
 }: MenusViewProps) {
   const { locale, t, enabledLanguages, defaultContentLocale } = useI18n();
   const { isRoot } = useAuth();
-  const isVi = locale === 'vi';
 
   const [menuGroups, setMenuGroups] = useState<MenuGroupItem[]>([]);
   const [selectedMenuId, setSelectedMenuId] = useState<string>('');
@@ -224,7 +223,7 @@ export function MenusView({
   const handleSaveGroup = async () => {
     const nextTitle = { ...groupTitle };
     if (!Object.values(nextTitle).some((v) => v.trim())) {
-      nextTitle[defaultContentLocale] = isVi ? 'Nhóm menu mới' : 'New menu group';
+      nextTitle[defaultContentLocale] = t('menuGroupNewFallback');
     }
     const nextSlug = { ...groupSlug };
     for (const lang of enabledLanguages) {
@@ -454,9 +453,7 @@ export function MenusView({
       setCustomSourceUrl('/');
       setSourceOpen(false);
       showToast(
-        isVi
-          ? `Đã thêm ${createdItems.length} mục vào menu`
-          : `Added ${createdItems.length} items to menu`
+        t('menuAddedFromSourcesToast').replace('{n}', String(createdItems.length))
       );
     } finally {
       setAddingSources(false);
@@ -527,7 +524,7 @@ export function MenusView({
     () => [
       {
         id: 'open-source-builder',
-        label: isVi ? 'Thêm từ nguồn' : 'Add from sources',
+        label: t('menuAddFromSources'),
         icon: Layers,
         primary: true,
         tone: 'neutral',
@@ -542,7 +539,7 @@ export function MenusView({
       },
       {
         id: 'create-menu-group',
-        label: isVi ? 'Tạo nhóm Menu' : 'New Menu Group',
+        label: t('menuNewGroupBtn'),
         icon: FolderPlus,
         onSelect: openCreateGroup,
       },
@@ -630,9 +627,7 @@ export function MenusView({
 
   const activeGroupLabel = activeGroup
     ? resolveLocalized(activeGroup.title, locale, defaultContentLocale)
-    : isVi
-      ? 'Chọn nhóm Menu'
-      : 'Select Menu';
+    : t('menuSelectGroupFallback');
 
   const sourceList = useMemo(() => {
     const q = sourceSearch.trim().toLowerCase();
@@ -683,7 +678,7 @@ export function MenusView({
             >
               <Trash2 className="h-3.5 w-3.5" />
               <span>
-                {isVi ? `Xóa (${selectedNodeIds.length})` : `Delete (${selectedNodeIds.length})`}
+                {t('menuDeleteCountBtn').replace('{n}', String(selectedNodeIds.length))}
               </span>
             </button>
           )}
@@ -707,7 +702,7 @@ export function MenusView({
               <PopoverContent align="end" className="w-[min(92vw,380px)] space-y-2.5 p-3">
                 <div className="flex items-center justify-between gap-2 border-b border-[var(--tm-hairline)] pb-2">
                   <span className="text-xs font-medium text-slate-800 dark:text-slate-100">
-                    {isVi ? 'Nhóm Menu & Điều hướng' : 'Menu Groups'}
+                    {t('menuGroupsPopoverTitle')}
                   </span>
                   <button
                     type="button"
@@ -718,7 +713,7 @@ export function MenusView({
                     className="btn-glass-primary !h-7 !px-2.5"
                   >
                     <Plus className="h-3 w-3" />
-                    <span>{isVi ? 'Tạo nhóm' : 'New'}</span>
+                    <span>{t('menuNewShortBtn')}</span>
                   </button>
                 </div>
 
@@ -726,7 +721,7 @@ export function MenusView({
                   showCount={false}
                   value={groupSearch}
                   onChange={(e) => setGroupSearch(e.target.value)}
-                  placeholder={isVi ? 'Tìm nhóm menu...' : 'Filter menu groups...'}
+                  placeholder={t('menuSearchGroupsPlaceholder')}
                   className="h-8 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] px-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:text-slate-100"
                 />
 
@@ -887,7 +882,7 @@ export function MenusView({
               return [
                 {
                   id: 'add-child',
-                  label: isVi ? 'Thêm mục con' : 'Add child item',
+                  label: t('menuAddChildItem'),
                   icon: Plus,
                   onSelect: () => openCreate(node.id),
                 },
@@ -968,15 +963,9 @@ export function MenusView({
       <ResponsiveSlideover
         open={sourceOpen}
         onClose={() => setSourceOpen(false)}
-        title={isVi ? 'Menu Builder — Thêm từ nguồn' : 'Menu Builder — Add from Sources'}
+        title={t('menuSourceBuilderTitle')}
         description={
-          selectedNodeIds[0]
-            ? isVi
-              ? 'Các mục mới sẽ được thêm làm mục con của mục đang chọn trên cây.'
-              : 'Selected items will be added under the currently checked node.'
-            : isVi
-              ? 'Chọn trang, bài viết, danh mục hoặc nhập URL để thêm nhanh vào menu.'
-              : 'Pick pages, posts, categories, or a custom URL to add to this menu.'
+          selectedNodeIds[0] ? t('menuSourceChildDesc') : t('menuSourceDefaultDesc')
         }
         size="md"
         footer={
@@ -997,29 +986,23 @@ export function MenusView({
               <Plus className="h-3.5 w-3.5" />
               <span>
                 {addingSources
-                  ? isVi
-                    ? 'Đang thêm...'
-                    : 'Adding...'
+                  ? t('menuSourceAdding')
                   : sourceTab === 'custom'
-                    ? isVi
-                      ? 'Thêm liên kết'
-                      : 'Add link'
-                    : isVi
-                      ? `Thêm vào Menu (${selectedSourceIds.length})`
-                      : `Add to Menu (${selectedSourceIds.length})`}
+                    ? t('menuSourceAddCustom')
+                    : t('menuSourceAddCount').replace('{n}', String(selectedSourceIds.length))}
               </span>
             </button>
           </>
         }
       >
         <div className="space-y-4">
-          <div className="grid grid-cols-4 gap-1 rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] p-1">
+          <div className="grid grid-cols-2 gap-1 rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] p-1 sm:grid-cols-4">
             {(
               [
-                ['pages', isVi ? 'Trang tĩnh' : 'Pages', FileText],
-                ['posts', isVi ? 'Bài viết' : 'Posts', FileText],
-                ['categories', isVi ? 'Danh mục' : 'Categories', FolderTree],
-                ['custom', isVi ? 'URL' : 'Custom', Link2],
+                ['pages', t('menuSourceTabPages'), FileText],
+                ['posts', t('menuSourceTabPosts'), FileText],
+                ['categories', t('menuSourceTabCategories'), FolderTree],
+                ['custom', t('menuSourceTabCustom'), Link2],
               ] as const
             ).map(([key, label, Icon]) => (
               <button
@@ -1051,7 +1034,7 @@ export function MenusView({
                 <AppInput
                   value={customSourceTitle}
                   onChange={(e) => setCustomSourceTitle(e.target.value)}
-                  placeholder={isVi ? 'Ví dụ: Bảng giá 2026' : 'e.g. Pricing 2026'}
+                  placeholder={t('menuSourceCustomPlaceholder')}
                   className="h-9 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:text-slate-100"
                 />
               </label>
@@ -1073,13 +1056,13 @@ export function MenusView({
                 showCount={false}
                 value={sourceSearch}
                 onChange={(e) => setSourceSearch(e.target.value)}
-                placeholder={isVi ? 'Tìm theo tiêu đề hoặc đường dẫn...' : 'Search by title or slug...'}
+                placeholder={t('menuSourceSearchPlaceholder')}
                 className="h-9 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:text-slate-100"
               />
               <div className="max-h-96 space-y-1 overflow-y-auto rounded-lg border border-[var(--tm-hairline)] p-2">
                 {sourceList.length === 0 ? (
                   <p className="py-8 text-center text-xs text-slate-400">
-                    {isVi ? 'Không có dữ liệu phù hợp' : 'No matching items'}
+                    {t('menuSourceEmpty')}
                   </p>
                 ) : (
                   sourceList.map((src) => {
@@ -1124,15 +1107,7 @@ export function MenusView({
       <ResponsiveSlideover
         open={groupFormOpen}
         onClose={() => setGroupFormOpen(false)}
-        title={
-          editingGroup
-            ? isVi
-              ? 'Cập nhật Nhóm Menu'
-              : 'Edit Menu Group'
-            : isVi
-              ? 'Tạo Nhóm Menu mới'
-              : 'Create Menu Group'
-        }
+        title={editingGroup ? t('menuEditGroupTitle') : t('menuCreateGroupTitle')}
         size="md"
         footer={
           <>
@@ -1148,20 +1123,20 @@ export function MenusView({
         <div className="space-y-4">
           <label className="block space-y-1.5">
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-              {isVi ? 'Tên Nhóm Menu' : 'Group Name'} ({defaultContentLocale.toUpperCase()})
+              {t('menuGroupNameLabel')} ({defaultContentLocale.toUpperCase()})
             </span>
             <AppInput
               value={groupTitle[defaultContentLocale] ?? ''}
               onChange={(e) =>
                 setGroupTitle((prev) => ({ ...prev, [defaultContentLocale]: e.target.value }))
               }
-              placeholder={isVi ? 'Ví dụ: Menu Chân trang' : 'e.g. Footer Menu'}
+              placeholder={t('menuGroupNamePlaceholder')}
               className="h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
             />
           </label>
           <label className="block space-y-1.5">
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-              {isVi ? 'Vị trí hiển thị (Position)' : 'Position'}
+              {t('menuGroupPositionLabel')}
             </span>
             <AppInput
               value={groupPosition}
@@ -1368,7 +1343,7 @@ export function MenusView({
       <ConfirmModal
         open={Boolean(deleteGroupTarget)}
         onClose={() => setDeleteGroupTarget(null)}
-        title={isVi ? 'Xóa Nhóm Menu?' : 'Delete Menu Group?'}
+        title={t('menuDeleteGroupTitle')}
         message={
           deleteGroupTarget
             ? resolveLocalized(deleteGroupTarget.title, locale, defaultContentLocale)
@@ -1395,12 +1370,8 @@ export function MenusView({
       <ConfirmModal
         open={bulkDeleteOpen}
         onClose={() => setBulkDeleteOpen(false)}
-        title={isVi ? 'Xóa các mục đã chọn?' : 'Delete selected items?'}
-        message={
-          isVi
-            ? `Bạn sắp xóa ${selectedNodeIds.length} mục khỏi menu này.`
-            : `You are about to delete ${selectedNodeIds.length} menu items.`
-        }
+        title={t('menuBulkDeleteTitle')}
+        message={t('menuBulkDeleteMessage').replace('{n}', String(selectedNodeIds.length))}
         confirmLabel={t('deleteConfirmBtn')}
         danger
         onConfirm={() => void handleBulkDelete()}

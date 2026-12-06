@@ -347,7 +347,7 @@ export function PosView({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             type: 'income',
-            category: locale === 'vi' ? 'Bán hàng tại quầy' : 'POS Retail Sales',
+            category: t('posRetailCategory'),
             amount: Math.max(1, grandTotal),
             paymentMethod,
             referenceCode: finalOrder.orderCode,
@@ -369,7 +369,7 @@ export function PosView({
       id: `tx-${Date.now()}`,
       txCode: `${finPrefix}${String(Date.now()).slice(-6)}`,
       type: 'income',
-      category: locale === 'vi' ? 'Bán hàng tại quầy' : 'POS Retail Sales',
+      category: t('posRetailCategory'),
       amount: grandTotal,
       paymentMethod,
       referenceCode: finalOrder.orderCode,
@@ -451,33 +451,33 @@ export function PosView({
                   {formatMoneyWithConfig(line.unitPrice, configForm)} × {line.quantity}
                 </p>
               </div>
-              <div className="flex shrink-0 items-center gap-1">
+              <div className="flex shrink-0 items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => updateCartQty(line.productId, -1)}
                   aria-label="Decrease"
-                  className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/10"
+                  className="flex h-10 w-10 items-center justify-center rounded-md border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/10"
                 >
-                  <Minus className="h-3 w-3" />
+                  <Minus className="h-3.5 w-3.5" />
                 </button>
-                <span className="w-6 text-center font-mono text-xs font-medium tabular-nums text-slate-900 dark:text-slate-100">
+                <span className="w-7 text-center font-mono text-xs font-medium tabular-nums text-slate-900 dark:text-slate-100">
                   {line.quantity}
                 </span>
                 <button
                   type="button"
                   onClick={() => updateCartQty(line.productId, 1)}
                   aria-label="Increase"
-                  className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/10"
+                  className="flex h-10 w-10 items-center justify-center rounded-md border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/10"
                 >
-                  <Plus className="h-3 w-3" />
+                  <Plus className="h-3.5 w-3.5" />
                 </button>
                 <button
                   type="button"
                   onClick={() => removeLine(line.productId)}
                   aria-label={t('actionDelete')}
-                  className="ml-1 flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
+                  className="ml-0.5 flex h-10 w-10 items-center justify-center rounded-md text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
+                  <Trash2 className="h-4 w-4" />
                 </button>
               </div>
             </div>
@@ -509,7 +509,7 @@ export function PosView({
           <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
             {t('posPaymentMethod')}
           </span>
-          <div className="mt-1.5 grid grid-cols-3 gap-1.5">
+          <div className="mt-1.5 grid grid-cols-1 gap-1.5 sm:grid-cols-3">
             {(
               [
                 ['cash', t('payMethodCash'), Banknote],
@@ -754,15 +754,16 @@ export function PosView({
           </div>
         </BentoCard>
 
-        {/* Right Sticky Desktop Register */}
+        {/* Right Sticky Desktop Register (>= 1024px only; mobile & portrait tablet use sticky bar + Slideover) */}
         <BentoCard
           span={5}
           spanSm={6}
           solid
+          className="hidden lg:flex lg:flex-col"
           title={t('posCartTitle')}
           subtitle={
             totalItemsCount > 0
-              ? `${totalItemsCount} ${locale === 'vi' ? 'sản phẩm' : 'items'}`
+              ? `${totalItemsCount} ${t('posItemsUnit')}`
               : companyBrandName
           }
           action={
@@ -781,12 +782,38 @@ export function PosView({
         </BentoCard>
       </BentoGrid>
 
+      {/* Sticky Mobile / Portrait Tablet Cart Bar (< 1024px) */}
+      <div className="sticky bottom-2 z-20 mt-3 lg:hidden">
+        <div className="tm-chrome-glass flex items-center justify-between gap-3 rounded-xl border border-[var(--tm-hairline-strong)] px-3.5 py-2.5 shadow-lg">
+          <div className="min-w-0">
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              {totalItemsCount > 0
+                ? `${totalItemsCount} ${t('posItemsUnit')}`
+                : t('posCartTitle')}
+            </p>
+            <p className="truncate font-mono text-sm font-medium tabular-nums text-slate-900 dark:text-white">
+              {formatMoneyWithConfig(grandTotal, configForm)}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMobileCartOpen(true)}
+            className="btn-glass-primary min-h-[40px] shrink-0 gap-1.5 px-4 text-xs"
+          >
+            <ShoppingCart className="h-3.5 w-3.5" />
+            <span>
+              {totalItemsCount > 0 ? `${t('posOpenCart')} (${totalItemsCount})` : t('posCartTitle')}
+            </span>
+          </button>
+        </div>
+      </div>
+
       {/* Mobile Cart Slideover */}
       <ResponsiveSlideover
         open={mobileCartOpen}
         onClose={() => setMobileCartOpen(false)}
         title={t('posCartTitle')}
-        description={`${totalItemsCount} ${locale === 'vi' ? 'sản phẩm' : 'items'}`}
+        description={`${totalItemsCount} ${t('posItemsUnit')}`}
         size="md"
       >
         {cartPanelContent}

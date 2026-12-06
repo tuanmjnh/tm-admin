@@ -8,6 +8,7 @@ import {
   type SeedModuleId,
 } from '@/lib/seedCatalog';
 import { requireRootUser } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { checkRateLimit } from '@/server/security/rateLimit';
@@ -159,6 +160,17 @@ export async function POST(req: NextRequest) {
         },
         auth.user.displayName
       );
+      if (!parsed.data.dryRun) {
+        await recordAuditLog(conn, {
+          user: auth.user,
+          module: 'settings',
+          action: 'Xóa dữ liệu mẫu',
+          summary: `${parsed.data.modules?.join(',') || 'all'}`,
+          targetCode: 'seed-purge',
+          severity: 'critical',
+          requestId,
+        });
+      }
       return NextResponse.json(report, { headers: baseHeaders });
     }
 
@@ -176,6 +188,16 @@ export async function POST(req: NextRequest) {
       },
       auth.user.displayName
     );
+
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'settings',
+      action: 'Khởi tạo dữ liệu mẫu',
+      summary: `${parsed.data.industry}/${parsed.data.scale} (${parsed.data.modules.join(',')})`,
+      targetCode: 'seed-run',
+      severity: 'warning',
+      requestId,
+    });
 
     return NextResponse.json(report, { headers: baseHeaders });
   } catch (err) {

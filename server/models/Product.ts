@@ -59,6 +59,9 @@ export interface ProductDoc {
   seo: ProductSeoEntry;
   status: 'active' | 'draft' | 'out_of_stock';
   editorPreference: 'tiptap' | 'tinymce';
+  isDeleted?: boolean;
+  deletedAt?: Date | null;
+  deletedBy?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -163,6 +166,9 @@ const productSchema = new Schema<ProductDoc>(
       enum: ['tiptap', 'tinymce'],
       default: 'tiptap',
     },
+    isDeleted: { type: Boolean, default: false, index: true },
+    deletedAt: { type: Date, default: null },
+    deletedBy: { type: String, default: '' },
   },
   {
     timestamps: true,
@@ -171,9 +177,12 @@ const productSchema = new Schema<ProductDoc>(
 );
 
 productSchema.index({ 'slugIndex.locale': 1, 'slugIndex.value': 1 }, { unique: true, sparse: true });
+productSchema.index({ updatedAt: -1 });
 productSchema.index({ status: 1, updatedAt: -1 });
 productSchema.index({ categoryId: 1, status: 1, updatedAt: -1 });
 productSchema.index({ status: 1, stock: 1 });
+productSchema.index({ price: 1 });
+productSchema.index({ stock: 1 });
 productSchema.index({ barcode: 1 }, { sparse: true });
 
 export function getProductModel(conn: Connection): Model<ProductDoc> {

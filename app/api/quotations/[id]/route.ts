@@ -218,20 +218,31 @@ export async function DELETE(
       );
     }
 
-    await Quotation.findByIdAndDelete(id);
+    const permanent = req.nextUrl.searchParams.get('permanent') === 'true';
+    if (permanent) {
+      await Quotation.findByIdAndDelete(id);
+    } else {
+      await Quotation.findByIdAndUpdate(id, {
+        $set: {
+          isDeleted: true,
+          deletedAt: new Date(),
+          deletedBy: auth.user.displayName || auth.user.email || '',
+        },
+      });
+    }
 
     await getAuditLogModel(conn)
       .create({
         module: 'orders',
-        action: 'quotation_deleted',
-        summary: `Xóa báo giá ${existing.code} (${existing.customerName})`,
+        action: permanent ? 'quotation_deleted' : 'quotation_trashed',
+        summary: `${permanent ? 'Xóa vĩnh viễn' : 'Chuyển thùng rác'} báo giá ${existing.code} (${existing.customerName})`,
         actor: auth.user.displayName || auth.user.email || 'Admin',
         targetCode: existing.code,
         severity: 'warning',
       })
       .catch(() => {});
 
-    return NextResponse.json({ connected: true, deleted: true }, { headers: baseHeaders });
+    return NextResponse.json({ connected: true, deleted: true, softDeleted: !permanent }, { headers: baseHeaders });
   } catch (err) {
     logServerEvent('error', 'quotations.delete_failed', requestId, {
       quotationId: id,

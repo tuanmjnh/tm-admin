@@ -148,20 +148,10 @@ export function NotificationsView({
       const result = await Notification.requestPermission();
       setBrowserPermission(result);
       showToast(
-        result === 'granted'
-          ? locale === 'vi'
-            ? 'Đã bật thông báo trình duyệt'
-            : 'Browser notifications enabled'
-          : locale === 'vi'
-            ? 'Trình duyệt chưa cấp quyền thông báo'
-            : 'Browser notification permission not granted'
+        result === 'granted' ? t('notifBrowserEnabled') : t('notifBrowserDenied')
       );
     } catch {
-      showToast(
-        locale === 'vi'
-          ? 'Không thể yêu cầu quyền thông báo trên trình duyệt này'
-          : 'Unable to request notification permission'
-      );
+      showToast(t('notifPermissionError'));
     }
   };
 
@@ -169,15 +159,10 @@ export function NotificationsView({
     if (typeof window === 'undefined' || !('Notification' in window)) return;
     if (Notification.permission !== 'granted') return;
     new Notification('TM-Admin', {
-      body:
-        locale === 'vi'
-          ? 'Thông báo thử nghiệm đã kết nối thành công.'
-          : 'Test browser notification is working properly.',
+      body: t('notifTestBody'),
       icon: '/tenants/default/pwa-192.png',
     });
-    showToast(
-      locale === 'vi' ? 'Đã gửi thông báo thử nghiệm' : 'Test notification sent'
-    );
+    showToast(t('notifTestSent'));
   };
 
   const categoryLabel: Record<NotificationItem['category'], string> = {
@@ -316,7 +301,7 @@ export function NotificationsView({
       },
       {
         id: 'noti-prefs',
-        label: locale === 'vi' ? 'Tùy chọn & Web Push' : 'Preferences & Push',
+        label: t('notifActionPrefs'),
         icon: SlidersHorizontal,
         onSelect: () => setPrefsOpen(true),
       },
@@ -663,7 +648,7 @@ export function NotificationsView({
       <ResponsiveSlideover
         open={prefsOpen}
         onClose={() => setPrefsOpen(false)}
-        title={locale === 'vi' ? 'Tùy chọn thông báo & Web Push' : 'Notification Preferences & Push'}
+        title={t('notifPrefsTitle')}
         size="sm"
         footer={
           <button
@@ -671,19 +656,17 @@ export function NotificationsView({
             onClick={() => setPrefsOpen(false)}
             className="btn-glass-primary min-h-[40px] px-4"
           >
-            {locale === 'vi' ? 'Đóng' : 'Done'}
+            {t('notifPrefsDone')}
           </button>
         }
       >
         <div className="space-y-6">
           <div>
             <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-              {locale === 'vi' ? 'Nhóm thông báo hiển thị' : 'Visible notification categories'}
+              {t('notifPrefsCategoriesTitle')}
             </h3>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              {locale === 'vi'
-                ? 'Chọn loại thông báo hiển thị trong trung tâm thông báo trên thiết bị này.'
-                : 'Choose which notification categories appear in your inbox on this device.'}
+              {t('notifPrefsCategoriesDesc')}
             </p>
             <div className="mt-3 divide-y divide-slate-200/70 rounded-xl border border-slate-200/80 dark:divide-white/[0.06] dark:border-white/10">
               {(['order', 'inventory', 'finance', 'system'] as const).map((cat) => {
@@ -712,32 +695,24 @@ export function NotificationsView({
             <div className="flex items-center gap-2">
               <BellRing className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
               <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                {locale === 'vi' ? 'Thông báo trình duyệt & Web Push' : 'Browser Alerts & Web Push'}
+                {t('notifPushSectionTitle')}
               </h3>
             </div>
 
             <div className="mt-3 space-y-2.5 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 text-xs dark:border-white/10 dark:bg-white/[0.03]">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-slate-600 dark:text-slate-400">
-                  {locale === 'vi' ? 'Quyền trình duyệt' : 'Browser permission'}
+                  {t('notifPushPermissionLabel')}
                 </span>
                 <StatusBadge
                   label={
                     browserPermission === 'granted'
-                      ? locale === 'vi'
-                        ? 'Đã cho phép'
-                        : 'Granted'
+                      ? t('notifPushPermGranted')
                       : browserPermission === 'denied'
-                        ? locale === 'vi'
-                          ? 'Đã chặn'
-                          : 'Blocked'
+                        ? t('notifPushPermBlocked')
                         : browserPermission === 'unsupported'
-                          ? locale === 'vi'
-                            ? 'Không hỗ trợ'
-                            : 'Unsupported'
-                          : locale === 'vi'
-                            ? 'Chưa yêu cầu'
-                            : 'Not requested'
+                          ? t('notifPushPermUnsupported')
+                          : t('notifPushPermDefault')
                   }
                   tone={
                     browserPermission === 'granted'
@@ -752,21 +727,15 @@ export function NotificationsView({
 
               <div className="flex items-center justify-between gap-2">
                 <span className="text-slate-600 dark:text-slate-400">
-                  {locale === 'vi' ? 'Cấu hình VAPID máy chủ' : 'Server VAPID keys'}
+                  {t('notifPushVapidLabel')}
                 </span>
                 <StatusBadge
                   label={
                     !pushServerState.checked
-                      ? locale === 'vi'
-                        ? 'Đang kiểm tra...'
-                        : 'Checking...'
+                      ? t('notifPushChecking')
                       : pushServerState.enabled
-                        ? locale === 'vi'
-                          ? 'Đã sẵn sàng'
-                          : 'Configured'
-                        : locale === 'vi'
-                          ? 'Chưa cấu hình khóa VAPID'
-                          : 'Not configured'
+                        ? t('notifPushConfigured')
+                        : t('notifPushNotConfigured')
                   }
                   tone={pushServerState.enabled ? 'success' : 'neutral'}
                   dot
@@ -782,9 +751,7 @@ export function NotificationsView({
                   className="btn-glass-primary min-h-[38px] gap-1.5 px-3.5"
                 >
                   <BellRing className="h-3.5 w-3.5" />
-                  <span>
-                    {locale === 'vi' ? 'Bật thông báo trình duyệt' : 'Enable browser alerts'}
-                  </span>
+                  <span>{t('notifPushEnableBtn')}</span>
                 </button>
               )}
               {browserPermission === 'granted' && (
@@ -794,9 +761,7 @@ export function NotificationsView({
                   className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3.5 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10"
                 >
                   <Send className="h-3.5 w-3.5" />
-                  <span>
-                    {locale === 'vi' ? 'Gửi thông báo thử nghiệm' : 'Send test alert'}
-                  </span>
+                  <span>{t('notifPushTestBtn')}</span>
                 </button>
               )}
             </div>

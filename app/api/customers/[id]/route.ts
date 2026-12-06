@@ -3,6 +3,7 @@ import { Types } from 'mongoose';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { getCustomerModel, type CustomerDoc } from '@/server/models/Customer';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { updateCustomerSchema } from '@/server/validation/schemas';
 
@@ -121,6 +122,15 @@ export async function PATCH(
         { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'orders',
+      action: 'Cập nhật khách hàng',
+      summary: `${updated.customerCode ?? id} · ${updated.name}`,
+      targetCode: updated.customerCode ?? id,
+      severity: 'info',
+      requestId,
+    });
     return NextResponse.json(
       {
         connected: true,
@@ -168,15 +178,37 @@ export async function DELETE(
 
   try {
     const Customer = getCustomerModel(conn);
-    const deleted = await Customer.findByIdAndDelete(id).lean();
+    const permanent = req.nextUrl.searchParams.get('permanent') === 'true';
+    const deleted = permanent
+      ? await Customer.findByIdAndDelete(id).lean()
+      : await Customer.findOneAndUpdate(
+          { _id: id, isDeleted: { $ne: true } },
+          {
+            $set: {
+              isDeleted: true,
+              deletedAt: new Date(),
+              deletedBy: auth.user.displayName || auth.user.email || '',
+            },
+          },
+          { new: true }
+        ).lean();
     if (!deleted) {
       return NextResponse.json(
         { error: 'Customer not found' },
         { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
     }
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'orders',
+      action: permanent ? 'Xóa vĩnh viễn khách hàng' : 'Chuyển khách hàng vào thùng rác',
+      summary: `${deleted.customerCode ?? id} · ${deleted.name ?? id}`,
+      targetCode: deleted.customerCode ?? id,
+      severity: 'warning',
+      requestId,
+    });
     return NextResponse.json(
-      { connected: true, deleted: true },
+      { connected: true, deleted: true, softDeleted: !permanent },
       { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   } catch (err) {

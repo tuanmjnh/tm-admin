@@ -192,13 +192,7 @@ export function FinanceView({
     setEditing(null);
     setDraftType(type);
     setDraftCategory(
-      type === 'income'
-        ? locale === 'vi'
-          ? 'Thu bán hàng'
-          : 'Sales revenue'
-        : locale === 'vi'
-          ? 'Chi phí vận hành'
-          : 'Operating expense'
+      type === 'income' ? t('finDefaultIncomeCategory') : t('finDefaultExpenseCategory')
     );
     setDraftAmount(0);
     setDraftMethod('bank_transfer');
