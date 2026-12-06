@@ -6,6 +6,7 @@
 > Runtime evidence: none (application not started, no database connection, no API call)
 > Canonical location: `tm-admin/docs/audit/NUXT_STATE_AUDIT.md`. The copy under `nuxt4-cms/docs/audit/` was removed and replaced with a pointer to this folder.
 > Evidence for the model comparison against this repository is in `DIRECTION_COMPARISON.md` §3.
+> Terminology note (2026-12-06): this audit was written under `D0 = A`, so it calls `tm-admin` "the donor". `D0 = B` reversed that; read "donor" as "`tm-admin`", which is the working repository, and "this repository" as `nuxt4-cms`, now a read-only reference. Findings and numbers are unchanged.
 
 ## 1. Baseline
 
@@ -68,7 +69,7 @@ Public surface under `server/api/v1/public/`: `commerce`, `company`, `data`, `ic
 
 ## 4. Model inventory (44 models)
 
-Domain grouping with the nearest `tm-admin` (Next.js) counterpart. "None" means no equivalent model exists in the donor repository.
+Domain grouping with the nearest `tm-admin` (Next.js) counterpart. "None" means no equivalent model exists in `tm-admin`.
 
 | Domain | Models | Next.js counterpart |
 |---|---|---|
@@ -82,9 +83,9 @@ Domain grouping with the nearest `tm-admin` (Next.js) counterpart. "None" means 
 | Shipping | `Shipment`, `ShippingCarrier` | `Shipment`, `ShippingCarrier` |
 | System | `Company`, `SystemConfig`, `SystemData`, `Counter`, `History`, `Notification`, `NotificationTask`, `Connect`, `DocumentTemplate` | `Company`, `SystemConfig`, `AuditLog` (≈`History`), `Notification`; **none** for `SystemData`, `Counter`, `NotificationTask`, `Connect`, `DocumentTemplate` |
 
-Models with no donor counterpart, counted from the table: `SystemRoute`, `UserSession`, `WebAuthnCredential`, `SalaryConfig`, `Attribute`, `Option`, `Keywords`, `Menu` (hierarchical), `Cart`, `Payment`, `PaymentTransaction`, `Inventory`, `InventoryTransaction`, `ItemSerial`, `SystemData`, `Counter`, `NotificationTask`, `Connect`, `DocumentTemplate` — **19**.
+Models with no counterpart in `tm-admin`, counted from the table: `SystemRoute`, `UserSession`, `WebAuthnCredential`, `SalaryConfig`, `Attribute`, `Option`, `Keywords`, `Menu` (hierarchical), `Cart`, `Payment`, `PaymentTransaction`, `Inventory`, `InventoryTransaction`, `ItemSerial`, `SystemData`, `Counter`, `NotificationTask`, `Connect`, `DocumentTemplate` — **19**.
 
-Models present only in the donor: `Inquiry`, `Promotion`, `ProviderConfig`, `RevokedSession`, `StockMovement`, `Language`, `StaticPage` — **7**.
+Models present only in `tm-admin`: `Inquiry`, `Promotion`, `ProviderConfig`, `RevokedSession`, `StockMovement`, `Language`, `StaticPage` — **7**.
 
 `Partially verified`: the mapping above is name-based. Model files were listed, not read, and no field-level comparison was performed in A0. Field-level audits belong to A1/A2.
 

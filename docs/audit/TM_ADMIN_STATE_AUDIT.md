@@ -154,7 +154,7 @@ Rate limiting is used in **28** files (`server/security/rateLimit.ts`), mainly a
 | F-04 | Medium | Revocation check fails open when MongoDB errors | `session.ts` `isJtiRevokedPersistent()` catch returns `false` | A logged-out token can stay valid during a transient database failure | A1 |
 | F-05 | Medium | No unit or integration tests, no CI; `pnpm test` is a live smoke test | `find` yields 0 tests; `.github` absent | No safety net for business-logic changes | A1 → A5 |
 | F-06 | Low-Medium | `docs/migration/03` lists 23 models, 32 exist | `ls server/models` | Understates data scope | A0 |
-| F-07 | Low | `.env.example` has 63 keys, code uses 28 | env grep | Confusing configuration; implies SMTP and VAPID exist | A0 → A1 |
+| F-07 | Low | `.env.example` has 65 keys, code uses 28 | env grep | Confusing configuration; implies SMTP and VAPID exist | A0 → A1 |
 | F-08 | Info | `package.json#name` is `ai-studio-applet` | `package.json` | Release and workspace confusion | A2 |
 | F-09 | Info | `/api/accounts*` and `/api/system/{maintenance,migrate}` use the `settings` permission module rather than a dedicated admin-only guard | `app/api/accounts/route.ts:54`, `system/maintenance:95` | Behavior depends on the role matrix in the database; needs a two-role test | A2 |
 | F-10 | Info | `media/file/[...path]` is public by design with `nosniff` and CSP sandbox | `app/api/media/file/[...path]/route.ts` | Path traversal must be verified in `resolveSafeLocalFile` | A2 |

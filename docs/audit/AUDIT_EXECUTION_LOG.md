@@ -186,3 +186,79 @@ CI: `.github/workflows/ci.yml` runs `pnpm install --frozen-lockfile` (pnpm 10.32
 
 - No `pnpm build`, no dev-server start, no test run (the repository has no test files), no database access, no push.
 - CI has not executed on GitHub yet; the workflow file is verified only by reading.
+
+---
+
+## Entry 005 — 2026-12-06 — Direction revised: `D0 = B` (Next-first), `D6 = A` (read-only reference)
+
+`D0 = A` was reversed by the owner. `tm-admin` is TM-Admin and the working repository; `nuxt4-cms` is a read-only reference source and receives no commits. No measurement changed: §2–§4 of `DIRECTION_COMPARISON.md` are untouched, and the 2026-12-05 recommendation in its §6 is kept as the reasoning the decision overrode.
+
+### Files changed
+
+| File | Change |
+|---|---|
+| `OWNER_DECISIONS.md` | `D0` rewritten as decided B with a supersession record; `D6` rewritten as decided A for the `nuxt4-cms` checkout; `D7` annotated as the reference repository's gate, not the TM-Admin gate |
+| `MASTER.md` | §1 repository roles and direction paragraph; §3 status of `DIRECTION_COMPARISON.md` and `OWNER_DECISIONS.md`; §8 A1 dependency |
+| `DIRECTION_COMPARISON.md` | Decision record banner; §1 markers; §5 turned from a donor-harvest list into keep/port inventory; §6 retitled as the unadopted recommendation; §7 trigger 3 recorded as the one that fired |
+| `../README.md` | Reading order, folder table, and the one-paragraph direction |
+| `../reference/README.md` | Provenance paragraph; blueprint status changed from `Superseded` to `Current` with a freshness caveat |
+| `../reference/nuxt4-cms/INDEX.md` | `D0` line |
+| `NUXT_STATE_AUDIT.md` | Terminology note at the top (the audit's "donor" means `tm-admin`); three phrases changed from "donor" to `tm-admin` |
+| `AUDIT_EXECUTION_LOG.md` | This entry |
+
+### Checks run
+
+| # | Command | Exit | Result |
+|---|---|---|---|
+| 1 | `grep -rn 'D0 = A' docs` | 0 | only historical/intentional occurrences remain (this entry, `OWNER_DECISIONS.md` supersession record, `DIRECTION_COMPARISON.md` §1/§6) |
+| 2 | `grep -rn 'Nuxt-first\|donor' docs --include='*.md'` | 0 | remaining hits describe history or the comparison, not the current direction |
+| 3 | `grep -rn 'It assumes a Next.js build-out' docs` | 0 | no stale "superseded brief" wording remains |
+
+### Limitations
+
+- Documentation only: no source file, gate, build, dev server, database or `nuxt4-cms` file was touched in this entry.
+- `DIRECTION_COMPARISON.md` §2–§4 numbers were not regenerated; they date from 2026-12-05 and remain `Verified` at the stated commits.
+- The 19/7 model asymmetries are unchanged, and the Next-first port effort stays `Inferred` — no per-handler analysis exists.
+
+---
+
+## Entry 006 — 2026-12-06 — A1 reading pass: `DATABASE_AUDIT.md` + `API_SECURITY_AUDIT.md`
+
+Phase A1 was started as a **read-only** pass, under `D0 = B` (`tm-admin` is the working repository). Both new documents are derived from source reading only; no database, app, server or request was touched.
+
+### Files created
+
+| File | Content |
+|---|---|
+| `DATABASE_AUDIT.md` | 32 models grouped by domain, collection names, every index (unique / sparse / compound / TTL), the string-code relations, the invariants the code enforces, risks `R-01`…`R-10` |
+| `API_SECURITY_AUDIT.md` | Auth (login/refresh/logout/me), token format and TTL, RBAC matrix and enforcement sites, rate-limit budgets, cross-origin rule, secret storage, findings `S-01`…`S-13`, A1/A2 backlog |
+
+### Files corrected (documentation drift)
+
+| File | Change |
+|---|---|
+| `MASTER.md` | §3 now lists both A1 documents as `Current`; `.env.example` corrected from 63 to 65 keys; `UI_SHELL_ARCHITECTURE.md` described accurately (a standard written for `tm-studio-gemini`, not this repository's shell) |
+| `TM_ADMIN_STATE_AUDIT.md` | `F-07` corrected from 63 to 65 declared env keys |
+| `../architecture/UI_ARCHITECTURE_GUIDE.md` | §2 removed the two absolute `D:\Applications\...` paths; they are now sibling-checkout names |
+| `../migration/06-migration-decisions.md` | `ADR-03` and `ADR-07` marked superseded in part: no TM-Hub SSO, no `/api/auth/hub-callback`, no `ADMIN_PASSCODE` / `ENFORCE_WORKSPACE_AUTH`; guard coverage stated as 68 of 99 routes (121 call sites), not 100% |
+| `../README.md` | Folder table lists both new audit documents |
+
+### Measurements taken in this entry
+
+| # | Command | Exit | Result |
+|---|---|---|---|
+| 1 | `ls server/models/*.ts \| wc -l` | 0 | 32 |
+| 2 | `find app/api -name route.ts \| wc -l` | 0 | 99 |
+| 3 | `grep -rl requireWorkspacePermission app/api --include=route.ts \| wc -l` | 0 | 68 routes |
+| 4 | `grep -rc 'requireWorkspacePermission(' app/api --include=route.ts \| awk -F: '{s+=$2} END {print s}'` | 0 | 121 call sites |
+| 5 | `grep -c '^[A-Z]' .env.example` | 0 | 65 declared keys |
+| 6 | `grep -rho 'process\.env\.[A-Z0-9_]*' app server lib \| sort -u` | 0 | 28 referenced variables |
+| 7 | Per-route guard scan (`for f in $(find app/api -name route.ts)`) | 0 | 68 workspace-guarded, 3 `requirePermission`, 3 `requireRootUser`, 4 `requireAdminOrServiceKey`, 3 portal `requireAuthenticatedUser`, webhook HMAC, 13 public by design |
+| 8 | `grep -rn 'index(\|unique: true\|expireAfterSeconds' server/models` | 0 | index inventory in `DATABASE_AUDIT.md` §2 |
+| 9 | `grep -rn 'process\.env\.\(AUTH_SESSION_SECRET\|TM_PROVIDER_SECRET_KEY\)' server` | 0 | key-derivation chains recorded as `S-02` / `S-06` |
+
+### Limitations
+
+- No app start, no sign-in, no HTTP request, no MongoDB connection, no `listIndexes`. Every index and guard statement is read from schema and route source; a live database may hold different indexes.
+- `staff` role behaviour (`roles` collection lookup) is read, not exercised; no role document was inspected.
+- `pnpm exec tsc --noEmit && pnpm run lint && pnpm run check:boundary` was run after these edits (documentation only) and passed; see the commit for this entry.

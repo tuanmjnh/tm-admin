@@ -38,8 +38,8 @@ Trước khi tạo component mới, kiểm tra danh sách hiện có dưới đ�
 
 1. **Dùng sẵn**: Luôn ưu tiên import từ `components/tm-ui/` hoặc `components/ui/`.
 2. **Convert từ nguồn có sẵn**: Nếu tính năng chưa có ở `tm-admin`, kiểm tra trước trong:
-   - `D:\Applications\tm-hub\app\components` (ví dụ: `FilterPopover`, `ViewModeToggle`, `ListFooter`, `RowActions`, `StatusBadge`, `ModelSelect`, `IoModal`, `CloudinaryPicker`, `JsonEditor`, `Barcode`/`QrCode`).
-   - `D:\Applications\tm-platform\packages\tm-ui`
+   - `tm-hub/app/components` (checkout anh em cùng cấp với `tm-admin`; ví dụ: `FilterPopover`, `ViewModeToggle`, `ListFooter`, `RowActions`, `StatusBadge`, `ModelSelect`, `IoModal`, `CloudinaryPicker`, `JsonEditor`, `Barcode`/`QrCode`).
+   - `tm-platform/packages/tm-ui` (checkout anh em cùng cấp; package Vue — chỉ tham chiếu token và cách đặt tên, không import).
    - `nuxt4-cms/app/components` (docs: [`../reference/nuxt4-cms/`](../reference/nuxt4-cms/))
 3. **Chuẩn tách biệt đa app**: Component đặt trong `components/tm-ui/` nhận text qua prop `labels` (có giá trị mặc định) và sự kiện qua callback props, không phụ thuộc trực tiếp vào `AdminWorkspace` để có thể tái sử dụng sang `tm-site` hoặc xuất bản thành package trong `tm-platform`.
 

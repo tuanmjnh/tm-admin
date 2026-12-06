@@ -32,7 +32,7 @@ Quick navigation to all documentation in this project.
 | [MASTER.md](../../audit/MASTER.md) | Audit entrypoint, document map, program status |
 | [NUXT_STATE_AUDIT.md](../../audit/NUXT_STATE_AUDIT.md) | This repository: measured metrics, API/model inventory, auth model, findings `N-01`…`N-10` |
 | [DIRECTION_COMPARISON.md](../../audit/DIRECTION_COMPARISON.md) | Nuxt-first vs Next-first, evidence and recommendation |
-| [OWNER_DECISIONS.md](../../audit/OWNER_DECISIONS.md) | Decisions `D0`…`D7`, including `D0 = Nuxt-first` |
+| [OWNER_DECISIONS.md](../../audit/OWNER_DECISIONS.md) | Decisions `D0`…`D7`, including `D0 = B` (`tm-admin` is TM-Admin; this repository is a read-only reference) |
 | [AUDIT_EXECUTION_LOG.md](../../audit/AUDIT_EXECUTION_LOG.md) | Every audit command, exit code and deliberate omission |
 
 ---

@@ -14,9 +14,11 @@
 | Source paths copied | `nuxt4-cms/docs/**` (34 files), `nuxt4-cms/AGENTS.md`, `nuxt4-cms/README.md` → `PROJECT_README.md` |
 | Copy location | `tm-admin/docs/reference/nuxt4-cms/` |
 
-`nuxt4-cms` is the TM-Admin foundation and system of record (`D0 = A`, see
-[`../audit/OWNER_DECISIONS.md`](../audit/OWNER_DECISIONS.md)). This snapshot is
-documentation only: no source code, no `.env`, no lockfile, no build output.
+`nuxt4-cms` is a read-only reference source (`D0 = B`, `D6 = A`, see
+[`../audit/OWNER_DECISIONS.md`](../audit/OWNER_DECISIONS.md)): TM-Admin is this
+repository, and nothing in `nuxt4-cms` is edited. This snapshot is
+documentation only: no source code, no `.env`, no lockfile, no build output. It
+is a convenience copy — the live checkout is the authority when the two differ.
 
 ## What the snapshot contains
 
@@ -40,11 +42,12 @@ documentation only: no source code, no `.env`, no lockfile, no build output.
 ## Reading status of the snapshot
 
 - `Verified` at copy time: file list, byte sizes and the source commit above.
-- `Superseded` for direction: `blueprint/` was written 2026-12-04 for a Next.js
-  port of `nuxt4-cms` into `tm-admin`. The owner later chose Nuxt-first, so the
-  blueprint is design reference and readable history, not the active plan. The
-  parts that still apply are the design tokens, interaction patterns and module
-  behaviour catalogs it catalogs from `nuxt4-cms` source.
+- `Current` for direction since 2026-12-06: `blueprint/` was written 2026-12-04
+  for a Next.js port of `nuxt4-cms` into `tm-admin`, which is the decided
+  direction again (`D0 = B`). Read it as the port's design reference — tokens,
+  interaction patterns and the module behaviour catalogues — while checking its
+  numbers against the current source; it describes `nuxt4-cms` as of
+  2026-12-04, not as of today.
 - `Partially verified`: link targets inside the snapshot point at the original
   repository layout. Links into source (`../server/models/User.ts`,
   `../.env.example`, `../../app/...`) are dead here by design, because no source

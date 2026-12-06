@@ -1,28 +1,28 @@
 # Owner Decisions Required
 
-> Status: **`D0` and `D7` are decided** (below). `D1`–`D6` remain open.
-> Baseline: `nuxt4-cms` `fabe4aa` · 2026-12-05
+> Status: **`D0`, `D6` and `D7` are decided** (below). `D1`–`D5` remain open.
+> Baseline: `nuxt4-cms` `fabe4aa` · 2026-12-05; direction revised 2026-12-06
 > Each decision lists what is blocked until it is answered.
 
-## D0 — Which repository is TM-Admin? (blocking everything) — **DECIDED: A, Nuxt-first**
+## D0 — Which repository is TM-Admin? (blocking everything) — **DECIDED: B, Next-first**
 
 ```
-D0 — decided 2026-12-05 by owner
-Choice: A. Nuxt-first — `nuxt4-cms` stays TM-Admin; `tm-admin` becomes a read-only donor.
-Rationale: 369 handlers, 44 models and 29 services against 99, 32 and none; 19 models exist only on the Nuxt side.
-Evidence accepted: DIRECTION_COMPARISON.md §2–§6, NUXT_STATE_AUDIT.md §4, TM_ADMIN_STATE_AUDIT.md §6.
-Consequences accepted: all future feature and schema work happens in `nuxt4-cms`; port work into `tm-admin` is frozen; only the four donor artifacts in DIRECTION_COMPARISON.md §5 may be copied.
+D0 — revised 2026-12-06 by owner; supersedes the 2026-12-05 choice of A
+Choice: B. Next-first — `tm-admin` is TM-Admin and the working repository; `nuxt4-cms` is a read-only reference source.
+Rationale: the owner's operating constraint. Implementation happens in `tm-admin`; `nuxt4-cms` is consulted for domain rules, richer schema and service behaviour, and is not edited.
+Evidence accepted: DIRECTION_COMPARISON.md §2–§4 (measurements unchanged; §6 is the unadopted 2026-12-05 recommendation), NUXT_STATE_AUDIT.md §4, TM_ADMIN_STATE_AUDIT.md §6.
+Consequences accepted: feature, schema and API work happens in `tm-admin`; `nuxt4-cms` receives no commits from this programme; the 19 Nuxt-only models and 29 services are ported on demand as reference designs, not as a blocking parity project; the Next-first cost in DIRECTION_COMPARISON.md §4 is accepted.
 ```
 
 | Option | Meaning | Consequence |
 |---|---|---|
-| **A. Nuxt-first (recommended)** | `nuxt4-cms` stays TM-Admin; `tm-admin` becomes a read-only donor | Phase A1 onward works on `nuxt4-cms`; port work is frozen |
-| B. Next-first | `tm-admin` becomes TM-Admin; `nuxt4-cms` is ported into it | Multi-month port of 307 admin handlers, 19 models, 29 services before any new feature |
+| A. Nuxt-first | `nuxt4-cms` stays TM-Admin; `tm-admin` becomes a read-only donor | **Superseded.** Was the 2026-12-05 choice; reversed 2026-12-06 |
+| **B. Next-first (decided)** | `tm-admin` becomes TM-Admin; `nuxt4-cms` becomes a read-only reference source | Work happens in `tm-admin`; reference designs are ported per module |
 | C. Hybrid | `nuxt4-cms` as Admin, `tm-admin` as TM-Site BFF/public gateway | Not recommended: permanent semantic parity burden across two codebases |
 
-Evidence for the recommendation is in `DIRECTION_COMPARISON.md` §2–§6. The decisive facts are: 369 vs 99 handlers, 44 vs 32 models, 29 services vs none, 19 Nuxt-only models, and 9 donor models that have never been written to.
+The measurements in `DIRECTION_COMPARISON.md` §2–§4 still hold and are not disputed: `nuxt4-cms` has 369 handlers, 44 models and 29 services; `tm-admin` has 99 handlers, 32 models, no service layer, 7 models with no Nuxt counterpart, and the stronger static gate. On those numbers the 2026-12-05 recommendation was A; `D0 = B` is a business decision that overrides that recommendation. What the numbers mean now: (i) `tm-admin` is the build target as it stands; (ii) `nuxt4-cms` is read, never written, for the 19 models and 29 services this repository lacks; (iii) parity is scheduled per module and never blocks A1.
 
-**Blocked until answered:** all schema, API, and module-registry work.
+**Blocks nothing now** (answered 2026-12-06). `D1`–`D5` still gate A1–A4.
 
 ## D1 — Customer records without a login account
 
@@ -76,15 +76,23 @@ Impact: whether TM-Site may hold cart state, how checkout revalidation is specif
 
 **Blocked until answered:** A3 contract, A4 checkout.
 
-## D6 — Fate of the `tm-admin` repository
+## D6 — Fate of the `nuxt4-cms` checkout — **DECIDED: A, read-only reference**
 
-Given D0, what happens to `D:\Applications\tm-admin`?
+```
+D6 — decided 2026-12-06 by owner
+Choice: A. `nuxt4-cms` is kept as a read-only reference source: its code and docs are read, designs are ported on demand, and nothing in it is edited or committed.
+Rationale: it is the only record of the 19 models and 29 services this repository lacks, so it must stay untouched to remain trustworthy as evidence. Stated together with `D0 = B`.
+Evidence accepted: DIRECTION_COMPARISON.md §2–§3, NUXT_STATE_AUDIT.md §4.
+Consequences accepted: no commits to `nuxt4-cms` from this programme; the snapshot in `docs/reference/nuxt4-cms/` is the readable copy; drift between that snapshot and the live checkout is expected and accepted.
+```
 
-- Option A: keep as read-only donor; freeze feature work; harvest the four artifacts in `DIRECTION_COMPARISON.md` §5.
-- Option B: archive it (no deletion) once the harvest list is ported.
-- Option C: keep it as the TM-Site prototype.
+| Option | Meaning | Consequence |
+|---|---|---|
+| **A. Read-only reference (decided)** | Read code and docs, port designs on demand, never edit | The reference stays trustworthy; nothing is migrated wholesale |
+| B. Archive after harvest | Keep only a tag or branch | Loses the live comparison baseline |
+| C. Delete | Remove the checkout | Destroys the only record of 19 models and 29 services |
 
-**Blocked until answered:** nothing critical, but it determines whether future effort is spent there.
+**Blocks nothing.** Resolved together with `D0`.
 
 ## D7 — Quality gate before A1 — **DECIDED: A, fix the gate first**
 
@@ -98,6 +106,8 @@ Consequences accepted: A1 is blocked until `pnpm run typecheck` and `pnpm run li
 
 
 At decision time `nuxt4-cms` failed typecheck (34 errors) and lint (110 errors), with no tests and no CI. Status 2026-12-06: both gates exit 0 locally and `.github/workflows/ci.yml` exists; there are still no automated tests.
+
+Note (2026-12-06): with `D0 = B` this is no longer the TM-Admin gate. It stays green so the reference repository remains readable and comparable; the governing gate is `tm-admin`'s — `pnpm exec tsc --noEmit && pnpm run lint && pnpm run check:boundary`.
 
 - Option A (recommended): fix `N-01`/`N-02` and add a CI job that runs typecheck + lint before A1 starts.
 - Option B: proceed to A1 with the gate red and repair later.

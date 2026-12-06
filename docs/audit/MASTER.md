@@ -10,12 +10,12 @@
 
 | Repository | Stack | Measured size | Role |
 |---|---|---|---|
-| `nuxt4-cms` (`D:\Applications\nuxt4-cms`) | Nuxt 4 + Nitro + MongoDB/Mongoose | 369 API handlers, 44 models, 29 services, 94 pages, 67,035 lines | Candidate foundation of TM-Admin, and the system of record proposed by `nuxt4-cms/docs/ARCHITECTURE_CONSOLIDATION_TM_ADMIN_SITE.md` |
-| `tm-admin` (this repository) | Next.js 15 App Router + React 19 + MongoDB/Mongoose | 99 route handlers, 32 models, no service layer, 9 `page.tsx` | Read-only donor of specific designs (Nuxt-first) |
+| `nuxt4-cms` (`D:\Applications\nuxt4-cms`) | Nuxt 4 + Nitro + MongoDB/Mongoose | 369 API handlers, 44 models, 29 services, 94 pages, 67,035 lines | **Read-only reference source**: reference implementation and docs; consulted, never edited |
+| `tm-admin` (this repository) | Next.js 15 App Router + React 19 + MongoDB/Mongoose | 99 route handlers, 32 models, no service layer, 9 `page.tsx` | **TM-Admin — the working repository.** All implementation happens here |
 
-**Direction decided: Nuxt-first.** The owner accepted `D0 = A` and `D7 = A` on 2026-12-05 (see [OWNER_DECISIONS.md](./OWNER_DECISIONS.md)). `nuxt4-cms` is TM-Admin and the system of record; this repository is a read-only donor, and port work into it is frozen except the four artifacts listed in [DIRECTION_COMPARISON.md](./DIRECTION_COMPARISON.md) §5. `D1`–`D6` remain open.
+**Direction decided: Next-first.** The owner chose `D0 = B` on 2026-12-06, revising the 2026-12-05 choice of A, together with `D6 = A` (see [OWNER_DECISIONS.md](./OWNER_DECISIONS.md)). All feature, schema and API work happens in this repository. `nuxt4-cms` is a read-only reference: its code and documentation are read for domain rules, module behaviour, and the 19 models and 29 services that have no counterpart here, and no commit is made to it. `DIRECTION_COMPARISON.md` §2–§4 keep the measured evidence; its §6 is the 2026-12-05 recommendation, which the decision overrode. `D1`–`D5` remain open.
 
-`Verified` (2026-12-06): this repository passes `tsc --noEmit`, `eslint .`, and `check:boundary`; `nuxt4-cms` now passes `pnpm run lint` and `pnpm run typecheck` and has a CI workflow (`.github/workflows/ci.yml`). Neither repository has automated tests.
+`Verified` (2026-12-06): this repository — the governing gate — passes `tsc --noEmit`, `eslint .`, and `check:boundary`; `nuxt4-cms` passes `pnpm run lint` and `pnpm run typecheck` and has a CI workflow (`.github/workflows/ci.yml`), kept green only so the reference stays readable. Neither repository has automated tests.
 
 ## 2. What this application is
 
@@ -34,11 +34,11 @@ An admin workspace for a multi-channel retail business: CMS/website content, cat
 | [TM_ADMIN_STATE_AUDIT.md](./TM_ADMIN_STATE_AUDIT.md) | This repository: runtime baseline, verified metrics, module inventory, model matrix, quality baseline, findings `F-01`…`F-10` | Current (A0) |
 | [NUXT_STATE_AUDIT.md](./NUXT_STATE_AUDIT.md) | `nuxt4-cms`: regenerated metrics, API/model inventory, auth model, findings `N-01`…`N-10` | Current (A0) |
 | [API_INVENTORY.md](./API_INVENTORY.md) | 99 route handlers with methods and guards | Current (A0) |
-| [DIRECTION_COMPARISON.md](./DIRECTION_COMPARISON.md) | Nuxt-first vs Next-first with measured evidence, model parity, cost, reversal triggers | Current (decision input) |
-| [OWNER_DECISIONS.md](./OWNER_DECISIONS.md) | Open decisions `D0`…`D7` with options and recommendation | **All open** |
+| [DIRECTION_COMPARISON.md](./DIRECTION_COMPARISON.md) | Nuxt-first vs Next-first: measured evidence, model parity, cost, port list, reversal triggers, and the decision record | Current (evidence + decision record) |
+| [OWNER_DECISIONS.md](./OWNER_DECISIONS.md) | Decisions `D0`…`D7` with options; `D0 = B` makes `tm-admin` the working repository | `D0`, `D6`, `D7` decided; `D1`–`D5` open |
 | [AUDIT_EXECUTION_LOG.md](./AUDIT_EXECUTION_LOG.md) | Every command run, exit code, and what was deliberately not run | Updated per run |
-| `DATABASE_AUDIT.md` | Model/collection/index/invariant, data risks | Not created (A1) |
-| `API_SECURITY_AUDIT.md` | Auth, session, RBAC, provider secrets, severity backlog | Not created (A1) |
+| [DATABASE_AUDIT.md](./DATABASE_AUDIT.md) | 32 models, collections, indexes, invariants, data risks `R-01`…`R-10` | Current (A1) |
+| [API_SECURITY_AUDIT.md](./API_SECURITY_AUDIT.md) | Auth, session, RBAC, rate limits, provider secrets, severity backlog `S-01`…`S-13` | Current (A1) |
 | `ARCHITECTURE_DECISIONS.md` | ADRs: standalone-first, auth boundary, site boundary, DB ownership | Not created (A2) |
 | `UPGRADE_ROADMAP.md` | Phases with tasks and acceptance criteria | Not created (A2) |
 | `AI_IMPLEMENTATION_RULES.md` | Mandatory rules for agents implementing after A0 | Not created (A2) |
@@ -46,7 +46,8 @@ An admin workspace for a multi-channel retail business: CMS/website content, cat
 Source material outside this set (read when needed):
 
 - [`../../AGENTS.md`](../../AGENTS.md) — mandatory UI, component, and boundary conventions.
-- [`../architecture/UI_ARCHITECTURE_GUIDE.md`](../architecture/UI_ARCHITECTURE_GUIDE.md), [`../../UI_SHELL_ARCHITECTURE.md`](../../UI_SHELL_ARCHITECTURE.md) — shell and design system.
+- [`../architecture/UI_ARCHITECTURE_GUIDE.md`](../architecture/UI_ARCHITECTURE_GUIDE.md) — the component inventory and UI conventions actually used by this repository.
+- [`../../UI_SHELL_ARCHITECTURE.md`](../../UI_SHELL_ARCHITECTURE.md) — a **design standard written for `tm-studio-gemini`** (desktop/mobile shell, 3-mode sidebar, bottom bar, overlays), kept here as the reference to follow when building a shell. It is not a description of this repository's current shell, and its `src/…` paths belong to that app.
 - `../migration/*.md` — older migration set (23 models, TM Hub SSO, first-run setup). **Out of sync with source**; see §4.
 - `../api/public-api-contract.md`, `../api/service-api-contract.md` — public and service API contracts.
 - `../integration/app-managed-providers.md`, `../integration/tm-platform-packages.md` — providers and platform packages.
@@ -62,7 +63,7 @@ Everything below must be treated as historical, not as current behavior.
 | `../migration/04-auth-permission-mapping.md` | `/api/auth/setup`, `/api/auth/register-portal`, `/api/auth/hub-callback`; `ADMIN_PASSCODE`, `TM_HUB_*`, `ENFORCE_WORKSPACE_AUTH` | None of these routes or variables exist. Only `/api/auth/{login,logout,me,refresh}`. `server/auth/guard.ts` always fails closed (`isWorkspaceAuthEnforced()` returns `true`) |
 | `../migration/03-data-model-inventory.md` | 23 Mongoose models | **32** models in `server/models/*.ts` |
 | `../migration/02-api-inventory.md` | Partial domain list | Missing `hr/*`, `quotations/*`, `shipping/*`, `redirects`, `seo/audit`, `ai/assist`, `analytics/dashboard`, `customer-segments`, `providers/*`, `system/{seed,migrate,snapshot}`, `v1/webhooks/shipping/[carrierCode]`, `v1/portal/my-quotations` |
-| `../migration/05-env-deployment-inventory.md` | `TM_HUB_*`, `ADMIN_PASSCODE`, `ENFORCE_WORKSPACE_AUTH`, `NEXT_PUBLIC_*` | Not referenced by code. `.env.example` declares 63 keys; code references 28 |
+| `../migration/05-env-deployment-inventory.md` | `TM_HUB_*`, `ADMIN_PASSCODE`, `ENFORCE_WORKSPACE_AUTH`, `NEXT_PUBLIC_*` | Not referenced by code. `.env.example` declares 65 keys; code references 28 |
 | `../start/00-IMPLEMENTATION-OVERVIEW.md` | Authentication through TM Hub | Auth is internal and local; see `server/auth/session.ts` |
 | `scripts/verify-core.mjs` | Probes `/api/auth/setup`, `register-portal`, `hub-callback` | Those routes do not exist (the script also asserts they are absent from OpenAPI), so the script needs rework in A1 |
 | `../migration/03` vs `nuxt4-cms/docs/blueprint/02` | 23 models here, 44 models there | Both describe the predecessor; neither matches this repository |
@@ -104,7 +105,7 @@ Rule: when documentation contradicts code, **code is the deployed reality** and 
 |---|---|---|
 | A0 | Baseline audit: metrics regenerated, gates run, inventories built, direction compared | **Done as an audit** |
 | A0+ | Quality gate: fix 34 type errors and 110 lint errors in `nuxt4-cms`, add CI | **Done 2026-12-06** — `pnpm run lint` exit 0, `pnpm run typecheck` exit 0, `.github/workflows/ci.yml` added |
-| A1 | Identity and authorization contract | Not started (needs D0–D2, D7) |
+| A1 | Identity and authorization contract | Not started (needs `D1`, `D2`; `D0` and `D7` decided) |
 | A2 | Module registry, ADRs, roadmap, agent rules | Not started |
 | A3 | Public DTO contracts for TM-Site | Not started |
 | A4 | TM-Site BFF and commerce journeys | Not started |

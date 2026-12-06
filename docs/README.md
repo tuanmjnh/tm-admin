@@ -11,17 +11,17 @@
 | # | Document | Why |
 |---|---|---|
 | 1 | [`../AGENTS.md`](../AGENTS.md) | Mandatory UI, component, form, overlay and client/server boundary rules. |
-| 2 | [`audit/MASTER.md`](audit/MASTER.md) | Current direction, program status, document map, what not to do. |
-| 3 | [`audit/OWNER_DECISIONS.md`](audit/OWNER_DECISIONS.md) | Decisions `D0`…`D7`; `D0 = A` makes `nuxt4-cms` the TM-Admin foundation. |
-| 4 | [`reference/nuxt4-cms/ARCHITECTURE.md`](reference/nuxt4-cms/ARCHITECTURE.md) | Runtime, layers, data flows of the foundation repository. |
-| 5 | The module document you are touching, in [`reference/nuxt4-cms/modules/`](reference/nuxt4-cms/modules/). | Business rules for that domain. |
+| 2 | [`audit/MASTER.md`](audit/MASTER.md) | Current direction (`D0 = B`), program status, document map, what not to do. |
+| 3 | [`audit/OWNER_DECISIONS.md`](audit/OWNER_DECISIONS.md) | Decisions `D0`…`D7`; `D0 = B` makes `tm-admin` the working repository. |
+| 4 | [`reference/nuxt4-cms/ARCHITECTURE.md`](reference/nuxt4-cms/ARCHITECTURE.md) | Runtime, layers, data flows of the reference repository. |
+| 5 | The module document for the domain you are implementing, in [`reference/nuxt4-cms/modules/`](reference/nuxt4-cms/modules/). | Domain rules to consult; this repository is where they are implemented. |
 
 ## 2. What each folder holds
 
 | Path | Status | Content |
 |---|---|---|
-| `audit/` | **Authoritative** | `MASTER.md`, `NUXT_STATE_AUDIT.md`, `TM_ADMIN_STATE_AUDIT.md`, `DIRECTION_COMPARISON.md`, `OWNER_DECISIONS.md`, `API_INVENTORY.md`, `AUDIT_EXECUTION_LOG.md` |
-| `reference/nuxt4-cms/` | **Snapshot, read-only** | Full documentation of the foundation repository: architecture, API reference, auth, environment, deployment, PWA, blueprint `00`…`06`, all module docs, its `AGENTS.md` | [`reference/README.md`](reference/README.md) records provenance and how to refresh |
+| `audit/` | **Authoritative** | `MASTER.md`, `NUXT_STATE_AUDIT.md`, `TM_ADMIN_STATE_AUDIT.md`, `DIRECTION_COMPARISON.md`, `OWNER_DECISIONS.md`, `API_INVENTORY.md`, `DATABASE_AUDIT.md`, `API_SECURITY_AUDIT.md`, `AUDIT_EXECUTION_LOG.md` |
+| `reference/nuxt4-cms/` | **Snapshot, read-only** | Full documentation of the reference repository (`nuxt4-cms`): architecture, API reference, auth, environment, deployment, PWA, blueprint `00`…`06`, all module docs, its `AGENTS.md` | [`reference/README.md`](reference/README.md) records provenance and how to refresh |
 | `architecture/UI_ARCHITECTURE_GUIDE.md` | **Authoritative for `tm-admin`** | Component inventory, `GridList`, desktop/mobile context menus, tokens |
 | `api/` | Historical | `public-api-contract.md`, `service-api-contract.md` |
 | `integration/` | Authoritative | `app-managed-providers.md`, `tm-platform-packages.md` |
@@ -29,16 +29,18 @@
 | `deployment/` | Authoritative | `tenant-deployment.md` |
 | `migration/` | **Out of sync with source** | `00`…`06` migration inventory; see `audit/MASTER.md` §4 for each discrepancy |
 | `start/` | Historical | `00`…`02` implementation plan written before the direction comparison |
-| `TM-ADMIN-PHASE-0-AI-EXECUTION-BRIEF.md` | **Superseded** | Original Phase 0 assignment. It assumes a Next.js build-out of `tm-admin`, which `D0 = A` reversed, and asks for documents that now exist under other names. Keep as history; do not follow it without checking `audit/MASTER.md` first |
+| `TM-ADMIN-PHASE-0-AI-EXECUTION-BRIEF.md` | Historical | Original Phase 0 assignment for a Next.js build-out of this repository. The direction now matches it again (`D0 = B`), but its deliverable list is out of date and some documents it asks for exist under other names. Use `audit/MASTER.md` §3 and §8 as the active plan |
 
 ## 3. Direction in one paragraph
 
-`nuxt4-cms` (Nuxt 4 + Nitro + MongoDB) is TM-Admin and the system of record.
-This repository, `tm-admin` (Next.js 15 + React 19), is a read-only donor: only
-the four artifacts listed in `audit/DIRECTION_COMPARISON.md` §5 are candidates
-to port. Port work into `tm-admin` is frozen; feature work happens in
-`nuxt4-cms`. `audit/` remains the home of the shared audit set because both
-repositories reference it.
+This repository, `tm-admin` (Next.js 15 + React 19), is TM-Admin and the
+working repository: all feature, schema and API work happens here (`D0 = B`,
+decided 2026-12-06). `nuxt4-cms` (Nuxt 4 + Nitro + MongoDB) is a **read-only
+reference source** (`D6 = A`): its code and documentation are read for domain
+rules, module behaviour, and the models and services this repository lacks, and
+nothing in it is edited. `audit/DIRECTION_COMPARISON.md` §2–§4 keep the measured
+comparison, §5 lists what is ported on demand, and §6 is the 2026-12-05
+recommendation that the decision overrode.
 
 ## 4. Portability rules for these documents
 

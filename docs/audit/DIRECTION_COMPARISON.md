@@ -1,21 +1,23 @@
 # Direction Comparison — Nuxt-first vs Next-first
 
-> Decision input for `OWNER_DECISIONS.md` D0
+> Evidence base and decision record for `OWNER_DECISIONS.md` D0
 > Baseline: `nuxt4-cms` `fabe4aa`, `tm-admin` `f972cf2`
-> Date: 2026-12-05
+> Measurements dated 2026-12-05; decision revised 2026-12-06
 > Both repositories were measured, not assumed. No application was run in either repository.
+
+**Decision record:** the owner chose **Next-first (`D0 = B`)** on 2026-12-06, together with `D6 = A` (keep `nuxt4-cms` as a read-only reference). §6 below is the 2026-12-05 recommendation, which that decision overrode; §2–§4 are unaffected measurements and remain the evidence of record.
 
 ## 1. The two directions
 
-**Nuxt-first** — `nuxt4-cms` remains TM-Admin. The Next.js repository `D:\Applications\tm-admin` is not a target for parity work; it is a donor of specific designs. TM-Site is built separately as a BFF consuming versioned public APIs, as described in `docs/ARCHITECTURE_CONSOLIDATION_TM_ADMIN_SITE.md` §3–§7. Chosen by the owner on 2026-12-05 (`D0 = A`).
+**Nuxt-first** — `nuxt4-cms` remains TM-Admin. The Next.js repository `tm-admin` is not a target for parity work; it is a donor of specific designs. TM-Site is built separately as a BFF consuming versioned public APIs, as described in `nuxt4-cms/docs/ARCHITECTURE_CONSOLIDATION_TM_ADMIN_SITE.md` §3–§7. This was the 2026-12-05 choice (`D0 = A`), **superseded on 2026-12-06**.
 
-**Next-first** — `tm-admin` (Next.js 15 App Router) becomes TM-Admin, and `nuxt4-cms` is ported into it phase by phase, as described in `docs/blueprint/00-MASTER-BLUEPRINT-INDEX.md` §4.
+**Next-first — decided** — `tm-admin` (Next.js 15 App Router) is TM-Admin, and `nuxt4-cms` is a read-only reference source whose models, services and behaviour are ported into it per module, as described in the snapshot's `blueprint/00-MASTER-BLUEPRINT-INDEX.md` §4. Chosen by the owner on 2026-12-06 (`D0 = B`, with `D6 = A`).
 
 The two directions are mutually exclusive for planning purposes: they define different products as the system of record.
 
 ## 2. Measured comparison
 
-| Dimension | `nuxt4-cms` (Nuxt-first foundation) | `tm-admin` (Next-first target) | Evidence |
+| Dimension | `nuxt4-cms` (read-only reference) | `tm-admin` (working repository) | Evidence |
 |---|---|---|---|
 | API handlers | **369** | **99** route handlers (81 non-`v1`, 18 `v1`) | `find` + `wc -l` in both repos |
 | Models | **44** (+`Schemas.ts`) | **32** | `ls server/models/*.ts` |
@@ -46,7 +48,7 @@ Present in `tm-admin`, absent from `nuxt4-cms` (7 models):
 
 `ProviderConfig` (AES-256-GCM secret storage with provider catalogue), `RevokedSession` (denylist), `Promotion`, `Inquiry`, `Language`, `StaticPage`, `StockMovement` (ledger-style movement log), plus the `v1/openapi` document and the client/server boundary checker script.
 
-Two asymmetries are design-level rather than model-level and are the strongest donor assets in `tm-admin`:
+Two asymmetries are design-level rather than model-level, and they are the strongest assets this repository already holds:
 
 1. `app/api/v1/openapi` + allowlisted `v1/public/*` DTOs — a starting point for the TM-Site contract required by Phase 3 of the consolidation plan.
 2. `scripts/check-client-boundary.mjs` — an automated architectural boundary gate that `nuxt4-cms` lacks entirely; it is small and portable.
@@ -63,36 +65,47 @@ Two asymmetries are design-level rather than model-level and are the strongest d
 
 The Next-first cost is dominated by porting 307 admin handlers and 19 models, and by keeping two implementations aligned. That estimate is `Inferred`; no per-handler analysis was done.
 
-## 5. What Nuxt-first should still borrow from `tm-admin`
+## 5. What the decided direction keeps, and what it ports
 
-Adopting Nuxt-first does not discard the Next.js work. Four artifacts are worth porting on their own merit:
+`D0 = B` means the four artifacts below are already in the working repository. This section is now an inventory, not a port list:
 
 1. `app/api/v1/openapi/route.ts` — machine-readable contract seed for `docs/TM_SITE_API_CONTRACT.md`.
 2. The allowlist DTO pattern in `app/api/v1/public/*` — model for `public` serializers that cannot accidentally leak cost, margin, supplier, or internal notes.
-3. `ProviderConfig` AES-256-GCM encryption design — compare with `Connect` + `CONFIG_ENCRYPTION_KEY` before consolidating.
-4. `scripts/check-client-boundary.mjs` — cheap, repo-local architectural gate.
+3. `ProviderConfig` AES-256-GCM encryption design — compare with `Connect` + `CONFIG_ENCRYPTION_KEY` in `nuxt4-cms` before consolidating either.
+4. `scripts/check-client-boundary.mjs` — cheap, repo-local architectural gate; `nuxt4-cms` has no equivalent.
 
-## 6. Recommendation
+What this direction must port from `nuxt4-cms`, one module at a time (`Inferred` sequencing, for the owner to schedule):
 
-**Nuxt-first**, conditional on the quality gate being repaired first.
+1. Inventory truth: `Inventory` + `InventoryTransaction` + `ItemSerial` replace in-memory recomputation from `StockMovement`.
+2. Code sequences: the atomic `Counter` collection replaces ad-hoc timestamps and random suffixes.
+3. Session and passkey surface: `UserSession` + `WebAuthnCredential`, plus TOTP via `otplib`.
+4. Authorization: `SystemRoute` as a dynamic route/permission registry, and fail-closed handling for unknown paths — the inverse of this repository's per-route opt-in.
+5. Content: `Attribute`, `Option`, `Keywords`, nested `Menu`, `DocumentTemplate`.
+6. Commerce and operations: `Cart`, `Payment`, `PaymentTransaction`, `SalaryConfig`, `NotificationTask`, `SystemData`, `Connect`.
 
-Reasons, in order of weight:
+Each port is a rewrite against this repository's `server/models` and route handlers, not a file move: there is no service layer to copy into.
+
+## 6. Recommendation recorded 2026-12-05 — not adopted
+
+The 2026-12-05 recommendation was **Nuxt-first**, conditional on the quality gate being repaired first. The owner chose Next-first on 2026-12-06 (`D0 = B`), so this section is kept as the reasoning the decision overrode, not as current guidance.
+
+Reasons that were weighed, in order:
 
 1. The consolidation plan's own premise is "do not rewrite the project" (§1) and "keep `nuxt4-cms` as the foundation of TM-Admin". Next-first contradicts the newest owner-endorsed architecture document.
-2. Measured surface: 369 handlers, 44 models, 29 services versus 99 handlers, 32 models, 0 services. The donor has no service layer, so porting is not a file move; it is a rewrite of business logic.
-3. Nineteen models exist only on the Nuxt side, including the ones that make inventory, sessions, passkeys, and document templates correct. Nine donor models have never been written to, so parity there is nominal.
-4. The donor's only measurable quality advantage is static: typecheck and lint pass. That advantage is recoverable in `nuxt4-cms` at the cost of one focused cleanup, and it is not worth a multi-month port.
+2. Measured surface: 369 handlers, 44 models, 29 services versus 99 handlers, 32 models, 0 services. This repository has no service layer, so porting is not a file move; it is a rewrite of business logic.
+3. Nineteen models exist only on the Nuxt side, including the ones that make inventory, sessions, passkeys, and document templates correct. Seven models exist only here, so parity either way is partial.
+4. This repository's only measurable quality advantage is static: typecheck, lint and the boundary check pass. That advantage was recoverable in `nuxt4-cms` at the cost of one focused cleanup.
 
-Conditions attached to this recommendation:
+Conditions that recommendation attached, which the decided direction inherits as risks:
 
-- `N-01` and `N-02` must be fixed and gated in CI before A1 begins; otherwise the chosen foundation ships red.
-- Porting any module into `tm-admin` is frozen. Only the four donor artifacts in §5 may be copied, each with its own review.
-- `N-04` (development seed bypass) and `N-05` (unauthenticated-by-omission) must be addressed in A1, not deferred to hardening.
+- The `nuxt4-cms` gate (`N-01`, `N-02`) was repaired anyway, and stays green so the reference remains readable.
+- Parity is scheduled per module, not assumed: §5 lists the 19 models and the flows around them.
+- `N-04` (development seed bypass) and `N-05` (unauthenticated-by-omission) describe the reference's auth model; do not copy that model into `tm-admin`. This repository guards per route and fails closed per route, which is the stronger starting point.
 
-## 7. Triggers that would reverse this recommendation
+## 7. Triggers that would reopen this decision
 
-Re-evaluate if any of the following becomes true (`Inferred`, for the owner to watch):
+Re-evaluate `D0 = B` if any of the following becomes true (`Inferred`, for the owner to watch):
 
 1. `nuxt4-cms` accumulates a handler-level authorization model that the team cannot maintain, while `tm-admin` reaches functional parity.
 2. Nuxt 4 runtime or Nitro becomes unsupportable for the deployment target, and a framework migration is mandated independently of this plan.
-3. The owner decides TM-Admin must be a React/Next-only codebase for staffing or ecosystem reasons. This is a business constraint, not a technical finding, and would override the analysis above.
+3. The owner decides TM-Admin must be a React/Next-only codebase for staffing or ecosystem reasons. This is a business constraint, not a technical finding, and would override the analysis above. **This is what happened:** the owner chose Next-first on 2026-12-06 (`D0 = B`), and `nuxt4-cms` became a read-only reference (`D6 = A`).

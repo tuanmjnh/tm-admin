@@ -9,8 +9,9 @@
 - **Rationale**: Aligns with Spec §6.10 so TM-Site can consume public company identity independently of internal runtime settings.
 
 ## ADR-03: Account-Based Routing & Memory-Only Bearer Sessions
-- **Decision**: Unified sign-in at `/login` routes users automatically by role (`admin`/`staff` → `/`, `customer` → `/portal`, `supplier` → `/supplier`). Custom session Bearer tokens are kept strictly in React memory with server-side `jti` revocation and `/api/auth/refresh` rotation, alongside the server-only TM-Hub SSO adapter (`/api/auth/hub-callback`).
-- **Rationale**: Prevents token theft via browser storage, ensures fail-closed behavior when TM-Hub is unconfigured/unavailable, and removes static portal shortcuts from the Admin sidebar.
+> **Superseded in part (2026-12-06).** There is no TM-Hub SSO adapter and no `/api/auth/hub-callback` route: authentication is standalone (scrypt + HMAC session over MongoDB `accounts`). The routing half of this decision still holds. See `../audit/API_SECURITY_AUDIT.md` §2 for the implemented behaviour.
+- **Decision**: Unified sign-in at `/login` routes users automatically by role (`admin`/`staff` → `/`, `customer` → `/portal`, `supplier` → `/supplier`). Custom session tokens are kept strictly in React memory with server-side `jti` revocation and `/api/auth/refresh` rotation. A `httpOnly` session cookie (`tm_admin_session`) is also set, so the "memory-only" wording describes the client storage rule, not the transport.
+- **Rationale**: Prevents token theft via browser storage, keeps the auth boundary fail-closed without any external identity provider, and removes static portal shortcuts from the Admin sidebar.
 
 ## ADR-04: Public vs. Authenticated Service API Separation
 - **Decision**: Split external integration APIs into public read-only `/api/v1/public/*` (gated by `publishToWebsite` + rate limiting) and authenticated `/api/v1/service/*` (`summary`, `catalog`, `orders` requiring `X-Service-Key` or an `admin` Bearer session).
@@ -25,5 +26,6 @@
 - **Rationale**: Prevents race-condition negative stock, duplicate POS checkouts, double-settled supplier payables, unsafe HTML persistence, and accounting drift between Commerce, Inventory, Purchasing, Promotions, and Finance modules.
 
 ## ADR-07: Server-Side Workspace RBAC & Memory-Only Client Auth Propagation
-- **Decision**: Enforced `requireWorkspacePermission(req, module, action, requestId)` across 100% of Admin Workspace API routes and routed all client admin `/api/*` requests through `lib/apiClient.ts` (`apiFetch`), which attaches the active Bearer token solely from in-memory state synced with `AuthProvider`.
-- **Rationale**: Guarantees fail-closed `401`/`403` module-and-action access control in production (as soon as an administrator is claimed or `ADMIN_PASSCODE` / TM-Hub SSO / `ENFORCE_WORKSPACE_AUTH=true` is configured), always rejects forged or low-privilege Bearer tokens even during first-run setup preview, and eliminates browser-storage token exposure.
+> **Superseded in part (2026-12-06).** `ADMIN_PASSCODE`, TM-Hub SSO and `ENFORCE_WORKSPACE_AUTH` do not exist; `isWorkspaceAuthEnforced()` returns `true` unconditionally, so there is no "first-run setup preview" and no configuration switch. `requireWorkspacePermission` guards 68 of the 99 route handlers (121 call sites), not 100% of routes: the unguarded ones are public, health, media, webhook, service-key or portal routes. See `../audit/API_SECURITY_AUDIT.md` §3.3.
+- **Decision**: Enforced `requireWorkspacePermission(req, module, action, requestId)` on every Admin Workspace API route and routed all client admin `/api/*` requests through `lib/apiClient.ts` (`apiFetch`), which attaches the active Bearer token from in-memory state synced with `AuthProvider`.
+- **Rationale**: Guarantees fail-closed `401`/`403` module-and-action access control, always rejects forged or low-privilege tokens, and eliminates browser-storage token exposure.
