@@ -17,6 +17,8 @@ export interface AuditLogDoc {
   action: string;
   summary: string;
   actor: string;
+  actorId?: string;
+  requestId?: string;
   targetCode: string;
   severity: AuditSeverity;
   createdAt: Date;
@@ -32,7 +34,9 @@ const auditLogSchema = new Schema<AuditLogDoc>(
     },
     action: { type: String, required: true, trim: true },
     summary: { type: String, required: true, trim: true },
-    actor: { type: String, default: 'Minh Tuấn', trim: true },
+    actor: { type: String, default: 'System', trim: true },
+    actorId: { type: String, default: '', trim: true, index: true },
+    requestId: { type: String, default: '', trim: true },
     targetCode: { type: String, default: '', trim: true },
     severity: {
       type: String,
@@ -48,6 +52,7 @@ const auditLogSchema = new Schema<AuditLogDoc>(
 
 auditLogSchema.index({ createdAt: -1 });
 auditLogSchema.index({ module: 1, createdAt: -1 });
+auditLogSchema.index({ actorId: 1, createdAt: -1 });
 
 export function getAuditLogModel(conn: Connection): Model<AuditLogDoc> {
   return (
@@ -143,6 +148,8 @@ export function serializeAuditLog(
     action,
     summary,
     actor: normalizeAuditActor(raw.actor),
+    actorId: typeof raw.actorId === 'string' ? raw.actorId : '',
+    requestId: typeof raw.requestId === 'string' ? raw.requestId : '',
     targetCode,
     severity,
     createdAt: timestamp,

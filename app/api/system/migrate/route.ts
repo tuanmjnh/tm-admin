@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getMongoConnection } from '@/server/db/mongodb';
@@ -6,8 +7,9 @@ import {
   runSenTuanMigration,
   type MigrationDomainKey,
 } from '@/server/db/senTuanMigration';
-import { getAuditLogModel } from '@/server/models/AuditLog';
-import { requirePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
+import { getSchemaMigrationModel } from '@/server/models/SchemaMigration';
+import { requireAdminUser } from '@/server/auth/guard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { checkRateLimit } from '@/server/security/rateLimit';
 
@@ -37,10 +39,8 @@ export async function GET(req: NextRequest) {
   const requestId = getRequestId(req);
   const baseHeaders = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
 
-  const auth = await requirePermission(req, 'settings', 'view');
+  const auth = await requireAdminUser(req, requestId);
   if (!auth.ok) {
-    auth.response.headers.set('X-Request-Id', requestId);
-    auth.response.headers.set('Cache-Control', 'no-store');
     return auth.response;
   }
 
@@ -53,8 +53,29 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const report = await runSenTuanMigration(conn, { mode: 'dry_run' });
-    return NextResponse.json({ connected: true, report }, { headers: baseHeaders });
+    const SchemaMigration = getSchemaMigrationModel(conn);
+    const [report, ledger] = await Promise.all([
+      runSenTuanMigration(conn, { mode: 'dry_run' }),
+      SchemaMigration.find({}).sort({ appliedAt: -1 }).limit(25).lean(),
+    ]);
+    return NextResponse.json(
+      {
+        connected: true,
+        report,
+        ledger: ledger.map((row) => ({
+          name: row.name,
+          checksum: row.checksum,
+          domains: row.domains,
+          appliedBy: row.appliedBy,
+          appliedById: row.appliedById,
+          insertedCount: row.insertedCount,
+          enrichedCount: row.enrichedCount,
+          summary: row.summary,
+          appliedAt: row.appliedAt ? new Date(row.appliedAt).toISOString() : null,
+        })),
+      },
+      { headers: baseHeaders }
+    );
   } catch (err) {
     logServerEvent('error', 'system.migrate.audit_failed', requestId, {
       error: err instanceof Error ? err.message : 'unknown',
@@ -82,10 +103,8 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const auth = await requirePermission(req, 'settings', 'edit');
+  const auth = await requireAdminUser(req, requestId);
   if (!auth.ok) {
-    auth.response.headers.set('X-Request-Id', requestId);
-    auth.response.headers.set('Cache-Control', 'no-store');
     return auth.response;
   }
 
@@ -126,23 +145,57 @@ export async function POST(req: NextRequest) {
       domains,
     });
 
+    let ledgerEntry: { name: string; checksum: string; appliedAt: string } | null = null;
     if (parsed.data.mode === 'apply') {
+      const appliedAt = new Date();
+      const checksum = crypto
+        .createHash('sha256')
+        .update(
+          JSON.stringify({
+            domains: report.selectedDomains,
+            inserted: report.totals.inserted,
+            enriched: report.totals.enriched,
+          })
+        )
+        .digest('hex');
+      const migrationName = `sen-tuan:${report.selectedDomains.join('+')}:${appliedAt.toISOString()}`;
+      const summary = `Applied legacy migration (inserted=${report.totals.inserted}, enriched=${report.totals.enriched}, domains=${report.selectedDomains.join(',')})`;
+
       try {
-        const AuditLog = getAuditLogModel(conn);
-        await AuditLog.create({
-          actor: auth.user.displayName,
-          module: 'settings',
-          action: 'legacy_migration_apply',
-          targetCode: 'MIG-SENTUAN',
-          summary: `Applied legacy migration (inserted=${report.totals.inserted}, enriched=${report.totals.enriched}, domains=${report.selectedDomains.join(',')})`,
-          severity: 'warning',
+        const SchemaMigration = getSchemaMigrationModel(conn);
+        await SchemaMigration.create({
+          name: migrationName,
+          checksum,
+          domains: report.selectedDomains,
+          appliedBy: auth.user.displayName || auth.user.email,
+          appliedById: auth.user.id,
+          insertedCount: report.totals.inserted,
+          enrichedCount: report.totals.enriched,
+          summary,
+          appliedAt,
         });
-      } catch {
-        // Non-blocking audit log
+        ledgerEntry = { name: migrationName, checksum, appliedAt: appliedAt.toISOString() };
+      } catch (ledgerErr) {
+        logServerEvent('warn', 'system.migrate.ledger_write_failed', requestId, {
+          error: ledgerErr instanceof Error ? ledgerErr.message : 'unknown',
+        });
       }
+
+      await recordAuditLog(conn, {
+        user: auth.user,
+        module: 'settings',
+        action: 'legacy_migration_apply',
+        targetCode: 'MIG-SENTUAN',
+        summary,
+        severity: 'warning',
+        requestId,
+      });
     }
 
-    return NextResponse.json({ connected: true, ok: true, report }, { headers: baseHeaders });
+    return NextResponse.json(
+      { connected: true, ok: true, report, ledgerEntry },
+      { headers: baseHeaders }
+    );
   } catch (err) {
     logServerEvent('error', 'system.migrate.run_failed', requestId, {
       error: err instanceof Error ? err.message : 'unknown',

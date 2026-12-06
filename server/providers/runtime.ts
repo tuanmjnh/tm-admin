@@ -73,7 +73,30 @@ const globalForProviderKey = globalThis as unknown as {
   __tmProviderEphemeralKey?: Buffer;
 };
 
-function deriveEncryptionKey(): Buffer {
+const MIN_DEDICATED_PROVIDER_KEY_LENGTH = 16;
+
+function deriveV2KeyFromMaterial(material: string): Buffer {
+  return crypto
+    .createHash('sha256')
+    .update(`tm-admin:provider-secret:v2:${material}`)
+    .digest();
+}
+
+function deriveV1KeyFromMaterial(material: string): Buffer {
+  return crypto.createHash('sha256').update(material).digest();
+}
+
+function getDedicatedProviderKeyMaterial(): string {
+  const key = process.env.TM_PROVIDER_SECRET_KEY?.trim() || '';
+  return key.length >= MIN_DEDICATED_PROVIDER_KEY_LENGTH ? key : '';
+}
+
+function getPreviousProviderKeyMaterial(): string {
+  const key = process.env.TM_PROVIDER_SECRET_KEY_PREVIOUS?.trim() || '';
+  return key.length >= MIN_DEDICATED_PROVIDER_KEY_LENGTH ? key : '';
+}
+
+function deriveLegacyV1EncryptionKey(): Buffer {
   const material =
     process.env.TM_PROVIDER_SECRET_KEY?.trim() ||
     process.env.AUTH_SESSION_SECRET?.trim() ||
@@ -81,7 +104,7 @@ function deriveEncryptionKey(): Buffer {
     process.env.MONGODB_URI?.trim() ||
     (process.env.NODE_ENV !== 'production' ? `tm-admin-dev-keystore:${process.cwd()}` : '');
   if (material && material.length >= 8) {
-    return crypto.createHash('sha256').update(material).digest();
+    return deriveV1KeyFromMaterial(material);
   }
   if (!globalForProviderKey.__tmProviderEphemeralKey) {
     globalForProviderKey.__tmProviderEphemeralKey = crypto.randomBytes(32);
@@ -89,30 +112,126 @@ function deriveEncryptionKey(): Buffer {
   return globalForProviderKey.__tmProviderEphemeralKey;
 }
 
-export function encryptProviderSecret(plain: string): string {
+function aesGcmEncryptWithKey(version: 'v1' | 'v2', plain: string, key: Buffer): string {
   const iv = crypto.randomBytes(12);
-  const key = deriveEncryptionKey();
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
   const encrypted = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
   const tag = cipher.getAuthTag();
-  return `v1:${iv.toString('hex')}:${tag.toString('hex')}:${encrypted.toString('hex')}`;
+  return `${version}:${iv.toString('hex')}:${tag.toString('hex')}:${encrypted.toString('hex')}`;
 }
 
-export function decryptProviderSecret(payload: string): string {
-  if (!payload || !payload.startsWith('v1:')) return '';
-  const parts = payload.split(':');
-  if (parts.length !== 4) return '';
+function aesGcmDecryptWithKey(parts: string[], key: Buffer): string | null {
   try {
     const iv = Buffer.from(parts[1], 'hex');
     const tag = Buffer.from(parts[2], 'hex');
     const encrypted = Buffer.from(parts[3], 'hex');
-    const key = deriveEncryptionKey();
     const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
     decipher.setAuthTag(tag);
     return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString('utf8');
   } catch {
+    return null;
+  }
+}
+
+export function getProviderCiphertextVersion(payload: string): 'v1' | 'v2' | 'unknown' {
+  if (payload.startsWith('v2:')) return 'v2';
+  if (payload.startsWith('v1:')) return 'v1';
+  return 'unknown';
+}
+
+/**
+ * Encrypts a provider secret using AES-256-GCM.
+ * Uses versioned `v2:` domain-separated derivation when `TM_PROVIDER_SECRET_KEY` (>= 16 chars)
+ * is configured, falling back to `v1:` for legacy/dev environments.
+ */
+export function encryptProviderSecret(plain: string): string {
+  const dedicated = getDedicatedProviderKeyMaterial();
+  if (dedicated) {
+    return aesGcmEncryptWithKey('v2', plain, deriveV2KeyFromMaterial(dedicated));
+  }
+  return aesGcmEncryptWithKey('v1', plain, deriveLegacyV1EncryptionKey());
+}
+
+/**
+ * Decrypts `v2:` and `v1:` provider ciphertexts, trying active and previous keys
+ * (`TM_PROVIDER_SECRET_KEY_PREVIOUS`) so key rotation works without downtime (S-06).
+ */
+export function decryptProviderSecret(payload: string): string {
+  if (!payload) return '';
+  const parts = payload.split(':');
+  if (parts.length !== 4) return '';
+  const version = parts[0];
+
+  const candidateKeys: Buffer[] = [];
+  const dedicated = getDedicatedProviderKeyMaterial();
+  const previous = getPreviousProviderKeyMaterial();
+
+  if (version === 'v2') {
+    if (dedicated) candidateKeys.push(deriveV2KeyFromMaterial(dedicated));
+    if (previous) candidateKeys.push(deriveV2KeyFromMaterial(previous));
+  } else if (version === 'v1') {
+    candidateKeys.push(deriveLegacyV1EncryptionKey());
+    if (previous) candidateKeys.push(deriveV1KeyFromMaterial(previous));
+    // Also try fallback env materials individually if TM_PROVIDER_SECRET_KEY was newly added
+    for (const fallback of [
+      process.env.AUTH_SESSION_SECRET?.trim(),
+      process.env.TM_ADMIN_SERVICE_KEY?.trim(),
+      process.env.MONGODB_URI?.trim(),
+      process.env.NODE_ENV !== 'production' ? `tm-admin-dev-keystore:${process.cwd()}` : '',
+    ]) {
+      if (fallback && fallback.length >= 8) {
+        candidateKeys.push(deriveV1KeyFromMaterial(fallback));
+      }
+    }
+  } else {
     return '';
   }
+
+  for (const key of candidateKeys) {
+    const decrypted = aesGcmDecryptWithKey(parts, key);
+    if (decrypted !== null) return decrypted;
+  }
+  return '';
+}
+
+/**
+ * Re-encrypts a `v1:` or previous-key `v2:` ciphertext under the active `TM_PROVIDER_SECRET_KEY` (`v2:`).
+ * Throws if `TM_PROVIDER_SECRET_KEY` is missing or shorter than 16 characters.
+ */
+export function reencryptProviderCiphertext(payload: string): {
+  rotated: boolean;
+  payload: string;
+  fromVersion: 'v1' | 'v2' | 'unknown';
+  toVersion: 'v2';
+} {
+  const dedicated = getDedicatedProviderKeyMaterial();
+  if (!dedicated) {
+    throw new Error(
+      `TM_PROVIDER_SECRET_KEY (>= ${MIN_DEDICATED_PROVIDER_KEY_LENGTH} chars) is required for v2 key rotation.`
+    );
+  }
+  const fromVersion = getProviderCiphertextVersion(payload);
+  const activeV2Key = deriveV2KeyFromMaterial(dedicated);
+
+  // Already encrypted with the current active v2 key?
+  if (fromVersion === 'v2') {
+    const parts = payload.split(':');
+    if (parts.length === 4 && aesGcmDecryptWithKey(parts, activeV2Key) !== null) {
+      return { rotated: false, payload, fromVersion: 'v2', toVersion: 'v2' };
+    }
+  }
+
+  const plain = decryptProviderSecret(payload);
+  if (!plain) {
+    throw new Error('Unable to decrypt existing ciphertext with active or previous provider keys.');
+  }
+
+  return {
+    rotated: true,
+    payload: aesGcmEncryptWithKey('v2', plain, activeV2Key),
+    fromVersion,
+    toVersion: 'v2',
+  };
 }
 
 export function maskSecretValue(value: string): string {

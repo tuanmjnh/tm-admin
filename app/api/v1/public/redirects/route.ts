@@ -1,9 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { normalizeRedirectFromPath } from '@tuanmjnh/tm-core';
+import type {
+  PublicRedirectListResponse,
+  PublicRedirectLookupResponse,
+} from '@tuanmjnh/tm-admin-contracts/public/v1';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { loadCompatSystemConfig } from '@/server/db/legacyCompat';
 import {
   getContentRedirectModel,
-  normalizeRedirectFromPath,
   serializeContentRedirect,
 } from '@/server/models/ContentRedirect';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
@@ -97,47 +101,45 @@ export async function GET(req: NextRequest) {
         match = prefixMatches[0];
       }
 
-      return NextResponse.json(
-        {
-          matched: Boolean(match),
-          path: normalized,
-          redirect: match
-            ? {
-                fromPath: match.fromPath,
-                toPath: match.toPath,
-                statusCode: match.statusCode,
-                matchType: match.matchType,
-              }
-            : null,
-        },
-        {
-          headers: {
-            ...corsHeaders,
-            'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=300',
-            'X-Request-Id': requestId,
-          },
-        }
-      );
-    }
+      const lookupPayload: PublicRedirectLookupResponse = {
+        matched: Boolean(match),
+        path: normalized,
+        redirect: match
+          ? {
+              fromPath: match.fromPath,
+              toPath: match.toPath,
+              statusCode: match.statusCode,
+              matchType: match.matchType,
+            }
+          : null,
+      };
 
-    return NextResponse.json(
-      {
-        total: activeItems.length,
-        items: activeItems.map((item) => ({
-          fromPath: item.fromPath,
-          toPath: item.toPath,
-          statusCode: item.statusCode,
-          matchType: item.matchType,
-        })),
-      },
-      {
+      return NextResponse.json(lookupPayload, {
         headers: {
           ...corsHeaders,
-          'Cache-Control': 'public, s-maxage=120, stale-while-revalidate=600',
+          'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=300',
           'X-Request-Id': requestId,
         },
-      }
-    );
+      });
+    }
+
+    const listPayload: PublicRedirectListResponse = {
+      total: activeItems.length,
+      items: activeItems.map((item) => ({
+        fromPath: item.fromPath,
+        toPath: item.toPath,
+        statusCode: item.statusCode,
+        matchType: item.matchType,
+      })),
+    };
+
+    return NextResponse.json(listPayload, {
+      headers: {
+        ...corsHeaders,
+        'Cache-Control': 'public, s-maxage=120, stale-while-revalidate=600',
+        'X-Request-Id': requestId,
+      },
+    });
   } catch (err) {
     logServerEvent('error', 'public.redirects.get_failed', requestId, {
       error: err instanceof Error ? err.message : 'unknown',

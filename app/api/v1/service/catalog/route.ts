@@ -1,4 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { clampPagination } from '@tuanmjnh/tm-core';
+import { PUBLIC_API_CONTRACT_VERSION } from '@tuanmjnh/tm-admin-contracts/common';
+import type { ServiceCatalogResponse } from '@tuanmjnh/tm-admin-contracts/service/v1';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { mapToRecord } from '@/server/models/Post';
 import { getProductModel, type ProductDoc } from '@/server/models/Product';
@@ -54,8 +57,12 @@ export async function GET(req: NextRequest) {
   }
 
   const params = req.nextUrl.searchParams;
-  const page = Math.max(1, Number.parseInt(params.get('page') ?? '1', 10) || 1);
-  const limit = Math.min(100, Math.max(1, Number.parseInt(params.get('limit') ?? '50', 10) || 50));
+  const { page, limit, skip } = clampPagination({
+    page: params.get('page'),
+    limit: params.get('limit'),
+    defaultLimit: 50,
+    maxLimit: 100,
+  });
   const rawStatus = (params.get('status') ?? '').trim();
   const rawSort = (params.get('sort') ?? 'updated_desc').trim();
 
@@ -70,42 +77,43 @@ export async function GET(req: NextRequest) {
     const [docs, total] = await Promise.all([
       Product.find(query)
         .sort(sortSpec)
-        .skip((page - 1) * limit)
+        .skip(skip)
         .limit(limit)
         .lean(),
       Product.countDocuments(query),
     ]);
 
-    return NextResponse.json(
-      {
-        version: 'v1',
-        page,
-        limit,
-        total,
-        items: docs.map((d) => {
-          const doc = d as unknown as ProductDoc & {
-            _id: { toString: () => string };
-            updatedAt?: Date;
-          };
-          return {
-            id: doc._id.toString(),
-            sku: doc.sku,
-            name: mapToRecord(doc.name),
-            slug: mapToRecord(doc.slug),
-            description: mapToRecord(doc.description),
-            categoryId: doc.categoryId,
-            categoryName: doc.categoryName,
-            price: doc.price,
-            compareAtPrice: doc.compareAtPrice,
-            stock: doc.stock,
-            lowStockThreshold: doc.lowStockThreshold,
-            status: doc.status,
-            updatedAt: doc.updatedAt ? new Date(doc.updatedAt).toISOString() : null,
-          };
-        }),
-      },
-      { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
-    );
+    const payload: ServiceCatalogResponse = {
+      version: PUBLIC_API_CONTRACT_VERSION,
+      page,
+      limit,
+      total,
+      items: docs.map((d) => {
+        const doc = d as unknown as ProductDoc & {
+          _id: { toString: () => string };
+          updatedAt?: Date;
+        };
+        return {
+          id: doc._id.toString(),
+          sku: doc.sku,
+          name: mapToRecord(doc.name),
+          slug: mapToRecord(doc.slug),
+          description: mapToRecord(doc.description),
+          categoryId: doc.categoryId,
+          categoryName: doc.categoryName,
+          price: doc.price,
+          compareAtPrice: doc.compareAtPrice,
+          stock: doc.stock,
+          lowStockThreshold: doc.lowStockThreshold,
+          status: doc.status,
+          updatedAt: doc.updatedAt ? new Date(doc.updatedAt).toISOString() : null,
+        };
+      }),
+    };
+
+    return NextResponse.json(payload, {
+      headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId },
+    });
   } catch (err) {
     logServerEvent('error', 'service.catalog_failed', requestId, {
       reason: err instanceof Error ? err.message : 'unknown',

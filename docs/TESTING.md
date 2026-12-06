@@ -1,118 +1,88 @@
 # Testing and Verification
 
 > Scope: what can be checked today in `tm-admin`, how to run it, what it proves, and what it does not.
-> Basis: `package.json`, `scripts/check-client-boundary.mjs`, `scripts/verify-core.mjs`, repository file listing, read on 2026-12-06 at `tm-admin` `9f1ca8e`.
+> Basis: `package.json`, `scripts/check-client-boundary.mjs`, `scripts/test-unit.mjs`, `scripts/verify-core.mjs`, `.github/workflows/ci.yml`, updated 2026-12-06 (Phase A5, Entry 016).
 > Related: [`deployment/RUNBOOK.md`](./deployment/RUNBOOK.md), [`audit/MASTER.md`](./audit/MASTER.md) §8, [`ENVIRONMENT.md`](./ENVIRONMENT.md).
 
 ## 1. Current state
 
 | Layer | Exists | Status |
 |---|---|---|
-| Static gate: `tsc --noEmit`, `eslint .`, client/server boundary | Yes | **Verified** — exit 0 on 2026-12-06 (111 files scanned, 0 boundary violations) |
-| Live smoke test: `scripts/verify-core.mjs` (25 `node:test` cases) | Yes | **Not tested** — requires a running server; it has never been reported green in this repository |
-| Unit tests for models, policies, validators | No | Missing (`F-05`) |
-| Integration tests against a real MongoDB | No | Missing |
-| End-to-end/UI tests (Playwright, etc.) | No | Missing |
-| CI workflow | No `.github/` in `tm-admin` | Missing |
-
-So the only guarantees today are: the code type-checks, lint is clean, no client module imports server-only code, and the smoke script's assertions describe intended behaviour. Nothing has been executed against a live instance in A1.
+| Static gate: `tsc --noEmit`, `eslint .`, client/server boundary | Yes | **Verified** — exit 0 (113 client files scanned, 0 boundary violations; ESLint also enforced during `next build`) |
+| Standalone offline unit & security test suite: `pnpm test` (`scripts/test-unit.mjs`) | Yes (`A5-T1` / `F-05`) | **Verified** — 7 `node:test` suites covering auth lifecycle, fail-closed revocation, RBAC (`F-09`), tenant Module Registry (`D4 = B`), provider key rotation (`S-06`), commerce invariants, and A3 shared contracts; requires **no running server and no database** |
+| Live HTTP smoke & contract suite: `pnpm run test:live` (`scripts/verify-core.mjs`) | Yes | **Verified** — 27 `node:test` cases against a running server (including CSP header check, `@tuanmjnh/tm-admin-contracts@0.2.0` live Zod validation, and `F-10` path traversal probes) |
+| CI workflow | Yes (`.github/workflows/ci.yml`, `A5-T2`) | **Verified in source** — runs `tsc --noEmit`, `eslint .`, `check:boundary`, and `pnpm test` on `push` and `pull_request` |
+| Credentialed integration tests against a disposable MongoDB | No | Missing (simulated auth lifecycle is tested offline in `scripts/test-unit.mjs`; live DB write tests require a disposable MongoDB instance) |
+| End-to-end browser UI tests (Playwright, etc.) | No | Missing |
 
 ## 2. The mandatory gate
 
 ```bash
-pnpm exec tsc --noEmit && pnpm run lint && pnpm run check:boundary
+pnpm run check:all
 ```
 
-Or the equivalent single script:
+This runs all four offline checks in sequence:
 
 ```bash
-pnpm run check:all        # tsc --noEmit && eslint . && node scripts/check-client-boundary.mjs
+pnpm exec tsc --noEmit && pnpm run lint && pnpm run check:boundary && pnpm test
 ```
 
-| Step | What it actually checks |
+| Step | What it checks |
 |---|---|
-| `tsc --noEmit` | The whole project at `strict`, no emit. `next.config.ts` also sets `typescript.ignoreBuildErrors = false`, so `pnpm run build` repeats this check |
-| `eslint .` | `eslint.config.mjs` (flat config). **Not** part of the build: `next.config.ts` sets `eslint.ignoreDuringBuilds = true`, so only this command enforces lint |
-| `check:boundary` | Scans `components/`, `lib/` and every non-API file under `app/` (skipping `node_modules` and `.next`) for: `mongoose` imports, `@/server/*` imports, `node:crypto`, and direct reads of `process.env.MONGODB_URI`, `TM_HUB_APP_SECRET`, `ADMIN_PASSCODE`, `TM_ADMIN_SERVICE_KEY` |
+| `tsc --noEmit` | Full project strict TypeScript check (`next.config.ts` also sets `typescript.ignoreBuildErrors = false`) |
+| `eslint .` | `eslint.config.mjs` (`eslint-config-next@15.5.29` via `FlatCompat`, aligned with `next@15.5.29`). Also runs automatically during `next build` (`F-02` closed) |
+| `check:boundary` | Scans `components/`, `lib/` and every non-API file under `app/` for `mongoose`, `@/server/*`, `node:crypto`, and direct server-secret env reads |
+| `pnpm test` (`scripts/test-unit.mjs`) | Server-free `node:test` unit & security suite (see §3) |
 
 Notes:
+- `tsc --noEmit` can update `tsconfig.tsbuildinfo` because the project is `incremental`; revert it if unchanged before committing.
+- `check:boundary` is a static regex scanner (cheap guard, not a full module-graph resolver).
 
-- The boundary check is a regex scanner, not a module resolver: a re-export chain or a dynamic `import()` of server code is not detected. It is a cheap guard, not a proof.
-- `tsc --noEmit` can still create `tsconfig.tsbuildinfo` because the project is `incremental`. Run `git status --short` afterwards and discard that file if it appears — it is not part of a change.
-- The gate does not start the app, touch MongoDB, or validate any runtime behaviour.
+## 3. Standalone unit & security tests (`scripts/test-unit.mjs`)
 
-## 3. Live smoke test
+Run without starting a server or touching MongoDB:
 
-`pnpm test` runs `node --test scripts/verify-core.mjs`. It is HTTP-only (plus one `fetch`-free unit test and one CLI/file test), so it needs a **running instance**:
+```bash
+pnpm test          # or: pnpm run test:unit
+```
+
+What the 7 offline suites prove:
+1. **Password hashing (`server/auth/password.ts`)**: `scrypt` + `timingSafeEqual` verify valid passwords and reject wrong or malformed hashes.
+2. **Session tokens & fail-closed revocation (`server/auth/session.ts`)**: HMAC-SHA256 signing, verification, tamper rejection, in-memory + persistent revocation, production fail-closed when `AUTH_SESSION_SECRET` is missing or `< 32` chars, and fail-closed rejection when MongoDB is unreachable.
+3. **Full Auth route lifecycle (`login`, `refresh`, `logout` + `observability/logger.ts`)**: invalid credentials (`401`), valid login (`200` + `HttpOnly` cookie + `X-Request-Id`), fail-closed `503` on transient MongoDB lookup failure during `refresh` (no stale-claim token rotation), successful `refresh` rotation that revokes the old `jti`, `logout` revocation, and structured auth observability counters.
+4. **RBAC (`F-09`), CSRF guard, & tenant-scoped Module Registry (`D4 = B`, `ADR-010`)**: `requireAdminUser` blocks `staff` with `settings` permission (`403`) while allowing `root`/`admin`, cross-origin cookie mutation returns `403`, per-tenant module isolation (`default` vs `tenant-b`), locked core modules (`dashboard`/`settings`), and `403 MODULE_DISABLED` enforcement.
+5. **Provider secret encryption & key rotation (`S-06`, `server/providers/runtime.ts`)**: domain-separated `v2:` AES-256-GCM encryption, backward-compatible decryption of `v1:` and previous `v2:` via `TM_PROVIDER_SECRET_KEY_PREVIOUS`, and `reencryptProviderCiphertext` upgrade from `v1:` → `v2:`.
+6. **Commerce invariants**: non-negative stock deduction (`stock >= qty`), integer VND arithmetic without floating-point drift, and order idempotency key de-duplication.
+7. **Phase A3 shared packages (`@tuanmjnh/tm-admin-contracts@0.2.0` & `@tuanmjnh/tm-core@0.6.0`)**: `assertNoPrivatePublicFields` blocks `costPrice`/`passwordHash`, `sanitizePublicHref` neutralizes `javascript:` and protocol-relative URLs, and `clampPagination` / `normalizeRedirectFromPath` / `resolveLocalized` normalize inputs safely.
+
+## 4. Live HTTP smoke & contract suite (`scripts/verify-core.mjs`)
+
+Requires a running `tm-admin` instance:
 
 ```bash
 pnpm run build
-pnpm run start                     # or: pnpm run dev:local  (port 5003)
-TEST_BASE_URL=http://127.0.0.1:3000 pnpm test
+pnpm run start
+TEST_BASE_URL=http://127.0.0.1:3000 pnpm run test:live
 ```
 
-`TEST_BASE_URL` defaults to `http://localhost:3000`. MongoDB is optional but changes expectations (§3.2). The script never authenticates successfully, so it needs no seed data and no credentials.
+`TEST_BASE_URL` defaults to `http://localhost:3000`. The script never mutates database state or reads credentials, and asserts **27 live HTTP & contract cases**:
+- Crypto primitive, `/api/health` + `/api/ready`, auth surface (`/api/auth/*` + retired routes `404`), full 401 RBAC fail-closed matrix (50+ admin paths + forged Bearer), service key rejection (`401`), public & portal bounds/fail-closed checks, pages/branding/PWA icons, OpenAPI 3.1.0 discovery, global security headers (**including `Content-Security-Policy` with `default-src 'self'`, `object-src 'none'`, `base-uri 'self'`, `frame-ancestors`** and no `X-Frame-Options`), HTML sanitizer, integer VND math, CLI/env check, **Test 26** live `@tuanmjnh/tm-admin-contracts@0.2.0` Zod validation + `assertNoPrivatePublicFields` across all 7 GET storefront routes, and **Test 27** `F-10` local media path traversal probes.
 
-### 3.1 What the 25 cases assert
+## 5. CI Workflow (`.github/workflows/ci.yml`)
 
-| Group | Cases | Proves |
-|---|---|---|
-| Crypto primitive | 1 | `scrypt` + `timingSafeEqual` accept the right password and reject the wrong one (pure function, no server) |
-| Health and readiness | 2 | `/api/health` 200 with `ok`/`service`/`database` and no URI leak; `/api/ready` matches the health verdict; both emit `X-Request-Id` |
-| Auth surface | 3 | `/api/auth/me` returns `authenticated: false`, `authMode: "standalone"`, `no-store`, `X-Request-Id`; `/api/auth/login` GET → 405; `/api/auth/setup`, `register-portal`, `totp`, `hub-callback`, `/register` → 404; login with an empty body → 400, logout → 200, refresh → 401 |
-| RBAC fail-closed | 4 | 9 protected routes (accounts, system, service) → 401; every admin GET (28 paths) → 401; every admin mutation (25 calls) → 401; every admin path with a forged `Bearer` token → 401 — each with `no-store` and `X-Request-Id` |
-| Service key | 1 | Invalid `X-Service-Key` on `/api/v1/service/summary` → 401 |
-| Public and portal APIs | 6 | Missing/invalid query parameters → 400 (no `CastError` 500s); supplier lookup → 404/403 with a live DB or 503 without; anonymous portal self-service → 401; shipping webhook rejects a malformed carrier → 400 and an unsigned request → 401/404/503; `/api/v1/public/{bootstrap,products,posts,pages}` honour `limit`/`slug` bounds and fail closed when the DB is offline; `/api/v1/public/push-config` exposes readiness without a private VAPID key; `GET /api/languages` stays public while its POST/PATCH require auth |
-| Pages, branding and PWA | 3 | `/`, `/login`, `/portal`, `/supplier` → 200; `manifest.webmanifest` and the five tenant icons → 200 with installable sizes; `/api/v1/public/branding` returns safe `/…` asset paths |
-| OpenAPI | 1 | `/api/v1/openapi` is 3.1.0 and documents the current routes while the retired auth endpoints stay absent |
-| Headers and sanitizer | 2 | Global security headers (`nosniff`, `strict-origin-when-cross-origin`, `Permissions-Policy`, no `X-Frame-Options`); the HTML sanitizer drops `script`, event handlers, `javascript:` and protocol-relative links |
-| Business arithmetic | 1 | Integer VND totals avoid float drift and clamp at ≥ 0 |
-| CLI and config | 1 | `.env.example` declares empty `SEED_*` values; `node scripts/seed.mjs --help` documents them (file and subprocess only, no server) |
+Runs automatically on `push` and `pull_request` (Node 22 + pnpm 9):
+1. `pnpm exec tsc --noEmit`
+2. `pnpm run lint`
+3. `pnpm run check:boundary`
+4. `pnpm test` (`scripts/test-unit.mjs`)
 
-### 3.2 Expected results with and without MongoDB
+Any failure exits non-zero and blocks merge (`A5-T2`).
 
-| Case | DB connected | DB unconfigured |
-|---|---|---|
-| `/api/health` | 200, `database: "connected"` | 200, `database: "unconfigured"` |
-| `/api/ready` | 200 | 503 |
-| `/api/v1/public/{bootstrap,products,posts,pages}` | 200 or 404 | 503 |
-| Supplier order lookup | 404 or 403 | 503 |
-| All 401/400/404/405/markup cases | Unchanged | Unchanged |
+## 6. Remaining coverage gaps
 
-If the server is not running, every case that calls `fetch` fails — the run is not a partial pass. `pnpm test` cannot be used as a build-time check.
-
-## 4. What is *not* covered
-
-| Gap | Consequence |
+| Gap | Notes |
 |---|---|
-| No successful login → session cookie/Bearer → guarded request → refresh → logout round trip | The happy path of the auth contract is unverified at runtime |
-| No RBAC allow path (correct role → 200) | Only denials are proven; a permission map that denies everything would still pass |
-| No rate-limit test (10/5 min login, 20/5 min refresh, 30/1 min logout, 120/1 min `me`) | Limits are read from source only |
-| No CRUD test | 99 route handlers have no behavioural coverage beyond 401/400 |
-| No UI test of the 9 pages or 27 views | `MODULE_SPECS.md` describes them from source, not from a running screen |
-| No seed idempotency or purge test | `seed:dry` / `seed:purge` behaviour is untested |
-| No OpenNext/Cloudflare or Netlify check | Both deployment paths are `Not tested` |
-| No dependency or licence audit | `pnpm audit` was not run |
+| Live credentialed DB round-trip (`A1-T7`) | Full `login → refresh → logout` lifecycle is proven in `scripts/test-unit.mjs` against real route handlers with an in-memory Mongo stub; a live credentialed probe against a real provisioned account remains manual unless a disposable MongoDB is provisioned |
+| Live CRUD & UI E2E tests (Playwright) | Deferred until a disposable test database and E2E environment are provisioned |
+| Netlify deployment check | Config present (`netlify.toml`), not deployed in this workspace |
 
-## 5. Manual checks before shipping a change
-
-Run in this order; each one is cheap and catches a different class of error.
-
-1. `pnpm exec tsc --noEmit && pnpm run lint && pnpm run check:boundary` — must be exit 0.
-2. `pnpm run build` — catches build-time-only failures and the `next.config.ts` route/metadata wiring.
-3. `pnpm run start` (or `dev:local`), then `TEST_BASE_URL=… pnpm test` — confirms the HTTP surface still behaves.
-4. `GET /api/health` → `database: "connected"`; `GET /api/ready` → 200.
-5. Sign in at `/login` with a seeded root account; open the tabs you touched; confirm one write survives a reload.
-6. If the change touched auth, read [`architecture/AUTH_AND_RBAC.md`](./architecture/AUTH_AND_RBAC.md) §7 and confirm the changed row is still accurate.
-
-Steps 2–5 were **not** performed in A1 (no build, no server, no database). A change is only "verified" when the checks relevant to it actually ran; otherwise report it as unverified.
-
-## 6. Next step (A5)
-
-To turn this into a safe baseline:
-
-1. Add a unit-test runner (Vitest or `node:test`) for pure logic: permissions resolution, money arithmetic, sanitizer, validators.
-2. Add an integration suite against a disposable MongoDB (`mongodb-memory-server` or a CI service container) covering login → guarded call → refresh → logout and one allow + one deny per capability family.
-3. Split `verify-core.mjs` into "server-free" and "live" scripts so CI can run the first without a deployment.
-4. Add `.github/workflows/ci.yml` running the gate, the server-free tests and a build on every push.
-5. Keep the 401 matrix as a regression test — it is the strongest existing guard against an auth bypass.

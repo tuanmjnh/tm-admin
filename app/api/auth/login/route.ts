@@ -9,7 +9,7 @@ import {
 } from '@/server/auth/session';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { getAccountModel, type AccountDoc } from '@/server/models/Account';
-import { getRequestId, logServerEvent } from '@/server/observability/logger';
+import { getRequestId, logServerEvent, recordAuthMetric } from '@/server/observability/logger';
 import { getHomeRouteForRole, resolveUserPermissions } from '@/server/policies/permissions';
 import { checkRateLimit } from '@/server/security/rateLimit';
 
@@ -35,6 +35,11 @@ export async function POST(req: NextRequest) {
 
   const rl = checkRateLimit(req, 'auth:login', 10, 5 * 60 * 1000);
   if (!rl.allowed) {
+    const count = recordAuthMetric('login_rate_limited');
+    logServerEvent('warn', 'auth.login.rate_limited', requestId, {
+      retryAfterSec: rl.retryAfterSec,
+      count,
+    });
     return NextResponse.json(
       { error: 'Too many sign-in attempts. Please wait a few minutes.', requestId },
       { status: 429, headers: { ...baseHeaders, 'Retry-After': String(rl.retryAfterSec) } }
@@ -81,6 +86,11 @@ export async function POST(req: NextRequest) {
 
     if (!account) {
       await dummyVerifyPassword(password);
+      const count = recordAuthMetric('login_failed');
+      logServerEvent('warn', 'auth.login.invalid_credentials', requestId, {
+        reason: 'unknown_identifier',
+        count,
+      });
       return NextResponse.json(
         { error: 'Invalid email/username or password.', requestId },
         { status: 401, headers: baseHeaders }
@@ -89,6 +99,12 @@ export async function POST(req: NextRequest) {
 
     const validPassword = await verifyPassword(password, account.passwordHash);
     if (!validPassword) {
+      const count = recordAuthMetric('login_failed');
+      logServerEvent('warn', 'auth.login.invalid_credentials', requestId, {
+        reason: 'password_mismatch',
+        accountId: account._id.toString(),
+        count,
+      });
       return NextResponse.json(
         { error: 'Invalid email/username or password.', requestId },
         { status: 401, headers: baseHeaders }
@@ -96,6 +112,12 @@ export async function POST(req: NextRequest) {
     }
 
     if (!account.active) {
+      const count = recordAuthMetric('login_inactive');
+      logServerEvent('warn', 'auth.login.account_inactive', requestId, {
+        accountId: account._id.toString(),
+        role: account.role,
+        count,
+      });
       return NextResponse.json(
         { error: 'This account has been deactivated. Contact your administrator.', requestId },
         { status: 403, headers: baseHeaders }
@@ -119,6 +141,12 @@ export async function POST(req: NextRequest) {
 
     const permissions = await resolveUserPermissions(user, conn);
     const session = signSessionToken(user);
+    const count = recordAuthMetric('login_success');
+    logServerEvent('info', 'auth.login.succeeded', requestId, {
+      accountId: user.id,
+      role: user.role,
+      count,
+    });
 
     return attachSessionCookie(
       NextResponse.json(

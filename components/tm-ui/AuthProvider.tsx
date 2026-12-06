@@ -159,9 +159,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           credentials: 'include',
           body: JSON.stringify({ identifier, password }),
         });
-        const data = await res.json();
+        const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
         if (!res.ok || !data?.ok || !data.token || !data.user) {
-          return { ok: false, error: data?.error || 'Sign-in failed' };
+          return {
+            ok: false,
+            error:
+              typeof data?.error === 'string' && data.error
+                ? data.error
+                : res.status === 429
+                  ? 'Too many sign-in attempts. Please wait.'
+                  : 'Sign-in failed',
+          };
         }
         updateSessionToken(data.token as string);
         setUser(data.user as AuthUser);
@@ -194,7 +202,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
         return false;
       }
-      const data = await res.json();
+      const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
       if (data?.ok && data.token && data.user) {
         updateSessionToken(data.token as string);
         setUser(data.user as AuthUser);

@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { hashPassword } from '@/server/auth/password';
-import { invalidateWorkspaceAuthCache, requirePermission } from '@/server/auth/guard';
+import { invalidateWorkspaceAuthCache, requireAdminUser } from '@/server/auth/guard';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { getAccountModel, type AccountDoc } from '@/server/models/Account';
-import { getAuditLogModel } from '@/server/models/AuditLog';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { checkRateLimit } from '@/server/security/rateLimit';
 
@@ -51,10 +51,8 @@ export async function GET(req: NextRequest) {
   const requestId = getRequestId(req);
   const baseHeaders = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
 
-  const auth = await requirePermission(req, 'settings', 'view');
+  const auth = await requireAdminUser(req, requestId);
   if (!auth.ok) {
-    auth.response.headers.set('X-Request-Id', requestId);
-    auth.response.headers.set('Cache-Control', 'no-store');
     return auth.response;
   }
 
@@ -103,10 +101,8 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const auth = await requirePermission(req, 'settings', 'edit');
+  const auth = await requireAdminUser(req, requestId);
   if (!auth.ok) {
-    auth.response.headers.set('X-Request-Id', requestId);
-    auth.response.headers.set('Cache-Control', 'no-store');
     return auth.response;
   }
 
@@ -162,19 +158,15 @@ export async function POST(req: NextRequest) {
 
     invalidateWorkspaceAuthCache();
 
-    try {
-      const AuditLog = getAuditLogModel(conn);
-      await AuditLog.create({
-        actor: auth.user.displayName,
-        module: 'settings',
-        action: 'create_account',
-        targetCode: created.linkedEntityCode || created.email,
-        summary: `Created standalone account ${created.email} (${created.role})`,
-        severity: created.role === 'root' || created.role === 'admin' ? 'critical' : 'warning',
-      });
-    } catch {
-      // Non-blocking audit log write
-    }
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'settings',
+      action: 'create_account',
+      targetCode: created.linkedEntityCode || created.email,
+      summary: `Created standalone account ${created.email} (${created.role})`,
+      severity: created.role === 'root' || created.role === 'admin' ? 'critical' : 'warning',
+      requestId,
+    });
 
     const dto = toAccountDto(
       created.toObject() as unknown as AccountDoc & { _id: { toString: () => string } }

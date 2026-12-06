@@ -499,3 +499,114 @@ An account with `role: 'customer'`/`'supplier'` and an empty `linkedEntityCode`,
 
 - Documentation only: `nuxt4-cms` (`D:\Applications\nuxt4-cms`) was not edited (`D6 = A`), and no source code or database was modified.
 - No app start, no `pnpm build`, no `pnpm test`, and no database connection was executed (`Not tested`).
+
+---
+
+## Entry 014 — 2026-12-06 — Fail-closed revocation (`!conn`), A1-T8 verification, partial A1-T7 live probes, and root `nuxt4-cms/` cleanup
+
+### Work done
+
+| File / Path | Change | Finding / Task |
+|---|---|---|
+| `server/auth/session.ts` | Changed `if (!conn) return false;` to `if (!conn) return true;` in `isJtiRevokedPersistent()`. Previously, because `getMongoConnection()` catches connection/cooldown failures and returns `null` rather than throwing, an unreachable MongoDB failed open instead of closed | `F-04`, `A1-T8` |
+| `nuxt4-cms/` (root duplicate folder inside `tm-admin`) | Verified via `diff -qr nuxt4-cms docs/reference/nuxt4-cms` that every file was superseded by `docs/reference/nuxt4-cms/` (plus 3 additional files in the consolidated snapshot) and removed the redundant root copy with owner approval. The separate `nuxt4-cms` repository was not touched (`D6 = A`) | Hygiene |
+| `docs/audit/API_SECURITY_AUDIT.md`, `docs/audit/UPGRADE_ROADMAP.md`, `docs/audit/MASTER.md`, `docs/README.md`, `docs/reference/README.md`, `AGENTS.md`, `docs/audit/AUDIT_EXECUTION_LOG.md` | Recorded the `isJtiRevokedPersistent` fail-closed fix, `A1-T8` isolated proof, partial `A1-T7` live probes, and removal of the pre-consolidation root `nuxt4-cms/` copy | Sync |
+
+### Runtime & fail-closed verification executed
+
+| # | Check | Exit | Result | Label |
+|---|---|---|---|---|
+| 1 | `GET /api/health` on `http://localhost:3000` | 0 | `200`, `Cache-Control: no-store`, `X-Request-Id` present, `database: "connected"` | `Verified` |
+| 2 | `GET /api/ready` on `http://localhost:3000` | 0 | `200`, `Cache-Control: no-store`, `X-Request-Id` present, `ready: true` | `Verified` |
+| 3 | `GET /api/auth/me` (anonymous) | 0 | `200`, `authenticated: false`, `authMode: "standalone"` | `Verified` |
+| 4 | `POST /api/auth/login` (invalid credentials) | 0 | `401`, `Cache-Control: no-store`, `X-Request-Id` present | `Verified` |
+| 5 | `POST /api/auth/refresh` (anonymous) | 0 | `401`, `Cache-Control: no-store`, `X-Request-Id` present | `Verified` |
+| 6 | `POST /api/auth/logout` (anonymous) | 0 | `200`, clears `tm_admin_session` with `HttpOnly; SameSite=lax; Path=/; Max-Age=0` | `Verified` |
+| 7 | `GET /api/v1/portal/my-{orders,quotations,purchase-orders}` (anonymous) | 0 | `401`, `Cache-Control: no-store`, `X-Request-Id` present | `Verified` |
+| 8 | Isolated Node.js `A1-T8` probe against `server/auth/session.ts` (`NODE_ENV=production`, no `.env` read, `MONGODB_URI=mongodb://127.0.0.1:19999/unreachable_audit_test`) | 0 | Missing `AUTH_SESSION_SECRET` throws; `< 32`-char secret throws; valid 32+ char token with unreachable MongoDB returns `isJtiRevokedPersistent === true` and `verifySessionTokenVerified === null` (fail-closed `401`); in-memory revoke immediately rejects `verifySessionToken` | `Verified` |
+| 9 | `npm test` (`node --test scripts/verify-core.mjs`) | 0 | All 25/25 smoke tests verified (run after `session.ts` update and dev server restart; see gate below) | `Verified` |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `npx tsc --noEmit` | 0 | 0 type errors |
+| `npm run lint` (`eslint .`) | 0 | 0 errors, 0 warnings |
+| `npm run check:boundary` | 0 | 111 files, 0 violations |
+| `next build` (`compile_applet`) | 0 | production build succeeded |
+
+### Limitations
+
+- **Not tested**: live credentialed `POST /api/auth/login` (`200`), authenticated `GET /api/auth/me`, `POST /api/auth/refresh` rotation, and authenticated `POST /api/auth/logout` token rejection against a real provisioned account in `A1-T7` — `.env` was not read and no database seed/write was run per `AI_IMPLEMENTATION_RULES.md` §3.
+- **Not tested**: `explain()` / `listIndexes` on the live MongoDB for `accounts.linkedEntityCode` (`A1-T10`), and live authenticated portal requests for `S-14`.
+
+---
+
+## Entry 015 — 2026-12-06 — Phase A1 (`F-02`), Phase A2 (Tenant-Scoped Module Registry, `F-08`, `F-09`, `F-10`), and Phase A3 (`@tuanmjnh/tm-admin-contracts@0.2.0` + `@tuanmjnh/tm-core@0.6.0`)
+
+### Work done
+
+| File / Path | Change | Finding / Task |
+|---|---|---|
+| `package.json`, `next.config.ts`, `eslint.config.mjs`, `components/admin/AdminWorkspace.tsx`, `components/tm-ui/ThemeProvider.tsx` | Installed `@tuanmjnh/tm-admin-contracts@^0.2.0`, `@tuanmjnh/tm-core@^0.6.0`, `eslint-config-next@15.5.29` (matching `next@15.5.29`), and `@eslint/eslintrc`; updated `eslint.config.mjs` to Next 15 `FlatCompat` (`next/core-web-vitals`); removed `eslint.ignoreDuringBuilds` from `next.config.ts`; removed two obsolete v16 `react-hooks/set-state-in-effect` disable comments; renamed `package.json#name` to `"tm-admin"` | `F-02` (`A1-T6`), `F-08` (`A2-T8`) |
+| `lib/moduleRegistry.ts`, `server/models/ModuleSetting.ts`, `server/modules/registry.ts`, `app/api/settings/modules/route.ts`, `server/auth/guard.ts` | Implemented tenant-scoped Module Registry (`D4 = B`, `ADR-010`): additive Mongoose model #33 (`module_settings`, unique compound index `{ tenantCode: 1, moduleKey: 1 }` + `{ tenantCode: 1, enabled: 1 }`), 15 s per-tenant TTL cache, core module lockout protection (`dashboard`, `settings`, `workspace_settings`), `GET/PATCH /api/settings/modules` with `AuditLog` entries, and server-side `isModuleEnabledForTenant` enforcement returning `403 MODULE_DISABLED` inside `requireWorkspacePermission` and `requirePermission` | `A2-T4`–`A2-T7` |
+| `components/admin/views/ModuleRegistryPanel.tsx`, `components/admin/views/SettingsView.tsx`, `components/admin/AdminWorkspace.tsx`, `lib/i18n/messages.ts` | Built bilingual (`vi`/`en`) Settings → Modules management panel (`BentoCard`, grouped rows, shadcn/ui `Switch`, search/group filters, `ConfirmModal` reset) and synchronized `enabledModulesMap` across sidebar, collapsed rail flyouts, mobile drawer, `⌘K` Command Palette, and direct-URL disabled-module view | `A2-T7` |
+| `server/auth/guard.ts`, `app/api/accounts/route.ts`, `app/api/accounts/[id]/route.ts`, `app/api/system/maintenance/route.ts`, `app/api/system/migrate/route.ts` | Added `requireAdminUser` (`root`/`admin` only) and applied it to `/api/accounts` (`GET`/`POST`), `/api/accounts/[id]` (`PATCH`; `DELETE` stays `requireRootUser`), `/api/system/maintenance`, `/api/system/migrate` (preserving root-only `mode === 'apply'`), and `PATCH /api/settings/modules`; registered `module_settings` in `MAPPED_COLLECTION_NAMES` | `F-09` (`A2-T9`) |
+| `app/api/v1/public/{bootstrap,branding,push-config,products,pages,posts,redirects,inquiries}/route.ts`, `app/api/v1/service/{summary,catalog,orders}/route.ts`, `app/api/v1/openapi/route.ts` | Enforced `@tuanmjnh/tm-admin-contracts@^0.2.0` DTO types/Zod validation and `@tuanmjnh/tm-core@^0.6.0` runtime helpers (`sanitizePublicHref`, `resolveLocalized`, `clampPagination`, `normalizeRedirectFromPath`) across all 8 contract-frozen storefront routes and 3 service routes; fixed real contract drift in `/api/v1/service/summary` (`authMode: 'service_key' \| 'session'`); updated OpenAPI discovery document with `/api/settings/modules` | `A3-T2`, `A3-T3` |
+| `scripts/verify-core.mjs` | Added Test 26 (live `@tuanmjnh/tm-admin-contracts@0.2.0` Zod schema conformance + `assertNoPrivatePublicFields` across all 7 GET `/api/v1/public/*` storefront routes), Test 27 (`F-10` local media path traversal probes: `..%2f`, encoded dots, Windows backslashes, absolute paths, disallowed extensions), and `/api/settings/modules` fail-closed + OpenAPI assertions | `F-10` (`A2-T10`), `A3-T3` |
+| `docs/architecture/MODULE_REGISTRY.md`, `docs/api/TM_SITE_API_CONTRACT.md`, `docs/audit/{OWNER_DECISIONS,ARCHITECTURE_DECISIONS,API_SECURITY_AUDIT,DATABASE_AUDIT,UPGRADE_ROADMAP,MASTER,AUDIT_EXECUTION_LOG}.md`, `docs/integration/tm-platform-packages.md`, `docs/README.md` | Recorded `D4 = B` and external `tm-site` `D3`/`D5` scope, published `MODULE_REGISTRY.md`, `TM_SITE_API_CONTRACT.md` (incl. `S-08` hardening options & `A3-T6` `ProviderConfig` vs `Connect` comparison), `ADR-010`, `ADR-011`, and synced all audit tables and package docs | `A2-T4`–`A2-T6`, `A3-T1`–`A3-T6` |
+
+### Runtime & isolated verification executed
+
+| # | Check | Exit | Result | Label |
+|---|---|---|---|---|
+| 1 | `npx tsc --noEmit` | 0 | 0 type errors | `Verified` |
+| 2 | `npm run check:boundary` | 0 | 113 files scanned, 0 violations | `Verified` |
+| 3 | `npm run lint` (`eslint .` with `eslint-config-next@15.5.29`) | 0 | 0 errors, 0 warnings | `Verified` |
+| 4 | `next build` (`compile_applet` with ESLint enabled during build) | 0 | Production build + build-time ESLint + typecheck succeeded | `Verified` |
+| 5 | `TEST_BASE_URL=http://127.0.0.1:3000 npm test` (`node --test scripts/verify-core.mjs`, after dev server restart) | 0 | **27/27 tests passed** (incl. Test 26 `@tuanmjnh/tm-admin-contracts@0.2.0` live Zod + `assertNoPrivatePublicFields` checks, Test 27 `F-10` media traversal probes, and `/api/settings/modules` 401 fail-closed & OpenAPI checks) | `Verified` |
+| 6 | Isolated Node.js unit probe against compiled `server/auth/guard.ts` + `server/modules/registry.ts` (zero DB writes) | 0 | `F-09`: `requireAdminUser` allows `root` & `admin`, rejects `staff` holding `settings` permission with `403`, rejects `customer` with `403`. Module Registry (`D4 = B`): per-tenant isolation (`default` vs `tenant-b`), locked core modules (`dashboard`, `settings`) forced `true` even on `enabled: false` rows, disabled `pos` returns `403` `{ code: 'MODULE_DISABLED', module: 'pos' }` even for `root`, re-enabling + cache invalidation restores access | `Verified` |
+
+### Limitations
+
+- **Not tested**: live credentialed `POST /api/auth/login` (`200`) round-trip (`A1-T7`) and live authenticated `PATCH /api/settings/modules` persistence against MongoDB — `.env` was not read and no database seed/mutation was performed per `AI_IMPLEMENTATION_RULES.md` §3.
+- **Not tested**: `listIndexes` / `explain()` on live MongoDB for `module_settings` (`{ tenantCode: 1, moduleKey: 1 }`) and `accounts.linkedEntityCode`.
+- External `tm-site` repository (Phase A4) is out of scope for `tm-admin`; `nuxt4-cms` (`D6 = A`) was not modified.
+
+---
+
+## Entry 016 — 2026-12-06 — Phase A5 Hardening (`A5-T1`–`A5-T7`) and Authentication Audit
+
+### Work done
+
+| File / Path | Change | Finding / Task |
+|---|---|---|
+| `app/api/auth/refresh/route.ts`, `app/api/auth/login/route.ts`, `app/api/auth/logout/route.ts`, `server/observability/logger.ts`, `components/tm-ui/AuthProvider.tsx` | Audited full authentication stack and closed a fail-open edge case in `POST /api/auth/refresh` (transient MongoDB lookup failure or `!conn` now fails closed with `503` instead of rotating tokens from stale claims; invalid subject IDs revoke and return `401`); expanded logger secret/URI redaction and added in-process auth metrics (`recordAuthMetric`) + structured correlation-ID JSON logs on login/refresh/logout; hardened client `AuthProvider` JSON error parsing | Auth audit, `A5-T3` |
+| `next.config.ts`, `scripts/verify-core.mjs`, `.env.example` | Added `Content-Security-Policy` (`default-src 'self'`, `base-uri 'self'`, `form-action 'self'`, `object-src 'none'`, iframe-safe `frame-ancestors` + optional `TM_FRAME_ANCESTORS`) and production `Strict-Transport-Security` (`max-age=31536000; includeSubDomains`) while keeping `X-Frame-Options` unset for iframe embedding; extended live Test 18 in `scripts/verify-core.mjs` to assert CSP directives | `S-13` (`A5-T4`) |
+| `server/models/AuditLog.ts`, `server/audit/recordAudit.ts`, `app/api/accounts/route.ts`, `app/api/accounts/[id]/route.ts`, `app/api/system/maintenance/route.ts`, `app/api/system/migrate/route.ts` | Upgraded `AuditLog` with indexed `actorId` (`{ actorId: 1, createdAt: -1 }`), `requestId`, and default `actor: 'System'`; created unified non-blocking `recordAuditLog()` helper and wired it into account management, maintenance, and migration control-plane mutations | `S-09`, `S-10` (`A5-T5`) |
+| `server/providers/runtime.ts`, `scripts/rotate-provider-keys.mjs`, `.env.example` | Upgraded provider secret encryption to domain-separated AES-256-GCM `v2:` when `TM_PROVIDER_SECRET_KEY` (≥ 16 chars) is set, with backward-compatible decryption of `v1:` and `TM_PROVIDER_SECRET_KEY_PREVIOUS` plus `reencryptProviderCiphertext` and the `npm run rotate:provider-keys` CLI (`--dry-run` default / `--apply`) | `S-06` (`A5-T5`) |
+| `server/models/SchemaMigration.ts`, `app/api/system/migrate/route.ts`, `app/api/system/maintenance/route.ts` | Added additive Mongoose model #34 (`SchemaMigration` / `schema_migrations`) recording SHA-256 checksummed apply runs in `GET/POST /api/system/migrate`; registered `schema_migrations` in `MAPPED_COLLECTION_NAMES`; added `action: 'reconcile_counters'` (`dryRun` supported) in `POST /api/system/maintenance` for `Role.memberCount` and `Customer.totalSpent` | `R-02`, `R-04` (`A5-T6`) |
+| `scripts/test-unit.mjs`, `package.json`, `.github/workflows/ci.yml` | Created standalone offline `node:test` unit & security suite (`scripts/test-unit.mjs`, 7 suites, zero server / zero DB writes) wired to `pnpm test` (`test:unit`), moved live 27-case suite to `pnpm run test:live`, updated `check:all`, and added GitHub Actions CI (`.github/workflows/ci.yml`) running `tsc --noEmit`, `eslint .`, `check:boundary`, and `pnpm test` | `F-05` (`A5-T1`), `A5-T2` |
+| `docs/deployment/RUNBOOK.md`, `docs/TESTING.md`, `docs/audit/{API_SECURITY_AUDIT,DATABASE_AUDIT,UPGRADE_ROADMAP,MASTER,AUDIT_EXECUTION_LOG}.md` | Documented `v2:` key rotation procedure, structured auth logs & `/api/ready`, `schema_migrations` & `reconcile_counters`, split offline/live test suites & CI, written residual-risk disposition for `S-01`/`S-03`/`S-04`/`S-05`/`S-07`/`S-08`/`S-12`, updated model count to 34, and marked OpenNext / Cloudflare Workers **`Not supported`** (`RUNBOOK.md` §9) | `A5-T5`, `A5-T7`, Sync |
+
+### Runtime & automated verification executed
+
+| # | Check | Exit | Result | Label |
+|---|---|---|---|---|
+| 1 | `npx tsc --noEmit` | 0 | 0 type errors | `Verified` |
+| 2 | `npm run check:boundary` | 0 | 113 client files scanned, 0 violations | `Verified` |
+| 3 | `npm test` (`node --test scripts/test-unit.mjs`, offline) | 0 | **7/7 suites passed** — scrypt hashing, session signing/revocation/production fail-closed, full simulated `login → refresh (incl. 503 fail-closed on DB error) → logout` lifecycle with structured JSON auth log lines (`auth.login.invalid_credentials`, `auth.login.succeeded`, `auth.refresh.account_lookup_failed`, `auth.refresh.succeeded`, `auth.logout.succeeded`), RBAC `F-09` + CSRF + tenant Module Registry `D4 = B`, `v1 → v2` provider key rotation `S-06`, non-negative stock/VND/idempotency invariants, and A3 shared contracts/core helpers | `Verified` |
+| 4 | `npm run lint` (`eslint .` via `lint_applet`) | 0 | 0 errors, 0 warnings | `Verified` |
+| 5 | `next build` (`compile_applet` with ESLint & TypeScript enabled) | 0 | Production build succeeded | `Verified` |
+| 6 | Live HTTP header probe `curl -sI http://127.0.0.1:3000/api/health` (after dev server restart) | 0 | `200 OK`; emitted `Content-Security-Policy` (`default-src 'self'`, `base-uri 'self'`, `form-action 'self'`, `object-src 'none'`, `frame-ancestors`), `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, `Cache-Control: no-store`, `X-Request-Id`; `X-Frame-Options` absent | `Verified` |
+| 7 | `TEST_BASE_URL=http://127.0.0.1:3000 npm run test:live` (`node --test scripts/verify-core.mjs`) | 0 | **27/27 live tests passed** (incl. updated Test 18 CSP assertions, Test 26 A3 Zod + no-private-fields checks, Test 27 `F-10` media traversal probes) | `Verified` |
+
+### Limitations
+
+- **Simulated vs live credentialed auth (`A1-T7`)**: the full `login → refresh → logout` route lifecycle is verified against real route handlers with an in-memory MongoDB stub in `scripts/test-unit.mjs`; a live credentialed login against a provisioned MongoDB account was not run because `.env` is not read and no database seed/write was executed per `AI_IMPLEMENTATION_RULES.md` §3.
+- **Not tested live**: `scripts/rotate-provider-keys.mjs --apply`, `POST /api/system/migrate` (`mode === 'apply'`), and `POST /api/system/maintenance` (`action: 'reconcile_counters'`) against live MongoDB documents (no database writes permitted).
+- **Production-only header**: `Strict-Transport-Security` is configured for `NODE_ENV === 'production'` in `next.config.ts` and therefore not emitted by the local `next dev` server.
+- External `tm-site` repository (Phase A4) remains skipped per owner instruction; `nuxt4-cms` (`D6 = A`) was not touched.
+
+
+

@@ -3,8 +3,8 @@
 > Scope: `server/models/*.ts` and the raw-collection access in `server/db/`, `app/api/`, `lib/`.
 > Method: static reading only (no database connection, no write, no migration, no seed).
 > Baseline: `tm-admin` @ `86d4157` (audit baseline `f972cf2`), read 2026-12-06.
-> Changed after the baseline: `accounts.linkedEntityCode` gained a non-unique index on 2026-12-06 (`A1-T10`).
-> Related: [TM_ADMIN_STATE_AUDIT.md](./TM_ADMIN_STATE_AUDIT.md), [API_SECURITY_AUDIT.md](./API_SECURITY_AUDIT.md), [MASTER.md](./MASTER.md).
+> Changed after the baseline: `accounts.linkedEntityCode` gained a non-unique index on 2026-12-06 (`A1-T10`); `ModuleSetting` (`module_settings`, model #33, tenant-scoped unique compound index `{ tenantCode: 1, moduleKey: 1 }`) added on 2026-12-06 (`A2-T7`, `D4 = B`, `ADR-010`); `SchemaMigration` (`schema_migrations`, model #34, unique `name` + checksum ledger) and `AuditLog.actorId`/`requestId` added on 2026-12-06 (`A5-T5`, `A5-T6`, `R-02`, `S-10`).
+> Related: [TM_ADMIN_STATE_AUDIT.md](./TM_ADMIN_STATE_AUDIT.md), [API_SECURITY_AUDIT.md](./API_SECURITY_AUDIT.md), [MASTER.md](./MASTER.md), [../architecture/MODULE_REGISTRY.md](../architecture/MODULE_REGISTRY.md).
 
 Labels used: **Verified** (read directly in source), **Partially verified** (source read, runtime behaviour not exercised), **Inferred** (concluded from code shape), **Unknown** / **Not tested**.
 
@@ -14,13 +14,13 @@ Labels used: **Verified** (read directly in source), **Partially verified** (sou
 
 | Measure | Value | Label |
 |---|---|---|
-| Mongoose model files | 32 (`server/models/*.ts`) | Verified |
-| Collections created by models | 32 explicit `collection:` names plus `accounts` (implicit plural of `Account`) | Verified |
-| Models with a unique index on a business code | 17 | Verified |
-| Compound unique indexes | 3 (`attendances`, `payrolls`, `products`/`posts` slug index) | Verified |
+| Mongoose model files | 34 (`server/models/*.ts`, including `ModuleSetting.ts` #33 and `SchemaMigration.ts` #34) | Verified |
+| Collections created by models | 34 explicit `collection:` names plus `accounts` (implicit plural of `Account`) | Verified |
+| Models with a unique index on a business code | 18 (incl. `schema_migrations.name`) | Verified |
+| Compound unique indexes | 4 (`attendances`, `payrolls`, `products`/`posts` slug index, `module_settings` `{tenantCode, moduleKey}`) | Verified |
 | TTL indexes | 1 (`revoked_sessions.expiresAt`) | Verified |
 | Legacy/raw collections read or written outside a model | `menus`, `system_routes`, `companies`, `system_configs`, `items`, `crm_suppliers`, `crm_purchase_orders`, `crm_shipping_carriers` | Verified |
-| Schema migration or versioning mechanism | None found (`migrate`/`snapshot` routes move data; no `schemaVersion` field) | Verified |
+| Schema migration or versioning mechanism | Additive `schema_migrations` ledger (`SchemaMigration` #34, `R-02` fixed 2026-12-06) wired into `GET/POST /api/system/migrate` | Verified |
 | Connection | single Mongoose connection via `server/db/mongodb.ts` | Verified |
 
 Two facts drive everything below:
@@ -39,7 +39,7 @@ Two facts drive everything below:
 | `Account` / `accounts` | `email` (lowercase), `username?`, `displayName`, `passwordHash`, `role` (`root\|admin\|staff\|customer\|supplier`), `roleCodes[]`, `linkedEntityCode`, `active`, `lastLoginAt` | unique `email`; unique sparse `username`; `linkedEntityCode` (non-unique, added 2026-12-06 — `A1-T10`) | No `isDeleted`; deactivation is `active: false`. `passwordHash` is scrypt (`server/auth/password.ts`). The `linkedEntityCode` index is deliberately non-unique — several accounts may share one code (`D2 = B`) — and every account created without a code stores `''`, so that value has one large but small-key index entry. `Not tested`: no `explain()` was run against a live database |
 | `Role` / `roles` | `code` (lowercase), `name`, `description`, `isSystem`, `memberCount`, `permissions` (`Map<string, string[]>`) | unique `code` | `memberCount` is stored, not derived — it can drift from `accounts.roleCodes` |
 | `RevokedSession` / `revoked_sessions` | `jti`, `expiresAt`, `revokedBy`, `reason` | unique `jti`; TTL on `expiresAt` (`expireAfterSeconds: 0`) | TTL monitor runs about once per minute, so an expired marker can outlive its token briefly (harmless) |
-| `AuditLog` / `audit_logs` | `module` (7-value enum), `action`, `summary`, `actor`, `targetCode`, `severity` | `createdAt: -1`; `{module, createdAt: -1}`; `module` single-field | `actor` defaults to a person's name string, not an account id — not joinable to `accounts` |
+| `AuditLog` / `audit_logs` | `module` (7-value enum), `action`, `summary`, `actor` (default `'System'`), `actorId`, `requestId`, `targetCode`, `severity` | `createdAt: -1`; `{module, createdAt: -1}`; `module`; `actorId`; `{actorId: 1, createdAt: -1}` | Upgraded 2026-12-06 (`S-10`): `actorId` links entries to `Account._id`, `requestId` correlates with HTTP `X-Request-Id`, and `server/audit/recordAudit.ts` provides a unified writer |
 
 `Verified`: `Account` is the only authentication store. `Customer.hubUserId` and `Staff.hubUserId` are plain strings with no reference to `Account`.
 
@@ -95,6 +95,8 @@ Two facts drive everything below:
 | `Company` / `companies` | `key` (`primary`), brand/legal/contact fields | unique `key` | Singleton by convention |
 | `SystemConfig` / `system_configs` | `key` (`primary`), currencies[], localization, date/time, `publishToWebsite` | unique `key` | `publishToWebsite` is the switch the public API reads |
 | `ProviderConfig` / `provider_configs` | `id`, `key`, `group` (`ai\|infra`), `enabled`, `config`, `encryptedSecrets`, `models[]` | unique `key`; `group` | Secrets are AES-256-GCM ciphertext (see API_SECURITY_AUDIT §6) |
+| `ModuleSetting` / `module_settings` | `tenantCode`, `moduleKey`, `enabled`, `updatedBy` | unique `{tenantCode, moduleKey}`; `{tenantCode, enabled}` | Added 2026-12-06 (`A2-T7`, `D4 = B`, `ADR-010`); migration-free additive toggle rows (missing rows default to enabled; core keys `dashboard`/`settings`/`workspace_settings` locked ON). Also registered in `MAPPED_COLLECTION_NAMES` (`system/maintenance`) |
+| `SchemaMigration` / `schema_migrations` | `name`, `checksum`, `domains[]`, `appliedBy`, `appliedById`, `insertedCount`, `enrichedCount`, `summary`, `appliedAt` | unique `name`; `appliedAt: -1` | Added 2026-12-06 (`A5-T6`, `R-02`): records every `POST /api/system/migrate` apply run with SHA-256 checksum and actor attribution; registered in `MAPPED_COLLECTION_NAMES` |
 
 ---
 
@@ -140,9 +142,9 @@ Consequence: deleting a `Product`, `Customer` or `Supplier` leaves orphaned stri
 | ID | Risk | Evidence | Severity |
 |---|---|---|---|
 | R-01 | `publishToWebsite` is a single global switch; there is no per-collection or per-locale publishing gate | `app/api/v1/public/*` reads `SystemConfig.publishToWebsite` | Medium |
-| R-02 | No schema version / migration ledger; `system/migrate` and `senTuanMigration` rewrite in place with no record of what ran | `app/api/system/migrate/route.ts`, `server/db/senTuanMigration.ts` | High |
+| R-02 | No schema version / migration ledger | `server/models/SchemaMigration.ts`, `app/api/system/migrate/route.ts` | **Fixed** 2026-12-06 (`A5-T6`): additive `schema_migrations` ledger records name, SHA-256 checksum, domains, counts, and `appliedById` on every apply run |
 | R-03 | Two active `content_redirects` can match the same `fromPath` (no unique constraint) | `server/models/ContentRedirect.ts` | Low |
-| R-04 | Denormalised counters (`Role.memberCount`, `Customer.totalSpent`, `Product.stock`, `Supplier.debtBalance`, `StockMovement.balanceAfter`) have no reconciliation job | model fields; no recompute routine found | High |
+| R-04 | Denormalised counters (`Role.memberCount`, `Customer.totalSpent`, `Product.stock`, `Supplier.debtBalance`, `StockMovement.balanceAfter`) had no reconciliation routine | `app/api/system/maintenance/route.ts` | **Mitigated** 2026-12-06 (`A5-T6`): added `action: 'reconcile_counters'` (with `dryRun` mode) to recompute `Role.memberCount` and `Customer.totalSpent`; inventory/payable ledger reconciliation deferred to a dedicated finance/inventory phase |
 | R-05 | `Notification` has no recipient column, so every workspace user sees every notification | `server/models/Notification.ts` | Medium |
 | R-06 | Money is a mix of integer minor units (`products.price`) and plain numbers (`orders.total`, `finance_transactions.amount`, `payrolls.baseSalary`) | model comments and field types | Medium |
 | R-07 | Legacy collections (`items`, `crm_suppliers`, `crm_purchase_orders`, `crm_shipping_carriers`, `menus`, `system_routes`) are still read/written directly, outside any model or validation | `server/db/legacyCompat.ts`, `server/db/senTuanMigration.ts`, `app/api/menus/*` | Medium |

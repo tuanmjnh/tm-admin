@@ -1,11 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
+import {
+  PublicCreateInquiryRequestSchema,
+  type PublicCreateInquiryResponse,
+} from '@tuanmjnh/tm-admin-contracts/public/v1';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { getInquiryModel } from '@/server/models/Inquiry';
 import { getNotificationModel } from '@/server/models/Notification';
 import { getSystemConfigModel } from '@/server/models/SystemConfig';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { checkRateLimit } from '@/server/security/rateLimit';
-import { createInquirySchema } from '@/server/validation/schemas';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -41,7 +44,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Invalid JSON payload' }, { status: 400, headers: baseHeaders });
   }
 
-  const parsed = createInquirySchema.safeParse(body);
+  const parsed = PublicCreateInquiryRequestSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
       { error: 'Validation failed', details: parsed.error.flatten().fieldErrors },
@@ -97,15 +100,14 @@ export async function POST(req: NextRequest) {
       // Non-blocking notification insert
     }
 
-    return NextResponse.json(
-      {
-        ok: true,
-        ticketCode: created.ticketCode,
-        status: 'new',
-        createdAt: created.createdAt,
-      },
-      { status: 201, headers: baseHeaders }
-    );
+    const payload: PublicCreateInquiryResponse = {
+      ok: true,
+      ticketCode: created.ticketCode,
+      status: 'new',
+      createdAt: created.createdAt ? new Date(created.createdAt).toISOString() : new Date().toISOString(),
+    };
+
+    return NextResponse.json(payload, { status: 201, headers: baseHeaders });
   } catch (err) {
     logServerEvent('error', 'public.inquiries.post_failed', requestId, {
       error: err instanceof Error ? err.message : 'unknown',

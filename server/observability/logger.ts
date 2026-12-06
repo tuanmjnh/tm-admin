@@ -14,7 +14,51 @@ const REDACTED_KEYS = new Set([
   'tm_hub_app_secret',
   'admin_passcode',
   'tm_admin_service_key',
+  'auth_session_secret',
+  'tm_provider_secret_key',
+  'tm_provider_secret_key_previous',
+  'vapidprivatekey',
+  'apikey',
+  'clientsecret',
 ]);
+
+export type AuthMetricKey =
+  | 'login_success'
+  | 'login_failed'
+  | 'login_inactive'
+  | 'login_rate_limited'
+  | 'refresh_success'
+  | 'refresh_failed'
+  | 'logout_success';
+
+declare global {
+  var __tmAuthMetrics: Record<AuthMetricKey, number> | undefined;
+}
+
+function getAuthMetricsStore(): Record<AuthMetricKey, number> {
+  if (!global.__tmAuthMetrics) {
+    global.__tmAuthMetrics = {
+      login_success: 0,
+      login_failed: 0,
+      login_inactive: 0,
+      login_rate_limited: 0,
+      refresh_success: 0,
+      refresh_failed: 0,
+      logout_success: 0,
+    };
+  }
+  return global.__tmAuthMetrics;
+}
+
+export function recordAuthMetric(key: AuthMetricKey): number {
+  const store = getAuthMetricsStore();
+  store[key] = (store[key] ?? 0) + 1;
+  return store[key];
+}
+
+export function getAuthMetricsSnapshot(): Readonly<Record<AuthMetricKey, number>> {
+  return { ...getAuthMetricsStore() };
+}
 
 /**
  * Extracts a safe correlation ID from incoming request headers or generates a fresh UUID.
@@ -33,7 +77,10 @@ function sanitizeMeta(meta?: Record<string, unknown>): Record<string, unknown> |
   for (const [k, v] of Object.entries(meta)) {
     if (REDACTED_KEYS.has(k.toLowerCase())) {
       clean[k] = '[REDACTED]';
-    } else if (typeof v === 'string' && v.includes('mongodb+srv://')) {
+    } else if (
+      typeof v === 'string' &&
+      (v.includes('mongodb+srv://') || v.includes('mongodb://'))
+    ) {
       clean[k] = '[REDACTED_URI]';
     } else {
       clean[k] = v;

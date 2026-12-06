@@ -102,56 +102,167 @@ export function canAccessAdminTab(
   return hasCapability(matrix, required, isAdmin);
 }
 
+export interface AdminNavItem<TIcon = unknown> {
+  id: NavTab;
+  label: string;
+  icon: TIcon;
+}
+
+export interface AdminNavSubGroup<TIcon = unknown> {
+  id: string;
+  label: string;
+  items: AdminNavItem<TIcon>[];
+}
+
+export interface AdminNavGroup<TIcon = unknown> {
+  id: string;
+  label: string;
+  icon?: TIcon;
+  defaultCollapsed?: boolean;
+  items: AdminNavItem<TIcon>[];
+  subGroups?: AdminNavSubGroup<TIcon>[];
+}
+
 export interface AdminNavItemNode<TIcon = unknown> extends MenuNode {
   id: NavTab;
   label: string;
   icon: TIcon;
+  kind: 'item';
   requiredPermission?: string | null;
+}
+
+export interface AdminNavSubGroupNode<TIcon = unknown> extends MenuNode {
+  id: string;
+  label: string;
+  kind: 'subgroup';
+  children: AdminNavItemNode<TIcon>[];
 }
 
 export interface AdminNavGroupNode<TIcon = unknown> extends MenuNode {
   id: string;
   label: string;
-  items: AdminNavItemNode<TIcon>[];
-  children?: AdminNavItemNode<TIcon>[];
+  icon?: TIcon;
+  defaultCollapsed?: boolean;
+  children: Array<AdminNavItemNode<TIcon> | AdminNavSubGroupNode<TIcon>>;
 }
 
 /**
- * Filters Admin Sidebar groups using `@tuanmjnh/tm-core`'s `filterMenuTree`
- * so empty groups are pruned automatically and menu visibility always matches API RBAC.
+ * Returns every leaf navigation item inside a domain group (direct items + nested sub-group items).
+ */
+export function flattenNavGroupItems<TIcon>(
+  group: Pick<AdminNavGroup<TIcon>, 'items' | 'subGroups'>
+): AdminNavItem<TIcon>[] {
+  const result: AdminNavItem<TIcon>[] = [...group.items];
+  if (group.subGroups) {
+    for (const sub of group.subGroups) {
+      result.push(...sub.items);
+    }
+  }
+  return result;
+}
+
+/**
+ * Resolves the breadcrumb labels (`groupLabel`, optional `subGroupLabel`, `itemLabel`)
+ * for a given `NavTab` inside a filtered navigation tree.
+ */
+export function findNavBreadcrumbPath<TIcon>(
+  groups: readonly AdminNavGroup<TIcon>[],
+  tab: NavTab
+): { groupId: string; groupLabel: string; subGroupId?: string; subGroupLabel?: string; itemLabel: string } | null {
+  for (const group of groups) {
+    const direct = group.items.find((item) => item.id === tab);
+    if (direct) {
+      return {
+        groupId: group.id,
+        groupLabel: group.label,
+        itemLabel: direct.label,
+      };
+    }
+    if (group.subGroups) {
+      for (const sub of group.subGroups) {
+        const nested = sub.items.find((item) => item.id === tab);
+        if (nested) {
+          return {
+            groupId: group.id,
+            groupLabel: group.label,
+            subGroupId: sub.id,
+            subGroupLabel: sub.label,
+            itemLabel: nested.label,
+          };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Filters Admin Sidebar groups (including optional nested sub-groups) using
+ * `@tuanmjnh/tm-core`'s `filterMenuTree` so empty sub-groups and empty domain groups
+ * are pruned automatically and menu visibility always matches API RBAC.
  */
 export function filterAdminNavGroups<TIcon>(
-  groups: Array<{
-    id: string;
-    label: string;
-    items: Array<{ id: NavTab; label: string; icon: TIcon }>;
-  }>,
+  groups: AdminNavGroup<TIcon>[],
   matrix: PermissionMatrixLike | null | undefined,
   isAdmin = false
-): Array<{
-  id: string;
-  label: string;
-  items: Array<{ id: NavTab; label: string; icon: TIcon }>;
-}> {
-  const tree: AdminNavGroupNode<TIcon>[] = groups.map((g) => ({
-    id: g.id,
-    label: g.label,
-    items: g.items,
-    children: g.items.map((item) => ({
+): AdminNavGroup<TIcon>[] {
+  const tree: AdminNavGroupNode<TIcon>[] = groups.map((g) => {
+    const directNodes: AdminNavItemNode<TIcon>[] = g.items.map((item) => ({
       ...item,
+      kind: 'item',
       requiredPermission: TAB_REQUIRED_CAPABILITY[item.id] ?? null,
-    })),
-  }));
+    }));
+
+    const subGroupNodes: AdminNavSubGroupNode<TIcon>[] = (g.subGroups ?? []).map((sub) => ({
+      id: sub.id,
+      label: sub.label,
+      kind: 'subgroup',
+      children: sub.items.map((item) => ({
+        ...item,
+        kind: 'item',
+        requiredPermission: TAB_REQUIRED_CAPABILITY[item.id] ?? null,
+      })),
+    }));
+
+    return {
+      id: g.id,
+      label: g.label,
+      icon: g.icon,
+      defaultCollapsed: g.defaultCollapsed,
+      children: [...directNodes, ...subGroupNodes],
+    };
+  });
 
   const filtered = filterMenuTree(tree, (cap) => hasCapability(matrix, cap, isAdmin));
 
-  return filtered.map((group) => ({
-    id: group.id,
-    label: group.label,
-    items: (group.children ?? []).map((child) => ({
-      id: child.id,
-      label: child.label,
-      icon: child.icon,
-    })),
-  }));
+  return filtered
+    .map((group) => {
+      const items: AdminNavItem<TIcon>[] = [];
+      const subGroups: AdminNavSubGroup<TIcon>[] = [];
+
+      for (const child of group.children ?? []) {
+        if (child.kind === 'item') {
+          items.push({ id: child.id, label: child.label, icon: child.icon });
+        } else if (child.kind === 'subgroup') {
+          const subItems = (child.children ?? []).map((subChild) => ({
+            id: subChild.id,
+            label: subChild.label,
+            icon: subChild.icon,
+          }));
+          if (subItems.length > 0) {
+            subGroups.push({ id: child.id, label: child.label, items: subItems });
+          }
+        }
+      }
+
+      return {
+        id: group.id,
+        label: group.label,
+        icon: group.icon,
+        defaultCollapsed: group.defaultCollapsed,
+        items,
+        ...(subGroups.length > 0 ? { subGroups } : {}),
+      };
+    })
+    .filter((group) => group.items.length > 0 || (group.subGroups?.length ?? 0) > 0);
 }

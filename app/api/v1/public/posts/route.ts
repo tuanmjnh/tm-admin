@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { resolveLocalized } from '@/lib/i18n/messages';
+import { clampPagination, resolveLocalized } from '@tuanmjnh/tm-core';
+import type { PublicPostsResponse } from '@tuanmjnh/tm-admin-contracts/public/v1';
 import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
 import { getMongoConnection } from '@/server/db/mongodb';
 import {
@@ -41,8 +42,12 @@ export async function GET(req: NextRequest) {
   const parsedLocale = localeCodeSchema.safeParse(rawLocale);
   const locale = parsedLocale.success ? parsedLocale.data : 'vi';
 
-  const page = Math.max(1, Number.parseInt(params.get('page') ?? '1', 10) || 1);
-  const limit = Math.min(50, Math.max(1, Number.parseInt(params.get('limit') ?? '20', 10) || 20));
+  const { page, limit, skip } = clampPagination({
+    page: params.get('page'),
+    limit: params.get('limit'),
+    defaultLimit: 20,
+    maxLimit: 50,
+  });
   const slugFilter = params.get('slug')?.trim().toLowerCase() ?? '';
 
   if (slugFilter.length > 200) {
@@ -86,54 +91,58 @@ export async function GET(req: NextRequest) {
     const [docs, total] = await Promise.all([
       Post.find(query)
         .sort({ updatedAt: -1 })
-        .skip((page - 1) * limit)
+        .skip(skip)
         .limit(limit)
         .lean(),
       Post.countDocuments(query),
     ]);
 
-    return NextResponse.json(
-      {
-        locale,
-        page,
-        limit,
-        total,
-        items: docs.map((d) => {
-          const doc = d as unknown as PostDoc & { _id: { toString: () => string } };
-          const raw = d as unknown as Record<string, unknown>;
-          return {
-            id: doc._id.toString(),
-            title: resolveLocalized(normalizeLocalizedRecord(doc.title), locale, defaultLocale),
-            slug: resolveLocalized(normalizeLocalizedRecord(doc.slug), locale, defaultLocale),
-            excerpt: resolveLocalized(
-              normalizeLocalizedRecord(doc.excerpt ?? raw.summary ?? raw.desc),
+    const payload: PublicPostsResponse = {
+      locale,
+      page,
+      limit,
+      total,
+      items: docs.map((d) => {
+        const doc = d as unknown as PostDoc & { _id: { toString: () => string } };
+        const raw = d as unknown as Record<string, unknown>;
+        return {
+          id: doc._id.toString(),
+          title: resolveLocalized(normalizeLocalizedRecord(doc.title), locale, defaultLocale),
+          slug: resolveLocalized(normalizeLocalizedRecord(doc.slug), locale, defaultLocale),
+          excerpt: resolveLocalized(
+            normalizeLocalizedRecord(doc.excerpt ?? raw.summary ?? raw.desc),
+            locale,
+            defaultLocale
+          ),
+          body: sanitizeRichHtml(
+            resolveLocalized(
+              normalizeLocalizedRecord(doc.body ?? raw.content),
               locale,
               defaultLocale
-            ),
-            body: sanitizeRichHtml(
-              resolveLocalized(
-                normalizeLocalizedRecord(doc.body ?? raw.content),
-                locale,
-                defaultLocale
-              )
-            ),
-            thumbnail: typeof doc.thumbnail === 'string' ? doc.thumbnail : typeof raw.image === 'string' ? raw.image : '',
-            gallery: Array.isArray(doc.gallery) ? doc.gallery : [],
-            format: doc.format ?? 'standard',
-            tags: Array.isArray(doc.tags) ? doc.tags : [],
-            category: doc.category,
-            author: doc.author,
-            updatedAt: doc.updatedAt,
-          };
-        }),
+            )
+          ),
+          thumbnail:
+            typeof doc.thumbnail === 'string'
+              ? doc.thumbnail
+              : typeof raw.image === 'string'
+                ? raw.image
+                : '',
+          gallery: Array.isArray(doc.gallery) ? doc.gallery : [],
+          format: doc.format ?? 'standard',
+          tags: Array.isArray(doc.tags) ? doc.tags : [],
+          category: typeof doc.category === 'string' ? doc.category : '',
+          author: typeof doc.author === 'string' ? doc.author : '',
+          updatedAt: doc.updatedAt ? new Date(doc.updatedAt).toISOString() : new Date().toISOString(),
+        };
+      }),
+    };
+
+    return NextResponse.json(payload, {
+      headers: {
+        'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=300',
+        'X-Request-Id': requestId,
       },
-      {
-        headers: {
-          'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=300',
-          'X-Request-Id': requestId,
-        },
-      }
-    );
+    });
   } catch (err) {
     logServerEvent('error', 'public.posts.get_failed', requestId, {
       error: err instanceof Error ? err.message : 'unknown',

@@ -1,6 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import { assertNoPrivatePublicFields } from '@tuanmjnh/tm-admin-contracts/common';
+import {
+  PublicBootstrapResponseSchema,
+  PublicBrandingResponseSchema,
+  PublicPagesResponseSchema,
+  PublicPostsResponseSchema,
+  PublicProductsResponseSchema,
+  PublicPushConfigResponseSchema,
+  PublicRedirectListResponseSchema,
+  PublicRedirectLookupResponseSchema,
+} from '@tuanmjnh/tm-admin-contracts/public/v1';
 
 const BASE_URL = process.env.TEST_BASE_URL || 'http://localhost:3000';
 
@@ -97,6 +108,9 @@ test('Protected Accounts, Maintenance & Service APIs reject unauthenticated requ
     { method: 'POST', path: '/api/accounts' },
     { method: 'DELETE', path: '/api/accounts/507f1f77bcf86cd799439011' },
     { method: 'GET', path: '/api/system/maintenance' },
+    { method: 'GET', path: '/api/system/migrate' },
+    { method: 'GET', path: '/api/settings/modules' },
+    { method: 'PATCH', path: '/api/settings/modules' },
     { method: 'GET', path: '/api/system/seed' },
     { method: 'POST', path: '/api/system/seed' },
     { method: 'GET', path: '/api/v1/service/summary' },
@@ -205,6 +219,8 @@ test('OpenAPI 3.1 spec documents current platform routes and retired auth endpoi
   assert.ok(spec.paths['/api/v1/service/summary']?.get);
   assert.ok(spec.paths['/api/v1/service/catalog']?.get);
   assert.ok(spec.paths['/api/v1/service/orders']?.get);
+  assert.ok(spec.paths['/api/settings/modules']?.get);
+  assert.ok(spec.paths['/api/settings/modules']?.patch);
   assert.ok(spec.paths['/api/system/maintenance']?.get);
   assert.ok(spec.paths['/api/system/seed']?.get);
   assert.ok(spec.paths['/api/system/seed']?.post);
@@ -311,6 +327,11 @@ test('Global HTTP security headers are active without blocking iframe rendering'
   assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
   assert.equal(res.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
   assert.ok(res.headers.get('permissions-policy'));
+  const csp = res.headers.get('content-security-policy') || '';
+  assert.ok(csp.includes("default-src 'self'"), 'Missing CSP default-src');
+  assert.ok(csp.includes("object-src 'none'"), 'Missing CSP object-src none');
+  assert.ok(csp.includes("base-uri 'self'"), 'Missing CSP base-uri self');
+  assert.ok(csp.includes('frame-ancestors'), 'Missing CSP frame-ancestors');
   assert.equal(res.headers.get('x-frame-options'), null);
 });
 
@@ -566,4 +587,64 @@ test('Seed CLI & .env.example separate Root (SEED_ROOT_*) and Admin (SEED_ADMIN_
   assert.ok(helpOut.includes('--root-email='));
   assert.ok(helpOut.includes('--admin-email='));
 });
+
+test('Phase A3: Settled /api/v1/public/* responses conform to @tuanmjnh/tm-admin-contracts@0.2.0 and never leak private fields', async () => {
+  const dbConnected = await isLiveDbConnected();
+  const checks = [
+    { path: '/api/v1/public/branding', schema: PublicBrandingResponseSchema, requiresDb: false },
+    { path: '/api/v1/public/push-config', schema: PublicPushConfigResponseSchema, requiresDb: false },
+    { path: '/api/v1/public/bootstrap?locale=vi', schema: PublicBootstrapResponseSchema, requiresDb: true },
+    { path: '/api/v1/public/products?locale=vi&limit=5', schema: PublicProductsResponseSchema, requiresDb: true },
+    { path: '/api/v1/public/pages?locale=vi', schema: PublicPagesResponseSchema, requiresDb: true },
+    { path: '/api/v1/public/posts?locale=vi&limit=5', schema: PublicPostsResponseSchema, requiresDb: true },
+    { path: '/api/v1/public/redirects', schema: PublicRedirectListResponseSchema, requiresDb: true },
+    { path: '/api/v1/public/redirects?path=/non-existent-contract-probe', schema: PublicRedirectLookupResponseSchema, requiresDb: true },
+  ];
+
+  for (const check of checks) {
+    if (check.requiresDb && !dbConnected) continue;
+    const res = await fetch(`${BASE_URL}${check.path}`);
+    assert.ok(res.headers.get('x-request-id'), `Missing X-Request-Id on ${check.path}`);
+    if (check.requiresDb && res.status === 404) {
+      // publishToWebsite === false is a valid intentional disable state
+      continue;
+    }
+    assert.equal(res.status, 200, `Expected 200 on ${check.path}, got ${res.status}`);
+    const payload = await res.json();
+    const parsed = check.schema.safeParse(payload);
+    assert.equal(
+      parsed.success,
+      true,
+      `Contract schema mismatch on ${check.path}: ${parsed.success ? '' : JSON.stringify(parsed.error.issues)}`
+    );
+    assert.doesNotThrow(
+      () => assertNoPrivatePublicFields(payload),
+      `Forbidden private field leaked on ${check.path}`
+    );
+  }
+});
+
+test('F-10: Local media file route rejects path traversal, encoded dots, backslashes, and disallowed extensions', async () => {
+  const traversalPayloads = [
+    '/api/media/file/..%2f..%2fpackage.json',
+    '/api/media/file/%2e%2e/%2e%2e/.env',
+    '/api/media/file/products/..%5c..%5cpackage.json',
+    '/api/media/file/products/2026-01/evil.svg',
+    '/api/media/file/products/2026-01/evil.html',
+    '/api/media/file/products/2026-01/secret.ts',
+    '/api/media/file/a/b/c/d/e/f/too-deep.png',
+  ];
+
+  for (const path of traversalPayloads) {
+    const res = await fetch(`${BASE_URL}${path}`);
+    assert.ok(
+      res.status === 400 || res.status === 404,
+      `Expected 400 or 404 on traversal probe ${path}, got ${res.status}`
+    );
+    const body = await res.text();
+    assert.equal(body.includes('"name": "tm-admin"'), false, `Leaked package.json on ${path}`);
+    assert.equal(body.includes('MONGODB_URI'), false, `Leaked env content on ${path}`);
+  }
+});
+
 

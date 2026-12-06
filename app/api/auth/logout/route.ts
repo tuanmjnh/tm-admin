@@ -5,7 +5,7 @@ import {
   extractBearerToken,
   revokeSessionTokenPersistent,
 } from '@/server/auth/session';
-import { getRequestId } from '@/server/observability/logger';
+import { getRequestId, logServerEvent, recordAuthMetric } from '@/server/observability/logger';
 import { checkRateLimit } from '@/server/security/rateLimit';
 
 export const runtime = 'nodejs';
@@ -16,6 +16,7 @@ export async function POST(req: NextRequest) {
   const baseHeaders = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
 
   if (isCrossOriginCookieMutation(req)) {
+    logServerEvent('warn', 'auth.logout.cross_origin_rejected', requestId);
     return NextResponse.json(
       { error: 'Cross-origin cookie mutation rejected' },
       { status: 403, headers: baseHeaders }
@@ -34,5 +35,10 @@ export async function POST(req: NextRequest) {
   if (token) {
     await revokeSessionTokenPersistent(token, '', 'logout');
   }
+  const count = recordAuthMetric('logout_success');
+  logServerEvent('info', 'auth.logout.succeeded', requestId, {
+    hadToken: Boolean(token),
+    count,
+  });
   return clearSessionCookie(NextResponse.json({ ok: true }, { headers: baseHeaders }), req);
 }

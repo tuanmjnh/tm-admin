@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import type { PublicPushConfigResponse } from '@tuanmjnh/tm-admin-contracts/public/v1';
 import { getRequestId } from '@/server/observability/logger';
 import { resolveProviderRuntime } from '@/server/providers/runtime';
 import { buildPublicCorsHeaders } from '@/server/security/cors';
@@ -18,19 +19,18 @@ export async function GET(req: NextRequest) {
   const vapidPublicKey = vapid.config.publicKey?.trim() || '';
   const hasPrivateKey = Boolean(vapid.secrets.privateKey?.trim());
 
-  return NextResponse.json(
-    {
-      enabled: Boolean(vapid.enabled && vapidPublicKey && hasPrivateKey),
-      vapidPublicKey,
-      requestId,
+  const payload: PublicPushConfigResponse = {
+    enabled: Boolean(vapid.enabled && vapidPublicKey && hasPrivateKey),
+    vapidPublicKey,
+    requestId,
+  };
+
+  return NextResponse.json(payload, {
+    status: 200,
+    headers: {
+      'Cache-Control': 'no-store',
+      'X-Request-Id': requestId,
+      ...corsHeaders,
     },
-    {
-      status: 200,
-      headers: {
-        'Cache-Control': 'no-store',
-        'X-Request-Id': requestId,
-        ...corsHeaders,
-      },
-    }
-  );
+  });
 }

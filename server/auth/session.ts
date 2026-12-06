@@ -180,7 +180,9 @@ export async function isJtiRevokedPersistent(jti: string): Promise<boolean> {
   if (store.has(jti)) return true;
 
   const conn = await getMongoConnection();
-  if (!conn) return false;
+  // Fail closed: if MongoDB is unreachable (getMongoConnection returns null instead of throwing),
+  // revocation state cannot be verified, so the session must be treated as revoked.
+  if (!conn) return true;
   try {
     const RevokedSession = getRevokedSessionModel(conn);
     const hit = await RevokedSession.findOne({ jti }).select('expiresAt').lean();

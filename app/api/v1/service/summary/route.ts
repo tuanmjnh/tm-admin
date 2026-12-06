@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { PUBLIC_API_CONTRACT_VERSION } from '@tuanmjnh/tm-admin-contracts/common';
+import type { ServiceSummaryResponse } from '@tuanmjnh/tm-admin-contracts/service/v1';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { loadCompatCompany, loadCompatSystemConfig } from '@/server/db/legacyCompat';
 import { getInquiryModel } from '@/server/models/Inquiry';
@@ -73,35 +75,36 @@ export async function GET(req: NextRequest) {
       getWarehouseModel(conn).countDocuments({ active: true }),
     ]);
 
-    return NextResponse.json(
-      {
-        version: 'v1',
-        authMode: auth.mode,
-        timestamp: new Date().toISOString(),
-        company: {
-          brandName: company?.brandName ?? '',
-          taxCode: company?.taxCode ?? '',
-          email: company?.email ?? '',
-        },
-        config: {
-          publishToWebsite: config?.publishToWebsite ?? true,
-          siteShortName: config?.siteShortName ?? '',
-          timezone: config?.timezone ?? 'Asia/Ho_Chi_Minh',
-          baseCurrency: config?.finance?.baseCurrency ?? 'VND',
-          defaultSiteLocale: config?.localization?.defaultSiteLocale ?? 'vi',
-        },
-        counts: {
-          activeProducts,
-          totalProducts,
-          publishedPosts,
-          publishedPages,
-          openOrders,
-          unreadInquiries,
-          activeWarehouses,
-        },
+    const payload: ServiceSummaryResponse = {
+      version: PUBLIC_API_CONTRACT_VERSION,
+      authMode: auth.mode === 'service-key' ? 'service_key' : 'session',
+      timestamp: new Date().toISOString(),
+      company: {
+        brandName: company?.brandName ?? '',
+        taxCode: company?.taxCode ?? '',
+        email: company?.email ?? '',
       },
-      { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
-    );
+      config: {
+        publishToWebsite: config?.publishToWebsite ?? true,
+        siteShortName: config?.siteShortName ?? '',
+        timezone: config?.timezone ?? 'Asia/Ho_Chi_Minh',
+        baseCurrency: config?.finance?.baseCurrency ?? 'VND',
+        defaultSiteLocale: config?.localization?.defaultSiteLocale ?? 'vi',
+      },
+      counts: {
+        activeProducts,
+        totalProducts,
+        publishedPosts,
+        publishedPages,
+        openOrders,
+        unreadInquiries,
+        activeWarehouses,
+      },
+    };
+
+    return NextResponse.json(payload, {
+      headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId },
+    });
   } catch (err) {
     logServerEvent('error', 'service.summary_failed', requestId, {
       reason: err instanceof Error ? err.message : 'unknown',

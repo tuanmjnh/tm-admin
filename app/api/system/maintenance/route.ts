@@ -37,7 +37,8 @@ import { getStockMovementModel } from '@/server/models/StockMovement';
 import { getSupplierModel } from '@/server/models/Supplier';
 import { getSystemConfigModel } from '@/server/models/SystemConfig';
 import { getWarehouseModel } from '@/server/models/Warehouse';
-import { requirePermission } from '@/server/auth/guard';
+import { recordAuditLog } from '@/server/audit/recordAudit';
+import { requireAdminUser } from '@/server/auth/guard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { checkRateLimit } from '@/server/security/rateLimit';
 
@@ -45,7 +46,13 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const maintenanceActionSchema = z.object({
-  action: z.enum(['dry_run_check', 'recalc_stock_status', 'ensure_base_docs']),
+  action: z.enum([
+    'dry_run_check',
+    'recalc_stock_status',
+    'ensure_base_docs',
+    'reconcile_counters',
+  ]),
+  dryRun: z.boolean().optional().default(false),
 });
 
 const MAPPED_COLLECTION_NAMES = new Set([
@@ -82,6 +89,8 @@ const MAPPED_COLLECTION_NAMES = new Set([
   'languages',
   'revoked_sessions',
   'provider_configs',
+  'module_settings',
+  'schema_migrations',
 ]);
 
 /**
@@ -92,10 +101,8 @@ export async function GET(req: NextRequest) {
   const requestId = getRequestId(req);
   const baseHeaders = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
 
-  const auth = await requirePermission(req, 'settings', 'view');
+  const auth = await requireAdminUser(req, requestId);
   if (!auth.ok) {
-    auth.response.headers.set('X-Request-Id', requestId);
-    auth.response.headers.set('Cache-Control', 'no-store');
     return auth.response;
   }
 
@@ -261,10 +268,8 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const auth = await requirePermission(req, 'settings', 'edit');
+  const auth = await requireAdminUser(req, requestId);
   if (!auth.ok) {
-    auth.response.headers.set('X-Request-Id', requestId);
-    auth.response.headers.set('Cache-Control', 'no-store');
     return auth.response;
   }
 
@@ -296,7 +301,6 @@ export async function POST(req: NextRequest) {
     const Company = getCompanyModel(conn);
     const SystemConfig = getSystemConfigModel(conn);
     const Language = getLanguageModel(conn);
-    const AuditLog = getAuditLogModel(conn);
 
     if (parsed.data.action === 'dry_run_check') {
       const [toOutOfStock, toActive, compatCompany, compatConfig, compatLanguages] =
@@ -339,18 +343,15 @@ export async function POST(req: NextRequest) {
       ]);
 
       const updatedTotal = outRes.modifiedCount + activeRes.modifiedCount;
-      try {
-        await AuditLog.create({
-          actor: auth.user.displayName,
-          module: 'settings',
-          action: 'recalc_stock_status',
-          targetCode: 'MAINT-STOCK',
-          summary: `Reconciled product stock statuses (${outRes.modifiedCount} out_of_stock, ${activeRes.modifiedCount} active)`,
-          severity: updatedTotal > 0 ? 'warning' : 'info',
-        });
-      } catch {
-        // Non-blocking audit log
-      }
+      await recordAuditLog(conn, {
+        user: auth.user,
+        module: 'settings',
+        action: 'recalc_stock_status',
+        targetCode: 'MAINT-STOCK',
+        summary: `Reconciled product stock statuses (${outRes.modifiedCount} out_of_stock, ${activeRes.modifiedCount} active)`,
+        severity: updatedTotal > 0 ? 'warning' : 'info',
+        requestId,
+      });
 
       return NextResponse.json(
         {
@@ -360,6 +361,113 @@ export async function POST(req: NextRequest) {
             markedOutOfStock: outRes.modifiedCount,
             restoredActive: activeRes.modifiedCount,
             total: updatedTotal,
+          },
+          executedAt: new Date().toISOString(),
+        },
+        { headers: baseHeaders }
+      );
+    }
+
+    if (parsed.data.action === 'reconcile_counters') {
+      const dryRun = parsed.data.dryRun;
+      const Account = getAccountModel(conn);
+      const Role = getRoleModel(conn);
+      const Customer = getCustomerModel(conn);
+      const Order = getOrderModel(conn);
+
+      const [accounts, roles, customers, orders] = await Promise.all([
+        Account.find({ active: { $ne: false } }).select('role roleCodes').lean(),
+        Role.find({}).select('_id code memberCount').lean(),
+        Customer.find({}).select('_id customerCode phone email totalSpent').lean(),
+        Order.find({ status: { $ne: 'cancelled' } })
+          .select('customerPhone customerEmail total')
+          .lean(),
+      ]);
+
+      const roleCounts = new Map<string, number>();
+      for (const acc of accounts) {
+        const codes = new Set<string>();
+        if (typeof acc.role === 'string' && acc.role.trim()) {
+          codes.add(acc.role.trim().toLowerCase());
+        }
+        if (Array.isArray(acc.roleCodes)) {
+          for (const c of acc.roleCodes) {
+            if (typeof c === 'string' && c.trim()) {
+              codes.add(c.trim().toLowerCase());
+            }
+          }
+        }
+        for (const code of codes) {
+          roleCounts.set(code, (roleCounts.get(code) ?? 0) + 1);
+        }
+      }
+
+      let rolesDrifted = 0;
+      let rolesUpdated = 0;
+      for (const role of roles) {
+        const code = String(role.code ?? '').trim().toLowerCase();
+        const computed = roleCounts.get(code) ?? 0;
+        const current = typeof role.memberCount === 'number' ? role.memberCount : 0;
+        if (computed !== current) {
+          rolesDrifted += 1;
+          if (!dryRun) {
+            await Role.updateOne({ _id: role._id }, { $set: { memberCount: computed } });
+            rolesUpdated += 1;
+          }
+        }
+      }
+
+      const normalizePhone = (raw?: string) => String(raw ?? '').replace(/[^0-9]/g, '');
+      const spentByPhone = new Map<string, number>();
+      const spentByEmail = new Map<string, number>();
+      for (const ord of orders) {
+        const total = typeof ord.total === 'number' && Number.isFinite(ord.total) ? Math.max(0, Math.round(ord.total)) : 0;
+        const phone = normalizePhone(ord.customerPhone);
+        const email = String(ord.customerEmail ?? '').trim().toLowerCase();
+        if (phone) spentByPhone.set(phone, (spentByPhone.get(phone) ?? 0) + total);
+        if (email) spentByEmail.set(email, (spentByEmail.get(email) ?? 0) + total);
+      }
+
+      let customersDrifted = 0;
+      let customersUpdated = 0;
+      for (const cust of customers) {
+        const phone = normalizePhone(cust.phone);
+        const email = String(cust.email ?? '').trim().toLowerCase();
+        const computed =
+          (phone && spentByPhone.has(phone) ? spentByPhone.get(phone)! : null) ??
+          (email && spentByEmail.has(email) ? spentByEmail.get(email)! : 0);
+        const current = typeof cust.totalSpent === 'number' ? Math.round(cust.totalSpent) : 0;
+        if (computed !== current) {
+          customersDrifted += 1;
+          if (!dryRun) {
+            await Customer.updateOne({ _id: cust._id }, { $set: { totalSpent: computed } });
+            customersUpdated += 1;
+          }
+        }
+      }
+
+      if (!dryRun) {
+        await recordAuditLog(conn, {
+          user: auth.user,
+          module: 'settings',
+          action: 'reconcile_counters',
+          targetCode: 'MAINT-COUNTERS',
+          summary: `Reconciled denormalized counters (rolesUpdated=${rolesUpdated}/${rolesDrifted}, customersUpdated=${customersUpdated}/${customersDrifted})`,
+          severity: rolesUpdated > 0 || customersUpdated > 0 ? 'warning' : 'info',
+          requestId,
+        });
+      }
+
+      return NextResponse.json(
+        {
+          ok: true,
+          action: 'reconcile_counters',
+          dryRun,
+          reconciled: {
+            rolesDrifted,
+            rolesUpdated,
+            customersDrifted,
+            customersUpdated,
           },
           executedAt: new Date().toISOString(),
         },
@@ -406,18 +514,15 @@ export async function POST(req: NextRequest) {
       createdLanguages += 1;
     }
 
-    try {
-      await AuditLog.create({
-        actor: auth.user.displayName,
-        module: 'settings',
-        action: 'ensure_base_docs',
-        targetCode: 'MAINT-BASE',
-        summary: `Ensured base documents (company=${createdCompany}, config=${createdConfig}, languages=${createdLanguages})`,
-        severity: 'info',
-      });
-    } catch {
-      // Non-blocking audit log
-    }
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'settings',
+      action: 'ensure_base_docs',
+      targetCode: 'MAINT-BASE',
+      summary: `Ensured base documents (company=${createdCompany}, config=${createdConfig}, languages=${createdLanguages})`,
+      severity: 'info',
+      requestId,
+    });
 
     return NextResponse.json(
       {

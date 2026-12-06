@@ -24,9 +24,10 @@
 | `reference/nuxt4-cms/` | **Snapshot, read-only** | Full documentation of the reference repository (`nuxt4-cms`): architecture, API reference, auth, environment, deployment, PWA, blueprint `00`…`06`, all module docs, its `AGENTS.md` | [`reference/README.md`](reference/README.md) records provenance and how to refresh |
 | `architecture/UI_ARCHITECTURE_GUIDE.md` | **Authoritative for `tm-admin`** | Component inventory, `GridList`, desktop/mobile context menus, tokens |
 | `architecture/AUTH_AND_RBAC.md` | **Authoritative for `tm-admin`** | The implemented auth contract: four routes, session token, revocation, roles, guards, rate limits, gaps |
-| `architecture/MODULE_SPECS.md` | **Authoritative for `tm-admin`** | Every screen: 9 pages, 27 view files, route↔tab↔view mapping, tab capability vs API module, loading/empty states, unrouted panels |
+| `architecture/MODULE_SPECS.md` | **Authoritative for `tm-admin`** | Every screen: 9 pages, 28 view/panel files, route↔tab↔view mapping, tab capability vs API module, loading/empty states, unrouted panels |
+| `architecture/MODULE_REGISTRY.md` | **Authoritative for `tm-admin`** | Tenant-scoped Module Registry (`D4 = B`, `ADR-010`): `ModuleSetting` schema, 15 s cache, `403 MODULE_DISABLED` guard, `/api/settings/modules`, Settings UI & sidebar/⌘K sync |
 | [`ENVIRONMENT.md`](ENVIRONMENT.md) | **Authoritative for `tm-admin`** | Every environment variable: read by code, declared only, failure modes, secret policy |
-| `api/` | Historical | `public-api-contract.md`, `service-api-contract.md` |
+| `api/` | **Authoritative + Historical** | **`TM_SITE_API_CONTRACT.md`** (Authoritative Phase A3 contract using `@tuanmjnh/tm-admin-contracts@^0.2.0` & `@tuanmjnh/tm-core@^0.6.0`); `public-api-contract.md`, `service-api-contract.md` (Historical) |
 | `integration/` | Authoritative | `app-managed-providers.md`, `tm-platform-packages.md` |
 | `data/` | Authoritative | `content-contract.md`, `company-brand-contract.md` |
 | `deployment/` | Authoritative | `tenant-deployment.md`, `RUNBOOK.md` (install, probes, seeding, secret rotation, incidents, rollback) |
@@ -52,5 +53,5 @@ recommendation that the decision overrode.
 2. Do not add machine-specific paths (`D:\...`, `C:\Users\...`). Name the repository instead, for example `nuxt4-cms/app/components`.
 3. Source references for `nuxt4-cms` code (`app/...`, `server/...`) are valid only where that repository is checked out; the documentation snapshot does not include source.
 4. Edit `nuxt4-cms` documents in `nuxt4-cms` and re-copy them here with the command in [`reference/README.md`](reference/README.md); do not edit the snapshot in place.
-5. Do not read the pre-consolidation `../nuxt4-cms/` directory at the repository root: it predates the snapshot consolidation (`ARCHITECTURE_CONSOLIDATION_TM_ADMIN_SITE.md`, `audit/README.md`, `AGENTS.md` and the `D0 = B` `INDEX.md` are missing there). Use [`reference/nuxt4-cms/`](reference/nuxt4-cms/) as the single in-repo reference copy.
+5. Use [`reference/nuxt4-cms/`](reference/nuxt4-cms/) as the single in-repo reference copy (the pre-consolidation `nuxt4-cms/` directory at the repository root was removed on 2026-12-06).
 6. Keep secrets out of every file here: no `.env` values, connection strings, tokens or customer records.

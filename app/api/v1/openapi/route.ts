@@ -552,16 +552,45 @@ export async function GET(req: NextRequest) {
           responses: { '200': { description: 'Paginated orders feed' } },
         },
       },
+      '/api/settings/modules': {
+        get: {
+          summary: 'List tenant-scoped Module Registry enablement state for workspace navigation and Settings UI',
+          security: [{ BearerAuth: [] }],
+          responses: {
+            '200': { description: 'Active tenant module enablement map and metadata' },
+            '401': { description: 'Authentication required' },
+            '403': { description: 'Workspace role required' },
+          },
+        },
+        patch: {
+          summary: 'Admin/root-only toggle or default reset for tenant-scoped Module Registry (core modules locked)',
+          security: [{ BearerAuth: [] }],
+          responses: {
+            '200': { description: 'Updated tenant module registry state' },
+            '400': { description: 'Invalid payload or attempt to disable a locked core module' },
+            '401': { description: 'Authentication required' },
+            '403': { description: 'Administrator permission required' },
+          },
+        },
+      },
       '/api/system/maintenance': {
         get: {
-          summary: 'Admin database collection inventory and integrity diagnostics',
+          summary: 'Admin-only database collection inventory and integrity diagnostics',
           security: [{ BearerAuth: [] }],
-          responses: { '200': { description: 'Diagnostics report' } },
+          responses: {
+            '200': { description: 'Diagnostics report' },
+            '401': { description: 'Authentication required' },
+            '403': { description: 'Administrator permission required' },
+          },
         },
         post: {
-          summary: 'Run dry-run check or idempotent maintenance reconciliation',
+          summary: 'Admin-only dry-run check or idempotent maintenance reconciliation',
           security: [{ BearerAuth: [] }],
-          responses: { '200': { description: 'Operation summary' } },
+          responses: {
+            '200': { description: 'Operation summary' },
+            '401': { description: 'Authentication required' },
+            '403': { description: 'Administrator permission required' },
+          },
         },
       },
       '/api/redirects': {

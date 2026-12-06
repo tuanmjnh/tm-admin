@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { resolveLocalized } from '@/lib/i18n/messages';
+import { clampPagination, resolveLocalized } from '@tuanmjnh/tm-core';
+import type { PublicProductsResponse } from '@tuanmjnh/tm-admin-contracts/public/v1';
 import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
 import { getMongoConnection } from '@/server/db/mongodb';
 import {
@@ -42,8 +43,12 @@ export async function GET(req: NextRequest) {
   const parsedLocale = localeCodeSchema.safeParse(rawLocale);
   const locale = parsedLocale.success ? parsedLocale.data : 'vi';
 
-  const page = Math.max(1, Number.parseInt(params.get('page') ?? '1', 10) || 1);
-  const limit = Math.min(50, Math.max(1, Number.parseInt(params.get('limit') ?? '20', 10) || 20));
+  const { page, limit, skip } = clampPagination({
+    page: params.get('page'),
+    limit: params.get('limit'),
+    defaultLimit: 20,
+    maxLimit: 50,
+  });
   const categoryId = params.get('categoryId')?.trim() ?? '';
 
   if (categoryId.length > 64) {
@@ -90,70 +95,69 @@ export async function GET(req: NextRequest) {
     const [docs, total] = await Promise.all([
       Product.find(query)
         .sort({ updatedAt: -1 })
-        .skip((page - 1) * limit)
+        .skip(skip)
         .limit(limit)
         .lean(),
       Product.countDocuments(query),
     ]);
 
-    return NextResponse.json(
-      {
-        locale,
-        page,
-        limit,
-        total,
-        items: docs.map((d) => {
-          const p = serializeProduct(
-            d as unknown as Record<string, unknown> & { _id: { toString: () => string } }
-          );
-          const resolvedName = resolveLocalized(p.name, locale, defaultLocale);
-          return {
-            id: p.id,
-            sku: p.sku,
-            barcode: p.barcode,
-            uom: p.uom,
-            productType: p.productType,
-            name: resolvedName,
-            slug: resolveLocalized(p.slug, locale, defaultLocale),
-            description: sanitizeRichHtml(resolveLocalized(p.description, locale, defaultLocale)),
-            categoryId: p.categoryId,
-            categoryName: p.categoryName,
-            price: p.price,
-            compareAtPrice: p.compareAtPrice,
-            inStock: p.stock > 0,
-            stock: p.stock,
-            status: p.status,
-            thumbnail: p.thumbnail,
-            gallery: p.gallery,
-            tags: p.tags,
-            attributes: p.attributes,
-            options: p.options,
-            variants: p.variants.map((v) => ({
-              sku: v.sku,
-              barcode: v.barcode,
-              label: v.label,
-              attributes: v.attributes,
-              price: v.price,
-              compareAtPrice: v.compareAtPrice,
-              inStock: v.stock > 0,
-              stock: v.stock,
-              thumbnail: v.thumbnail,
-            })),
-            seo: {
-              metaTitle: resolveLocalized(p.seo.metaTitle, locale, defaultLocale) || resolvedName,
-              metaDescription: resolveLocalized(p.seo.metaDescription, locale, defaultLocale),
-              keywords: p.seo.keywords,
-            },
-          };
-        }),
+    const payload: PublicProductsResponse = {
+      locale,
+      page,
+      limit,
+      total,
+      items: docs.map((d) => {
+        const p = serializeProduct(
+          d as unknown as Record<string, unknown> & { _id: { toString: () => string } }
+        );
+        const resolvedName = resolveLocalized(p.name, locale, defaultLocale);
+        return {
+          id: p.id,
+          sku: p.sku,
+          barcode: p.barcode,
+          uom: p.uom,
+          productType: p.productType,
+          name: resolvedName,
+          slug: resolveLocalized(p.slug, locale, defaultLocale),
+          description: sanitizeRichHtml(resolveLocalized(p.description, locale, defaultLocale)),
+          categoryId: p.categoryId,
+          categoryName: p.categoryName,
+          price: p.price,
+          compareAtPrice: p.compareAtPrice,
+          inStock: p.stock > 0,
+          stock: p.stock,
+          status: p.status === 'out_of_stock' ? 'out_of_stock' : 'active',
+          thumbnail: p.thumbnail,
+          gallery: p.gallery,
+          tags: p.tags,
+          attributes: p.attributes,
+          options: p.options,
+          variants: p.variants.map((v) => ({
+            sku: v.sku,
+            barcode: v.barcode,
+            label: v.label,
+            attributes: v.attributes,
+            price: v.price,
+            compareAtPrice: v.compareAtPrice,
+            inStock: v.stock > 0,
+            stock: v.stock,
+            thumbnail: v.thumbnail,
+          })),
+          seo: {
+            metaTitle: resolveLocalized(p.seo.metaTitle, locale, defaultLocale) || resolvedName,
+            metaDescription: resolveLocalized(p.seo.metaDescription, locale, defaultLocale),
+            keywords: p.seo.keywords,
+          },
+        };
+      }),
+    };
+
+    return NextResponse.json(payload, {
+      headers: {
+        'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=300',
+        'X-Request-Id': requestId,
       },
-      {
-        headers: {
-          'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=300',
-          'X-Request-Id': requestId,
-        },
-      }
-    );
+    });
   } catch (err) {
     logServerEvent('error', 'public.products.get_failed', requestId, {
       error: err instanceof Error ? err.message : 'unknown',

@@ -2,10 +2,14 @@ import { NextRequest, NextResponse } from 'next/server';
 import { Types } from 'mongoose';
 import { z } from 'zod';
 import { hashPassword } from '@/server/auth/password';
-import { invalidateWorkspaceAuthCache, requirePermission } from '@/server/auth/guard';
+import {
+  invalidateWorkspaceAuthCache,
+  requireAdminUser,
+  requireRootUser,
+} from '@/server/auth/guard';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { getAccountModel, type AccountDoc } from '@/server/models/Account';
-import { getAuditLogModel } from '@/server/models/AuditLog';
+import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { checkRateLimit } from '@/server/security/rateLimit';
 
@@ -61,10 +65,8 @@ export async function PATCH(
     );
   }
 
-  const auth = await requirePermission(req, 'settings', 'edit');
+  const auth = await requireAdminUser(req, requestId);
   if (!auth.ok) {
-    auth.response.headers.set('X-Request-Id', requestId);
-    auth.response.headers.set('Cache-Control', 'no-store');
     return auth.response;
   }
 
@@ -195,22 +197,18 @@ export async function PATCH(
     }
     invalidateWorkspaceAuthCache();
 
-    try {
-      const AuditLog = getAuditLogModel(conn);
-      await AuditLog.create({
-        actor: auth.user.displayName,
-        module: 'settings',
-        action: passwordUpdated ? 'update_account_password' : 'update_account',
-        targetCode: updated.linkedEntityCode || updated.email,
-        summary: `Updated account ${updated.email} (${updated.role}, active=${updated.active}${passwordUpdated ? ', password reset' : ''})`,
-        severity:
-          updated.role === 'root' || updated.role === 'admin' || passwordUpdated
-            ? 'critical'
-            : 'warning',
-      });
-    } catch {
-      // Non-blocking audit log write
-    }
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'settings',
+      action: passwordUpdated ? 'update_account_password' : 'update_account',
+      targetCode: updated.linkedEntityCode || updated.email,
+      summary: `Updated account ${updated.email} (${updated.role}, active=${updated.active}${passwordUpdated ? ', password reset' : ''})`,
+      severity:
+        updated.role === 'root' || updated.role === 'admin' || passwordUpdated
+          ? 'critical'
+          : 'warning',
+      requestId,
+    });
 
     return NextResponse.json(
       { connected: true, item: toAccountDto(updated) },
@@ -249,10 +247,8 @@ export async function DELETE(
     );
   }
 
-  const auth = await requirePermission(req, 'settings', 'delete');
+  const auth = await requireRootUser(req, requestId);
   if (!auth.ok) {
-    auth.response.headers.set('X-Request-Id', requestId);
-    auth.response.headers.set('Cache-Control', 'no-store');
     return auth.response;
   }
 
@@ -319,19 +315,15 @@ export async function DELETE(
     await Account.deleteOne({ _id: existing._id });
     invalidateWorkspaceAuthCache();
 
-    try {
-      const AuditLog = getAuditLogModel(conn);
-      await AuditLog.create({
-        actor: auth.user.displayName,
-        module: 'settings',
-        action: 'delete_account',
-        targetCode: existing.linkedEntityCode || existing.email,
-        summary: `Deleted standalone account ${existing.email} (${existing.role})`,
-        severity: 'critical',
-      });
-    } catch {
-      // Non-blocking audit log write
-    }
+    await recordAuditLog(conn, {
+      user: auth.user,
+      module: 'settings',
+      action: 'delete_account',
+      targetCode: existing.linkedEntityCode || existing.email,
+      summary: `Deleted standalone account ${existing.email} (${existing.role})`,
+      severity: 'critical',
+      requestId,
+    });
 
     return NextResponse.json({ ok: true, id }, { headers: baseHeaders });
   } catch (err) {

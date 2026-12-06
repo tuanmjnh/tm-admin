@@ -2,6 +2,7 @@
 
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  Blocks,
   Building2,
   Check,
   Clock,
@@ -46,6 +47,7 @@ import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import { RowActions } from '@/components/tm-ui/RowActions';
 import { StatusBadge } from '@/components/tm-ui/StatusBadge';
 import type { PageAction } from '@/components/tm-ui/types';
+import { ModuleRegistryPanel } from './ModuleRegistryPanel';
 import { SeedStudioPanel } from './SeedStudioPanel';
 import { SystemMaintenancePanel } from './SystemMaintenancePanel';
 import { AppSelect } from '@/components/ui/select';
@@ -65,6 +67,7 @@ export interface CompanyFormData {
 export type SettingsSubTab =
   | 'company'
   | 'general'
+  | 'modules'
   | 'localization'
   | 'datetime'
   | 'finance'
@@ -78,6 +81,7 @@ interface SettingsViewProps {
   setConfigForm: React.Dispatch<React.SetStateAction<SystemConfigData>>;
   onSave: (scope: 'company' | 'config') => Promise<void>;
   onOpenLanguagesTab: () => void;
+  onModulesChanged?: (enabledMap: Record<string, boolean>, tenantCode: string) => void;
   showToast: (msg: string) => void;
 }
 
@@ -133,10 +137,12 @@ export function SettingsView({
   setConfigForm,
   onSave,
   onOpenLanguagesTab,
+  onModulesChanged,
   showToast,
 }: SettingsViewProps) {
   const { locale, t, enabledLanguages } = useI18n();
-  const { isRoot } = useAuth();
+  const { isRoot, user } = useAuth();
+  const isAdminOrRoot = user?.role === 'root' || user?.role === 'admin';
 
   const [subTab, setSubTab] = useState<SettingsSubTab>('company');
   const [companyLocale, setCompanyLocale] = useState<string>('vi');
@@ -160,10 +166,11 @@ export function SettingsView({
   }[] = [
     { id: 'company', label: t('tabCompany'), icon: Building2 },
     { id: 'general', label: t('tabGeneral'), icon: SlidersHorizontal },
+    ...(isAdminOrRoot ? [{ id: 'modules' as const, label: t('tabModules'), icon: Blocks }] : []),
     { id: 'localization', label: t('tabLocalization'), icon: Globe },
     { id: 'datetime', label: t('tabDateTime'), icon: Clock },
     { id: 'finance', label: t('tabFinanceCurrency'), icon: Coins },
-    { id: 'maintenance', label: t('tabMaintenance'), icon: Database },
+    ...(isAdminOrRoot ? [{ id: 'maintenance' as const, label: t('tabMaintenance'), icon: Database }] : []),
     ...(isRoot ? [{ id: 'seed' as const, label: t('tabSeedStudio'), icon: Sparkles }] : []),
   ];
 
@@ -1604,7 +1611,13 @@ export function SettingsView({
         </div>
       </ResponsiveSlideover>
 
-      {subTab === 'maintenance' && <SystemMaintenancePanel showToast={showToast} />}
+      {subTab === 'modules' && isAdminOrRoot && (
+        <ModuleRegistryPanel
+          showToast={showToast}
+          onModulesChanged={onModulesChanged}
+        />
+      )}
+      {subTab === 'maintenance' && isAdminOrRoot && <SystemMaintenancePanel showToast={showToast} />}
       {subTab === 'seed' && isRoot && <SeedStudioPanel showToast={showToast} />}
 
       <ConfirmModal

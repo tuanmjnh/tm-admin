@@ -11,11 +11,11 @@
 | Repository | Stack | Measured size | Role |
 |---|---|---|---|
 | `nuxt4-cms` (`D:\Applications\nuxt4-cms`) | Nuxt 4 + Nitro + MongoDB/Mongoose | 369 API handlers, 44 models, 29 services, 94 pages, 67,035 lines | **Read-only reference source**: reference implementation and docs; consulted, never edited |
-| `tm-admin` (this repository) | Next.js 15 App Router + React 19 + MongoDB/Mongoose | 99 route handlers, 32 models, no service layer, 9 `page.tsx` | **TM-Admin — the working repository.** All implementation happens here |
+| `tm-admin` (this repository) | Next.js 15 App Router + React 19 + MongoDB/Mongoose | 100 route handlers, 34 models, no service layer, 9 `page.tsx` | **TM-Admin — the working repository.** All implementation happens here |
 
-**Direction decided: Next-first.** The owner chose `D0 = B` on 2026-12-06, revising the 2026-12-05 choice of A, together with `D6 = A` (see [OWNER_DECISIONS.md](./OWNER_DECISIONS.md)). All feature, schema and API work happens in this repository. `nuxt4-cms` is a read-only reference: its code and documentation are read for domain rules, module behaviour, and the 19 models and 29 services that have no counterpart here, and no commit is made to it. `DIRECTION_COMPARISON.md` §2–§4 keep the measured evidence; its §6 is the 2026-12-05 recommendation, which the decision overrode. `D1` and `D2` were decided on 2026-12-06 — a customer record needs no login, and a supplier may have several contacts as several accounts sharing one code; `D3`–`D5` remain open.
+**Direction decided: Next-first.** The owner chose `D0 = B` on 2026-12-06, revising the 2026-12-05 choice of A, together with `D6 = A` (see [OWNER_DECISIONS.md](./OWNER_DECISIONS.md)). All feature, schema and API work happens in this repository. `nuxt4-cms` is a read-only reference: its code and documentation are read for domain rules, module behaviour, and the 19 models and 29 services that have no counterpart here, and no commit is made to it. `DIRECTION_COMPARISON.md` §2–§4 keep the measured evidence; its §6 is the 2026-12-05 recommendation, which the decision overrode. `D1 = A`, `D2 = B`, `D4 = B`, and `D5` (external `tm-site` HTTP consumer) are decided; `D3` is deferred to the separate `tm-site` project (`contracts@0.3.0+`).
 
-`Verified` (2026-12-06): this repository — the governing gate — passes `tsc --noEmit`, `eslint .`, and `check:boundary`; `nuxt4-cms` passes `pnpm run lint` and `pnpm run typecheck` and has a CI workflow (`.github/workflows/ci.yml`), kept green only so the reference stays readable. Neither repository has automated tests.
+`Verified` (2026-12-06): this repository — the governing gate — passes `tsc --noEmit`, `eslint .`, `check:boundary`, `pnpm test` (`scripts/test-unit.mjs`, 7 offline suites), `next build`, and the 27-case live suite (`scripts/verify-core.mjs`), and ships `.github/workflows/ci.yml`. `nuxt4-cms` stays read-only (`D6 = A`).
 
 ## 2. What this application is
 
@@ -24,7 +24,7 @@ An admin workspace for a multi-channel retail business: CMS/website content, cat
 - Runtime: Next.js App Router (Node.js runtime for API routes), React 19, TypeScript strict, Tailwind CSS v4 + shadcn/ui.
 - Data: MongoDB/Mongoose (`server/models/`, access via `server/db/mongodb.ts`).
 - Auth: standalone and local — HMAC-SHA256 bearer/cookie plus RBAC read from the `roles` collection.
-- Deployment: Node server (`next start`), with an optional OpenNext/Cloudflare path that is `Not tested`.
+- Deployment: Node server (`next start`). OpenNext / Cloudflare Workers is explicitly `Not supported` (`RUNBOOK.md` §9, `A5-T7`).
 
 ## 3. Document map
 
@@ -35,17 +35,19 @@ An admin workspace for a multi-channel retail business: CMS/website content, cat
 | [NUXT_STATE_AUDIT.md](./NUXT_STATE_AUDIT.md) | `nuxt4-cms`: regenerated metrics, API/model inventory, auth model, findings `N-01`…`N-10` | Current (A0) |
 | [API_INVENTORY.md](./API_INVENTORY.md) | 99 route handlers with methods and guards | Current (A0) |
 | [DIRECTION_COMPARISON.md](./DIRECTION_COMPARISON.md) | Nuxt-first vs Next-first: measured evidence, model parity, cost, port list, reversal triggers, and the decision record | Current (evidence + decision record) |
-| [OWNER_DECISIONS.md](./OWNER_DECISIONS.md) | Decisions `D0`…`D7` with options; `D0 = B` makes `tm-admin` the working repository | `D0`, `D1`, `D2`, `D6`, `D7` decided; `D3`–`D5` open |
+| [OWNER_DECISIONS.md](./OWNER_DECISIONS.md) | Decisions `D0`…`D7` with options; `D0 = B`, `D1 = A`, `D2 = B`, `D4 = B`, `D5` external `tm-site` | `D0`, `D1`, `D2`, `D4`, `D5`, `D6`, `D7` decided; `D3` deferred to external `tm-site` |
 | [AUDIT_EXECUTION_LOG.md](./AUDIT_EXECUTION_LOG.md) | Every command run, exit code, and what was deliberately not run | Updated per run |
-| [DATABASE_AUDIT.md](./DATABASE_AUDIT.md) | 32 models, collections, indexes, invariants, data risks `R-01`…`R-10` | Current (A1) |
-| [API_SECURITY_AUDIT.md](./API_SECURITY_AUDIT.md) | Auth, session, RBAC, rate limits, provider secrets, severity backlog `S-01`…`S-14` (`S-02`, `S-11`, `S-14` fixed) | Current (A1) |
+| [DATABASE_AUDIT.md](./DATABASE_AUDIT.md) | 34 models (incl. `ModuleSetting` #33 & `SchemaMigration` #34), collections, indexes, invariants, `R-01`…`R-10` (`R-02` fixed, `R-04` mitigated) | Current (A5) |
+| [API_SECURITY_AUDIT.md](./API_SECURITY_AUDIT.md) | Auth (incl. refresh fail-closed `503` & structured logs), RBAC, `requireAdminUser`, Module Registry guard, `v2:` provider key rotation, CSP/HSTS, `S-01`…`S-14` (`S-02`, `S-06`, `S-09`/`S-10`, `S-11`, `S-13`, `S-14` fixed; rest accepted in writing) | Current (A5) |
 | [../architecture/AUTH_AND_RBAC.md](../architecture/AUTH_AND_RBAC.md) | The implemented auth contract: four routes, token, revocation, roles, guards, rate limits, gaps | Current (A1) |
-| [../architecture/MODULE_SPECS.md](../architecture/MODULE_SPECS.md) | Screen inventory: 9 pages, 27 view files, tab↔view↔capability↔API mapping, states, unrouted panels | Current (A1) |
+| [../architecture/MODULE_SPECS.md](../architecture/MODULE_SPECS.md) | Screen inventory: 9 pages, 28 view/panel files, tab↔view↔capability↔API mapping, states, unrouted panels | Current (A1–A2) |
+| [../architecture/MODULE_REGISTRY.md](../architecture/MODULE_REGISTRY.md) | Tenant-scoped Module Registry (`D4 = B`, `ADR-010`): `ModuleSetting` schema, 15 s cache, `403 MODULE_DISABLED` guard, `/api/settings/modules`, Settings UI & sidebar/⌘K sync | Current (A2) |
+| [../api/TM_SITE_API_CONTRACT.md](../api/TM_SITE_API_CONTRACT.md) | Phase A3 Public & Service v1 DTO contract (`@tuanmjnh/tm-admin-contracts@^0.2.0` + `@tuanmjnh/tm-core@^0.6.0`), `S-08` lookup posture, `ProviderConfig` vs `Connect` comparison | Current (A3) |
 | [../ENVIRONMENT.md](../ENVIRONMENT.md) | Every environment variable: read by code, declared only, and failure modes | Current (A1) |
-| [../deployment/RUNBOOK.md](../deployment/RUNBOOK.md) | Install, build/start, probes, seeding, secret rotation, incident playbooks, rollback | Current (A1, `Not tested` runtime) |
-| [../TESTING.md](../TESTING.md) | The static gate, the 25-case live smoke test and its coverage gaps, manual pre-ship checks | Current (A1) |
-| [ARCHITECTURE_DECISIONS.md](./ARCHITECTURE_DECISIONS.md) | 9 ADRs: Next-first, standalone identity, MongoDB as system of record, client boundary, server-side RBAC, code-string portal binding, encrypted provider secrets, fail-closed auth, Node runtime | Current (A2, partial: `D4` ADR pending) |
-| [UPGRADE_ROADMAP.md](./UPGRADE_ROADMAP.md) | A1–A5 tasks with acceptance criteria, decision gates, backlog, verification protocol | Current (A2) |
+| [../deployment/RUNBOOK.md](../deployment/RUNBOOK.md) | Install, build/start, probes, seeding, `v2:` secret rotation CLI, structured auth logs, incident playbooks, rollback, OpenNext `Not supported` (`A5-T7`) | Current (A5) |
+| [../TESTING.md](../TESTING.md) | Static gate, standalone unit/security suite (`scripts/test-unit.mjs`), 27-case live suite (`scripts/verify-core.mjs`), and `.github/workflows/ci.yml` | Current (A5) |
+| [ARCHITECTURE_DECISIONS.md](./ARCHITECTURE_DECISIONS.md) | 11 ADRs (`ADR-001`–`ADR-011`): Next-first, standalone identity, MongoDB, client boundary, server-side RBAC, code-string portal binding, encrypted provider secrets, fail-closed auth, Node runtime, tenant-scoped Module Registry, explicit v1 DTO allowlists | Current (A2–A3) |
+| [UPGRADE_ROADMAP.md](./UPGRADE_ROADMAP.md) | A1–A5 tasks with acceptance criteria, decision gates, backlog, verification protocol | Current (A5) |
 | [AI_IMPLEMENTATION_RULES.md](./AI_IMPLEMENTATION_RULES.md) | Mandatory rules for agents implementing after A0: read order, forbidden actions, gate, evidence, API/data/UI/portal rules | Current (A2) |
 
 Source material outside this set (read when needed):
@@ -56,7 +58,7 @@ Source material outside this set (read when needed):
 - `../migration/*.md` — older migration set (23 models, TM Hub SSO, first-run setup). **Out of sync with source**; see §4.
 - `../api/public-api-contract.md`, `../api/service-api-contract.md` — public and service API contracts.
 - `../integration/app-managed-providers.md`, `../integration/tm-platform-packages.md` — providers and platform packages.
-- [`../reference/nuxt4-cms/`](../reference/nuxt4-cms/) — in-repository snapshot of the `nuxt4-cms` docs (commit `f2192f9`, copied 2026-12-06): `ARCHITECTURE.md`, `ARCHITECTURE_CONSOLIDATION_TM_ADMIN_SITE.md` (target architecture), `API_REFERENCE.md`, `AUTH_SESSIONS.md`, `ENVIRONMENT.md`, `PWA.md`, `blueprint/00`…`06` (conversion blueprint, 2026-12-04) and every `modules/*.md`. No sibling checkout is needed to read them; see [`../README.md`](../README.md) for the full map. (The older `../../nuxt4-cms/` folder at the repository root is a pre-consolidation copy superseded by `../reference/nuxt4-cms/`.)
+- [`../reference/nuxt4-cms/`](../reference/nuxt4-cms/) — in-repository snapshot of the `nuxt4-cms` docs (commit `f2192f9`, copied 2026-12-06): `ARCHITECTURE.md`, `ARCHITECTURE_CONSOLIDATION_TM_ADMIN_SITE.md` (target architecture), `API_REFERENCE.md`, `AUTH_SESSIONS.md`, `ENVIRONMENT.md`, `PWA.md`, `blueprint/00`…`06` (conversion blueprint, 2026-12-04) and every `modules/*.md`. No sibling checkout is needed to read them; see [`../README.md`](../README.md) for the full map. (The older pre-consolidation `nuxt4-cms/` folder at the repository root was removed on 2026-12-06.)
 - [`../README.md`](../README.md) — portable documentation map: reading order, status of every document, and portability rules.
 
 ## 4. Documentation drift (verified in A0)
@@ -110,10 +112,10 @@ Rule: when documentation contradicts code, **code is the deployed reality** and 
 |---|---|---|
 | A0 | Baseline audit: metrics regenerated, gates run, inventories built, direction compared | **Done as an audit** |
 | A0+ | Quality gate: fix 34 type errors and 110 lint errors in `nuxt4-cms`, add CI | **Done 2026-12-06** — `pnpm run lint` exit 0, `pnpm run typecheck` exit 0, `.github/workflows/ci.yml` added |
-| A1 | Identity and authorization contract | **In progress** — `DATABASE_AUDIT.md`, `API_SECURITY_AUDIT.md`, `architecture/AUTH_AND_RBAC.md`, `ENVIRONMENT.md` written; `F-01`, `F-03`, `F-04`, `S-02` fixed. `D1 = A` and `D2 = B` recorded 2026-12-06; `S-14` (portal email fallback) fixed 2026-12-06 and `linkedEntityCode` indexed 2026-12-06 (no `explain` run); all runtime auth evidence still open |
-| A2 | Module registry, ADRs, roadmap, agent rules | **In progress** — 9 ADRs, `UPGRADE_ROADMAP.md`, `AI_IMPLEMENTATION_RULES.md` written; module registry and its ADR wait on `D4`; `F-08`, `F-09`, `F-10` open |
-| A3 | Public DTO contracts for TM-Site | Not started |
-| A4 | TM-Site BFF and commerce journeys | Not started |
-| A5 | Hardening: tests, CI, observability, runbooks | Not started |
+| A1 | Identity and authorization contract | **In progress (credentialed login round-trip open)** — `DATABASE_AUDIT.md`, `API_SECURITY_AUDIT.md`, `architecture/AUTH_AND_RBAC.md`, `ENVIRONMENT.md` written; `F-01`, `F-02` (`eslint-config-next@15.5.29` + build ESLint re-enabled), `F-03`, `F-04`, `S-02`, `S-14` fixed; `D1 = A`, `D2 = B`, `linkedEntityCode` indexed; `A1-T8` fail-closed paths & partial `A1-T7` verified; credentialed login round-trip waits on a test credential |
+| A2 | Module registry, ADRs, roadmap, agent rules | **Done 2026-12-06** — `D4 = B`, `ADR-010`, `MODULE_REGISTRY.md`, additive `ModuleSetting` (#33), server-side `403 MODULE_DISABLED` guard, `/api/settings/modules`, Settings → Modules UI & sidebar/⌘K sync, `F-08` (`package.json#name = tm-admin`), `F-09` (`requireAdminUser`), `F-10` media traversal probes |
+| A3 | Public DTO contracts for TM-Site | **Done 2026-12-06** — `D3`/`D5` scoped for external `tm-site`, `@tuanmjnh/tm-admin-contracts@^0.2.0` & `@tuanmjnh/tm-core@^0.6.0` wired on all 8 public + 3 service routes (`service/summary` `authMode` drift fixed), `TM_SITE_API_CONTRACT.md`, `ADR-011`, `S-08` posture, `ProviderConfig` comparison, and live Zod + `assertNoPrivatePublicFields` verification |
+| A4 | TM-Site BFF and commerce journeys | **External** — `tm-site` is a separate repository consuming `tm-admin` over HTTP v1 + `@tuanmjnh/tm-admin-contracts` |
+| A5 | Hardening: tests, CI, observability, runbooks | **Done 2026-12-06** (Entry 016) — standalone unit/security suite (`scripts/test-unit.mjs`, `F-05`), `.github/workflows/ci.yml` (`A5-T2`), structured auth logs/metrics + `refresh` fail-closed `503` (`A5-T3`), CSP + production HSTS (`S-13`), `v2:` provider key rotation + CLI (`S-06`), `AuditLog.actorId`/`requestId` + `recordAuditLog` (`S-09`/`S-10`), `SchemaMigration` #34 (`R-02`) + `reconcile_counters` (`R-04`), written `A5-T5` disposition, and OpenNext marked `Not supported` (`A5-T7`) |
 
 The earlier five-phase plan recorded in `../start/` and the conversion blueprint in `nuxt4-cms/docs/blueprint/` predate the direction comparison. They remain readable history; they are not the active plan.

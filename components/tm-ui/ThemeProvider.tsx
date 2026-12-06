@@ -138,7 +138,6 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const stored = parseStoredAppearance();
     const sys = getSystemTheme();
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setAppearance(stored);
     setSystemTheme(sys);
   }, []);

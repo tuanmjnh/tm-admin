@@ -55,9 +55,9 @@ is a convenience copy — the live checkout is the authority when the two differ
 - Historical wording inside the snapshot: `nuxt4-cms/audit/README.md` still
   mirrors `nuxt4-cms`'s earlier wording ("open decisions, including `D0`");
   [`../audit/OWNER_DECISIONS.md`](../audit/OWNER_DECISIONS.md) is authoritative
-  (`D0 = B`, `D6 = A` decided 2026-12-06). Likewise, the older root-level
-  `nuxt4-cms/` directory in `tm-admin` predates this snapshot and is superseded
-  by `docs/reference/nuxt4-cms/`.
+  (`D0 = B`, `D6 = A` decided 2026-12-06). The older root-level `nuxt4-cms/`
+  copy in `tm-admin` was removed on 2026-12-06; `docs/reference/nuxt4-cms/` is
+  the sole in-repo copy.
 
 ## Refreshing the snapshot
 

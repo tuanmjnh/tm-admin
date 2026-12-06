@@ -11,6 +11,10 @@ import {
   type PolicyAction,
   type PolicyModule,
 } from '@/server/policies/permissions';
+import {
+  invalidateModuleRegistryCache,
+  isModuleEnabledForTenant,
+} from '@/server/modules/registry';
 
 export type GuardResult =
   | { ok: true; user: SessionUser }
@@ -29,6 +33,7 @@ const NO_STORE_HEADERS = { 'Cache-Control': 'no-store' };
 
 export function invalidateWorkspaceAuthCache(): void {
   invalidateRbacCache();
+  invalidateModuleRegistryCache();
 }
 
 const MUTATION_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -127,7 +132,54 @@ export async function requireRootUser(
 }
 
 /**
- * Verifies authentication and DB-backed module/action RBAC policy on server-side routes.
+ * Verifies authentication and strictly requires `role === 'root' || role === 'admin'`.
+ * Used for sensitive administrative routes (accounts, system maintenance, legacy migration,
+ * module registry writes) so `staff` users with general `settings` permissions are always denied (F-09).
+ */
+export async function requireAdminUser(
+  req: NextRequest,
+  requestId?: string
+): Promise<GuardResult> {
+  const headers: Record<string, string> = requestId
+    ? { ...NO_STORE_HEADERS, 'X-Request-Id': requestId }
+    : NO_STORE_HEADERS;
+
+  if (isCrossOriginCookieMutation(req)) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: 'Cross-origin cookie mutation rejected' },
+        { status: 403, headers }
+      ),
+    };
+  }
+
+  const user = await getAuthenticatedUserVerified(req);
+  if (!user) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: 'Authentication required' },
+        { status: 401, headers }
+      ),
+    };
+  }
+
+  if (user.role !== 'root' && user.role !== 'admin') {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: 'Forbidden: administrator permission required' },
+        { status: 403, headers }
+      ),
+    };
+  }
+
+  return { ok: true, user };
+}
+
+/**
+ * Verifies authentication, DB-backed module/action RBAC policy, and tenant Module Registry state.
  */
 export async function requirePermission(
   req: NextRequest,
@@ -152,11 +204,28 @@ export async function requirePermission(
       ),
     };
   }
+
+  const moduleEnabled = await isModuleEnabledForTenant(moduleName);
+  if (!moduleEnabled) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        {
+          error: `Module "${moduleName}" is disabled for this tenant`,
+          code: 'MODULE_DISABLED',
+          module: moduleName,
+        },
+        { status: 403, headers: NO_STORE_HEADERS }
+      ),
+    };
+  }
+
   return auth;
 }
 
 /**
- * Enforces standalone session authentication (401) and DB-backed RBAC (403) on Admin Workspace APIs.
+ * Enforces standalone session authentication (401), DB-backed RBAC (403),
+ * and tenant-scoped Module Registry enablement (403 MODULE_DISABLED) on Admin Workspace APIs.
  * Strictly fail-closed with no unauthenticated preview bypass.
  */
 export async function requireWorkspacePermission(
@@ -200,6 +269,21 @@ export async function requireWorkspacePermission(
             action === 'delete'
               ? 'Forbidden: only root accounts can permanently delete data'
               : 'Forbidden: insufficient permissions',
+        },
+        { status: 403, headers }
+      ),
+    };
+  }
+
+  const moduleEnabled = await isModuleEnabledForTenant(moduleName);
+  if (!moduleEnabled) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        {
+          error: `Module "${moduleName}" is disabled for this tenant`,
+          code: 'MODULE_DISABLED',
+          module: moduleName,
         },
         { status: 403, headers }
       ),

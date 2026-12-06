@@ -1,26 +1,28 @@
-import { defineConfig } from "eslint/config";
-import next from "eslint-config-next";
+import { FlatCompat } from "@eslint/eslintrc";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-export default defineConfig([
-    {
-        ignores: [
-            "nuxt4-cms-main/**",
-            ".next/**",
-            ".open-next/**",
-            ".wrangler/**",
-            ".vercel/**",
-            ".netlify/**",
-            "out/**",
-            "next-env.d.ts",
-            "open-next.config.ts",
-        ],
-    },
-    {
-        extends: [...next],
-    },
-]);
+const compat = new FlatCompat({
+  baseDirectory: __dirname,
+});
+
+const eslintConfig = [
+  {
+    ignores: [
+      ".next/**",
+      ".open-next/**",
+      ".wrangler/**",
+      ".vercel/**",
+      ".netlify/**",
+      "out/**",
+      "next-env.d.ts",
+      "open-next.config.ts",
+    ],
+  },
+  ...compat.extends("next/core-web-vitals"),
+];
+
+export default eslintConfig;

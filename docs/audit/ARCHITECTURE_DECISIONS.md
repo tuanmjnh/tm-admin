@@ -1,9 +1,9 @@
 # Architecture Decision Records
 
 > Scope: the decisions this repository already lives by, written down with the evidence that proves them.
-> Basis: source and documents read on 2026-12-06 at `tm-admin` `c458bf4`. Nothing was executed against a running app or database; each ADR is `Verified` against source unless it says otherwise.
-> Related: [`MASTER.md`](./MASTER.md) §5 (immutable rules), [`OWNER_DECISIONS.md`](./OWNER_DECISIONS.md) (`D0`…`D7`), [`../architecture/AUTH_AND_RBAC.md`](../architecture/AUTH_AND_RBAC.md), [`../architecture/MODULE_SPECS.md`](../architecture/MODULE_SPECS.md).
-> These ADRs record what is true. They do not decide `D3`–`D5`; those are owner decisions, still open, and are referenced from the ADRs they affect. `D1` and `D2` were decided on 2026-12-06 and are already folded into ADR-006.
+> Basis: source and documents updated on 2026-12-06 through Phase A1–A3 (`tm-admin`, 100 route handlers, 33 Mongoose models). Each ADR is `Verified` against source unless it says otherwise.
+> Related: [`MASTER.md`](./MASTER.md) §5 (immutable rules), [`OWNER_DECISIONS.md`](./OWNER_DECISIONS.md) (`D0`…`D7`), [`../architecture/AUTH_AND_RBAC.md`](../architecture/AUTH_AND_RBAC.md), [`../architecture/MODULE_SPECS.md`](../architecture/MODULE_SPECS.md), [`../architecture/MODULE_REGISTRY.md`](../architecture/MODULE_REGISTRY.md), [`../api/TM_SITE_API_CONTRACT.md`](../api/TM_SITE_API_CONTRACT.md).
+> `D1` (`A`), `D2` (`B`), `D4` (`B`), and `D5` (external `tm-site` HTTP consumer) were decided on 2026-12-06 and folded into ADR-006, ADR-010, and ADR-011. `D3` (external `tm-site` storefront customer sign-in) remains deferred to the separate `tm-site` project (`contracts@0.3.0+`).
 
 ## How to read this file
 
@@ -96,7 +96,7 @@ Add a new ADR instead of editing an accepted one; when a decision changes, mark 
 
 **Evidence**: `server/policies/permissions.ts`; `server/auth/guard.ts`; `server/models/Role.ts`; `lib/adminRbac.ts`; [`../architecture/AUTH_AND_RBAC.md`](../architecture/AUTH_AND_RBAC.md) §5, §7.
 
-**Open**: `F-09` (accounts/system routes gate on the `settings` module) is recorded as a known inconsistency, see [`../architecture/MODULE_SPECS.md`](../architecture/MODULE_SPECS.md) §6.
+**Resolved 2026-12-06 (`F-09`)**: `requireAdminUser` (`root` or `admin` only) now guards `/api/accounts`, `/api/accounts/[id]` (`PATCH`; `DELETE` remains `requireRootUser`), `/api/system/maintenance`, `/api/system/migrate` (preserving root-only `mode === 'apply'`), and `PATCH /api/settings/modules` so a `staff` user holding the `settings` permission can no longer access account or system control-plane routes.
 
 ---
 
@@ -170,12 +170,42 @@ Add a new ADR instead of editing an accepted one; when a decision changes, mark 
 
 ---
 
+## ADR-010 — Tenant-scoped Module Registry enforces module availability on the server
+
+**Status**: Accepted (2026-12-06, `D4 = B`)
+
+**Context**: Workspaces need to enable or disable optional business modules (POS, shipping, purchasing, finance, CMS, HR, etc.) without deleting data or maintaining per-client code forks. Sidebar visibility alone is not a security boundary (`MASTER.md` §5.5).
+
+**Decision**: Store module enablement in an additive, migration-free `module_settings` collection (`server/models/ModuleSetting.ts`, model #33) scoped by `(tenantCode, moduleKey)` with a unique compound index. Resolve per-tenant maps in `server/modules/registry.ts` (15 s TTL cache keyed by `tenantCode`, defaulting missing keys to enabled), permanently lock core modules (`dashboard`, `settings`, `workspace_settings`) ON, and enforce `isModuleEnabledForTenant(moduleName)` inside both `requireWorkspacePermission` and `requirePermission` in `server/auth/guard.ts` (returning HTTP `403` with `code: 'MODULE_DISABLED'`). Expose management via `GET/PATCH /api/settings/modules` (`PATCH` gated by `requireAdminUser`) and sync the admin navigation shell (sidebar, rail flyouts, mobile drawer, `⌘K` Command Palette).
+
+**Consequences**: Disabling a module blocks all API calls for that module across every role until re-enabled from `Settings → Modules`. Core settings and dashboard routes cannot be disabled, preventing admin lockout. Multi-instance deployments inherit the same 15 s cache convergence window as RBAC (`S-12`).
+
+**Evidence**: `lib/moduleRegistry.ts`; `server/models/ModuleSetting.ts`; `server/modules/registry.ts`; `server/auth/guard.ts`; `app/api/settings/modules/route.ts`; `components/admin/views/ModuleRegistryPanel.tsx`; [`../architecture/MODULE_REGISTRY.md`](../architecture/MODULE_REGISTRY.md).
+
+**Open**: nothing.
+
+---
+
+## ADR-011 — Public and Service v1 APIs use explicit DTO allowlists validated by shared npm contracts
+
+**Status**: Accepted (2026-12-06, `D5`, Phase A3)
+
+**Context**: `tm-site` is developed as a separate repository and consumes `tm-admin` over HTTP. Returning raw Mongoose documents or ad-hoc JSON shapes risks leaking internal cost, margin, supplier, or secret fields and causes silent schema drift between producer and consumer.
+
+**Decision**: Every `/api/v1/public/*` and `/api/v1/service/*` route handler builds its response from an explicit field allowlist typed against `@tuanmjnh/tm-admin-contracts@^0.2.0` (`./public/v1`, `./service/v1`) and normalized with shared helpers from `@tuanmjnh/tm-core@^0.6.0` (`sanitizePublicHref`, `resolveLocalized`, `clampPagination`, `normalizeRedirectFromPath`). No raw Mongoose document is ever returned, and automated contract tests in `scripts/verify-core.mjs` assert both Zod schema conformance and `assertNoPrivatePublicFields` (`FORBIDDEN_PUBLIC_FIELDS`) against live endpoints.
+
+**Consequences**: Any breaking change to a public or service v1 payload requires a coordinated version bump in `@tuanmjnh/tm-admin-contracts`. Two special lookup routes (`/api/v1/public/orders/lookup`, `/api/v1/public/supplier/orders`) remain outside the `0.2.0` storefront catalog contract and follow the documented `S-08` interim risk posture until `contracts@0.3.0+`.
+
+**Evidence**: `app/api/v1/public/{bootstrap,branding,push-config,products,pages,posts,redirects,inquiries}/route.ts`; `app/api/v1/service/{summary,catalog,orders}/route.ts`; `scripts/verify-core.mjs`; [`../api/TM_SITE_API_CONTRACT.md`](../api/TM_SITE_API_CONTRACT.md).
+
+**Open**: `D3` (storefront customer sign-in) and future storefront checkout write endpoints will extend `@tuanmjnh/tm-admin-contracts` in `0.3.0+` when the separate `tm-site` project requires them.
+
+---
+
 ## Amendments waiting on owner decisions
 
 | Decision | Would amend | Effect |
 |---|---|---|
-| `D3` | ADR-002 | How TM-Site authenticates customers (audience or shared identity) |
-| `D4` | — (new ADR) | Whether module enablement is per deployment or per tenant |
-| `D5` | ADR-003 | Confirms the admin's commerce API is authoritative for TM-Site |
+| `D3` | ADR-002 / ADR-011 | Deferred to external `tm-site` project (`contracts@0.3.0+`): storefront customer sign-in audience/token propagation when `tm-site` adds customer login |
 
-`D1` (`A`) and `D2` (`B`) were answered on 2026-12-06 and have left this table; their effect is written into ADR-006. Until the remaining decisions are answered, nothing in this file may be treated as settled for those areas.
+`D1` (`A`), `D2` (`B`), `D4` (`B`), and `D5` (external `tm-site` HTTP consumer) were answered on 2026-12-06 and have left this table; their effects are written into ADR-006, ADR-010, and ADR-011.

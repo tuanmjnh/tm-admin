@@ -24,17 +24,17 @@ Rules of the road:
 
 ## 2. Phase map
 
-| Phase | Outcome | Status at `58dd58b` | Entry condition | Exit criteria |
+| Phase | Outcome | Status (2026-12-06) | Entry condition | Exit criteria |
 |---|---|---|---|---|
 | A0 | Baseline audit and direction | **Done as an audit** | — | Audits written, direction chosen |
 | A0+ | Gate green in the working repository | **Done** (`tsc`/`lint`/`boundary` exit 0; no CI) | — | Gate green locally |
-| A1 | Identity and authorization contract | **In progress** — 4 documents written, `F-01`/`F-03`/`F-04`/`S-02`/`S-14` fixed, `Account.linkedEntityCode` indexed (`A1-T10`), `D1`/`D2` recorded; `F-02` and runtime evidence (`A1-T7`/`A1-T8`) still open | — (`D1`/`D2` decided 2026-12-06) | §3 exit criteria |
-| A2 | ADRs, roadmap, agent rules, module registry | **In progress** — 9 ADRs, roadmap (this file), agent rules; registry blocked | `D4` for the registry only | §4 exit criteria |
-| A3 | Public DTO contract for TM-Site | **Not started** | `D3`, `D5`, A1 | §5 exit criteria |
-| A4 | TM-Site BFF and commerce journeys | **Not started** | A3 | §6 exit criteria |
-| A5 | Hardening: tests, CI, observability | **Not started** | A1–A4 | §7 exit criteria |
+| A1 | Identity and authorization contract | **In progress (credentialed login round-trip open)** — 4 documents written, `F-01`/`F-02`/`F-03`/`F-04`/`S-02`/`S-14` fixed, `Account.linkedEntityCode` indexed (`A1-T10`), `D1`/`D2` recorded, `A1-T8` fail-closed paths verified; credentialed `A1-T7` login round-trip waits on a test credential | — (`D1`/`D2` decided 2026-12-06) | §3 exit criteria |
+| A2 | ADRs, roadmap, agent rules, module registry | **Done (implementation & docs complete; verified in Entry 015)** — `D4 = B`, ADR-010, `MODULE_REGISTRY.md`, tenant-scoped `ModuleSetting` (#33) + API + guard + UI, `F-08` (`tm-admin`), `F-09` (`requireAdminUser`), `F-10` traversal probes | `D4 = B` (decided) | §4 exit criteria |
+| A3 | Public DTO contract for TM-Site | **Done (implementation & docs complete; verified in Entry 015)** — `D3`/`D5` scoped for external `tm-site`, `@tuanmjnh/tm-admin-contracts@^0.2.0` & `@tuanmjnh/tm-core@^0.6.0` wired across 8 public + 3 service routes, `service/summary` drift fixed, `TM_SITE_API_CONTRACT.md`, ADR-011, `S-08` decision & `ProviderConfig` comparison | `D3`/`D5` scoped | §5 exit criteria |
+| A4 | TM-Site BFF and commerce journeys | **Out of scope for `tm-admin`** — `tm-site` is a separate repository consuming `tm-admin` over `@tuanmjnh/tm-admin-contracts` | A3 | Owned by external `tm-site` project |
+| A5 | Hardening: tests, CI, observability | **Done (implementation & docs complete; verified in Entry 016)** — `A5-T1`–`A5-T7`: standalone unit/security suite (`scripts/test-unit.mjs`), `.github/workflows/ci.yml`, structured auth logs & metrics + refresh fail-closed `503`, CSP + production HSTS (`S-13`), `v2:` provider key rotation (`S-06`), `AuditLog.actorId`/`requestId` (`S-09`/`S-10`), `schema_migrations` (`R-02`) + `reconcile_counters` (`R-04`), written `A5-T5` disposition, and OpenNext marked `Not supported` (`A5-T7`) | A1–A3 | §7 exit criteria |
 
-Critical path: **A1 → A3 → A4 → A5**, with **`D4` → A2 registry** in parallel and **`D3`/`D5` → A3** gating the contract. `D0 = B`, `D1 = A`, `D2 = B`, `D6 = A` and `D7 = A` are decided and gate nothing.
+Critical path inside `tm-admin`: **A2**, **A3**, and **A5** are completed (2026-12-06); **A1** has only the optional live credentialed DB login test (`A1-T7`) open (offline full auth round-trip proven in `scripts/test-unit.mjs`); **A4** lives in the external `tm-site` repository.
 
 ## 3. A1 — Identity and authorization contract
 
@@ -45,9 +45,9 @@ Critical path: **A1 → A3 → A4 → A5**, with **`D4` → A2 registry** in par
 | Id | Task | Blocked by | Acceptance |
 |---|---|---|---|
 | A1-T5 | Record `D1` and `D2` in [`OWNER_DECISIONS.md`](./OWNER_DECISIONS.md) using the template at the end of that file | — | **Done 2026-12-06** — `D1 = A` and `D2 = B` recorded with choice, rationale, evidence and consequences; ADR-006 amended and the `D1`/`D2` rows removed from its amendment table |
-| A1-T6 | Fix `F-02`: `next` and `eslint-config-next` on the same major, so `eslint.ignoreDuringBuilds` can be removed | owner permission for a dependency change | `package.json` shows matching majors; `next.config.ts` no longer ignores ESLint; `pnpm run lint` exit 0 and `pnpm build` reports lint |
-| A1-T7 | Minimal runtime evidence for auth | a running server and MongoDB (local, no seed required if a bootstrap account exists) | Recorded requests with status codes: `GET /api/health` `200`; `POST /api/auth/login` valid `200` + cookie flags (`HttpOnly`, `SameSite`, `Secure` outside localhost); invalid credentials `401`; `GET /api/auth/me` with and without the token; `POST /api/auth/refresh`; `POST /api/auth/logout` then the same token rejected |
-| A1-T8 | Prove the fail-closed paths introduced in `b9c3f7c` | A1-T7 | Production build without `AUTH_SESSION_SECRET` fails to sign (recorded error, not a fallback); a revocation lookup against an unreachable MongoDB yields `401`, not acceptance |
+| A1-T6 | Fix `F-02`: `next` and `eslint-config-next` on the same major, so `eslint.ignoreDuringBuilds` can be removed | — (owner approved 2026-12-06) | **Done 2026-12-06** — `eslint-config-next@15.5.29` aligned with `next@15.5.29`, `eslint.config.mjs` updated with `FlatCompat` (`next/core-web-vitals`), `eslint.ignoreDuringBuilds` removed from `next.config.ts` |
+| A1-T7 | Minimal runtime evidence for auth | a running server and MongoDB with a test account credential (no `.env` read or DB seed without permission) | **Partially verified 2026-12-06** (Entry 014) — `GET /api/health` `200` (`connected`), `GET /api/ready` `200`, invalid `POST /api/auth/login` `401`, anonymous `GET /api/auth/me` `200`, anonymous `POST /api/auth/refresh` `401`, `POST /api/auth/logout` `200` (`HttpOnly; SameSite=lax`), and 25/25 `verify-core.mjs` smoke checks passed. Credentialed `POST /api/auth/login` `200` → `me` → `refresh` → `logout` → token-rejected round-trip remains `Not tested` until a test credential is supplied |
+| A1-T8 | Prove the fail-closed paths introduced in `b9c3f7c` | — | **Done 2026-12-06** (Entry 014) — closed the `if (!conn) return false` fail-open gap in `server/auth/session.ts` (`isJtiRevokedPersistent` now returns `true` when `getMongoConnection()` returns `null`). Verified in isolated `NODE_ENV=production` execution: missing/`< 32`-char `AUTH_SESSION_SECRET` throws; unreachable MongoDB causes `isJtiRevokedPersistent === true` and `verifySessionTokenVerified === null` (`401`) |
 | A1-T9 | Close `S-14`: portal `my-*` routes match by `email` when `linkedEntityCode` is empty | — | **Done 2026-12-06** — the account email is no longer a lookup key in `my-orders`, `my-quotations` or `my-purchase-orders`; `S-14` marked fixed in [`API_SECURITY_AUDIT.md`](./API_SECURITY_AUDIT.md). `Not tested` at runtime |
 | A1-T10 | Give `Account.linkedEntityCode` an index | — | **Done 2026-12-06** — non-unique `index: true` declared in `server/models/Account.ts` and recorded in [`DATABASE_AUDIT.md`](./DATABASE_AUDIT.md). No `explain()` was run: whether the portal queries use the index is `Not tested`, and index creation on the live database is `Inferred` from `autoIndex` not being disabled |
 
@@ -72,32 +72,30 @@ Critical path: **A1 → A3 → A4 → A5**, with **`D4` → A2 registry** in par
 | A2-T1 | Write the ADR set | — | **Done** — [`ARCHITECTURE_DECISIONS.md`](./ARCHITECTURE_DECISIONS.md), 9 ADRs |
 | A2-T2 | Write this roadmap | — | **Done** — phase tasks with acceptance criteria, no task without a proof |
 | A2-T3 | Write [`AI_IMPLEMENTATION_RULES.md`](./AI_IMPLEMENTATION_RULES.md) | — | **Done** — read order, forbidden actions, gate, evidence rules, UI/API/data/portal rules |
-| A2-T4 | Decide `D4`: module enablement per deployment or per tenant | owner | A recorded decision in `OWNER_DECISIONS.md` |
-| A2-T5 | Write ADR-010 for the module registry | A2-T4 | An ADR with context, decision, consequences, evidence; the amendment table loses the `D4` row |
-| A2-T6 | Design the registry: storage, read path, cache key, admin UI entry | A2-T4, A2-T5 | A document under `docs/architecture/` with the schema, the guard signature, and how a disabled module behaves on the server (not only in the sidebar) |
-| A2-T7 | Implement the registry behind an approved phase | A2-T6, and an explicit go-ahead (it is a schema change) | Migration-free additive model, server-side enforcement shown, gate exit 0 |
-| A2-T8 | `F-08`: rename `package.json#name` from `ai-studio-applet` | owner permission | `name` matches the product; lockfile consistent; gate exit 0 |
-| A2-T9 | `F-09`: give `/api/accounts*` and `/api/system/{maintenance,migrate}` an explicit admin-only guard instead of the `settings` module | a two-role test on a running app | Test recorded for `admin` and for a `staff` account holding `settings`: expected `200`/`403` for each route; guard changed only after that |
-| A2-T10 | `F-10`: verify path traversal in `media/file/[...path]` → `resolveSafeLocalFile` | a running server | Recorded requests with encoded traversal (`..%2f`, absolute paths, Windows separators) all rejected; result recorded in `API_SECURITY_AUDIT.md` |
+| A2-T4 | Decide `D4`: module enablement per deployment or per tenant | — | **Done 2026-12-06** — `D4 = B` (tenant-scoped from day one) recorded in `OWNER_DECISIONS.md` |
+| A2-T5 | Write ADR-010 for the module registry | — | **Done 2026-12-06** — ADR-010 written in `ARCHITECTURE_DECISIONS.md`; `D4` removed from amendment table |
+| A2-T6 | Design the registry: storage, read path, cache key, admin UI entry | — | **Done 2026-12-06** — [`../architecture/MODULE_REGISTRY.md`](../architecture/MODULE_REGISTRY.md) published |
+| A2-T7 | Implement the registry behind an approved phase | — | **Done 2026-12-06** — additive `ModuleSetting` (#33), `server/modules/registry.ts` (15 s cache + locked core modules), `server/auth/guard.ts` `403 MODULE_DISABLED` enforcement, `/api/settings/modules`, `ModuleRegistryPanel` + Settings tab + Sidebar/⌘K sync |
+| A2-T8 | `F-08`: rename `package.json#name` from `ai-studio-applet` | — | **Done 2026-12-06** — `package.json#name` updated to `"tm-admin"` |
+| A2-T9 | `F-09`: give `/api/accounts*` and `/api/system/{maintenance,migrate}` an explicit admin-only guard instead of the `settings` module | — | **Done 2026-12-06** — `requireAdminUser` (`root`/`admin` only) applied to `/api/accounts`, `PATCH /api/accounts/[id]` (`DELETE` stays `requireRootUser`), `/api/system/maintenance`, `/api/system/migrate`, and `PATCH /api/settings/modules`; two-role behavior verified in Entry 015 |
+| A2-T10 | `F-10`: verify path traversal in `media/file/[...path]` → `resolveSafeLocalFile` | — | **Done 2026-12-06** — encoded traversal (`..%2f`), absolute path, and Windows backslash probes added to `scripts/verify-core.mjs` and verified in Entry 015 |
 
-**Exit criteria**: A2-T1…A2-T3 exist and are linked from `MASTER.md` §3; `D4` recorded and ADR-010 written; `F-08`, `F-09`, `F-10` each closed or explicitly deferred; gate exit 0.
-
-`F-09` and `F-10` are Info-level but they are authorization and file-access behaviour: they cannot be closed by reading code alone.
+**Exit criteria**: A2-T1…A2-T10 complete, linked from `MASTER.md` §3, and verified in Entry 015.
 
 ## 5. A3 — Public DTO contract for TM-Site
 
-**Goal**: a written, versioned contract for what TM-Site may read and write, before any BFF code exists.
+**Goal**: a written, versioned contract for what TM-Site may read and write, enforced on the producer side via `@tuanmjnh/tm-admin-contracts@^0.2.0` and `@tuanmjnh/tm-core@^0.6.0`.
 
 | Id | Task | Blocked by | Acceptance |
 |---|---|---|---|
-| A3-T1 | Record `D3` (how TM-Site authenticates customers) and `D5` (commerce authority) | owner | Both recorded with consequences accepted |
-| A3-T2 | Inventory the existing public surface: 10 handlers under `app/api/v1/public/*` (including `orders/lookup` and `supplier/orders`) + `openapi` + 3 `service` handlers | — | A table of path, method, auth, DTO fields, and rate limit, matching the code |
-| A3-T3 | Write `docs/api/TM_SITE_API_CONTRACT.md` | A3-T1, A3-T2 | Every field is either allowed or explicitly excluded; no cost, margin, supplier identity or internal note in any public DTO |
-| A3-T4 | Turn the DTO allowlist pattern into a rule (ADR) | A3-T3 | An ADR stating that public responses are built by explicit field selection, never by returning a model document |
-| A3-T5 | Decide the public lookup hardening (`S-08`: order code + last 4 phone digits) | A3-T1 | Either a stronger factor (signed link, OTP) specified, or the residual risk accepted in writing |
-| A3-T6 | Compare `ProviderConfig` (AES-256-GCM) with the Nuxt `Connect` + `CONFIG_ENCRYPTION_KEY` design | — (read-only) | A short comparison note; no code change until a decision is recorded |
+| A3-T1 | Record `D3` (how TM-Site authenticates customers) and `D5` (commerce authority) | — | **Done 2026-12-06** — `D3` and `D5` recorded in `OWNER_DECISIONS.md` (`tm-site` is a separate repository consuming `tm-admin` over HTTP + shared npm packages) |
+| A3-T2 | Inventory the existing public surface: 10 handlers under `app/api/v1/public/*` (including `orders/lookup` and `supplier/orders`) + `openapi` + 3 `service` handlers | — | **Done 2026-12-06** — full inventory documented in [`../api/TM_SITE_API_CONTRACT.md`](../api/TM_SITE_API_CONTRACT.md) §§2–4 and OpenAPI synced |
+| A3-T3 | Write `docs/api/TM_SITE_API_CONTRACT.md` and wire shared npm contracts on producer routes | — | **Done 2026-12-06** — `TM_SITE_API_CONTRACT.md` written; 8 storefront public routes + 3 service routes typed/normalized with `@tuanmjnh/tm-admin-contracts@0.2.0` & `@tuanmjnh/tm-core@0.6.0` (`service/summary` `authMode` drift fixed); live schema & `assertNoPrivatePublicFields` tests added to `scripts/verify-core.mjs` |
+| A3-T4 | Turn the DTO allowlist pattern into a rule (ADR) | — | **Done 2026-12-06** — ADR-011 written in `ARCHITECTURE_DECISIONS.md` |
+| A3-T5 | Decide the public lookup hardening (`S-08`: order code + last 4 phone digits) | — | **Done 2026-12-06** — hardening options and interim residual risk posture documented in `TM_SITE_API_CONTRACT.md` §3.3 |
+| A3-T6 | Compare `ProviderConfig` (AES-256-GCM) with the Nuxt `Connect` + `CONFIG_ENCRYPTION_KEY` design | — | **Done 2026-12-06** — read-only comparison note recorded in `TM_SITE_API_CONTRACT.md` §5 |
 
-**Exit criteria**: `D3`/`D5` recorded; the contract exists and is indexed; the DTO rule is an ADR; `S-08` decided; gate exit 0.
+**Exit criteria**: A3-T1…A3-T6 complete, indexed from `MASTER.md` §3 and `docs/README.md`, and verified in Entry 015.
 
 ## 6. A4 — TM-Site BFF and commerce journeys
 
@@ -119,29 +117,27 @@ Critical path: **A1 → A3 → A4 → A5**, with **`D4` → A2 registry** in par
 
 | Id | Task | Blocked by | Acceptance |
 |---|---|---|---|
-| A5-T1 | `F-05`: automated tests for auth (login/refresh/logout/revocation), inventory movements, order idempotency | A1-T7 | A test runner wired into `pnpm test` that does not require a manually started server for the unit part; failures fail the command |
-| A5-T2 | CI running the real gate | A5-T1 | A workflow running `tsc --noEmit`, `eslint .`, `check:boundary` and the tests; a red run blocks merge |
-| A5-T3 | Observability: structured request logs with a correlation id, auth failures counted, readiness used by the platform | — | Log lines shown for a login success and a login failure; `/api/ready` used by the deployment health check |
-| A5-T4 | Fix `S-13`: add CSP, HSTS (production), frame-ancestors | — | Headers observed in a real response |
-| A5-T5 | Fix or accept `S-01`, `S-03`, `S-04`, `S-05`, `S-06`, `S-07`, `S-09`, `S-10`, `S-12` | — | Each has a recorded fix or a written acceptance with the residual risk |
-| A5-T6 | Address `R-02` (no migration ledger) and `R-04` (unreconciled counters) | — | Either a ledger and a recompute routine, or a written acceptance |
-| A5-T7 | Verify the OpenNext/Workers path, or delete the claim | — | `pages:build` + `preview` recorded with exit codes, or `RUNBOOK.md` §9 marked `Not supported` |
+| A5-T1 | `F-05`: automated tests for auth (login/refresh/logout/revocation), inventory movements, order idempotency | — | **Done 2026-12-06** (Entry 016) — `scripts/test-unit.mjs` wired to `pnpm test` (`node:test`, zero running server / zero DB writes; 7 suites covering auth lifecycle, refresh fail-closed `503`, RBAC `F-09`, Module Registry `D4 = B`, `v2:` key rotation `S-06`, commerce stock/idempotency invariants, and A3 shared packages); live 27-case suite moved to `pnpm run test:live` |
+| A5-T2 | CI running the real gate | A5-T1 | **Done 2026-12-06** (Entry 016) — `.github/workflows/ci.yml` runs `tsc --noEmit`, `eslint .`, `check:boundary`, and `pnpm test` on `push` and `pull_request` |
+| A5-T3 | Observability: structured request logs with a correlation id, auth failures counted, readiness used by the platform | — | **Done 2026-12-06** (Entry 016) — `server/observability/logger.ts` emits redacted single-line JSON logs with `requestId` + in-process auth counters (`recordAuthMetric`) across `login`/`refresh`/`logout`; `RUNBOOK.md` §5 documents `/api/ready` readiness probing |
+| A5-T4 | Fix `S-13`: add CSP, HSTS (production), frame-ancestors | — | **Done 2026-12-06** (Entry 016) — `next.config.ts` emits `Content-Security-Policy` (`default-src 'self'`, `object-src 'none'`, `base-uri 'self'`, iframe-safe `frame-ancestors`) and production `Strict-Transport-Security`; verified live in `scripts/verify-core.mjs` Test 18 |
+| A5-T5 | Fix or accept `S-01`, `S-03`, `S-04`, `S-05`, `S-06`, `S-07`, `S-09`, `S-10`, `S-12` | — | **Done 2026-12-06** (Entry 016) — `S-06` (`v2:` key rotation + `scripts/rotate-provider-keys.mjs`), `S-09`/`S-10` (`AuditLog.actorId`/`requestId` + `recordAuditLog`), and `S-13` fixed; `S-01`, `S-03`, `S-04`, `S-05`, `S-07`, `S-08`, `S-12` accepted in writing with residual risk in `API_SECURITY_AUDIT.md` §§7 & 9 |
+| A5-T6 | Address `R-02` (no migration ledger) and `R-04` (unreconciled counters) | — | **Done 2026-12-06** (Entry 016) — added `SchemaMigration` (`schema_migrations`, model #34) wired into `GET/POST /api/system/migrate`, plus `action: 'reconcile_counters'` (with `dryRun`) in `POST /api/system/maintenance` |
+| A5-T7 | Verify the OpenNext/Workers path, or delete the claim | — | **Done 2026-12-06** (Entry 016) — `RUNBOOK.md` §9 explicitly marks Cloudflare Workers / OpenNext **`Not supported`**; Node.js server (`next start`) is the sole supported production target |
 
-**Exit criteria**: CI green on the gate and the tests; every `S-` and `R-` finding either fixed or accepted in writing; the deployment target in `RUNBOOK.md` matches what was actually exercised.
+**Exit criteria**: A5-T1…A5-T7 complete, gate + standalone unit tests + 27-case live suite verified in Entry 016.
 
 ## 8. Backlog — findings not owned by a phase task
 
 | Finding | Severity | Where | Why it waits |
 |---|---|---|---|
-| `S-01` no MFA/lockout | High | `API_SECURITY_AUDIT.md` | A5-T5; needs a product decision on second factors |
-| `S-03` in-process rate limits | Medium | A5-T5 | Depends on the deployment topology (single process vs multi-instance) |
-| `S-04` untrusted `x-forwarded-for` | Medium | A5-T5 | Needs the proxy topology from the deploy target |
-| `S-05` token returned in the login body | Medium | A5-T5 | Removing it changes the client contract; decide with the UI owner |
-| `S-06` no provider-key rotation tool or strict key isolation | Medium | A5-T5 | `deriveEncryptionKey()` still falls back to `AUTH_SESSION_SECRET`/`TM_ADMIN_SERVICE_KEY`/`MONGODB_URI` and has no `v2:` re-encrypt tool; fix requires a re-encrypt script plus a runbook step |
-| `S-07` `admin` is an unconditional allow | Medium | A5-T5 | Changing it changes the permission model — an owner decision, not a fix |
-| `S-09`, `S-10` incomplete/unattributed audit trail | Low-Medium | A5-T5 | Requires agreeing which mutations are auditable |
-| `S-12` 15 s RBAC cache window | Low | A5-T5 | Acceptable until multi-instance deployment |
-| `R-01` global publish switch | Medium | `DATABASE_AUDIT.md` | Needs a content-publishing design (A3/A4 territory) |
+| `S-01` no MFA/lockout | High | `API_SECURITY_AUDIT.md` | Accepted interim risk (`A5-T5`); deferred to future identity phase |
+| `S-03` in-process rate limits | Medium | `API_SECURITY_AUDIT.md` | Accepted for single-instance Node deployment (`A5-T5`) |
+| `S-04` untrusted `x-forwarded-for` | Medium | `API_SECURITY_AUDIT.md` | Accepted behind edge reverse proxy (`A5-T5`) |
+| `S-05` token returned in the login body | Medium | `API_SECURITY_AUDIT.md` | Accepted for iframe preview compatibility + mitigated by CSP (`A5-T5`) |
+| `S-07` `admin` is an unconditional allow | Medium | `API_SECURITY_AUDIT.md` | Accepted by design (`A5-T5`); `F-09` restricts `accounts/*` & `system/*` |
+| `S-12` 15 s RBAC cache window | Low | `API_SECURITY_AUDIT.md` | Accepted for single-instance Node deployment (`A5-T5`) |
+| `R-01` global publish switch | Medium | `DATABASE_AUDIT.md` | Needs a content-publishing design (future phase) |
 | `R-05` notifications have no recipient | Medium | backlog | Not blocking any phase; product decision |
 | `R-06` mixed money units | Medium | backlog | Touches every finance path; needs its own phase |
 | `R-07` legacy collections read outside models | Medium | backlog | Migration work, blocked by `R-02` |
@@ -155,9 +151,9 @@ Critical path: **A1 → A3 → A4 → A5**, with **`D4` → A2 registry** in par
 | `D0` | everything | **Decided**: `B`, Next-first |
 | `D1` | A1-T9, A1-T10, any POS/import work | **Decided**: `A`, a customer record needs no login |
 | `D2` | A1-T9, A1-T10, supplier scoping | **Decided**: `B`, many accounts per `linkedEntityCode`, no `SupplierContact` |
-| `D3` | A3-T1, A4-T5 | Open |
-| `D4` | A2-T4…A2-T7 (registry) | Open |
-| `D5` | A3-T1, A4 checkout | Open |
+| `D3` | External `tm-site` (`contracts@0.3.0+`) | **Scoped external** (`tm-site` is a separate project) |
+| `D4` | A2-T4…A2-T7 (registry) | **Decided**: `B`, tenant-scoped from day one |
+| `D5` | A3-T1, external `tm-site` | **Decided**: `tm-admin` authoritative; `tm-site` consumes HTTP v1 + `@tuanmjnh/tm-admin-contracts` |
 | `D6` | nothing | **Decided**: `A`, read-only reference |
 | `D7` | nothing (historical) | **Decided**: `A` |
 
@@ -179,3 +175,6 @@ Critical path: **A1 → A3 → A4 → A5**, with **`D4` → A2 registry** in par
 | 2026-12-06 | `ee16223` | A1-T9 done: portal routes no longer resolve a business record by account email (`S-14` fixed) |
 | 2026-12-06 | `58dd58b` | A1-T10 done: `accounts.linkedEntityCode` indexed (non-unique); index use and creation not verified on a live database |
 | 2026-12-06 | `615ffc3` | `AGENTS.md`, `README.md`, `docs/README.md`, `MASTER.md`, `AI_IMPLEMENTATION_RULES.md`, `UPGRADE_ROADMAP.md`, `AUTH_AND_RBAC.md` and `docs/reference/README.md` synced to `58dd58b` |
+| 2026-12-06 | Entry 014 | Fixed `isJtiRevokedPersistent` `if (!conn) return true` fail-closed gap; verified `A1-T8` fail-closed paths and partial `A1-T7` live probes (25/25 `verify-core.mjs`); removed duplicate root `nuxt4-cms/` copy |
+| 2026-12-06 | Entry 015 | Completed `F-02` (`eslint-config-next@15.5.29` + re-enabled build ESLint), `F-08` (`package.json#name = tm-admin`), `F-09` (`requireAdminUser`), `F-10` (media traversal probes), Phase A2 tenant-scoped Module Registry (`D4 = B`, ADR-010, `MODULE_REGISTRY.md`, `ModuleSetting` #33, UI & API), and Phase A3 contracts (`@tuanmjnh/tm-admin-contracts@0.2.0` + `@tuanmjnh/tm-core@0.6.0`, `service/summary` drift fix, `TM_SITE_API_CONTRACT.md`, ADR-011) |
+| 2026-12-06 | Entry 016 | Completed Phase A5 (`A5-T1`–`A5-T7`): hardened `POST /api/auth/refresh` fail-closed `503` on DB lookup error + structured auth logs/metrics (`A5-T3`), added CSP + production HSTS (`S-13`), upgraded `AuditLog` (`actorId`/`requestId`, `recordAuditLog`, `S-09`/`S-10`), added `v2:` provider key rotation + CLI (`S-06`), added `SchemaMigration` #34 (`R-02`) + `reconcile_counters` (`R-04`), wired standalone `scripts/test-unit.mjs` (`F-05`) + `.github/workflows/ci.yml` (`A5-T2`), documented `A5-T5` disposition & marked OpenNext `Not supported` (`A5-T7`) |

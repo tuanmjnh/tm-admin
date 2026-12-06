@@ -17,6 +17,7 @@ import {
   Building2,
   ClipboardList,
   Compass,
+  Cpu,
   Download,
   FileJson,
   FileText,
@@ -33,12 +34,14 @@ import {
   MessageSquare,
   MoreHorizontal,
   Package,
+  PackageCheck,
   PanelLeftClose,
   PanelLeftDashed,
   PanelLeftOpen,
   Plus,
   Scale,
   Search,
+  Server,
   Settings,
   ShieldCheck,
   ShoppingBag,
@@ -65,7 +68,23 @@ import {
 import { AppBackdrop } from '@/components/tm-ui/AppBackdrop';
 import { AppLoadingScreen } from '@/components/tm-ui/AppLoadingScreen';
 import { useAuth } from '@/components/tm-ui/AuthProvider';
-import { canAccessAdminTab, filterAdminNavGroups } from '@/lib/adminRbac';
+import {
+  canAccessAdminTab,
+  filterAdminNavGroups,
+  findNavBreadcrumbPath,
+  flattenNavGroupItems,
+} from '@/lib/adminRbac';
+import {
+  AdminExpandedSidebarNav,
+  AdminMobileNavContent,
+  AdminRailFlyoutContent,
+  estimateRailFlyoutHeight,
+  type SidebarNavGroup,
+} from './AdminSidebarNav';
+import {
+  buildDefaultEnabledModuleMap,
+  isTabEnabledByModuleMap,
+} from '@/lib/moduleRegistry';
 import { BrandIcon } from '@/components/tm-ui/BrandIcon';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
@@ -211,7 +230,7 @@ const StaffView = dynamic(() => import('./views/StaffView').then((m) => m.StaffV
   loading: loadingView,
 });
 
-const CORE_ENDPOINTS = ['/api/settings', '/api/notifications'] as const;
+const CORE_ENDPOINTS = ['/api/settings', '/api/settings/modules', '/api/notifications'] as const;
 
 const COMMAND_PALETTE_ENDPOINTS = [
   '/api/posts',
@@ -289,12 +308,18 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
     isAuthSignedIn && (authUser?.role === 'customer' || authUser?.role === 'supplier');
   const requiresWorkspaceSignIn = !authLoading && (!isAuthSignedIn || isPortalOnlyRole);
 
+  const [enabledModulesMap, setEnabledModulesMap] = useState<Record<string, boolean>>(() =>
+    buildDefaultEnabledModuleMap()
+  );
+
   const routeTab = getTabFromPathname(pathname);
   const rawActiveTab: NavTab = routeTab ?? 'dashboard';
   const isTabRestricted =
     isStaffRole &&
     (STAFF_RESTRICTED_TABS.has(rawActiveTab) ||
       !canAccessAdminTab(rawActiveTab, authPermissions, isAdminRole));
+  const isTabDisabledByModule =
+    !isTabRestricted && !isTabEnabledByModuleMap(rawActiveTab, enabledModulesMap);
   const activeTab: NavTab = isTabRestricted ? 'dashboard' : rawActiveTab;
 
   const setActiveTab = useCallback(
@@ -339,13 +364,12 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
   const railCloseTimerRef = useRef<number | null>(null);
   const [splashMinDone, setSplashMinDone] = useState(false);
 
-  const openRailFlyout = useCallback((groupId: string, itemCount: number, el: HTMLElement) => {
+  const openRailFlyout = useCallback((groupId: string, estHeight: number, el: HTMLElement) => {
     if (railCloseTimerRef.current !== null) {
       window.clearTimeout(railCloseTimerRef.current);
       railCloseTimerRef.current = null;
     }
     const rect = el.getBoundingClientRect();
-    const estHeight = Math.min(440, 46 + itemCount * 36);
     const clampedTop = Math.max(8, Math.min(rect.top, window.innerHeight - estHeight - 12));
     setRailFlyout({ groupId, top: clampedTop, left: rect.right });
   }, []);
@@ -369,7 +393,6 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
 
   useEffect(() => {
     if (sidebarMode !== 'rail') {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       setRailFlyout(null);
     }
   }, [sidebarMode]);
@@ -505,6 +528,11 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
         if (settingsData.config) {
           setConfigForm(mergeSystemConfig(settingsData.config as Partial<SystemConfigData>));
         }
+      }
+
+      const modulesData = payloadByEndpoint['/api/settings/modules'];
+      if (modulesData && modulesData.enabledMap && typeof modulesData.enabledMap === 'object') {
+        setEnabledModulesMap(modulesData.enabledMap as Record<string, boolean>);
       }
 
       applyItems('/api/posts', setPosts);
@@ -664,7 +692,8 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
   useEffect(() => {
     if (authLoading || requiresWorkspaceSignIn) return;
     let cancelled = false;
-    const needed = [...CORE_ENDPOINTS, ...TAB_ENDPOINTS[activeTab]];
+    const tabEndpoints = isTabDisabledByModule ? [] : TAB_ENDPOINTS[activeTab];
+    const needed = [...CORE_ENDPOINTS, ...tabEndpoints];
     requestEndpoints(needed)
       .then(({ sawUnauthorized, payloadByEndpoint }) => {
         if (cancelled) return;
@@ -688,6 +717,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
     isAuthSignedIn,
     requiresWorkspaceSignIn,
     activeTab,
+    isTabDisabledByModule,
     requestEndpoints,
     hydrateEndpointPayloads,
     refreshStatus,
@@ -778,82 +808,142 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
     [dbConnected]
   );
 
-  const rawNavGroups: {
-    id: string;
-    label: string;
-    items: {
-      id: NavTab;
-      label: string;
-      icon: React.ComponentType<{ className?: string }>;
-    }[];
-  }[] = [
+  const rawNavGroups: SidebarNavGroup[] = [
     {
-      id: 'business',
-      label: t('navGroupBusiness'),
+      id: 'overview',
+      label: t('navDomainOverview'),
+      icon: LayoutDashboard,
       items: [
         { id: 'dashboard', label: t('navOverview'), icon: LayoutDashboard },
-        { id: 'pos', label: t('navPos'), icon: Store },
-        { id: 'orders', label: t('navOrders'), icon: ShoppingBag },
-        { id: 'shipping', label: t('navShipping'), icon: Truck },
-        { id: 'quotations', label: t('navQuotations'), icon: ClipboardList },
+        { id: 'reports', label: t('navReports'), icon: BarChart3 },
+        { id: 'notifications', label: t('navNotifications'), icon: Bell },
+      ],
+    },
+    {
+      id: 'commerce',
+      label: t('navDomainCommerce'),
+      icon: ShoppingBag,
+      items: [],
+      subGroups: [
+        {
+          id: 'orders-fulfillment',
+          label: t('navSubOrdersFulfillment'),
+          items: [
+            { id: 'pos', label: t('navPos'), icon: Store },
+            { id: 'orders', label: t('navOrders'), icon: ShoppingBag },
+            { id: 'quotations', label: t('navQuotations'), icon: ClipboardList },
+            { id: 'shipping', label: t('navShipping'), icon: Truck },
+          ],
+        },
+        {
+          id: 'crm-promotions',
+          label: t('navSubCrmPromotions'),
+          items: [
+            { id: 'customers', label: t('navCustomers'), icon: Users },
+            { id: 'inquiries', label: t('navInquiries'), icon: MessageSquare },
+            { id: 'promotions', label: t('navPromotions'), icon: Tag },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'supply',
+      label: t('navDomainSupply'),
+      icon: Package,
+      items: [
         { id: 'products', label: t('navProducts'), icon: Package },
         { id: 'inventory', label: t('navInventory'), icon: Warehouse },
-        { id: 'customers', label: t('navCustomers'), icon: Users },
-        { id: 'inquiries', label: t('navInquiries'), icon: MessageSquare },
-        { id: 'promotions', label: t('navPromotions'), icon: Tag },
-        { id: 'purchasing', label: t('navPurchasing'), icon: Truck },
+        { id: 'purchasing', label: t('navPurchasing'), icon: PackageCheck },
+      ],
+    },
+    {
+      id: 'finance-people',
+      label: t('navDomainFinancePeople'),
+      icon: Wallet,
+      items: [
         { id: 'finance', label: t('navFinance'), icon: Wallet },
         { id: 'staff', label: t('navStaff'), icon: Briefcase },
-        { id: 'reports', label: t('navReports'), icon: BarChart3 },
       ],
     },
     {
       id: 'content',
-      label: t('navGroupContent'),
-      items: [
-        { id: 'content', label: t('navContent'), icon: FileText },
-        { id: 'pages', label: t('navPages'), icon: BookOpen },
-        { id: 'redirects', label: t('navRedirects'), icon: Link2 },
-        { id: 'categories', label: t('navCategories'), icon: FolderTree },
-        { id: 'menus', label: t('navMenus'), icon: Compass },
-        { id: 'media', label: t('navMedia'), icon: ImageIcon },
+      label: t('navDomainContent'),
+      icon: FileText,
+      items: [],
+      subGroups: [
+        {
+          id: 'editorial-media',
+          label: t('navSubEditorialMedia'),
+          items: [
+            { id: 'content', label: t('navContent'), icon: FileText },
+            { id: 'pages', label: t('navPages'), icon: BookOpen },
+            { id: 'media', label: t('navMedia'), icon: ImageIcon },
+          ],
+        },
+        {
+          id: 'structure-seo',
+          label: t('navSubStructureSeo'),
+          items: [
+            { id: 'categories', label: t('navCategories'), icon: FolderTree },
+            { id: 'menus', label: t('navMenus'), icon: Compass },
+            { id: 'redirects', label: t('navRedirects'), icon: Link2 },
+          ],
+        },
       ],
     },
     {
       id: 'system',
-      label: t('navGroupSystem'),
-      items: [
-        { id: 'notifications', label: t('navNotifications'), icon: Bell },
-        { id: 'audit', label: t('navAudit'), icon: History },
-        { id: 'roles', label: t('navRoles'), icon: ShieldCheck },
+      label: t('navDomainSystem'),
+      icon: Settings,
+      items: [],
+      subGroups: [
         {
-          id: 'ai-providers',
-          label: locale === 'vi' ? 'Nhà cung cấp AI' : 'AI Providers',
-          icon: Star,
+          id: 'security-access',
+          label: t('navSubSecurityAccess'),
+          items: [
+            { id: 'roles', label: t('navRoles'), icon: ShieldCheck },
+            { id: 'audit', label: t('navAudit'), icon: History },
+          ],
         },
         {
-          id: 'infra-providers',
-          label: locale === 'vi' ? 'Lưu trữ & Tích hợp' : 'Storage & Integrations',
-          icon: Warehouse,
+          id: 'config-integrations',
+          label: t('navSubConfigIntegrations'),
+          items: [
+            { id: 'company-config', label: t('navCompanyConfig'), icon: Building2 },
+            { id: 'languages', label: t('navLanguages'), icon: Languages },
+            { id: 'ai-providers', label: t('navAiProviders'), icon: Cpu },
+            { id: 'infra-providers', label: t('navInfraProviders'), icon: Server },
+          ],
         },
-        { id: 'company-config', label: t('navCompanyConfig'), icon: Building2 },
-        { id: 'languages', label: t('navLanguages'), icon: Languages },
       ],
     },
   ];
 
+  const isNavItemVisibleByModuleAndStaff = (tab: NavTab) => {
+    if (!isTabEnabledByModuleMap(tab, enabledModulesMap)) return false;
+    if (isStaffRole && STAFF_RESTRICTED_TABS.has(tab)) return false;
+    return true;
+  };
+
   const navGroups = filterAdminNavGroups(
     rawNavGroups.map((group) => ({
       ...group,
-      items: isStaffRole
-        ? group.items.filter((item) => !STAFF_RESTRICTED_TABS.has(item.id))
-        : group.items,
+      items: group.items.filter((item) => isNavItemVisibleByModuleAndStaff(item.id)),
+      ...(group.subGroups
+        ? {
+            subGroups: group.subGroups.map((sub) => ({
+              ...sub,
+              items: sub.items.filter((item) => isNavItemVisibleByModuleAndStaff(item.id)),
+            })),
+          }
+        : {}),
     })),
     authPermissions,
     isAdminRole
   );
 
-  const navItems = navGroups.flatMap((g) => g.items);
+  const navItems = navGroups.flatMap((g) => flattenNavGroupItems(g));
+  const activeBreadcrumb = findNavBreadcrumbPath(navGroups, activeTab);
 
   const statusMeta: Record<ContentPost['status'], { text: string; color: string }> = {
     published: { text: t('statusPublished'), color: 'text-emerald-600 dark:text-emerald-400' },
@@ -1355,38 +1445,15 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
 
           {sidebarMode === 'expanded' ? (
             <>
-              <nav
-                className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-2.5"
-                aria-label={t('brand')}
-              >
-                {navGroups.map((group) => (
-                  <div key={group.id} className="flex flex-col gap-1">
-                    <div className="px-2.5 pb-0.5 text-[11px] font-medium text-slate-400 dark:text-slate-500">
-                      {group.label}
-                    </div>
-                    {group.items.map((item) => {
-                      const Icon = item.icon;
-                      const active = activeTab === item.id;
-                      return (
-                        <Link
-                          key={item.id}
-                          href={getPathForTab(item.id)}
-                          aria-current={active ? 'page' : undefined}
-                          className={cn(
-                            'flex h-9 items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-normal transition-colors whitespace-nowrap',
-                            active
-                              ? 'bg-indigo-600/12 font-medium text-indigo-700 dark:bg-indigo-500/18 dark:text-indigo-200'
-                              : 'text-slate-600 hover:bg-slate-200/60 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.06] dark:hover:text-slate-100'
-                          )}
-                        >
-                          <Icon className="h-4 w-4 shrink-0" />
-                          <span className="truncate">{item.label}</span>
-                        </Link>
-                      );
-                    })}
-                  </div>
-                ))}
-              </nav>
+              <AdminExpandedSidebarNav
+                groups={navGroups}
+                activeTab={activeTab}
+                counts={{
+                  notifications: unreadNotificationsCount,
+                  orders: pendingOrdersCount,
+                  inventory: lowStockCount,
+                }}
+              />
 
               <div className="shrink-0 border-t border-[var(--tm-hairline)] px-3 py-2.5">
                 <div className="flex items-center justify-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
@@ -1424,9 +1491,11 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                   <Search className="h-4 w-4" />
                 </button>
                 {navGroups.map((group) => {
-                  const GroupIcon = group.items[0]?.icon ?? LayoutDashboard;
-                  const groupHasActive = group.items.some((item) => item.id === activeTab);
+                  const groupFlatItems = flattenNavGroupItems(group);
+                  const GroupIcon = group.icon ?? groupFlatItems[0]?.icon ?? LayoutDashboard;
+                  const groupHasActive = groupFlatItems.some((item) => item.id === activeTab);
                   const flyoutOpen = railFlyout?.groupId === group.id;
+                  const estHeight = estimateRailFlyoutHeight(group);
                   return (
                     <button
                       key={group.id}
@@ -1434,18 +1503,14 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                       aria-label={group.label}
                       aria-expanded={flyoutOpen}
                       aria-haspopup="menu"
-                      onMouseEnter={(e) =>
-                        openRailFlyout(group.id, group.items.length, e.currentTarget)
-                      }
-                      onFocus={(e) =>
-                        openRailFlyout(group.id, group.items.length, e.currentTarget)
-                      }
+                      onMouseEnter={(e) => openRailFlyout(group.id, estHeight, e.currentTarget)}
+                      onFocus={(e) => openRailFlyout(group.id, estHeight, e.currentTarget)}
                       onMouseLeave={scheduleCloseRailFlyout}
                       onClick={(e) => {
                         if (flyoutOpen) {
                           setRailFlyout(null);
                         } else {
-                          openRailFlyout(group.id, group.items.length, e.currentTarget);
+                          openRailFlyout(group.id, estHeight, e.currentTarget);
                         }
                       }}
                       className={cn(
@@ -1514,35 +1579,16 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
             style={{ top: railFlyout.top, left: railFlyout.left }}
             className="fixed z-[110] hidden pl-2 lg:block"
           >
-            <div className="glass-panel surface-solid w-56 overflow-hidden rounded-xl border border-[var(--tm-hairline-strong)] shadow-xl">
-              <div className="border-b border-[var(--tm-hairline)] px-3 py-2 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                {activeRailGroup.label}
-              </div>
-              <div className="flex max-h-[380px] flex-col gap-0.5 overflow-y-auto p-1.5">
-                {activeRailGroup.items.map((item) => {
-                  const Icon = item.icon;
-                  const active = activeTab === item.id;
-                  return (
-                    <Link
-                      key={item.id}
-                      href={getPathForTab(item.id)}
-                      role="menuitem"
-                      aria-current={active ? 'page' : undefined}
-                      onClick={() => setRailFlyout(null)}
-                      className={cn(
-                        'flex h-8.5 items-center gap-2.5 rounded-md px-2.5 text-xs font-normal transition-colors whitespace-nowrap',
-                        active
-                          ? 'bg-indigo-600/12 font-medium text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200'
-                          : 'text-slate-700 hover:bg-[var(--tm-surface-subtle)] dark:text-slate-300'
-                      )}
-                    >
-                      <Icon className="h-3.5 w-3.5 shrink-0" />
-                      <span className="truncate">{item.label}</span>
-                    </Link>
-                  );
-                })}
-              </div>
-            </div>
+            <AdminRailFlyoutContent
+              group={activeRailGroup}
+              activeTab={activeTab}
+              counts={{
+                notifications: unreadNotificationsCount,
+                orders: pendingOrdersCount,
+                inventory: lowStockCount,
+              }}
+              onSelectItem={() => setRailFlyout(null)}
+            />
           </div>,
           document.body
         )}
@@ -1586,36 +1632,16 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                   </div>
 
                   <nav className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
-                    {navGroups.map((group) => (
-                      <div key={group.id} className="space-y-1.5">
-                        <div className="px-1 text-[11px] font-medium text-slate-400 dark:text-slate-500">
-                          {group.label}
-                        </div>
-                        <div className="grid grid-cols-2 gap-1.5">
-                          {group.items.map((item) => {
-                            const Icon = item.icon;
-                            const active = activeTab === item.id;
-                            return (
-                              <Link
-                                key={item.id}
-                                href={getPathForTab(item.id)}
-                                aria-current={active ? 'page' : undefined}
-                                onClick={() => setMobileMenuOpen(false)}
-                                className={cn(
-                                  'flex h-10 items-center gap-2 rounded-md border px-2.5 text-left text-xs font-normal transition-colors',
-                                  active
-                                    ? 'border-indigo-500/40 bg-indigo-600/12 font-medium text-indigo-700 dark:border-indigo-400/40 dark:bg-indigo-500/20 dark:text-indigo-200'
-                                    : 'border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 text-slate-700 hover:bg-[var(--tm-surface-subtle)] dark:text-slate-200'
-                                )}
-                              >
-                                <Icon className="h-4 w-4 shrink-0" />
-                                <span className="truncate">{item.label}</span>
-                              </Link>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    ))}
+                    <AdminMobileNavContent
+                      groups={navGroups}
+                      activeTab={activeTab}
+                      counts={{
+                        notifications: unreadNotificationsCount,
+                        orders: pendingOrdersCount,
+                        inventory: lowStockCount,
+                      }}
+                      onSelectItem={() => setMobileMenuOpen(false)}
+                    />
 
                     <div className="flex items-center justify-center gap-3 border-t border-[var(--tm-hairline)] pt-3 text-[11px] text-slate-500 dark:text-slate-400">
                       <Link
@@ -1742,12 +1768,21 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
               </Tooltip>
             </TooltipProvider>
             <div className="min-w-0 flex-1">
-              <div className="flex min-w-0 items-center gap-2">
+              <div className="flex min-w-0 items-center gap-1.5">
+                {activeBreadcrumb && (
+                  <span className="hidden min-w-0 items-center gap-1.5 truncate text-xs text-slate-400 dark:text-slate-500 md:inline-flex">
+                    <span className="truncate">{activeBreadcrumb.groupLabel}</span>
+                    {activeBreadcrumb.subGroupLabel && (
+                      <>
+                        <span aria-hidden="true">/</span>
+                        <span className="truncate">{activeBreadcrumb.subGroupLabel}</span>
+                      </>
+                    )}
+                    <span aria-hidden="true">/</span>
+                  </span>
+                )}
                 <span className="font-display truncate text-sm font-medium text-slate-900 dark:text-slate-50">
                   {activeNavLabel}
-                </span>
-                <span className="hidden shrink-0 rounded border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-subtle)]/70 px-1.5 py-0.5 text-[10px] font-normal text-slate-500 dark:text-slate-400 md:inline-flex">
-                  {companyForm.brandName}
                 </span>
               </div>
               <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
@@ -1871,6 +1906,39 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
         {/* Scrollable Content Viewport (zero horizontal overflow) */}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto">
         {/* TAB 1: OVERVIEW */}
+        {isTabDisabledByModule ? (
+          <Page title={t('modDisabledPageTitle')} subtitle={t('modDisabledPageDesc')}>
+            <BentoGrid>
+              <BentoCard span={12} solid bodyClassName="flex flex-col items-start gap-3">
+                <p className="text-xs text-slate-600 dark:text-slate-300">
+                  {t('modDisabledPageDesc')}
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => setActiveTab('dashboard')}
+                    className="h-8 rounded-md font-normal"
+                  >
+                    {t('modDisabledGoOverview')}
+                  </Button>
+                  {isAdminRole && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setActiveTab('company-config')}
+                      className="h-8 rounded-md font-normal"
+                    >
+                      {t('modDisabledOpenSettings')}
+                    </Button>
+                  )}
+                </div>
+              </BentoCard>
+            </BentoGrid>
+          </Page>
+        ) : (
+        <>
         {activeTab === 'dashboard' && (
           <Page
             title={t('overviewTitle')}
@@ -2435,6 +2503,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
             setConfigForm={setConfigForm}
             onSave={handleSaveSettings}
             onOpenLanguagesTab={() => setActiveTab('languages')}
+            onModulesChanged={(nextMap) => setEnabledModulesMap(nextMap)}
             showToast={showToast}
           />
         )}
@@ -2554,6 +2623,8 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
               </BentoCard>
             </BentoGrid>
           </Page>
+        )}
+        </>
         )}
         </div>
       </div>
@@ -2900,8 +2971,8 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                 keywords: 'language ngon ngu vi en',
                 onSelect: () => setLocale(locale === 'vi' ? 'en' : 'vi'),
               },
-              ...navGroups.flatMap((group) =>
-                group.items.map(
+              ...navGroups.flatMap((group) => [
+                ...group.items.map(
                   (nav): CommandItem => ({
                     id: `nav-${nav.id}`,
                     group: 'nav',
@@ -2913,8 +2984,23 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                     keywords: `${nav.id} ${getPathForTab(nav.id)} ${group.label} ${activeNavSubtitleMap[nav.id] ?? ''}`,
                     onSelect: () => setActiveTab(nav.id),
                   })
-                )
-              ),
+                ),
+                ...(group.subGroups ?? []).flatMap((sub) =>
+                  sub.items.map(
+                    (nav): CommandItem => ({
+                      id: `nav-${nav.id}`,
+                      group: 'nav',
+                      label: nav.label,
+                      subtitle: activeNavSubtitleMap[nav.id],
+                      badge: `${group.label} · ${sub.label}`,
+                      active: activeTab === nav.id,
+                      icon: nav.icon,
+                      keywords: `${nav.id} ${getPathForTab(nav.id)} ${group.label} ${sub.label} ${activeNavSubtitleMap[nav.id] ?? ''}`,
+                      onSelect: () => setActiveTab(nav.id),
+                    })
+                  )
+                ),
+              ]),
               {
                 id: 'legal-privacy',
                 group: 'legal',

@@ -1,4 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { clampPagination } from '@tuanmjnh/tm-core';
+import { PUBLIC_API_CONTRACT_VERSION } from '@tuanmjnh/tm-admin-contracts/common';
+import type { ServiceOrdersResponse } from '@tuanmjnh/tm-admin-contracts/service/v1';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { getOrderModel, type OrderDoc } from '@/server/models/Order';
 import { requireAdminOrServiceKey } from '@/server/auth/guard';
@@ -47,8 +50,12 @@ export async function GET(req: NextRequest) {
   }
 
   const params = req.nextUrl.searchParams;
-  const page = Math.max(1, Number.parseInt(params.get('page') ?? '1', 10) || 1);
-  const limit = Math.min(100, Math.max(1, Number.parseInt(params.get('limit') ?? '30', 10) || 30));
+  const { page, limit, skip } = clampPagination({
+    page: params.get('page'),
+    limit: params.get('limit'),
+    defaultLimit: 30,
+    maxLimit: 100,
+  });
   const rawStatus = (params.get('status') ?? '').trim();
   const rawChannel = (params.get('channel') ?? '').trim();
 
@@ -65,37 +72,38 @@ export async function GET(req: NextRequest) {
     const [docs, total] = await Promise.all([
       Order.find(query)
         .sort({ createdAt: -1 })
-        .skip((page - 1) * limit)
+        .skip(skip)
         .limit(limit)
         .lean(),
       Order.countDocuments(query),
     ]);
 
-    return NextResponse.json(
-      {
-        version: 'v1',
-        page,
-        limit,
-        total,
-        items: docs.map((d) => {
-          const doc = d as unknown as OrderDoc & { _id: { toString: () => string } };
-          return {
-            id: doc._id.toString(),
-            orderCode: doc.orderCode,
-            customerName: doc.customerName,
-            channel: doc.channel,
-            status: doc.status,
-            paymentStatus: doc.paymentStatus,
-            subtotal: doc.subtotal,
-            discount: doc.discount,
-            total: doc.total,
-            itemCount: Array.isArray(doc.items) ? doc.items.length : 0,
-            createdAt: doc.createdAt ? new Date(doc.createdAt).toISOString() : null,
-          };
-        }),
-      },
-      { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
-    );
+    const payload: ServiceOrdersResponse = {
+      version: PUBLIC_API_CONTRACT_VERSION,
+      page,
+      limit,
+      total,
+      items: docs.map((d) => {
+        const doc = d as unknown as OrderDoc & { _id: { toString: () => string } };
+        return {
+          id: doc._id.toString(),
+          orderCode: doc.orderCode,
+          customerName: doc.customerName,
+          channel: doc.channel,
+          status: doc.status,
+          paymentStatus: doc.paymentStatus,
+          subtotal: doc.subtotal,
+          discount: doc.discount,
+          total: doc.total,
+          itemCount: Array.isArray(doc.items) ? doc.items.length : 0,
+          createdAt: doc.createdAt ? new Date(doc.createdAt).toISOString() : null,
+        };
+      }),
+    };
+
+    return NextResponse.json(payload, {
+      headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId },
+    });
   } catch (err) {
     logServerEvent('error', 'service.orders_failed', requestId, {
       reason: err instanceof Error ? err.message : 'unknown',

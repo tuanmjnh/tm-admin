@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { resolveLocalized } from '@/lib/i18n/messages';
+import { resolveLocalized, sanitizePublicHref } from '@tuanmjnh/tm-core';
+import type { PublicBootstrapResponse } from '@tuanmjnh/tm-admin-contracts/public/v1';
 import { getMongoConnection } from '@/server/db/mongodb';
 import {
   loadCompatCompany,
@@ -19,26 +20,6 @@ import { localeCodeSchema } from '@/server/validation/schemas';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-
-function sanitizePublicHref(raw: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed.startsWith('//')) return '/';
-  if (/^(javascript|data|vbscript):/i.test(trimmed)) return '/';
-  if (
-    trimmed.startsWith('/') ||
-    trimmed.startsWith('#') ||
-    /^https?:\/\//i.test(trimmed) ||
-    /^mailto:/i.test(trimmed) ||
-    /^tel:/i.test(trimmed)
-  ) {
-    return trimmed;
-  }
-  // Clean relative slug without protocol (common in legacy nuxt4-cms menu items)
-  if (/^[a-zA-Z0-9][a-zA-Z0-9/_\-.?=&%#]*$/.test(trimmed) && !trimmed.includes(':')) {
-    return `/${trimmed}`;
-  }
-  return '/';
-}
 
 /**
  * Public read-only bootstrap endpoint for TM-Site consumers.
@@ -179,71 +160,73 @@ export async function GET(req: NextRequest) {
         };
       });
 
-    return NextResponse.json(
-      {
-        locale,
-        defaultLocale,
-        languages: languages.map((l) => ({
-          code: l.code,
-          name: l.name,
-          nativeName: l.nativeName,
-          isDefault: l.isDefault,
-        })),
-        company: company
-          ? {
-              companyName: resolveLocalized(company.companyName, locale, defaultLocale),
-              brandName: company.brandName,
-              email: company.email,
-              phone: company.phone,
-              address: company.address,
-              about: resolveLocalized(company.about, locale, defaultLocale),
-              ...(company.website ? { website: company.website } : {}),
-              ...(company.hotline ? { hotline: company.hotline } : {}),
-              ...(company.logo ? { logo: company.logo } : {}),
-            }
-          : null,
-        seo: {
-          titleTemplate: configDoc?.seoTitleTemplate ?? '%s',
-          siteShortName: configDoc?.siteShortName ?? '',
-        },
-        localization: {
-          fallbackLocale: configDoc?.localization?.fallbackLocale ?? defaultLocale,
-          autoDetectLocale: configDoc?.localization?.autoDetectLocale ?? true,
-          urlStrategy: configDoc?.localization?.urlStrategy ?? 'prefix_except_default',
-          country: configDoc?.localization?.country ?? 'VN',
-          measurementUnit: configDoc?.localization?.measurementUnit ?? 'metric',
-        },
-        dateTime: {
-          timezone: configDoc?.dateTime?.timezone ?? configDoc?.timezone ?? 'Asia/Ho_Chi_Minh',
-          dateFormat: configDoc?.dateTime?.dateFormat ?? 'DD/MM/YYYY',
-          timeFormat: configDoc?.dateTime?.timeFormat ?? '24h',
-          firstDayOfWeek: configDoc?.dateTime?.firstDayOfWeek ?? 'monday',
-          numberFormat: configDoc?.dateTime?.numberFormat ?? 'vi-VN',
-        },
-        currency: {
-          baseCurrency: configDoc?.finance?.baseCurrency ?? 'VND',
-          currencyPosition: configDoc?.finance?.currencyPosition ?? 'suffix',
-          currencySpace: configDoc?.finance?.currencySpace ?? true,
-          decimalPlaces: configDoc?.finance?.decimalPlaces ?? 0,
-          taxEnabled: configDoc?.finance?.taxEnabled ?? true,
-          taxRate: configDoc?.finance?.taxRate ?? 8,
-          taxInclusive: configDoc?.finance?.taxInclusive ?? true,
-          currencies: enabledCurrencies,
-        },
-        menus: {
-          header: resolvedMenus.filter((m) => m.location === 'header'),
-          footer: resolvedMenus.filter((m) => m.location === 'footer'),
-          quick: resolvedMenus.filter((m) => m.location === 'quick'),
-        },
-        categories: resolvedCategories,
+    const payload: PublicBootstrapResponse = {
+      locale,
+      defaultLocale,
+      languages: languages.map((l) => ({
+        code: l.code,
+        name: l.name,
+        nativeName: l.nativeName,
+        isDefault: l.isDefault,
+      })),
+      company: company
+        ? {
+            companyName: resolveLocalized(company.companyName, locale, defaultLocale),
+            brandName: company.brandName,
+            email: company.email,
+            phone: company.phone,
+            address: company.address,
+            about: resolveLocalized(company.about, locale, defaultLocale),
+            ...(company.website ? { website: company.website } : {}),
+            ...(company.hotline ? { hotline: company.hotline } : {}),
+            ...(company.logo ? { logo: company.logo } : {}),
+          }
+        : null,
+      seo: {
+        titleTemplate: configDoc?.seoTitleTemplate ?? '%s',
+        siteShortName: configDoc?.siteShortName ?? '',
       },
-      {
-        headers: {
-          'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=300',
-          'X-Request-Id': requestId,
-        },
-      }
-    );
+      localization: {
+        fallbackLocale: configDoc?.localization?.fallbackLocale ?? defaultLocale,
+        autoDetectLocale: configDoc?.localization?.autoDetectLocale ?? true,
+        urlStrategy: configDoc?.localization?.urlStrategy ?? 'prefix_except_default',
+        country: configDoc?.localization?.country ?? 'VN',
+        measurementUnit: configDoc?.localization?.measurementUnit ?? 'metric',
+      },
+      dateTime: {
+        timezone: configDoc?.dateTime?.timezone ?? configDoc?.timezone ?? 'Asia/Ho_Chi_Minh',
+        dateFormat: configDoc?.dateTime?.dateFormat ?? 'DD/MM/YYYY',
+        timeFormat: configDoc?.dateTime?.timeFormat ?? '24h',
+        firstDayOfWeek: configDoc?.dateTime?.firstDayOfWeek ?? 'monday',
+        numberFormat: configDoc?.dateTime?.numberFormat ?? 'vi-VN',
+      },
+      currency: {
+        baseCurrency: configDoc?.finance?.baseCurrency ?? 'VND',
+        currencyPosition: configDoc?.finance?.currencyPosition ?? 'suffix',
+        currencySpace: configDoc?.finance?.currencySpace ?? true,
+        decimalPlaces: configDoc?.finance?.decimalPlaces ?? 0,
+        taxEnabled: configDoc?.finance?.taxEnabled ?? true,
+        taxRate: configDoc?.finance?.taxRate ?? 8,
+        taxInclusive: configDoc?.finance?.taxInclusive ?? true,
+        currencies: enabledCurrencies,
+      },
+      menus: {
+        header: resolvedMenus.filter((m) => m.location === 'header'),
+        footer: resolvedMenus.filter((m) => m.location === 'footer'),
+        quick: resolvedMenus.filter((m) => m.location === 'quick'),
+      },
+      categories: resolvedCategories.map((c) => ({
+        ...c,
+        type: c.type === 'product' ? 'product' : 'post',
+      })),
+    };
+
+    return NextResponse.json(payload, {
+      headers: {
+        'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=300',
+        'X-Request-Id': requestId,
+      },
+    });
   } catch (err) {
     logServerEvent('error', 'public.bootstrap.get_failed', requestId, {
       error: err instanceof Error ? err.message : 'unknown',

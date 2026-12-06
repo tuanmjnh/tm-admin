@@ -1,7 +1,7 @@
 # Owner Decisions Required
 
-> Status: **`D0`, `D1`, `D2`, `D6` and `D7` are decided** (below). `D3`–`D5` remain open.
-> Baseline: `nuxt4-cms` `fabe4aa` · 2026-12-05; direction revised 2026-12-06
+> Status: **`D0`, `D1`, `D2`, `D4`, `D6`, and `D7` are decided**; **`D3` and `D5` are scoped to the external `tm-site` project** (see below).
+> Baseline: `nuxt4-cms` `fabe4aa` · 2026-12-05; direction revised & A1–A3 decisions recorded 2026-12-06
 > Each decision lists what is blocked until it is answered.
 
 ## D0 — Which repository is TM-Admin? (blocking everything) — **DECIDED: B, Next-first**
@@ -69,35 +69,49 @@ Impact: supplier portal permissions, purchase orders, quotations, supplier-scope
 
 **Blocks nothing now.** Unblocks A1-T9 (`S-14`) and A1-T10 (the `linkedEntityCode` index) together with `D1`.
 
-## D3 — How TM-Site authenticates customers
+## D3 — How TM-Site authenticates customers — **SCOPED EXTERNAL (TM-Site is a separate project)**
 
-- Option A: TM-Site delegates to TM-Admin over a server-to-server contract, with distinct token audience.
-- Option B: both applications sit behind a shared identity service.
+```
+D3 — scoped 2026-12-06 by owner
+Choice: `tm-site` is developed and deployed as a separate project outside `tm-admin`. `tm-admin` does not build TM-Site storefront/BFF code; instead, `tm-admin` exposes versioned HTTP v1 endpoints bridged via `@tuanmjnh/tm-admin-contracts@^0.2.0` and `@tuanmjnh/tm-core@^0.6.0`.
+Rationale: keeps the admin codebase clean and decoupled from storefront delivery while preserving a single shared TypeScript/Zod contract package on npm.
+Evidence accepted: `docs/api/TM_SITE_API_CONTRACT.md`, `docs/integration/tm-platform-packages.md`, `@tuanmjnh/tm-admin-contracts@0.2.0`.
+Consequences accepted: Phase A4 (TM-Site BFF and customer checkout journeys) is out of scope for this repository. When the separate `tm-site` repository introduces customer sign-in, it must authenticate against `tm-admin` (or a shared identity contract in `contracts@0.3.0+`) with explicit audience/scope and HttpOnly cookies on the Site origin — never by sharing MongoDB directly or maintaining a second password store.
+```
 
-In both cases: one credential authority, no second password store, explicit audience/scope, HttpOnly cookies on the Site origin.
+- Option A (deferred to external `tm-site` + future `contracts@0.3.0`): TM-Site delegates to TM-Admin over a server-to-server contract, with distinct token audience.
+- Option B (deferred to external `tm-site`): both applications sit behind a shared identity service.
 
-Impact: token claims, cookie naming, CORS, session revocation propagation, checkout.
+**Blocks nothing in `tm-admin` A1–A3.** Re-open only when `tm-site` adds authenticated storefront customer endpoints on `tm-admin`.
 
-**Blocked until answered:** A3/A4.
-
-## D4 — Module enablement scope
+## D4 — Module enablement scope — **DECIDED: B, per-tenant from day one**
 
 Is each deployment a single business, or must enablement vary per tenant/site inside one deployment?
 
-- Option A (recommended unless a real multi-tenant requirement exists): single deployment scope, no tenant field.
-- Option B: scope `ModuleSetting` by tenant/site from day one.
+```
+D4 — decided 2026-12-06 by owner
+Choice: B. Scope `ModuleSetting` by `tenantCode` (`default: 'default'`, unique compound index `{ tenantCode: 1, moduleKey: 1 }`) from day one.
+Rationale: supports per-tenant feature flags without a future schema migration while keeping single-tenant deployments zero-config via the `'default'` tenant code.
+Evidence accepted: `server/models/ModuleSetting.ts`, `server/modules/registry.ts`, `lib/moduleRegistry.ts`, `docs/architecture/MODULE_REGISTRY.md`, `ADR-010`.
+Consequences accepted: `ModuleSetting` is additive model #33 (`module_settings`), cached per `tenantCode` for 15 s, enforced server-side inside `requireWorkspacePermission` and `requirePermission` (`403 MODULE_DISABLED`), and locked on core modules (`dashboard`, `settings`, `workspace_settings`).
+```
 
-Impact: registry schema, guard signature, cache keys, admin UI.
+- Option A: single deployment scope, no tenant field. (Not chosen.)
+- **Option B (decided)**: scope `ModuleSetting` by `tenantCode` from day one.
 
-**Blocked until answered:** A2 module registry schema.
+**Blocks nothing now** (answered 2026-12-06). Unblocked and completed A2-T4 through A2-T7.
 
-## D5 — Commerce authority
+## D5 — Commerce authority — **DECIDED: TM-Admin authoritative; TM-Site is an external HTTP consumer**
 
-Confirm TM-Admin's commerce API remains authoritative for price validation, stock validation, checkout, order creation, and order status, with TM-Site never writing business state directly.
+```
+D5 — decided 2026-12-06 by owner
+Choice: `tm-admin` remains the sole system of record for catalog pricing, stock, orders, and business state. `tm-site` is a separate repository that consumes versioned `/api/v1/public/*` and `/api/v1/service/*` contracts via `@tuanmjnh/tm-admin-contracts@^0.2.0` and never connects directly to `tm-admin` MongoDB.
+Rationale: enforces clean service boundaries across two repositories and prevents storefront code from bypassing inventory/pricing invariants.
+Evidence accepted: `docs/api/TM_SITE_API_CONTRACT.md`, `ADR-003`, `ADR-011`.
+Consequences accepted: `tm-admin` owns and tests public/service DTO allowlists (`assertNoPrivatePublicFields` + Zod schemas); future storefront checkout write endpoints (cart revalidation, idempotent order creation) will be specified in `contracts@0.3.0+` when the external `tm-site` project needs them.
+```
 
-Impact: whether TM-Site may hold cart state, how checkout revalidation is specified.
-
-**Blocked until answered:** A3 contract, A4 checkout.
+**Blocks nothing in `tm-admin` A1–A3.** Phase A4 execution lives in the external `tm-site` project.
 
 ## D6 — Fate of the `nuxt4-cms` checkout — **DECIDED: A, read-only reference**
 

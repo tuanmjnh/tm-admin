@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { resolveLocalized } from '@/lib/i18n/messages';
+import { resolveLocalized } from '@tuanmjnh/tm-core';
+import type { PublicPagesResponse } from '@tuanmjnh/tm-admin-contracts/public/v1';
 import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
 import { getMongoConnection } from '@/server/db/mongodb';
 import {
@@ -82,47 +83,46 @@ export async function GET(req: NextRequest) {
 
     const docs = await StaticPage.find(query).sort({ updatedAt: -1 }).limit(100).lean();
 
-    return NextResponse.json(
-      {
-        locale,
-        total: docs.length,
-        items: docs.map((d) => {
-          const doc = d as unknown as StaticPageDoc & { _id: { toString: () => string } };
-          const title = resolveLocalized(normalizeLocalizedRecord(doc.title), locale, defaultLocale);
-          const seoTitle = resolveLocalized(
-            normalizeLocalizedRecord(doc.seoTitle),
-            locale,
-            defaultLocale,
-            title
-          );
-          return {
-            id: doc._id.toString(),
-            title,
-            slug: resolveLocalized(normalizeLocalizedRecord(doc.slug), locale, defaultLocale),
-            body: sanitizeRichHtml(
-              resolveLocalized(normalizeLocalizedRecord(doc.body), locale, defaultLocale)
+    const payload: PublicPagesResponse = {
+      locale,
+      total: docs.length,
+      items: docs.map((d) => {
+        const doc = d as unknown as StaticPageDoc & { _id: { toString: () => string } };
+        const title = resolveLocalized(normalizeLocalizedRecord(doc.title), locale, defaultLocale);
+        const seoTitle = resolveLocalized(
+          normalizeLocalizedRecord(doc.seoTitle),
+          locale,
+          defaultLocale,
+          title
+        );
+        return {
+          id: doc._id.toString(),
+          title,
+          slug: resolveLocalized(normalizeLocalizedRecord(doc.slug), locale, defaultLocale),
+          body: sanitizeRichHtml(
+            resolveLocalized(normalizeLocalizedRecord(doc.body), locale, defaultLocale)
+          ),
+          template: doc.template ?? 'standard',
+          showInSitemap: doc.showInSitemap !== false,
+          seo: {
+            title: seoTitle,
+            description: resolveLocalized(
+              normalizeLocalizedRecord(doc.seoDescription),
+              locale,
+              defaultLocale
             ),
-            template: doc.template ?? 'standard',
-            showInSitemap: doc.showInSitemap !== false,
-            seo: {
-              title: seoTitle,
-              description: resolveLocalized(
-                normalizeLocalizedRecord(doc.seoDescription),
-                locale,
-                defaultLocale
-              ),
-            },
-            updatedAt: doc.updatedAt,
-          };
-        }),
+          },
+          updatedAt: doc.updatedAt ? new Date(doc.updatedAt).toISOString() : new Date().toISOString(),
+        };
+      }),
+    };
+
+    return NextResponse.json(payload, {
+      headers: {
+        'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=300',
+        'X-Request-Id': requestId,
       },
-      {
-        headers: {
-          'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=300',
-          'X-Request-Id': requestId,
-        },
-      }
-    );
+    });
   } catch (err) {
     logServerEvent('error', 'public.pages.get_failed', requestId, {
       error: err instanceof Error ? err.message : 'unknown',
