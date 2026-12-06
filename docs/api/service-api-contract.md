@@ -1,5 +1,7 @@
 # TM-Admin Internal & Service API Contract
 
+> **Historical (`docs/README.md`).** Partly out of sync (for example warehouse routes live at `/api/warehouses` rather than `/api/inventory/warehouses`, and `/api/v1/service/*` accepts `root` or `admin`). For the verified 99-route inventory, screen contracts and auth guards, read [`../audit/API_INVENTORY.md`](../audit/API_INVENTORY.md), [`../architecture/MODULE_SPECS.md`](../architecture/MODULE_SPECS.md) and [`../architecture/AUTH_AND_RBAC.md`](../architecture/AUTH_AND_RBAC.md).
+
 Version: `v1`  
 Runtime: Next.js 15 App Router Node.js Runtime (`export const runtime = 'nodejs'; export const dynamic = 'force-dynamic';`)  
 Persistence: MongoDB Atlas via Mongoose (`/server/db/mongodb.ts`) with cached global connection.

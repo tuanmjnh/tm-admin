@@ -1,5 +1,7 @@
 # TM-Admin & TM-Site --- Implementation Overview
 
+> **Tài liệu lịch sử (Historical, `MASTER.md` §8).** Kế hoạch 5-phase trước khi kiểm toán trong thư mục `docs/start/` đã được thay thế bởi bộ tài liệu kiểm toán & lộ trình hiện hành: đọc [`../audit/MASTER.md`](../audit/MASTER.md), [`../audit/OWNER_DECISIONS.md`](../audit/OWNER_DECISIONS.md) và [`../audit/UPGRADE_ROADMAP.md`](../audit/UPGRADE_ROADMAP.md) trước khi thực thi bất kỳ thay đổi nào.
+>
 > **Tài liệu điều phối tổng thể dành cho AI coding agent**
 >
 > Phiên bản: 1.0\

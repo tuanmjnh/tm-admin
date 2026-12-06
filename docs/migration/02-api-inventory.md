@@ -1,5 +1,7 @@
 # TM-Admin API Inventory & Security Matrix
 
+> **Historical / incomplete (`MASTER.md` §4).** Missing `hr/*`, `quotations/*`, `shipping/*`, `redirects`, `seo/audit`, `ai/assist`, `analytics/dashboard`, `customer-segments`, `providers/*`, `system/{seed,migrate,snapshot}`, `v1/webhooks/shipping/[carrierCode]`, `v1/portal/my-quotations`, and still lists retired `/api/auth/setup`. For the verified 99-route inventory and security audit, read [`../audit/API_INVENTORY.md`](../audit/API_INVENTORY.md) and [`../audit/API_SECURITY_AUDIT.md`](../audit/API_SECURITY_AUDIT.md).
+
 All API routes run in the Next.js App Router Node.js runtime (`export const runtime = 'nodejs'; export const dynamic = 'force-dynamic';`) and emit `X-Request-Id` on every response.
 
 ## 1. Authentication & Session Endpoints (`/api/auth/*`)

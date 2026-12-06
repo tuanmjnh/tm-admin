@@ -3,7 +3,7 @@
 > Entry point for every AI agent and engineer working on TM-Admin.
 > The whole documentation set is self-contained: see [`../README.md`](../README.md) for the map of every document kept in this repository.
 > Read this file first, then the topical documents listed in §3.
-> Audit baselines: `tm-admin` @ `f972cf2c0ae9f70c2542079cc504d383e024ce4c` and `nuxt4-cms` @ `fabe4aa4124d91ce03e1d77db9f0da8c71dd5e3f`, both audited 2026-12-05.
+> Audit baselines: `tm-admin` A0 baseline @ `f972cf2c0ae9f70c2542079cc504d383e024ce4c` and `nuxt4-cms` @ `fabe4aa4124d91ce03e1d77db9f0da8c71dd5e3f` (2026-12-05). Later A1/A2 code & documentation passes record their own verification commit in each file (`86d4157`, `b9c3f7c`, `9f1ca8e`, `c458bf4`, `58dd58b`, docs sync `615ffc3`+ on 2026-12-06).
 > This folder is the single home of the audit set, kept in `tm-admin` for working convenience. The canonical copy of the Nuxt audit used to live in `nuxt4-cms/docs/audit/`; that copy was removed and replaced with a pointer to this folder.
 
 ## 1. Two repositories, one product decision

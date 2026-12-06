@@ -1,34 +1,38 @@
 # TM-Platform Shared Packages & Extraction Architecture
 
-This document defines the clean modular boundaries prepared inside TM-Admin so future TM-Site, TM-POS, and mobile apps can share pure TypeScript packages without coupling to Next.js or Vue legacy packages.
+> Checked against `tm-admin` source and the `tm-platform/packages/*` directory on 2026-12-06. See [`../audit/MASTER.md`](../audit/MASTER.md) and [`../audit/UPGRADE_ROADMAP.md`](../audit/UPGRADE_ROADMAP.md) (Phase A3) for the active TM-Site integration plan.
+
+This document defines the clean modular boundaries inside `tm-admin` so future TM-Site, TM-POS, and satellite apps share pure TypeScript packages without coupling to Next.js internals or Vue/Nuxt legacy packages.
 
 ## 1. UI Kit Separation Rule
 
-- Legacy `@tuanmjnh/tm-ui` (Vue 3 / Nuxt) is **never imported** into Next.js/React code.
-- TM-Admin implements a dedicated React 19 + Tailwind CSS v4 + `motion/react` + `lucide-react` kit under `/components/tm-ui/`:
+- Legacy `@tuanmjnh/tm-ui` (Vue 3 / Nuxt) is **never imported** into Next.js/React code (`MASTER.md` §5.2).
+- `tm-admin` implements a dedicated React 19 + Tailwind CSS v4 + shadcn/ui + `motion` + `lucide-react` kit under `/components/tm-ui/`:
   - `Page`, `GridList`, `BentoGrid` (`BentoCard`), `AppBackdrop`
   - `ResponsiveModal`, `ConfirmModal`, `ResponsiveSlideover`
-  - `DropdownMenu`, `RichTextEditor` (TipTap ↔ TinyMCE dual engine on shared HTML)
+  - `DropdownMenu`, `RichTextEditor` (currently custom `contentEditable` + `execCommand` with an `editorPreference` metadata flag; TipTap/TinyMCE packages are not installed yet)
   - `ThemeProvider`, `I18nProvider`, `MobileBarContext`
 
-## 2. Extractable Shared Package Map
+## 2. Package Boundary & Status (`@tuanmjnh/*`)
 
-| Target Package | Current Source in TM-Admin | Purpose |
+Packages currently consumed from `package.json`: `@tuanmjnh/tm-core`, `@tuanmjnh/tm-auth`, `@tuanmjnh/tm-mongo`, `@tuanmjnh/tm-ai-client`, `@tuanmjnh/tm-chrome-ai`, `@tuanmjnh/tm-storage`, `@tuanmjnh/tm-validators`, `@tuanmjnh/tm-utils`, `@tuanmjnh/tm-types`.
+
+| Package / Target | Role & Current Reality | Boundary Notes |
 | --- | --- | --- |
-| `@tuanmjnh/tm-types` | `components/admin/types.ts`, `lib/systemConfig.ts`, `lib/i18n/messages.ts` | Canonical DTOs for Products, Orders, Customers, Inventory, Finance, Staff, Roles, Promotions, Pages, Menus, Inquiries, and Dynamic `LocalizedText` (`Record<string, string>`). |
-| `@tuanmjnh/tm-utils` | `lib/sanitizeHtml.ts`, `lib/barcode.ts`, `lib/csvExport.ts`, `lib/csvImport.ts`, `lib/utils.ts` | Pure deterministic utilities: HTML sanitizer, Code-39 barcode encoder, UTF-8 CSV/JSON export & auto-detecting import parsers, currency/date formatters, localized fallback resolver (`resolveLocalized`). |
-| `@tuanmjnh/tm-mongo` | `server/db/mongodb.ts`, `server/models/*` | Singleton Mongoose connection helper and all 20 domain Mongoose schemas with `Map<String, String>` dynamic multi-language fields. |
-| `@tuanmjnh/tm-hub-client` | `docs/api/public-api-contract.md` (`/api/v1/public/*`) | Typed HTTP client for TM-Site to consume `bootstrap`, `posts`, `products`, `pages`, `orders/lookup`, and `inquiries` endpoints with locale resolution and ISR caching. |
+| `@tuanmjnh/tm-types` | Shared core types; app-level admin DTOs still live locally in `components/admin/types.ts` and `lib/systemConfig.ts`. | Keep public TM-Site DTOs allowlisted (see Phase A3 `docs/api/TM_SITE_API_CONTRACT.md` once created). |
+| `@tuanmjnh/tm-utils` | Shared pure utilities; app-specific helpers (`lib/sanitizeHtml.ts`, `lib/barcode.ts`, `lib/csvExport.ts`, `lib/csvImport.ts`) remain in `tm-admin/lib/`. | Pure, browser-safe utilities only. |
+| `@tuanmjnh/tm-mongo` | Connection manager (`createMongoConnectionManager`) consumed by `server/db/mongodb.ts`. | **Not** the domain schema package: all **32** domain Mongoose models live locally in `tm-admin/server/models/*.ts` (`DATABASE_AUDIT.md`). |
+| `@tuanmjnh/tm-hub-client` | **TM-Hub Control Plane SDK** in `tm-platform`. | **Do not use as the TM-Site → TM-Admin public API client.** TM-Admin is standalone (`ADR-002`); TM-Site talks to TM-Admin, not TM-Hub. |
+| Future TM-Admin Public Client (e.g. `@tuanmjnh/tm-admin-client`, not yet created) | Typed HTTP client for TM-Site BFF to consume TM-Admin `/api/v1/public/*` (and `D3`-approved customer auth) once Phase A3 defines `TM_SITE_API_CONTRACT.md`. | `docs/api/public-api-contract.md` is **Historical**; do not treat it as the final contract. |
 
-## 3. TM-Site Integration Checklist
+## 3. TM-Site Integration Checklist (Blocked until `D3`, `D5` and Phase A3)
 
-1. Configure `TM_ADMIN_PUBLIC_BASE_URL` on TM-Site (server-side or public read-only origin).
-2. On layout/boot, fetch `GET /api/v1/public/bootstrap?locale=<activeLocale>` and cache with Next.js `revalidate: 60`.
-3. Render dynamic header/footer menus from `bootstrap.menus`, enabled language switcher from `bootstrap.languages`, and currency formatting rules from `bootstrap.currency`.
-4. Wire storefront catalog to `GET /api/v1/public/products`, blog to `GET /api/v1/public/posts`, static SEO pages to `GET /api/v1/public/pages`, order tracking to `GET /api/v1/public/orders/lookup`, and contact/wholesale forms to `POST /api/v1/public/inquiries`.
+1. Decide `D3` (customer authentication between TM-Site and TM-Admin) and `D5` (commerce authority) in [`../audit/OWNER_DECISIONS.md`](../audit/OWNER_DECISIONS.md).
+2. Complete Phase A3 (`docs/api/TM_SITE_API_CONTRACT.md` + allowlist DTO ADR) before building TM-Site BFF callers or extracting a client SDK.
+3. TM-Site BFF calls TM-Admin over HTTP (`TM_ADMIN_PUBLIC_BASE_URL` / server-to-server contract) — never connect TM-Site directly to TM-Admin MongoDB.
 
-## 4. App-Managed Providers (Đồng bộ Catalog với `tm-hub` & `tm-platform`)
+## 4. App-Managed Providers
 
-- `tm-admin` triển khai mô hình **App-Managed Providers** (lưu trực tiếp trong MongoDB `provider_configs`, mã hóa AES-256-GCM bằng `TM_PROVIDER_SECRET_KEY`, fallback về `.env.local` / `.env`).
-- Danh mục [lib/providerCatalog.ts](../../lib/providerCatalog.ts) đã hỗ trợ đầy đủ **19 AI Providers** tương thích chuẩn `tm-hub/shared/ai-providers.ts` & `@tm-platform/tm-ai-client`, cùng **9 Infra Providers** (Cloudinary, Cloudflare R2, S3, Google, SMTP, Resend, Brevo, VAPID, TM-Hub IAM).
-- Xem chi tiết tại [app-managed-providers.md](./app-managed-providers.md).
+- `tm-admin` implements **App-Managed Providers** (stored in MongoDB `provider_configs`, encrypted with AES-256-GCM; on production `TM_PROVIDER_SECRET_KEY` must be configured explicitly — see `ADR-007`, `S-06`).
+- [lib/providerCatalog.ts](../../lib/providerCatalog.ts) currently defines **19 AI Providers** and **16 Infra Providers** (Storage, Stock Media, Google, Email/SMTP, Web Push VAPID; no `infra:tm_hub`).
+- See [app-managed-providers.md](./app-managed-providers.md).

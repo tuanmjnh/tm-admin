@@ -1,7 +1,8 @@
 # TM-Site --- Next.js Website Platform & Multi-Customer Deployment Specification
 
-> **Tài liệu triển khai ưu tiên số 2 --- chỉ bắt đầu sau khi TM-Admin
-> hoàn thiện các API contracts cần thiết**
+> **Tài liệu lịch sử (Historical, `MASTER.md` §8).** Việc triển khai TM-Site bị khóa bởi các quyết định `D3`, `D5` trong [`../audit/OWNER_DECISIONS.md`](../audit/OWNER_DECISIONS.md) và Phase `A3`–`A4` trong [`../audit/UPGRADE_ROADMAP.md`](../audit/UPGRADE_ROADMAP.md).
+>
+> **Tài liệu triển khai ưu tiên số 2 --- chỉ bắt đầu sau khi TM-Admin hoàn thiện các API contracts cần thiết**
 >
 > Phiên bản: 1.0\
 > Ngày: 2026-11-24\

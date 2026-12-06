@@ -28,12 +28,11 @@ To keep per-locale slug lookups fast and unique without schema migrations when a
 
 With a sparse compound unique index on `{ "slugIndex.locale": 1, "slugIndex.value": 1 }`.
 
-## Dual Rich-Text Editor Storage
-- Both **TipTap** and **TinyMCE** read and write sanitized HTML stored in the same localized field (`body[locale]` or `description[locale]`).
-- `editorPreference: 'tiptap' | 'tinymce'` stores the editor last used per document so editors can switch anytime without losing formatting.
-- All rich HTML is sanitized server-side via strict allowlist before persistence.
+## Rich-Text Storage (`editorPreference` Metadata)
+- HTML stored in localized fields (`body[locale]` or `description[locale]`) is sanitized server-side via an allowlist (`lib/sanitizeHtml.ts`) before persistence.
+- `editorPreference: 'tiptap' | 'tinymce'` preserves the legacy editor-preference metadata per document. In the current `tm-admin` codebase, [`components/tm-ui/RichTextEditor.tsx`](../../components/tm-ui/RichTextEditor.tsx) renders a custom `contentEditable` + `execCommand` editor (neither TipTap nor TinyMCE packages are installed yet).
 
 ## Monetary & Inventory Precision
-- All currency fields (`price`, `compareAtPrice`, `subtotal`, `discount`, `total`, `unitCost`, `amount`, `baseSalary`, `allowance`, `debtBalance`) are stored as **integers (VND)**.
+- **Mixed money units (`R-06` in [`../audit/DATABASE_AUDIT.md`](../audit/DATABASE_AUDIT.md))**: `Product.price` is documented as integer VND minor units, whereas `Order.total`, `FinanceTransaction.amount`, and `Payroll.baseSalary` store plain numbers without a single enforced conversion layer. Copy the convention of the module you are editing until a dedicated money-standardization task runs (`UPGRADE_ROADMAP.md` §8).
 - Order creation deducts stock atomically (`stock >= quantity` filter + `$inc`) with automatic rollback on partial insufficiency.
 - Purchase order receipt transitions atomically (`status != 'received'`) so stock increments are idempotent.

@@ -4,7 +4,7 @@
 > referenced here lives inside `tm-admin/docs/`, so a clone of this repository is
 > self-sufficient: no sibling checkout, no absolute drive path, no private notes.
 >
-> Last consolidated: 2026-12-06 (`tm-admin` `58dd58b`, `nuxt4-cms` snapshot `f2192f9`).
+> Last consolidated: 2026-12-06 (`tm-admin` code `58dd58b` / docs `615ffc3`+, `nuxt4-cms` snapshot `f2192f9`).
 
 ## 1. Read in this order
 

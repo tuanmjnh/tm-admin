@@ -1,5 +1,7 @@
 # 00 — Source Audit Summary (`nuxt4-cms` → `TM-Admin Next.js`)
 
+> **Historical / partly out of sync with current code.** For current repository metrics, architecture decisions and direction (`D0 = B` Next-first), read [`../audit/MASTER.md`](../audit/MASTER.md) and [`../audit/TM_ADMIN_STATE_AUDIT.md`](../audit/TM_ADMIN_STATE_AUDIT.md) instead.
+
 ## 1. Migration Scope & Architecture Transition
 
 | Layer | Legacy (`nuxt4-cms`) | Target (`TM-Admin Next.js 15`) | Status |

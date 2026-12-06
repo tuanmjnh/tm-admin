@@ -471,3 +471,31 @@ An account with `role: 'customer'`/`'supplier'` and an empty `linkedEntityCode`,
 
 - Documentation only: `nuxt4-cms` (`D:\Applications\nuxt4-cms`) was not edited (`D6 = A`).
 - No app start, no `pnpm build`, no `pnpm test`, no database connection, and no `explain()` was executed; runtime behaviour remains `Not tested`.
+
+---
+
+## Entry 013 — 2026-12-06 — Align `integration/`, `data/`, legacy banners, and commit baselines (`615ffc3`+)
+
+### Work done
+
+| File | Change |
+|---|---|
+| `docs/integration/app-managed-providers.md` | Reconciled encryption key fallback description with `server/providers/runtime.ts` (`TM_PROVIDER_SECRET_KEY → AUTH_SESSION_SECRET → TM_ADMIN_SERVICE_KEY → MONGODB_URI`, removing non-existent `ADMIN_PASSCODE`, warning on `S-06`/`ADR-007` production key isolation); updated Infra Providers table from 9 (`infra:tm_hub`) to the 16 providers actually defined in `lib/providerCatalog.ts`; added guard permissions (`settings:view`/`edit`) and actual `providers/test` targets |
+| `docs/integration/tm-platform-packages.md` | Separated `@tuanmjnh/tm-hub-client` (TM-Hub Control Plane SDK) from future TM-Site → TM-Admin public API client work (`A3`), corrected `@tuanmjnh/tm-mongo` role (connection manager; 32 domain models stay in `server/models/*.ts`), corrected `RichTextEditor` engine description (`contentEditable` + `execCommand`) and Infra Provider count (16) |
+| `docs/data/content-contract.md` | Corrected `RichTextEditor` description (`contentEditable` + `execCommand`, `editorPreference` metadata only) and clarified mixed money units per `DATABASE_AUDIT.md` (`R-06`) |
+| `docs/migration/{00,01,02,03,05,06}*.md`, `docs/start/{00,01,02}*.md`, `docs/api/{public,service}-api-contract.md` | Added top historical/out-of-sync warning banners pointing to `docs/audit/MASTER.md`, `UPGRADE_ROADMAP.md`, `DATABASE_AUDIT.md`, `API_INVENTORY.md`, `ENVIRONMENT.md`, `AUTH_AND_RBAC.md` and `MODULE_SPECS.md` |
+| `docs/README.md`, `docs/audit/MASTER.md`, `docs/audit/UPGRADE_ROADMAP.md` | Clarified code audit baseline (`f972cf2`/`58dd58b`) vs doc sync (`615ffc3`+), added `615ffc3` row to roadmap §11, and clarified `S-06` provider-key isolation in §8 |
+| `docs/audit/AUDIT_EXECUTION_LOG.md` | This entry |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `pnpm exec tsc --noEmit` | 0 | no output |
+| `pnpm run lint` | 0 | no output |
+| `pnpm run check:boundary` | 0 | 111 files, 0 violations |
+
+### Limitations
+
+- Documentation only: `nuxt4-cms` (`D:\Applications\nuxt4-cms`) was not edited (`D6 = A`), and no source code or database was modified.
+- No app start, no `pnpm build`, no `pnpm test`, and no database connection was executed (`Not tested`).

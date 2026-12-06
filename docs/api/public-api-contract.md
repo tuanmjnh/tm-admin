@@ -1,5 +1,7 @@
 # TM-Admin Public API v1 Contract (Handover for TM-Site)
 
+> **Historical (`docs/README.md`).** Early handover draft only. Phase A3 will replace this with `docs/api/TM_SITE_API_CONTRACT.md` (allowlisted DTOs, auth `D3`, commerce authority `D5`, lookup hardening `S-08`); see [`../audit/UPGRADE_ROADMAP.md`](../audit/UPGRADE_ROADMAP.md) §5.
+
 Version: `v1`  
 Base path: `/api/v1/public`  
 Runtime: Next.js Node.js Server Runtime (never static export).

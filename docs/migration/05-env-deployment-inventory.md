@@ -1,5 +1,7 @@
 # TM-Admin Environment & Deployment Inventory
 
+> **Historical / out of sync (`MASTER.md` §4).** Lists retired variables (`TM_HUB_*`, `ADMIN_PASSCODE`, `ENFORCE_WORKSPACE_AUTH`, `NEXT_PUBLIC_*`) that are not read by code. For the verified environment variables, read [`../ENVIRONMENT.md`](../ENVIRONMENT.md) and [`../deployment/RUNBOOK.md`](../deployment/RUNBOOK.md).
+
 ## 1. Environment Variables (`.env.example`)
 
 All secrets are strictly server-only (`process.env.*` inside `server-only` modules or `app/api/*`). None are prefixed with `NEXT_PUBLIC_`.

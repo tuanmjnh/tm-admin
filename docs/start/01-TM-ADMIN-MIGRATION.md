@@ -1,7 +1,8 @@
 # TM-Admin --- Nuxt 4 to Next.js Migration & Product Build Specification
 
-> **Tài liệu triển khai ưu tiên số 1 --- hoàn thiện TM-Admin trước
-> TM-Site**
+> **Tài liệu lịch sử (Historical, `MASTER.md` §8).** Không dùng file này làm checklist triển khai trực tiếp: lộ trình hiện hành là [`../audit/UPGRADE_ROADMAP.md`](../audit/UPGRADE_ROADMAP.md) (`A1`–`A5`), còn đặc tả màn hình/module hiện tại là [`../architecture/MODULE_SPECS.md`](../architecture/MODULE_SPECS.md) và [`../audit/MASTER.md`](../audit/MASTER.md).
+>
+> **Tài liệu triển khai ưu tiên số 1 --- hoàn thiện TM-Admin trước TM-Site**
 >
 > Phiên bản: 1.0\
 > Ngày: 2026-11-24\

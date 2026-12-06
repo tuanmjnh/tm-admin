@@ -137,7 +137,7 @@ Critical path: **A1 → A3 → A4 → A5**, with **`D4` → A2 registry** in par
 | `S-03` in-process rate limits | Medium | A5-T5 | Depends on the deployment topology (single process vs multi-instance) |
 | `S-04` untrusted `x-forwarded-for` | Medium | A5-T5 | Needs the proxy topology from the deploy target |
 | `S-05` token returned in the login body | Medium | A5-T5 | Removing it changes the client contract; decide with the UI owner |
-| `S-06` no provider-key rotation tool | Medium | A5-T5 | Needs a re-encrypt script plus a runbook step |
+| `S-06` no provider-key rotation tool or strict key isolation | Medium | A5-T5 | `deriveEncryptionKey()` still falls back to `AUTH_SESSION_SECRET`/`TM_ADMIN_SERVICE_KEY`/`MONGODB_URI` and has no `v2:` re-encrypt tool; fix requires a re-encrypt script plus a runbook step |
 | `S-07` `admin` is an unconditional allow | Medium | A5-T5 | Changing it changes the permission model — an owner decision, not a fix |
 | `S-09`, `S-10` incomplete/unattributed audit trail | Low-Medium | A5-T5 | Requires agreeing which mutations are auditable |
 | `S-12` 15 s RBAC cache window | Low | A5-T5 | Acceptable until multi-instance deployment |
@@ -178,3 +178,4 @@ Critical path: **A1 → A3 → A4 → A5**, with **`D4` → A2 registry** in par
 | 2026-12-06 | `c95cf68` | `D1 = A` and `D2 = B` decided and recorded; A1-T5 done; A1-T9/A1-T10 unblocked |
 | 2026-12-06 | `ee16223` | A1-T9 done: portal routes no longer resolve a business record by account email (`S-14` fixed) |
 | 2026-12-06 | `58dd58b` | A1-T10 done: `accounts.linkedEntityCode` indexed (non-unique); index use and creation not verified on a live database |
+| 2026-12-06 | `615ffc3` | `AGENTS.md`, `README.md`, `docs/README.md`, `MASTER.md`, `AI_IMPLEMENTATION_RULES.md`, `UPGRADE_ROADMAP.md`, `AUTH_AND_RBAC.md` and `docs/reference/README.md` synced to `58dd58b` |

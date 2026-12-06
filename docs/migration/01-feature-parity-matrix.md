@@ -1,5 +1,7 @@
 # TM-Admin Feature Parity Matrix (Nuxt 4 CMS → Next.js 15 App Router)
 
+> **Historical / partly out of sync with current code** (for example `server/auth/tmHub.ts` does not exist; auth is standalone). For the verified screen, route and API matrix, read [`../architecture/MODULE_SPECS.md`](../architecture/MODULE_SPECS.md) and [`../audit/MASTER.md`](../audit/MASTER.md).
+
 Status legend:
 - `existing`: Implemented end-to-end with UI, server API, MongoDB model, and bilingual i18n (`vi`/`en`).
 - `partial`: Core workflow implemented; external third-party provider credentials optional via server env.

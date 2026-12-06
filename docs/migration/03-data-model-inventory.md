@@ -1,5 +1,7 @@
 # 03 — Data Model Inventory (MongoDB Atlas + Mongoose)
 
+> **Historical / out of sync (`MASTER.md` §4).** This file lists 23 models, whereas `tm-admin` now has **32** models in `server/models/*.ts`. For the verified schema, index and risk inventory, read [`../audit/DATABASE_AUDIT.md`](../audit/DATABASE_AUDIT.md).
+
 All 23 Mongoose models reside strictly in `server/models/*.ts` with `import 'server-only'` and hot-reload-safe model registration (`conn.models.<Name> || conn.model(...)`) to prevent `OverwriteModelError`.
 
 | # | Model File | Collection | Key Indexes & Invariants |

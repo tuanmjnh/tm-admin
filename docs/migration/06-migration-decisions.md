@@ -1,5 +1,7 @@
 # 06 — Architecture & Migration Decisions (ADR Log)
 
+> **Historical migration log (partly superseded).** Active architecture decisions live in [`../audit/ARCHITECTURE_DECISIONS.md`](../audit/ARCHITECTURE_DECISIONS.md) (`ADR-001`–`ADR-009`) and [`../audit/OWNER_DECISIONS.md`](../audit/OWNER_DECISIONS.md).
+
 ## ADR-01: React-Native `tm-ui` Shell Replacing `@nuxt/ui`
 - **Decision**: Built native React + Tailwind CSS v4 components (`Page`, `BentoGrid`, `ResponsiveSlideover`, `ResponsiveModal`, `DropdownMenu`, `QuickSettingsSlideover`) rather than porting Vue/Nuxt UI abstractions.
 - **Rationale**: Eliminates framework impedance, enforces zero-pill metadata & tabular-numeral readability, and supports full dual-theme customization (`light`/`dark`/`system`, 6 accent palettes, density, font scale, glass surface toggle).
