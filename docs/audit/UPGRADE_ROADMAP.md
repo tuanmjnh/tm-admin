@@ -28,13 +28,13 @@ Rules of the road:
 |---|---|---|---|---|
 | A0 | Baseline audit and direction | **Done as an audit** | — | Audits written, direction chosen |
 | A0+ | Gate green in the working repository | **Done** (`tsc`/`lint`/`boundary` exit 0; no CI) | — | Gate green locally |
-| A1 | Identity and authorization contract | **In progress** — 4 documents written, `F-01`/`F-03`/`F-04`/`S-02` fixed, no runtime evidence | `D1`, `D2` | §3 exit criteria |
+| A1 | Identity and authorization contract | **In progress** — 4 documents written, `F-01`/`F-03`/`F-04`/`S-02` fixed, `D1`/`D2` recorded; no runtime evidence | — (`D1`/`D2` decided 2026-12-06) | §3 exit criteria |
 | A2 | ADRs, roadmap, agent rules, module registry | **In progress** — 9 ADRs, roadmap (this file), agent rules; registry blocked | `D4` for the registry only | §4 exit criteria |
 | A3 | Public DTO contract for TM-Site | **Not started** | `D3`, `D5`, A1 | §5 exit criteria |
 | A4 | TM-Site BFF and commerce journeys | **Not started** | A3 | §6 exit criteria |
 | A5 | Hardening: tests, CI, observability | **Not started** | A1–A4 | §7 exit criteria |
 
-Critical path: **`D1` + `D2` → A1 → A3 → A4 → A5**, with **`D4` → A2 registry** in parallel and **`D3`/`D5` → A3** gating the contract. `D0 = B` and `D6 = A` are decided and gate nothing.
+Critical path: **A1 → A3 → A4 → A5**, with **`D4` → A2 registry** in parallel and **`D3`/`D5` → A3** gating the contract. `D0 = B`, `D1 = A`, `D2 = B`, `D6 = A` and `D7 = A` are decided and gate nothing.
 
 ## 3. A1 — Identity and authorization contract
 
@@ -44,12 +44,12 @@ Critical path: **`D1` + `D2` → A1 → A3 → A4 → A5**, with **`D4` → A2 r
 
 | Id | Task | Blocked by | Acceptance |
 |---|---|---|---|
-| A1-T5 | Record `D1` and `D2` in [`OWNER_DECISIONS.md`](./OWNER_DECISIONS.md) using the template at the end of that file | owner | An entry `D<n> — decided <date> by <owner>` exists with choice, rationale, evidence, consequences; the amendment table in [`ARCHITECTURE_DECISIONS.md`](./ARCHITECTURE_DECISIONS.md) is updated |
+| A1-T5 | Record `D1` and `D2` in [`OWNER_DECISIONS.md`](./OWNER_DECISIONS.md) using the template at the end of that file | — | **Done 2026-12-06** — `D1 = A` and `D2 = B` recorded with choice, rationale, evidence and consequences; ADR-006 amended and the `D1`/`D2` rows removed from its amendment table |
 | A1-T6 | Fix `F-02`: `next` and `eslint-config-next` on the same major, so `eslint.ignoreDuringBuilds` can be removed | owner permission for a dependency change | `package.json` shows matching majors; `next.config.ts` no longer ignores ESLint; `pnpm run lint` exit 0 and `pnpm build` reports lint |
 | A1-T7 | Minimal runtime evidence for auth | a running server and MongoDB (local, no seed required if a bootstrap account exists) | Recorded requests with status codes: `GET /api/health` `200`; `POST /api/auth/login` valid `200` + cookie flags (`HttpOnly`, `SameSite`, `Secure` outside localhost); invalid credentials `401`; `GET /api/auth/me` with and without the token; `POST /api/auth/refresh`; `POST /api/auth/logout` then the same token rejected |
 | A1-T8 | Prove the fail-closed paths introduced in `b9c3f7c` | A1-T7 | Production build without `AUTH_SESSION_SECRET` fails to sign (recorded error, not a fallback); a revocation lookup against an unreachable MongoDB yields `401`, not acceptance |
-| A1-T9 | Close `S-14` (new): portal `my-*` routes match by `email` when `linkedEntityCode` is empty | `D1`, `D2` decided | Either the fallback is removed and the three routes documented, or it is kept and the risk is accepted in writing in [`API_SECURITY_AUDIT.md`](./API_SECURITY_AUDIT.md) |
-| A1-T10 | Give `Account.linkedEntityCode` an index | `D2` decided | Index declared on the model; the three portal queries shown to use it (`explain` on a real database, or an explicit `Not tested` note) |
+| A1-T9 | Close `S-14` (new): portal `my-*` routes match by `email` when `linkedEntityCode` is empty | — (`D1`/`D2` decided 2026-12-06) | Either the fallback is removed and the three routes documented, or it is kept and the risk is accepted in writing in [`API_SECURITY_AUDIT.md`](./API_SECURITY_AUDIT.md) |
+| A1-T10 | Give `Account.linkedEntityCode` an index | — (`D2` decided 2026-12-06) | Index declared on the model; the three portal queries shown to use it (`explain` on a real database, or an explicit `Not tested` note) |
 
 ### 3.2 Exit criteria
 
@@ -153,8 +153,8 @@ Critical path: **`D1` + `D2` → A1 → A3 → A4 → A5**, with **`D4` → A2 r
 | Decision | Blocks | Status |
 |---|---|---|
 | `D0` | everything | **Decided**: `B`, Next-first |
-| `D1` | A1-T5, A1-T9, A1-T10, any POS/import work | Open — recommendation `A` in [`OWNER_DECISIONS.md`](./OWNER_DECISIONS.md) |
-| `D2` | A1-T5, A1-T9, A1-T10, supplier scoping | Open — recommendation `B` (many accounts, no new collection) |
+| `D1` | A1-T9, A1-T10, any POS/import work | **Decided**: `A`, a customer record needs no login |
+| `D2` | A1-T9, A1-T10, supplier scoping | **Decided**: `B`, many accounts per `linkedEntityCode`, no `SupplierContact` |
 | `D3` | A3-T1, A4-T5 | Open |
 | `D4` | A2-T4…A2-T7 (registry) | Open |
 | `D5` | A3-T1, A4 checkout | Open |
@@ -175,3 +175,4 @@ Critical path: **`D1` + `D2` → A1 → A3 → A4 → A5**, with **`D4` → A2 r
 |---|---|---|
 | 2026-12-06 | `8763c60` | 9 ADRs written; A2 started; registry and `D4` still open |
 | 2026-12-06 | this commit | Roadmap and agent rules written; A2 documentation complete apart from the registry |
+| 2026-12-06 | this commit | `D1 = A` and `D2 = B` decided and recorded; A1-T5 done; A1-T9/A1-T10 unblocked |

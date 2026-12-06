@@ -13,7 +13,7 @@
 | `nuxt4-cms` (`D:\Applications\nuxt4-cms`) | Nuxt 4 + Nitro + MongoDB/Mongoose | 369 API handlers, 44 models, 29 services, 94 pages, 67,035 lines | **Read-only reference source**: reference implementation and docs; consulted, never edited |
 | `tm-admin` (this repository) | Next.js 15 App Router + React 19 + MongoDB/Mongoose | 99 route handlers, 32 models, no service layer, 9 `page.tsx` | **TM-Admin — the working repository.** All implementation happens here |
 
-**Direction decided: Next-first.** The owner chose `D0 = B` on 2026-12-06, revising the 2026-12-05 choice of A, together with `D6 = A` (see [OWNER_DECISIONS.md](./OWNER_DECISIONS.md)). All feature, schema and API work happens in this repository. `nuxt4-cms` is a read-only reference: its code and documentation are read for domain rules, module behaviour, and the 19 models and 29 services that have no counterpart here, and no commit is made to it. `DIRECTION_COMPARISON.md` §2–§4 keep the measured evidence; its §6 is the 2026-12-05 recommendation, which the decision overrode. `D1`–`D5` remain open.
+**Direction decided: Next-first.** The owner chose `D0 = B` on 2026-12-06, revising the 2026-12-05 choice of A, together with `D6 = A` (see [OWNER_DECISIONS.md](./OWNER_DECISIONS.md)). All feature, schema and API work happens in this repository. `nuxt4-cms` is a read-only reference: its code and documentation are read for domain rules, module behaviour, and the 19 models and 29 services that have no counterpart here, and no commit is made to it. `DIRECTION_COMPARISON.md` §2–§4 keep the measured evidence; its §6 is the 2026-12-05 recommendation, which the decision overrode. `D1` and `D2` were decided on 2026-12-06 — a customer record needs no login, and a supplier may have several contacts as several accounts sharing one code; `D3`–`D5` remain open.
 
 `Verified` (2026-12-06): this repository — the governing gate — passes `tsc --noEmit`, `eslint .`, and `check:boundary`; `nuxt4-cms` passes `pnpm run lint` and `pnpm run typecheck` and has a CI workflow (`.github/workflows/ci.yml`), kept green only so the reference stays readable. Neither repository has automated tests.
 
@@ -35,7 +35,7 @@ An admin workspace for a multi-channel retail business: CMS/website content, cat
 | [NUXT_STATE_AUDIT.md](./NUXT_STATE_AUDIT.md) | `nuxt4-cms`: regenerated metrics, API/model inventory, auth model, findings `N-01`…`N-10` | Current (A0) |
 | [API_INVENTORY.md](./API_INVENTORY.md) | 99 route handlers with methods and guards | Current (A0) |
 | [DIRECTION_COMPARISON.md](./DIRECTION_COMPARISON.md) | Nuxt-first vs Next-first: measured evidence, model parity, cost, port list, reversal triggers, and the decision record | Current (evidence + decision record) |
-| [OWNER_DECISIONS.md](./OWNER_DECISIONS.md) | Decisions `D0`…`D7` with options; `D0 = B` makes `tm-admin` the working repository | `D0`, `D6`, `D7` decided; `D1`–`D5` open |
+| [OWNER_DECISIONS.md](./OWNER_DECISIONS.md) | Decisions `D0`…`D7` with options; `D0 = B` makes `tm-admin` the working repository | `D0`, `D1`, `D2`, `D6`, `D7` decided; `D3`–`D5` open |
 | [AUDIT_EXECUTION_LOG.md](./AUDIT_EXECUTION_LOG.md) | Every command run, exit code, and what was deliberately not run | Updated per run |
 | [DATABASE_AUDIT.md](./DATABASE_AUDIT.md) | 32 models, collections, indexes, invariants, data risks `R-01`…`R-10` | Current (A1) |
 | [API_SECURITY_AUDIT.md](./API_SECURITY_AUDIT.md) | Auth, session, RBAC, rate limits, provider secrets, severity backlog `S-01`…`S-13` | Current (A1) |
@@ -110,7 +110,7 @@ Rule: when documentation contradicts code, **code is the deployed reality** and 
 |---|---|---|
 | A0 | Baseline audit: metrics regenerated, gates run, inventories built, direction compared | **Done as an audit** |
 | A0+ | Quality gate: fix 34 type errors and 110 lint errors in `nuxt4-cms`, add CI | **Done 2026-12-06** — `pnpm run lint` exit 0, `pnpm run typecheck` exit 0, `.github/workflows/ci.yml` added |
-| A1 | Identity and authorization contract | **In progress** — `DATABASE_AUDIT.md`, `API_SECURITY_AUDIT.md`, `architecture/AUTH_AND_RBAC.md`, `ENVIRONMENT.md` written; `F-01`, `F-03`, `F-04`, `S-02` fixed. Identity/schema decisions `D1`, `D2` still open |
+| A1 | Identity and authorization contract | **In progress** — `DATABASE_AUDIT.md`, `API_SECURITY_AUDIT.md`, `architecture/AUTH_AND_RBAC.md`, `ENVIRONMENT.md` written; `F-01`, `F-03`, `F-04`, `S-02` fixed. `D1 = A` and `D2 = B` recorded 2026-12-06; `S-14` (portal email fallback), the `linkedEntityCode` index and all runtime auth evidence still open |
 | A2 | Module registry, ADRs, roadmap, agent rules | **In progress** — 9 ADRs, `UPGRADE_ROADMAP.md`, `AI_IMPLEMENTATION_RULES.md` written; module registry and its ADR wait on `D4`; `F-08`, `F-09`, `F-10` open |
 | A3 | Public DTO contracts for TM-Site | Not started |
 | A4 | TM-Site BFF and commerce journeys | Not started |

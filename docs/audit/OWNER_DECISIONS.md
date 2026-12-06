@@ -1,6 +1,6 @@
 # Owner Decisions Required
 
-> Status: **`D0`, `D6` and `D7` are decided** (below). `D1`–`D5` remain open.
+> Status: **`D0`, `D1`, `D2`, `D6` and `D7` are decided** (below). `D3`–`D5` remain open.
 > Baseline: `nuxt4-cms` `fabe4aa` · 2026-12-05; direction revised 2026-12-06
 > Each decision lists what is blocked until it is answered.
 
@@ -22,29 +22,52 @@ Consequences accepted: feature, schema and API work happens in `tm-admin`; `nuxt
 
 The measurements in `DIRECTION_COMPARISON.md` §2–§4 still hold and are not disputed: `nuxt4-cms` has 369 handlers, 44 models and 29 services; `tm-admin` has 99 handlers, 32 models, no service layer, 7 models with no Nuxt counterpart, and the stronger static gate. On those numbers the 2026-12-05 recommendation was A; `D0 = B` is a business decision that overrides that recommendation. What the numbers mean now: (i) `tm-admin` is the build target as it stands; (ii) `nuxt4-cms` is read, never written, for the 19 models and 29 services this repository lacks; (iii) parity is scheduled per module and never blocks A1.
 
-**Blocks nothing now** (answered 2026-12-06). `D1`–`D5` still gate A1–A4.
+**Blocks nothing now** (answered 2026-12-06). `D3`–`D5` still gate A3–A4.
 
-## D1 — Customer records without a login account
+## D1 — Customer records without a login account — **DECIDED: A, login is optional**
 
 Should POS, imported, phone-only, or guest customers exist before a `User` account?
 
-- Option A (preferred in the consolidation plan, §4.3): make `Customer.userId` optional and sparse-unique.
-- Option B: keep `Customer.userId` required and introduce a separate lead/guest entity.
+```
+D1 — decided 2026-12-06 by owner
+Choice: A. A `Customer` record stands on its own; an `Account` link is optional and never a precondition for creating a customer.
+Rationale: POS, imported and phone-only customers are the normal case, and the schema already behaves this way — the decision keeps it, rather than adding a second customer concept to migrate into.
+Evidence accepted: `server/models/Customer.ts` (no `userId` field exists; `customerCode` is the identity, `hubUserId` is an optional indexed string), `server/models/Account.ts` (`linkedEntityCode` defaults to `''`), ADR-006, and the plan's §14.5 recommendation.
+Consequences accepted: no lead/guest entity is built and no customer data is migrated; `Customer.userId` is not added, because it does not exist today, and adding one later would need its own decision. A customer portal login stays an additive `Account` row with `role: 'customer'` and `linkedEntityCode = customerCode`. Verified by reading the two models; no database was inspected.
+```
 
-Impact: schema migration, POS, order creation, portal registration, imports, reports, customer lookup. `Partially verified`: the current `Customer.userId` is required and unique, but all code paths that depend on that were not enumerated in A0.
+| Option | Meaning | Consequence |
+|---|---|---|
+| **A. Login optional (decided)** | `Customer` stands alone; an `Account` is an optional link | No migration; POS, imports and phone-only customers are unchanged |
+| B. Separate lead/guest entity | `Customer` keeps a required login; guests live in another collection | Two customer concepts, a migration, and two lookup paths to keep in sync |
 
-**Blocked until answered:** A1 identity contract, any POS or import work.
+Note: this file previously framed option A as "make `Customer.userId` optional and sparse-unique". The field does not exist (`Verified` in `server/models/Customer.ts`), so nothing is made optional — the model is already login-free and this decision freezes that.
 
-## D2 — Supplier account cardinality
+Impact: POS, order creation, portal registration, imports, reports, customer lookup.
+
+**Blocks nothing now.** Unblocks A1-T9 (`S-14`) and A1-T10 (the `linkedEntityCode` index) together with `D2`.
+
+## D2 — Supplier account cardinality — **DECIDED: B, many contacts, no new collection**
 
 One login per supplier organization, or multiple contacts per supplier?
 
-- Option A: keep `User.supplierId` (one account per supplier).
-- Option B: add `SupplierContact` join model (`supplierId`, `userId`, role, `isPrimary`).
+```
+D2 — decided 2026-12-06 by owner
+Choice: B. A supplier may have several contacts, each its own `Account` with `role: 'supplier'` and the same `linkedEntityCode`. No `SupplierContact` collection.
+Rationale: the cardinality the business needs is already expressible — `Account.linkedEntityCode` is a plain non-unique string — so supplier contacts need neither a new collection nor a migration.
+Evidence accepted: `server/models/Account.ts` (`linkedEntityCode: { type: String, default: '', trim: true }`, no unique constraint, no index), `server/models/Supplier.ts` (`supplierCode`), ADR-006, and the plan's §14.5 recommendation.
+Consequences accepted: the account is the contact, so per-contact attributes (display name, role, phone) live on `Account` or `roleCodes`, and there is no home for a per-supplier "primary contact" flag yet — if one is needed it is a field on `Account`, not a new collection. Each contact still needs its own unique `email`. Supplier scoping remains `linkedEntityCode` matched against `Supplier.supplierCode`; the missing index becomes A1-T10 (non-unique, additive). Verified by reading the models; no database was inspected.
+```
+
+| Option | Meaning | Consequence |
+|---|---|---|
+| A. One account per supplier | One login per supplier organization | Blocks a second purchaser at the same supplier; would need a redesign later |
+| **B. Many contacts (decided)** | Several `Account` rows share one `linkedEntityCode` | No new collection, no migration; contacts are accounts |
+| B′. `SupplierContact` join model (how this file previously worded B) | A separate collection with `supplierId`, `userId`, role, `isPrimary` | Rejected: duplicates a relation the string already carries, and would need a migration |
 
 Impact: supplier portal permissions, purchase orders, quotations, supplier-scoped queries.
 
-**Blocked until answered:** A1 supplier scoping.
+**Blocks nothing now.** Unblocks A1-T9 (`S-14`) and A1-T10 (the `linkedEntityCode` index) together with `D1`.
 
 ## D3 — How TM-Site authenticates customers
 

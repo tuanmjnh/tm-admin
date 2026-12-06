@@ -3,7 +3,7 @@
 > Scope: the decisions this repository already lives by, written down with the evidence that proves them.
 > Basis: source and documents read on 2026-12-06 at `tm-admin` `c458bf4`. Nothing was executed against a running app or database; each ADR is `Verified` against source unless it says otherwise.
 > Related: [`MASTER.md`](./MASTER.md) §5 (immutable rules), [`OWNER_DECISIONS.md`](./OWNER_DECISIONS.md) (`D0`…`D7`), [`../architecture/AUTH_AND_RBAC.md`](../architecture/AUTH_AND_RBAC.md), [`../architecture/MODULE_SPECS.md`](../architecture/MODULE_SPECS.md).
-> These ADRs record what is true. They do not decide `D1`–`D5`; those are owner decisions, still open, and are referenced from the ADRs they affect.
+> These ADRs record what is true. They do not decide `D3`–`D5`; those are owner decisions, still open, and are referenced from the ADRs they affect. `D1` and `D2` were decided on 2026-12-06 and are already folded into ADR-006.
 
 ## How to read this file
 
@@ -102,7 +102,7 @@ Add a new ADR instead of editing an accepted one; when a decision changes, mark 
 
 ## ADR-006 — Portal identities bind to business records by code string
 
-**Status**: Accepted with open questions
+**Status**: Accepted 2026-12-06 (`D1 = A`, `D2 = B`)
 
 **Context**: A portal account must resolve to exactly one customer or supplier. The models offer no foreign key between `accounts` and `customers`/`suppliers`.
 
@@ -111,12 +111,14 @@ Add a new ADR instead of editing an accepted one; when a decision changes, mark 
 **Consequences**:
 
 - Referential integrity is not enforced: an account can point at a code that does not exist, and `linkedEntityCode` has no index although every portal query filters on it.
-- Multiple accounts may share one code, which is what makes several supplier contacts possible without a `SupplierContact` collection (`D2`).
+- Multiple accounts may share one code, which is what makes several supplier contacts possible without a `SupplierContact` collection (confirmed by `D2 = B`, 2026-12-06).
 - The email fallback means an account whose email equals a supplier's or customer's email can read that party's documents. Recorded as a finding; not fixed because it is an auth change outside an approved phase.
 
 **Evidence**: `server/models/Account.ts`; `server/models/Customer.ts`; `server/models/Supplier.ts`; `app/api/v1/portal/my-{orders,quotations,purchase-orders}/route.ts`.
 
-**Open**: `D1`, `D2` decide whether a customer contact needs a login and how many contacts a supplier gets. Both can be satisfied without a new collection, per [`../architecture/MODULE_SPECS.md`](../architecture/MODULE_SPECS.md).
+**Resolved 2026-12-06**: `D1 = A` — a customer record needs no login, and no `Customer.userId` is introduced (the field does not exist; `hubUserId` is the optional link). `D2 = B` — several supplier contacts are several `Account` rows sharing one `linkedEntityCode`, with no `SupplierContact` collection.
+
+**Still open under this ADR**: the missing `linkedEntityCode` index (A1-T10) and the `email` fallback in the three portal routes (`S-14`, A1-T9). Both are follow-up work, not questions for the owner.
 
 ---
 
@@ -172,10 +174,8 @@ Add a new ADR instead of editing an accepted one; when a decision changes, mark 
 
 | Decision | Would amend | Effect |
 |---|---|---|
-| `D1` | ADR-006 | Whether a `Customer` may exist without any login and how the link is stored |
-| `D2` | ADR-006 | Whether supplier contacts need a `SupplierContact` collection |
 | `D3` | ADR-002 | How TM-Site authenticates customers (audience or shared identity) |
 | `D4` | — (new ADR) | Whether module enablement is per deployment or per tenant |
 | `D5` | ADR-003 | Confirms the admin's commerce API is authoritative for TM-Site |
 
-Until they are answered, nothing in this file may be treated as settled for those areas.
+`D1` (`A`) and `D2` (`B`) were answered on 2026-12-06 and have left this table; their effect is written into ADR-006. Until the remaining decisions are answered, nothing in this file may be treated as settled for those areas.

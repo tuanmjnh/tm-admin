@@ -342,3 +342,37 @@ Both documents were derived from source and the existing audit set: `AGENTS.md`,
 - Every acceptance criterion in `UPGRADE_ROADMAP.md` is unproven by construction — the file defines what proof would look like, it does not supply it.
 - `D1`–`D5`, `F-02` and the runtime evidence gap are unchanged.
 - Entries 008 onward are the only record of the rounds after Entry 007; the intermediate commits (`9f1ca8e`, `c458bf4`, `8763c60`) are documented in their own commit messages and in the documents they changed, not in separate log entries.
+
+## Entry 009 — 2026-12-06 — A1-T5: `D1` and `D2` decided
+
+### Work done
+
+| File | Change |
+|---|---|
+| `docs/audit/OWNER_DECISIONS.md` | `D1 = A` (a customer record needs no login; no `Customer.userId` is introduced) and `D2 = B` (several `Account` rows share one `linkedEntityCode`; no `SupplierContact` collection) recorded with the template. Header status and `D0`'s "blocks nothing" note updated |
+| `docs/audit/ARCHITECTURE_DECISIONS.md` | ADR-006 status set to Accepted 2026-12-06; its open question replaced by the two resolutions; the `D1`/`D2` rows removed from the amendment table; the file header and the table footnote updated |
+| `docs/audit/UPGRADE_ROADMAP.md` | A1-T5 marked done; A1 entry condition, critical path and §9 gates updated; A1-T9 and A1-T10 no longer blocked |
+| `docs/audit/MASTER.md` | §3 `OWNER_DECISIONS.md` row and §8 A1 status reflect the two decisions |
+
+### Evidence read (for the decision records)
+
+| File | What it proves |
+|---|---|
+| `server/models/Customer.ts` | No `userId` field exists; `customerCode` is the identity and `hubUserId` is an optional indexed string — a customer already exists without a login |
+| `server/models/Account.ts` | `linkedEntityCode` is `{ type: String, default: '', trim: true }` — not unique and not indexed, so several accounts can share one code and the index is still missing |
+
+Both decisions were recorded from source. The wording in `OWNER_DECISIONS.md` for `D1` option A (`Customer.userId` optional) and `D2` option B (`SupplierContact` collection) did not match the code or the chosen recommendation; both sections now state the mismatch explicitly instead of quietly redefining the option.
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `pnpm exec tsc --noEmit` | 0 | no output |
+| `pnpm run lint` | 0 | no output |
+| `pnpm run check:boundary` | 0 | 111 files, 0 violations |
+
+### Limitations
+
+- Documentation only: no app start, no HTTP request, no MongoDB connection, no `pnpm test`, no build, no index created.
+- `S-14` and A1-T10 are unblocked, not done: the `email` fallback and the missing `linkedEntityCode` index are unchanged in code.
+- `F-02`, the runtime auth evidence gap and `D3`–`D5` are unchanged.
