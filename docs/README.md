@@ -20,7 +20,7 @@
 
 | Path | Status | Content |
 |---|---|---|
-| `audit/` | **Authoritative** | `MASTER.md`, `NUXT_STATE_AUDIT.md`, `TM_ADMIN_STATE_AUDIT.md`, `DIRECTION_COMPARISON.md`, `OWNER_DECISIONS.md`, `API_INVENTORY.md`, `DATABASE_AUDIT.md`, `API_SECURITY_AUDIT.md`, `AUDIT_EXECUTION_LOG.md` |
+| `audit/` | **Authoritative** | `MASTER.md`, `NUXT_STATE_AUDIT.md`, `TM_ADMIN_STATE_AUDIT.md`, `DIRECTION_COMPARISON.md`, `OWNER_DECISIONS.md`, `API_INVENTORY.md`, `DATABASE_AUDIT.md`, `API_SECURITY_AUDIT.md`, `ARCHITECTURE_DECISIONS.md`, `AUDIT_EXECUTION_LOG.md` |
 | `reference/nuxt4-cms/` | **Snapshot, read-only** | Full documentation of the reference repository (`nuxt4-cms`): architecture, API reference, auth, environment, deployment, PWA, blueprint `00`…`06`, all module docs, its `AGENTS.md` | [`reference/README.md`](reference/README.md) records provenance and how to refresh |
 | `architecture/UI_ARCHITECTURE_GUIDE.md` | **Authoritative for `tm-admin`** | Component inventory, `GridList`, desktop/mobile context menus, tokens |
 | `architecture/AUTH_AND_RBAC.md` | **Authoritative for `tm-admin`** | The implemented auth contract: four routes, session token, revocation, roles, guards, rate limits, gaps |
