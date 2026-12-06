@@ -10,9 +10,9 @@
 | Repository | Stack | Measured size | Role |
 |---|---|---|---|
 | `nuxt4-cms` (`D:\Applications\nuxt4-cms`) | Nuxt 4 + Nitro + MongoDB/Mongoose | 369 API handlers, 44 models, 29 services, 94 pages, 67,035 lines | Candidate foundation of TM-Admin, and the system of record proposed by `nuxt4-cms/docs/ARCHITECTURE_CONSOLIDATION_TM_ADMIN_SITE.md` |
-| `tm-admin` (this repository) | Next.js 15 App Router + React 19 + MongoDB/Mongoose | 99 route handlers, 32 models, no service layer, 9 `page.tsx` | Either the target of a full port (Next-first) or a donor of specific designs (Nuxt-first) |
+| `tm-admin` (this repository) | Next.js 15 App Router + React 19 + MongoDB/Mongoose | 99 route handlers, 32 models, no service layer, 9 `page.tsx` | Read-only donor of specific designs (Nuxt-first) |
 
-**Direction is not yet decided.** Decision `D0` in [OWNER_DECISIONS.md](./OWNER_DECISIONS.md) must be answered before schema, API, or module work begins. The evidence-based recommendation is **Nuxt-first**; see [DIRECTION_COMPARISON.md](./DIRECTION_COMPARISON.md) §6.
+**Direction decided: Nuxt-first.** The owner accepted `D0 = A` and `D7 = A` on 2026-12-05 (see [OWNER_DECISIONS.md](./OWNER_DECISIONS.md)). `nuxt4-cms` is TM-Admin and the system of record; this repository is a read-only donor, and port work into it is frozen except the four artifacts listed in [DIRECTION_COMPARISON.md](./DIRECTION_COMPARISON.md) §5. `D1`–`D6` remain open.
 
 `Verified`: this repository passes `tsc --noEmit`, `eslint .`, and `check:boundary`; `nuxt4-cms` fails lint (110 errors) and typecheck (34 errors). Neither repository has automated tests or CI.
 
@@ -101,7 +101,7 @@ Rule: when documentation contradicts code, **code is the deployed reality** and 
 | Phase | Content | Status |
 |---|---|---|
 | A0 | Baseline audit: metrics regenerated, gates run, inventories built, direction compared | **Done as an audit** |
-| A0+ | Quality gate: fix 34 type errors and 110 lint errors in `nuxt4-cms`, add CI | **Not started — blocking A1 under recommendation D7=A** |
+| A0+ | Quality gate: fix 34 type errors and 110 lint errors in `nuxt4-cms`, add CI | **Done 2026-12-06** — `pnpm run lint` exit 0, `pnpm run typecheck` exit 0, `.github/workflows/ci.yml` added |
 | A1 | Identity and authorization contract | Not started (needs D0–D2, D7) |
 | A2 | Module registry, ADRs, roadmap, agent rules | Not started |
 | A3 | Public DTO contracts for TM-Site | Not started |

@@ -140,3 +140,49 @@ The audit set was consolidated into `tm-admin/docs/audit/` for working convenien
 | Rewritten | `MASTER.md`, `API_INVENTORY.md`, `AUDIT_EXECUTION_LOG.md` in English, now covering both repositories |
 | Removed from `nuxt4-cms` | The five files above; replaced by `nuxt4-cms/docs/audit/README.md` pointing here |
 | Content changed | None beyond translation, retitling, and the merged document map. No finding, metric, or command was altered. |
+
+---
+
+## Entry 004 — 2026-12-06 — Cross-check of the audit set, decisions D0/D7, and the `nuxt4-cms` quality gate
+
+Every number in the seven audit files was regenerated with the commands below and compared against the documents. Two figures did not match the code and were corrected rather than left as-is.
+
+### Corrections applied
+
+| File | Was | Now | Evidence |
+|---|---|---|---|
+| `DIRECTION_COMPARISON.md` §5 | `tm-admin` `v1/public` "11 handlers" | **10 handlers** | 10 `public` files under `tm-admin/pages/api/v1/public` |
+| `API_INVENTORY.md` §4 | public-by-design guard summary 13 | **14** (3 notify + 1 system + 10 public) | same file listing |
+| `API_INVENTORY.md` §4 | root row unclear about overlap | root row now states `products/bulk` overlaps another group | route listing |
+| `API_INVENTORY.md` §4 | no distinct-file total | added "Distinct files: 99" | route listing |
+
+All other counts (369 handlers in `nuxt4-cms`; 345 `v1`; 99 routes and 81 non-`v1` routes in `tm-admin`; 45/32 model files; 68 `requireWorkspacePermission`) matched the documents.
+
+`nuxt4-cms/docs/INDEX.md` now has an `## 🔍 Audit` section linking the six audit documents plus `audit/README.md` by relative path.
+
+### Decisions recorded
+
+- **D0 = A (Nuxt-first)** — recorded in `OWNER_DECISIONS.md`, `MASTER.md` §1, `DIRECTION_COMPARISON.md` §1.
+- **D7 = A (fix the gate before A1)** — recorded in `OWNER_DECISIONS.md`.
+
+### Quality gate — `nuxt4-cms`
+
+| # | Command | Exit | Result |
+|---|---|---|---|
+| 1 | `pnpm exec eslint . --fix` | 1 | 85 of 110 lint errors fixed automatically; 25 remained |
+| 2 | `pnpm run lint` (`eslint .`) | **0** | 0 errors after the manual fixes below |
+| 3 | `pnpm run typecheck` (`nuxt typecheck`) | **0** | 0 `error TS` after the manual fixes below |
+| 4 | `git status --porcelain` | 0 | 40 files changed, `.github/workflows/ci.yml` added |
+
+Manual lint fixes: removed useless initial assignments (`no-useless-assignment`) in `useAdminMenu.ts`, `useAdminImport.ts`, `useFormError.ts`, `customer.service.ts`, `dashboard.service.ts`, `purchaseOrder.service.ts`, `quotation.service.ts`, `generateCodeCounter.ts`, `mongo.helper.ts`; added `playground/**/*.mongodb.js` globals (`db`, `ObjectId`, `printjson`) and dropped the duplicate `db` from the `/* global */` comments in four playground scripts.
+
+Manual typecheck fixes: `fcm-token.post.ts` now calls the existing `addPushSubscription`; content list endpoints pass `categories`/`tags` instead of `category_ids`/`tag_ids`; removed the non-existent `warehouseDoc.name`; `system/routes/[id]` uses the object form of `logChange`; `connect/[id]/token.get.ts` guards a missing connection and defaults `connectedAt`; `Connect` types allow `null` for `profile`, `connectedAt`, `email`; cart and order pagination use non-null assertions on indexed access; `getCustomerData` receives `{ period }`; `IItemDocument` is a type-only import; `Attribute`/`Role`/`UserSession` history uses `Common.IChangeData[]`; `Inventory` overrides `variantId` as an ObjectId; `keywords.service.ts` casts through `unknown`.
+
+`user.service.ts`: the `session = await UserSession.create(...)` assignment was dropped because `session` is never read afterwards.
+
+CI: `.github/workflows/ci.yml` runs `pnpm install --frozen-lockfile` (pnpm 10.32.1, Node 22), then `pnpm run lint` and `pnpm run typecheck` on push to `main` and on pull requests.
+
+### Limitations
+
+- No `pnpm build`, no dev-server start, no test run (the repository has no test files), no database access, no push.
+- CI has not executed on GitHub yet; the workflow file is verified only by reading.

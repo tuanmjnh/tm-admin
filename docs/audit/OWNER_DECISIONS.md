@@ -1,10 +1,18 @@
 # Owner Decisions Required
 
-> Status: all decisions below are **open**. Nothing in this file is approved.
+> Status: **`D0` and `D7` are decided** (below). `D1`–`D6` remain open.
 > Baseline: `nuxt4-cms` `fabe4aa` · 2026-12-05
 > Each decision lists what is blocked until it is answered.
 
-## D0 — Which repository is TM-Admin? (blocking everything)
+## D0 — Which repository is TM-Admin? (blocking everything) — **DECIDED: A, Nuxt-first**
+
+```
+D0 — decided 2026-12-05 by owner
+Choice: A. Nuxt-first — `nuxt4-cms` stays TM-Admin; `tm-admin` becomes a read-only donor.
+Rationale: 369 handlers, 44 models and 29 services against 99, 32 and none; 19 models exist only on the Nuxt side.
+Evidence accepted: DIRECTION_COMPARISON.md §2–§6, NUXT_STATE_AUDIT.md §4, TM_ADMIN_STATE_AUDIT.md §6.
+Consequences accepted: all future feature and schema work happens in `nuxt4-cms`; port work into `tm-admin` is frozen; only the four donor artifacts in DIRECTION_COMPARISON.md §5 may be copied.
+```
 
 | Option | Meaning | Consequence |
 |---|---|---|
@@ -78,7 +86,16 @@ Given D0, what happens to `D:\Applications\tm-admin`?
 
 **Blocked until answered:** nothing critical, but it determines whether future effort is spent there.
 
-## D7 — Quality gate before A1
+## D7 — Quality gate before A1 — **DECIDED: A, fix the gate first**
+
+```
+D7 — decided 2026-12-05 by owner
+Choice: A. Repair `N-01`/`N-02` and add CI before A1 starts.
+Rationale: a red gate makes every later "verified" claim expensive; the cleanup is mechanical.
+Evidence accepted: NUXT_STATE_AUDIT.md §6, AUDIT_EXECUTION_LOG.md Entry 002 commands 17–18.
+Consequences accepted: A1 is blocked until `pnpm run typecheck` and `pnpm run lint` exit 0 locally and in CI.
+```
+
 
 `nuxt4-cms` currently fails typecheck (34 errors) and lint (110 errors), with no tests and no CI.
 

@@ -7,7 +7,7 @@
 
 ## 1. The two directions
 
-**Nuxt-first** — `nuxt4-cms` remains TM-Admin. The Next.js repository `D:\Applications\tm-admin` is not a target for parity work; it is a donor of specific designs. TM-Site is built separately as a BFF consuming versioned public APIs, as described in `docs/ARCHITECTURE_CONSOLIDATION_TM_ADMIN_SITE.md` §3–§7.
+**Nuxt-first** — `nuxt4-cms` remains TM-Admin. The Next.js repository `D:\Applications\tm-admin` is not a target for parity work; it is a donor of specific designs. TM-Site is built separately as a BFF consuming versioned public APIs, as described in `docs/ARCHITECTURE_CONSOLIDATION_TM_ADMIN_SITE.md` §3–§7. Chosen by the owner on 2026-12-05 (`D0 = A`).
 
 **Next-first** — `tm-admin` (Next.js 15 App Router) becomes TM-Admin, and `nuxt4-cms` is ported into it phase by phase, as described in `docs/blueprint/00-MASTER-BLUEPRINT-INDEX.md` §4.
 
@@ -32,7 +32,7 @@ The two directions are mutually exclusive for planning purposes: they define dif
 | Rich text | real TipTap (`@tiptap/vue-3 3.32`) | custom `contentEditable` + `execCommand`, regex sanitizer | dependencies; blueprint §2 |
 | Inventory truth | materialized `Inventory` + `InventoryTransaction` + `ItemSerial` | recomputed in memory from `StockMovement`, stock on `Product.stock` | models list; blueprint §2 |
 | Code sequences | atomic `Counter` collection | ad-hoc timestamps / random suffixes | models list; blueprint §2 |
-| Public/Site-facing API | `v1/public/*` — 8 handlers, no OpenAPI | `v1/public/*` 11 handlers + `v1/openapi` + `v1/service/*` + signed webhooks | folder listings |
+| Public/Site-facing API | `v1/public/*` — 8 handlers, no OpenAPI | `v1/public/*` 10 handlers + `v1/openapi` + `v1/service/*` + signed webhooks | folder listings |
 | Provider credentials | `Connect` + `CONFIG_ENCRYPTION_KEY` | `ProviderConfig` AES-256-GCM, 19 AI + 9 infra providers | models; env grep |
 | Deployment | Docker + Vercel presets, PWA, i18n | Next standalone | `package.json` scripts; `Dockerfile` |
 

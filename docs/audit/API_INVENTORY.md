@@ -129,12 +129,14 @@ Not present: `/api/auth/setup`, `/api/auth/register-portal`, `/api/auth/hub-call
 |---|---|
 | `requireWorkspacePermission` | 68 |
 | `requirePermission(settings, ...)` | 4 |
-| `requireRootUser` | 3 (`system/seed`, `system/snapshot`, `products/bulk`) |
+| `requireRootUser` | 3 files (`system/seed`, `system/snapshot`, `products/bulk`; the last is also counted under workspace) |
 | `requireAdminOrServiceKey` | 3 |
 | `requireAuthenticatedUser` | 3 |
 | HMAC signature | 1 |
-| Public by design | 13 (`health`, `ready`, `media/file`, `v1/openapi`, 10 under `v1/public/*`) |
+| Public by design | 14 (`health`, `ready`, `media/file`, `v1/openapi`, 10 under `v1/public/*`) |
 | Auth (rate-limited) | 4 |
+
+Distinct files: **99**. `products/bulk` appears in both the workspace and root rows, so the rows overlap by one.
 
 ## 5. Gaps to close in A1
 
