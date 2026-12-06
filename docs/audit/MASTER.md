@@ -42,6 +42,8 @@ An admin workspace for a multi-channel retail business: CMS/website content, cat
 | [../architecture/AUTH_AND_RBAC.md](../architecture/AUTH_AND_RBAC.md) | The implemented auth contract: four routes, token, revocation, roles, guards, rate limits, gaps | Current (A1) |
 | [../architecture/MODULE_SPECS.md](../architecture/MODULE_SPECS.md) | Screen inventory: 9 pages, 27 view files, tab↔view↔capability↔API mapping, states, unrouted panels | Current (A1) |
 | [../ENVIRONMENT.md](../ENVIRONMENT.md) | Every environment variable: read by code, declared only, and failure modes | Current (A1) |
+| [../deployment/RUNBOOK.md](../deployment/RUNBOOK.md) | Install, build/start, probes, seeding, secret rotation, incident playbooks, rollback | Current (A1, `Not tested` runtime) |
+| [../TESTING.md](../TESTING.md) | The static gate, the 25-case live smoke test and its coverage gaps, manual pre-ship checks | Current (A1) |
 | `ARCHITECTURE_DECISIONS.md` | ADRs: standalone-first, auth boundary, site boundary, DB ownership | Not created (A2) |
 | `UPGRADE_ROADMAP.md` | Phases with tasks and acceptance criteria | Not created (A2) |
 | `AI_IMPLEMENTATION_RULES.md` | Mandatory rules for agents implementing after A0 | Not created (A2) |

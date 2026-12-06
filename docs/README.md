@@ -29,7 +29,8 @@
 | `api/` | Historical | `public-api-contract.md`, `service-api-contract.md` |
 | `integration/` | Authoritative | `app-managed-providers.md`, `tm-platform-packages.md` |
 | `data/` | Authoritative | `content-contract.md`, `company-brand-contract.md` |
-| `deployment/` | Authoritative | `tenant-deployment.md` |
+| `deployment/` | Authoritative | `tenant-deployment.md`, `RUNBOOK.md` (install, probes, seeding, secret rotation, incidents, rollback) |
+| [`TESTING.md`](TESTING.md) | **Authoritative for `tm-admin`** | The static gate, the 25-case live smoke test, what it proves, coverage gaps, manual pre-ship checks |
 | `migration/` | **Partly out of sync** | `00`…`06` migration inventory; `04` was rewritten to the verified standalone auth contract on 2026-12-06, the rest still drift — see `audit/MASTER.md` §4 |
 | `start/` | Historical | `00`…`02` implementation plan written before the direction comparison |
 | `TM-ADMIN-PHASE-0-AI-EXECUTION-BRIEF.md` | Historical | Original Phase 0 assignment for a Next.js build-out of this repository. The direction now matches it again (`D0 = B`), but its deliverable list is out of date and some documents it asks for exist under other names. Use `audit/MASTER.md` §3 and §8 as the active plan |
