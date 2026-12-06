@@ -262,3 +262,55 @@ Phase A1 was started as a **read-only** pass, under `D0 = B` (`tm-admin` is the 
 - No app start, no sign-in, no HTTP request, no MongoDB connection, no `listIndexes`. Every index and guard statement is read from schema and route source; a live database may hold different indexes.
 - `staff` role behaviour (`roles` collection lookup) is read, not exercised; no role document was inspected.
 - `pnpm exec tsc --noEmit && pnpm run lint && pnpm run check:boundary` was run after these edits (documentation only) and passed; see the commit for this entry.
+
+---
+
+## Entry 007 — 2026-12-06 — A1 fixes: auth documentation, signing key, revocation, environment reference
+
+A1 moved from reading to repair. Four findings were closed in source, the superseded auth documents were rewritten against the code, and two new reference documents were added. No database, app server, or HTTP request was involved.
+
+### Source changes
+
+| File | Change | Finding |
+|---|---|---|
+| `server/auth/session.ts` | `getSigningKey()` now accepts only `AUTH_SESSION_SECRET` of at least 32 characters; in production a missing or short secret **throws** (fail closed); development uses a stable `tm-admin-dev:<cwd>` derivation. The `MONGODB_URI` fallback, the per-process random key and the `__tmSessionSecret` global were removed | `F-03`, `S-02` |
+| `server/auth/session.ts` | `isJtiRevokedPersistent()` returns `true` when the MongoDB lookup throws, so an unreadable revocation state counts as revoked | `F-04` |
+| `scripts/verify-core.mjs` | The retired-auth-route test now only asserts `/register`, `/api/auth/{setup,register-portal,totp,hub-callback}` stay 404, plus `GET /api/auth/login` returning 405; the four real routes keep their behavioural tests | `F-01` |
+
+### Documentation changes
+
+| File | Change |
+|---|---|
+| `docs/migration/04-auth-permission-mapping.md` | **Rewritten.** The TM-Hub SSO / `ADMIN_PASSCODE` / first-run-setup text was replaced by the verified standalone contract: four routes, session format, revocation, role-to-surface table, guard inventory, rate limits, account provisioning |
+| `docs/start/00-IMPLEMENTATION-OVERVIEW.md` | §2 `nuxt4-cms` role now says read-only reference; architecture rule 4, §5.1, Phase 2 and the Definition of Done now describe standalone auth and server-side permission enforcement |
+| `docs/architecture/AUTH_AND_RBAC.md` | **New.** Routes, token, signing-key policy, revocation, roles, guards, cross-origin rule, passwords, rate limits, open gaps |
+| `docs/ENVIRONMENT.md` | **New.** Variables read by code vs declared only, failure modes, session-secret policy, drift (`MONGODB_DB` missing from the template) |
+| `docs/audit/MASTER.md` | §3 lists both new documents; §4 `migration/04`, `start/00` and `verify-core.mjs` marked fixed; §8 A1 set to in progress |
+| `docs/audit/TM_ADMIN_STATE_AUDIT.md` | `F-01`, `F-03`, `F-04` marked fixed; `F-07` re-measured to 27 names and marked documented; `pnpm test` row and the debt sentence updated |
+| `docs/audit/API_SECURITY_AUDIT.md` | `S-02` marked fixed; §2.2 signing-key and revocation text, §6 secret table and the backlog item rewritten |
+| `docs/README.md` | Folder table lists `architecture/AUTH_AND_RBAC.md`, `ENVIRONMENT.md`; `migration/` downgraded to "partly out of sync" |
+
+### Measurements taken in this entry
+
+| # | Command | Exit | Result |
+|---|---|---|---|
+| 1 | `grep -rho 'process\.env\.[A-Z0-9_]*' app server lib \| sort -u \| wc -l` | 0 | 27 |
+| 2 | same, including `scripts` | 0 | 29 (adds `MONGODB_DB`, `TEST_BASE_URL`) |
+| 3 | `grep -rn 'process.env.MONGODB_DB\b' app server lib scripts` | 0 | only `scripts/seed.mjs:1308` |
+| 4 | `grep -n 'checkRateLimit(' app/api -r` | 0 | 33 buckets; auth budgets 10/5m, 20/5m, 30/1m, 120/1m |
+| 5 | `grep -rn 'localStorage\|sessionStorage' components/tm-ui/AuthProvider.tsx lib/apiClient.ts` | 0 | only the two removal calls for legacy keys; no token write |
+
+### Gate
+
+| Command | Exit |
+|---|---|
+| `pnpm exec tsc --noEmit` | 0 |
+| `pnpm run lint` | 0 |
+| `pnpm run check:boundary` | 0 |
+
+### Limitations
+
+- No app start, no sign-in, no HTTP request, no MongoDB connection. The new fail-closed behaviour (production without `AUTH_SESSION_SECRET`, database error during revocation) is read from source and **not** exercised.
+- `scripts/verify-core.mjs` was edited but **not run**: it needs `TEST_BASE_URL` pointing at a live server with MongoDB.
+- `MONGODB_DB`-only-in-seed and the 29/27 variable split were measured with `grep`; no `.env` file was read and no deployed environment was inspected.
+- `docs/migration/00`, `01`, `02`, `03`, `05`, `06` still drift; only `04` was in scope here.

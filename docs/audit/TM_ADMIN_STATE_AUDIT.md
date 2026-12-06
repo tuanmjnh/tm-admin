@@ -137,7 +137,7 @@ Rate limiting is used in **28** files (`server/security/rateLimit.ts`), mainly a
 | `pnpm exec tsc --noEmit` | Pass, no errors | 0 |
 | `pnpm run lint` | Pass, no output | 0 |
 | `pnpm run check:boundary` | 111 files, 0 violations | 0 |
-| `pnpm test` | **Not tested** — `node --test scripts/verify-core.mjs` is a smoke test needing a running server and MongoDB, and it probes routes that no longer exist | — |
+| `pnpm test` | **Not tested** — `node --test scripts/verify-core.mjs` is a smoke test needing a running server and MongoDB; its retired-auth-route assertions were rewritten on 2026-12-06, but it still cannot run without a live stack | — |
 | `pnpm build` | **Not tested** | — |
 | Unit / integration / E2E tests | **None** (0 files) | — |
 | CI | **None** (`.github/workflows` absent) | — |
@@ -148,13 +148,13 @@ Rate limiting is used in **28** files (`server/security/rateLimit.ts`), mainly a
 
 | ID | Severity | Finding | Evidence | Impact | Phase |
 |---|---|---|---|---|---|
-| F-01 | **High** (documentation) | Auth docs describe TM Hub SSO, first-run setup, and `ADMIN_PASSCODE`, none of which exist | `docs/migration/04`, `docs/start/00`; grep finds no route or env; boundary script forbids `ADMIN_PASSCODE` | A new agent would design the wrong auth architecture or "restore" a removed feature | A0 docs, A1 |
+| F-01 | **High** (documentation) | Auth docs describe TM Hub SSO, first-run setup, and `ADMIN_PASSCODE`, none of which exist | `docs/migration/04`, `docs/start/00`; grep finds no route or env; boundary script forbids `ADMIN_PASSCODE` | A new agent would design the wrong auth architecture or "restore" a removed feature | A1 — **Fixed** 2026-12-06 |
 | F-02 | Medium | `next` 15.5.29 against `eslint-config-next` 16.0.8; build ignores lint | `package.json`, `next.config.ts` | Lint rules do not match the runtime; lint errors pass the build | A1 |
-| F-03 | Medium | Signing key fallback chain: `AUTH_SESSION_SECRET → MONGODB_URI → dev secret → random in-memory` | `server/auth/session.ts` `getSigningKey()` | With both variables missing in production, the key changes per restart and per instance, invalidating sessions | A1 |
-| F-04 | Medium | Revocation check fails open when MongoDB errors | `session.ts` `isJtiRevokedPersistent()` catch returns `false` | A logged-out token can stay valid during a transient database failure | A1 |
+| F-03 | Medium | Signing key fallback chain: `AUTH_SESSION_SECRET → MONGODB_URI → dev secret → random in-memory` | `server/auth/session.ts` `getSigningKey()` | With both variables missing in production, the key changes per restart and per instance, invalidating sessions | A1 — **Fixed** 2026-12-06 |
+| F-04 | Medium | Revocation check fails open when MongoDB errors | `session.ts` `isJtiRevokedPersistent()` catch returns `false` | A logged-out token can stay valid during a transient database failure | A1 — **Fixed** 2026-12-06 |
 | F-05 | Medium | No unit or integration tests, no CI; `pnpm test` is a live smoke test | `find` yields 0 tests; `.github` absent | No safety net for business-logic changes | A1 → A5 |
 | F-06 | Low-Medium | `docs/migration/03` lists 23 models, 32 exist | `ls server/models` | Understates data scope | A0 |
-| F-07 | Low | `.env.example` has 65 keys, code uses 28 | env grep | Confusing configuration; implies SMTP and VAPID exist | A0 → A1 |
+| F-07 | Low | `.env.example` has 65 keys, code references 27 distinct names | env grep | Confusing configuration; implies SMTP and VAPID exist | A1 — **Documented** 2026-12-06 in `docs/ENVIRONMENT.md` |
 | F-08 | Info | `package.json#name` is `ai-studio-applet` | `package.json` | Release and workspace confusion | A2 |
 | F-09 | Info | `/api/accounts*` and `/api/system/{maintenance,migrate}` use the `settings` permission module rather than a dedicated admin-only guard | `app/api/accounts/route.ts:54`, `system/maintenance:95` | Behavior depends on the role matrix in the database; needs a two-role test | A2 |
 | F-10 | Info | `media/file/[...path]` is public by design with `nosniff` and CSP sandbox | `app/api/media/file/[...path]/route.ts` | Path traversal must be verified in `resolveSafeLocalFile` | A2 |
@@ -165,4 +165,4 @@ Not concluded: inventory race conditions, order idempotency, provider secret enc
 
 **Strengths (`Verified`)**: clean client/server boundary (0 violations across 111 files); RBAC enforced on the server with the invariant that only root may delete; guards fail closed by default; 27/27 tabs render; typecheck, lint, and boundary gates pass; `server/{auth,policies,security,validation,models,...}` is cleanly separated.
 
-**Debt**: documentation drifts from source (F-01, F-06, F-07); Next/ESLint major mismatch (F-02); no tests and no CI (F-05); of 81 admin routes only 16 files use Zod, so most routes validate by hand; 99 route files while OpenAPI documents only `/api/v1/*`; no service layer, so cross-module side effects live inside handlers.
+**Debt**: documentation still drifts from source in places (F-01 and F-07 fixed 2026-12-06; F-06 open); Next/ESLint major mismatch (F-02); no tests and no CI (F-05); of 81 admin routes only 16 files use Zod, so most routes validate by hand; 99 route files while OpenAPI documents only `/api/v1/*`; no service layer, so cross-module side effects live inside handlers.

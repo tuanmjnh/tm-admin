@@ -1,49 +1,61 @@
-# TM-Admin Auth, Session & RBAC Permission Mapping
+# Auth, Session and RBAC Mapping
 
-Reference: Section 4 (`Authentication & Authorization qua TM-Hub`) and Section 6.8 (`Customer/Supplier portals`).
+> **Rewritten 2026-12-06 against source.** The previous version of this file described a TM-Hub SSO design (`TM_HUB_*`, `ADMIN_PASSCODE`, `/api/auth/setup`, `/api/auth/register-portal`, `/api/auth/hub-callback`, `ENFORCE_WORKSPACE_AUTH`). None of it exists in this repository: `grep` finds no such route and no such variable. The text below is the verified current contract.
+>
+> Canonical detail: [`../architecture/AUTH_AND_RBAC.md`](../architecture/AUTH_AND_RBAC.md). Findings: [`../audit/API_SECURITY_AUDIT.md`](../audit/API_SECURITY_AUDIT.md).
 
-## 1. Authentication Modes & Server Boundaries
+## 1. Authentication modes
 
-1. **TM-Hub SSO (`TM_HUB_BASE_URL`, `TM_HUB_APP_ID`, `TM_HUB_APP_SECRET`)**:
-   - Credentials remain strictly in server-side environment variables (`server/auth/tmHub.ts`).
-   - When configured, `/login` presents the **Continue with TM-Hub SSO** entry point and locks local first-run setup.
-2. **Server Passcode Override (`ADMIN_PASSCODE`)**:
-   - Verified strictly on the server with constant-time SHA-256 comparison (`server/auth/session.ts`).
-   - Always overrides any local first-run claimed administrator hash.
-3. **First-Run Admin Claim (`POST /api/auth/setup`) & Account Model (`server/models/Account.ts`)**:
-   - Active only when neither TM-Hub nor `ADMIN_PASSCODE` is configured and no active `admin` account exists.
-   - Passwords are hashed using Node.js `crypto.scryptSync` with random 16-byte salts and verified via `crypto.timingSafeEqual`.
-   - Self-registration (`POST /api/auth/register-portal`) strictly enforces `role: "customer" | "supplier"` via Zod — privileged roles (`admin`, `staff`) can never be self-assigned.
+There is one mode: **standalone local authentication**.
 
-## 2. Session Storage & Revocation
+1. **Credentials**: `POST /api/auth/login` accepts an email *or* username plus password, validated with Zod.
+2. **Store**: the `accounts` collection in this application's MongoDB (`server/models/Account.ts`). Passwords are `scrypt$<salt>$<hex>` with a random 16-byte salt, verified with `crypto.timingSafeEqual`; an unknown identifier still runs a dummy derivation to equalise timing.
+3. **Session**: HMAC-SHA256 over a base64url JSON payload, signed with `sha256(AUTH_SESSION_SECRET)`, 12-hour TTL, unique `jti`.
+4. **Removed for good**: `/api/auth/setup`, `/api/auth/register-portal`, `/api/auth/totp`, `/api/auth/hub-callback`, the `/register` page, `ADMIN_PASSCODE`, `TM_HUB_*`, `ENFORCE_WORKSPACE_AUTH`. `scripts/verify-core.mjs` asserts the routes stay 404.
 
-- Stateless HMAC-SHA256 signed Bearer tokens (`server/auth/session.ts`), signed with `AUTH_SESSION_SECRET` or a server-memory `crypto.randomBytes(32)` fallback.
-- Browser holds the Bearer token strictly in **React memory** (`components/tm-ui/AuthProvider.tsx`) — never written to `localStorage` or `sessionStorage`.
-- `POST /api/auth/logout` revokes the token's `jti` immediately on the server.
+## 2. Session storage, transport and revocation
 
-## 3. Account Role-to-Surface Routing
+- The token travels either as `Authorization: Bearer <token>` or in the `tm_admin_session` cookie. The cookie is `HttpOnly`, `Path=/`, `SameSite=None; Secure; Partitioned` on HTTPS and `SameSite=Lax` on plain-HTTP loopback.
+- The browser keeps the token in React memory (`components/tm-ui/AuthProvider.tsx`) and deletes the legacy `localStorage`/`sessionStorage` keys on mount. `lib/apiClient.ts` attaches it to same-origin requests.
+- `POST /api/auth/refresh` rotates the token and revokes the old `jti`. `POST /api/auth/logout` revokes and clears the cookie.
+- Revocation is checked in-process (`global.__tmRevokedJtis`) and persistently in the `revoked_sessions` collection, which has a TTL index on `expiresAt`. If the persistent lookup throws, the session is treated as revoked (fail closed, changed 2026-12-06).
+- In production, `AUTH_SESSION_SECRET` (≥ 32 characters) is mandatory; without it the signing key fails closed instead of falling back to `MONGODB_URI` or a random per-process key.
 
-| Account Role | Default Surface | Access Scope |
-| --- | --- | --- |
-| `admin` | `/` (TM-Admin Workspace) | Full CRUD, Finance, HR, Roles, System Config, Export |
-| `staff` | `/` (TM-Admin Workspace) | Scoped operations via `server/policies/permissions.ts` (`orders`, `pos`, `products`, `inventory`, `customers`, `content`) |
-| `customer` | `/portal` (Customer Portal) | Order tracking (`GET /api/v1/public/orders/lookup`) & Contact/Warranty/Wholesale inquiries |
-| `supplier` | `/supplier` (Supplier Portal) | Purchase Order tracking (`GET /api/v1/public/supplier/orders`) & Supply/Dispatch notices |
+## 3. Role-to-surface routing
 
-## 4. Workspace API RBAC & Memory-Only Token Propagation
+| Account role | `homeRoute` | Workspace modules | Surface |
+|---|---|---|---|
+| `root` | `/` | All, including permanent `delete` | Admin workspace |
+| `admin` | `/` | All except `delete` | Admin workspace |
+| `staff` | `/` | Union of the `roles` collection matrices for its `roleCodes`, minus `delete`; 15 s cache | Admin workspace (restricted) |
+| `customer` | `/portal` | None (`{}`) | Customer portal: own orders, quotations, purchase orders |
+| `supplier` | `/supplier` | None (`{}`) | Supplier portal: purchase-order tracking |
 
-- Every admin workspace API route (`/api/orders`, `/api/products`, `/api/finance`, `/api/purchasing`, `/api/suppliers`, `/api/inventory/movements`, `/api/warehouses`, `/api/customers`, `/api/promotions`, `/api/inquiries`, `/api/notifications`, `/api/categories`, `/api/posts`, `/api/pages`, `/api/menus`, `/api/media`, `/api/staff`, `/api/roles`, `/api/audit`, `/api/settings`, and `/api/languages` mutations) enforces `requireWorkspacePermission(req, module, action, requestId)` (`server/auth/guard.ts`).
-- Whenever an `Authorization` header is presented, the server ALWAYS verifies the HMAC-SHA256 Bearer token (`401` on invalid/expired/revoked) and enforces `canPerform(role, module, action)` (`403` for unauthorized roles such as `customer`/`supplier` or restricted `staff` actions).
-- Once an initial administrator account is claimed via `/api/auth/setup`, or `ADMIN_PASSCODE`, TM-Hub SSO, or `ENFORCE_WORKSPACE_AUTH=true` is configured, all workspace APIs automatically fail closed with HTTP `401` for unauthenticated requests.
-- Client admin components propagate the active in-memory Bearer token automatically via `lib/apiClient.ts` (`apiFetch`) synced from `AuthProvider` — strictly in JavaScript memory and never written to `localStorage` or `sessionStorage`.
-- Privileged endpoints (`/api/accounts/*`, `/api/system/maintenance`, `/api/v1/service/*`, `/api/v1/portal/*`) always require valid authentication regardless of initial setup state.
+## 4. Server-side enforcement
 
-## 5. Abuse & Rate-Limit Protection
+- Workspace APIs call `requireWorkspacePermission(req, module, action, requestId)` (`server/auth/guard.ts`): cross-origin cookie mutation → 403, missing/invalid/expired/revoked token → 401, denied matrix entry → 403. **68 of 99 route files** use it (121 call sites).
+- `requirePermission` covers `accounts*`, `system/maintenance`, `system/migrate`; `requireRootUser` covers `system/seed` and `system/snapshot`; `requireAdminOrServiceKey` covers four `/api/v1/service/*` routes (`X-Service-Key` ≥ 16 chars, constant-time compare, **or** a `root`/`admin` session); `requireAuthenticatedUser` covers the three portal `my-*` routes; the shipping webhook uses an HMAC signature with a ±5-minute window.
+- `isWorkspaceAuthEnforced()` is a constant `true`: there is no unauthenticated bypass.
+- Permissions are resolved on the server (`resolveUserPermissions`, `canUserPerform`) from the account's `role`, `roleCodes`, and the `roles` collection, so a role or permission sent by the browser is never trusted. Only `root` holds `delete`; this is checked before any matrix lookup.
+- Public by design: eight `/api/v1/public/*` routes, `/api/media/file/[...path]` (sandboxed CSP, safe-path resolver), `/api/health`, `/api/ready`, `/api/v1/openapi`.
 
-All authentication and public lookup/submission endpoints enforce sliding-window IP rate limiting (`server/security/rateLimit.ts`) returning HTTP `429` with `Retry-After`:
-- `POST /api/auth/setup`: 5 req / 5 min
-- `POST /api/auth/login`: 10 req / 5 min
-- `POST /api/auth/register-portal`: 6 req / 10 min
-- `POST /api/v1/public/inquiries`: 8 req / 5 min
-- `GET /api/v1/public/orders/lookup`: 20 req / 1 min
-- `GET /api/v1/public/supplier/orders`: 20 req / 1 min
+## 5. Abuse protection
+
+Sliding-window, per-IP, in-process rate limiting (`server/security/rateLimit.ts`) with `429` + `Retry-After`:
+
+| Endpoint | Budget |
+|---|---|
+| `POST /api/auth/login` | 10 / 5 min |
+| `POST /api/auth/refresh` | 20 / 5 min |
+| `POST /api/auth/logout` | 30 / 1 min |
+| `GET /api/auth/me` | 120 / 1 min |
+| `POST /api/v1/public/inquiries` | 8 / 5 min |
+| `GET /api/v1/public/orders/lookup` | 20 / 1 min |
+| `GET /api/v1/public/supplier/orders` | 20 / 1 min |
+| public reads (`bootstrap`, `products`, `posts`, `pages`) | 120 / 1 min |
+
+Budget is per process, so a multi-instance deployment multiplies the effective limit.
+
+## 6. Account provisioning
+
+`ensureEnvBootstrapAccounts()` runs before the first successful login and idempotently creates the `SEED_ROOT_*` (role `root`) and `SEED_ADMIN_*` (role `admin`) accounts when they are missing. It never overwrites an account, never resets a password, requires a password of at least 8 characters, and refuses an admin spec that collides with the root email or username. `scripts/seed.mjs` performs the same provisioning as a CLI.

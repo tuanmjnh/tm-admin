@@ -40,8 +40,9 @@ vào tài liệu này hoặc README.
   -------------------------------------------------------------------------------------------
   Vai trò                 Repository                                  Mục đích
   ----------------------- ------------------------------------------- -----------------------
-  CMS nguồn               https://github.com/tuanmjnh/nuxt4-cms       Nguồn chuyển đổi chính
-                                                                      của TM-Admin
+  Tham chiếu (read-only)  https://github.com/tuanmjnh/nuxt4-cms       Nguồn tham chiếu: domain
+                                                                      rules, schema và service
+                                                                      phong phú hơn; không sửa
 
   Website nguồn           https://github.com/tuanmjnh/nuxt4-website   Nguồn tham khảo/chuyển
                                                                       đổi TM-Site; audit thực
@@ -109,8 +110,10 @@ backend riêng của TM-Admin/TM-Site.
 2.  TM-Admin là sản phẩm độc lập; chạy được khi không có TM-Site.
 3.  TM-Site là sản phẩm độc lập; có thể lấy dữ liệu từ CMS API hoặc
     nguồn dữ liệu khác.
-4.  TM-Admin xác thực quản trị thông qua TM-Hub theo giao thức mà Hub
-    thực sự hỗ trợ.
+4.  TM-Admin xác thực quản trị nội bộ (standalone) và enforce
+    permission phía server. Tích hợp TM-Hub, nếu bổ sung sau này, phải
+    là mở rộng của lớp standalone hiện có và chỉ dùng giao thức Hub thực
+    sự hỗ trợ; không thay thế authorization cục bộ.
 5.  TM-Site cung cấp đăng nhập người dùng cuối bằng Google OAuth/OIDC;
     tài khoản ứng dụng và quyền người dùng cuối được quản lý trong
     database TM-Site hoặc domain account service được chỉ định.
@@ -165,15 +168,28 @@ repository còn lại. Giao tiếp qua versioned API contracts hoặc packages
 
 ### 5.1 TM-Admin
 
--   Đăng nhập qua TM-Hub.
--   Đọc tài liệu và source TM-Hub để xác định flow thực tế:
-    OIDC/OAuth/session/app credentials/token
-    exchange/callback/refresh/logout.
--   Không tự phát minh endpoint hoặc token format.
--   TM-Admin có thể lưu session mapping/cache cần thiết nhưng không tạo
-    hệ IAM quản trị song song.
--   Mọi API quản trị phải xác thực và authorize server-side.
--   Không tin role/permission gửi từ browser.
+> Verified 2026-12-06 against source. TM-Admin authenticates locally
+> (standalone). It does not call TM-Hub to sign in, and no TM-Hub auth
+> route or variable exists in this repository.
+
+-   `POST /api/auth/login` verifies email/username + scrypt password
+    against the `accounts` collection in TM-Admin's own MongoDB.
+-   `POST /api/auth/refresh` rotates the session, `POST /api/auth/logout`
+    revokes it, `GET /api/auth/me` reports the current session.
+-   Sessions are HMAC-SHA256 signed tokens (`AUTH_SESSION_SECRET`, 12h
+    TTL, `jti`) carried as a Bearer header or the HttpOnly
+    `tm_admin_session` cookie. Production requires a 32+ char secret and
+    fails closed without it.
+-   Mọi API quản trị phải xác thực và authorize server-side qua
+    `requireWorkspacePermission`; quyền được đọc từ `role`,
+    `roleCodes` và collection `roles`, không tin role/permission gửi từ
+    browser.
+-   TM-Hub vẫn là IAM/control plane chung của hệ sinh thái cho các ứng
+    dụng khác. Tích hợp TM-Admin với Hub là hạng mục tương lai, không
+    phải hành vi hiện tại; nếu làm, phải mở rộng lớp standalone này chứ
+    không thay thế nó.
+
+    Chi tiết: [AUTH_AND_RBAC.md](../architecture/AUTH_AND_RBAC.md).
 
 ### 5.2 TM-Site
 
@@ -321,7 +337,7 @@ xác nhận.
 ### Phase 2 --- TM-Admin migration
 
 -   Dựng Next.js App Router, React, TypeScript, UI foundation.
--   Chuyển auth tích hợp TM-Hub.
+-   Giữ auth standalone và enforce permission server-side.
 -   Chuyển database/models/services/API.
 -   Chuyển các module nghiệp vụ theo thứ tự ưu tiên và dependency.
 -   Chuyển Company/Config.
@@ -377,7 +393,7 @@ xác nhận.
 -   [ ] TM-Platform packages có version, tests, build và exports rõ
     ràng.
 -   [ ] TM-Admin hoạt động độc lập, có API server và database riêng.
--   [ ] TM-Admin login qua TM-Hub và enforce permission server-side.
+-   [ ] TM-Admin login (standalone) và enforce permission server-side.
 -   [ ] Company và Config quản lý được qua TM-Admin.
 -   [ ] TM-Site hoạt động độc lập với nguồn dữ liệu cấu hình.
 -   [ ] TM-Site SSR/SEO hoạt động trên Node runtime.

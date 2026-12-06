@@ -23,11 +23,13 @@
 | `audit/` | **Authoritative** | `MASTER.md`, `NUXT_STATE_AUDIT.md`, `TM_ADMIN_STATE_AUDIT.md`, `DIRECTION_COMPARISON.md`, `OWNER_DECISIONS.md`, `API_INVENTORY.md`, `DATABASE_AUDIT.md`, `API_SECURITY_AUDIT.md`, `AUDIT_EXECUTION_LOG.md` |
 | `reference/nuxt4-cms/` | **Snapshot, read-only** | Full documentation of the reference repository (`nuxt4-cms`): architecture, API reference, auth, environment, deployment, PWA, blueprint `00`…`06`, all module docs, its `AGENTS.md` | [`reference/README.md`](reference/README.md) records provenance and how to refresh |
 | `architecture/UI_ARCHITECTURE_GUIDE.md` | **Authoritative for `tm-admin`** | Component inventory, `GridList`, desktop/mobile context menus, tokens |
+| `architecture/AUTH_AND_RBAC.md` | **Authoritative for `tm-admin`** | The implemented auth contract: four routes, session token, revocation, roles, guards, rate limits, gaps |
+| [`ENVIRONMENT.md`](ENVIRONMENT.md) | **Authoritative for `tm-admin`** | Every environment variable: read by code, declared only, failure modes, secret policy |
 | `api/` | Historical | `public-api-contract.md`, `service-api-contract.md` |
 | `integration/` | Authoritative | `app-managed-providers.md`, `tm-platform-packages.md` |
 | `data/` | Authoritative | `content-contract.md`, `company-brand-contract.md` |
 | `deployment/` | Authoritative | `tenant-deployment.md` |
-| `migration/` | **Out of sync with source** | `00`…`06` migration inventory; see `audit/MASTER.md` §4 for each discrepancy |
+| `migration/` | **Partly out of sync** | `00`…`06` migration inventory; `04` was rewritten to the verified standalone auth contract on 2026-12-06, the rest still drift — see `audit/MASTER.md` §4 |
 | `start/` | Historical | `00`…`02` implementation plan written before the direction comparison |
 | `TM-ADMIN-PHASE-0-AI-EXECUTION-BRIEF.md` | Historical | Original Phase 0 assignment for a Next.js build-out of this repository. The direction now matches it again (`D0 = B`), but its deliverable list is out of date and some documents it asks for exist under other names. Use `audit/MASTER.md` §3 and §8 as the active plan |
 

@@ -55,8 +55,8 @@ The security model is **standalone and fail-closed**: it does not depend on TM H
 - `payload = {sub, email, username, name, role, roles, code, prv:'local', jti, iat, exp}`, base64url-encoded, signed `HMAC-SHA256`.
 - No `alg` header and no `none` path: verification recomputes the HMAC and compares with `timingSafeEqual` after a length check.
 - TTL 12 h. There is no refresh-token distinction — `/api/auth/refresh` accepts the same session token and **rotates** it (old `jti` is revoked).
-- Signing key: `AUTH_SESSION_SECRET` → `MONGODB_URI` → dev-only constant → random per process. **Finding S-02.**
-- Revocation: process memory `Map<jti, exp>` plus `revoked_sessions` (unique `jti`, TTL on `expiresAt`); `getAuthenticatedUserVerified` consults both.
+- Signing key (changed 2026-12-06, **S-02 fixed**): `AUTH_SESSION_SECRET` of at least 32 characters → `sha256(secret)`. In production a missing or short secret **throws** (fail closed). Development falls back to `sha256('tm-admin-dev:<cwd>')`. There is no `MONGODB_URI` fallback and no per-process random key.
+- Revocation: process memory `Map<jti, exp>` plus `revoked_sessions` (unique `jti`, TTL on `expiresAt`); `getAuthenticatedUserVerified` consults both. A database error during that lookup now counts as **revoked** (fail closed, 2026-12-06).
 - Cookie flags: `httpOnly`, `path:'/'`, `secure` + `sameSite:'none'` + `partitioned` when the request looks like HTTPS, otherwise `sameSite:'lax'`.
 
 ### 2.3 Sign-out and rotation
@@ -146,11 +146,11 @@ Limitation: state is per Node process. With several instances or a serverless de
 | Account passwords | scrypt (`scrypt$salt$hex`) | `passwordHash` is never selected in `refresh` (`.select('-passwordHash')`) |
 | Provider API keys (AI/infra) | AES-256-GCM ciphertext in `provider_configs.encryptedSecrets`, `v1:iv:tag:data` | DTOs expose only `masked` (`abcd••••wxyz`) + `source: database\|env\|none`, never plaintext |
 | Shipping carrier credentials | AES-256-GCM (`webhookSecretEncrypted`, `accessTokenEncrypted`) | `getCarrierWebhookSecret` decrypts server-side only |
-| Session token signing key | derived from env (`sha256(material)`) | see **S-02** |
+| Session token signing key | `sha256(AUTH_SESSION_SECRET)`, ≥ 32 chars required in production | **S-02 fixed** 2026-12-06 |
 | `TM_ADMIN_SERVICE_KEY` | env | ≥ 16 chars required, digest compared with `timingSafeEqual` |
 | `TM_PROVIDER_SECRET_KEY` / `AUTH_SESSION_SECRET` / `MONGODB_URI` | env | all three are valid inputs to the same KDF |
 
-`Verified`: no secret is returned to the browser. `.env.example` declares **65** keys; code references 28 of them (`grep -rho 'process\.env\.[A-Z0-9_]*'`).
+`Verified`: no secret is returned to the browser. `.env.example` declares **65** keys; code references **29** distinct names (`grep -rho 'process\.env\.[A-Z0-9_]*' app server lib scripts`; 27 in `app`/`server`/`lib`, plus `MONGODB_DB` and `TEST_BASE_URL` in `scripts/`), of which about 20 are application configuration and the rest are platform detectors or test hooks. [`../ENVIRONMENT.md`](../ENVIRONMENT.md) lists them.
 
 ---
 
@@ -159,7 +159,7 @@ Limitation: state is per Node process. With several instances or a serverless de
 | ID | Severity | Finding | Evidence | Label |
 |---|---|---|---|---|
 | S-01 | **High** | No MFA, no passkeys, no login history, no account lockout. A stolen password plus 10 attempts/5 min is the only barrier | 4 auth routes; no TOTP/WebAuthn dependency | Verified |
-| S-02 | **High** | The session signing key falls back to `MONGODB_URI` when `AUTH_SESSION_SECRET` is unset, so rotating the database credential silently invalidates every session, and the DB credential is used as an HMAC key | `server/auth/session.ts` `getSigningKey()` | Verified |
+| S-02 | **High** | The session signing key falls back to `MONGODB_URI` when `AUTH_SESSION_SECRET` is unset, so rotating the database credential silently invalidates every session, and the DB credential is used as an HMAC key | `server/auth/session.ts` `getSigningKey()` | **Fixed** 2026-12-06: production requires a ≥ 32-char secret and throws otherwise; `MONGODB_URI` is no longer an input |
 | S-03 | **Medium** | Rate limits are per process and reset on restart; multi-instance or serverless deployment multiplies every budget | `server/security/rateLimit.ts` | Verified |
 | S-04 | **Medium** | Client IP is taken from `x-forwarded-for` without a trusted-proxy allowlist; a direct client can choose its own bucket | `getClientIp` | Verified |
 | S-05 | **Medium** | The login response returns the raw token in JSON **and** sets it as an `httpOnly` cookie: any XSS can read the token from the response body at sign-in time, defeating the httpOnly protection for that session | `app/api/auth/login/route.ts` | Verified |
@@ -193,7 +193,7 @@ Worth keeping when the identity layer is reworked:
 
 ## 9. Backlog for A1/A2
 
-1. Require `AUTH_SESSION_SECRET` explicitly; refuse to boot (or log a hard warning) when it is missing — **S-02**.
+1. ~~Require `AUTH_SESSION_SECRET` explicitly; refuse to boot when it is missing~~ — **S-02 done** 2026-12-06: the signing key throws in production when the secret is absent or shorter than 32 characters. Note the failure is request-time, not boot-time (no env schema is validated at startup).
 2. Decide the token-transport story: `httpOnly` cookie only, or memory Bearer only; returning both weakens the cookie guarantee — **S-05**.
 3. Move rate limiting to a shared store (Redis/D1/Upstash) with a documented trusted-proxy rule — **S-03**, **S-04**.
 4. Add a key-rotation routine for provider secrets (re-encrypt with `v2:` while keeping `v1:` readable) — **S-06**.

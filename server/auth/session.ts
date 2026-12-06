@@ -38,25 +38,26 @@ interface TokenPayload {
 }
 
 declare global {
-  var __tmSessionSecret: Buffer | undefined;
   var __tmRevokedJtis: Map<string, number> | undefined;
 }
 
 export const SESSION_COOKIE_NAME = 'tm_admin_session';
 const SESSION_TTL_SEC = 60 * 60 * 12; // 12 hours
+const MIN_SESSION_SECRET_LENGTH = 32;
 
 function getSigningKey(): Buffer {
-  const envSecret =
-    process.env.AUTH_SESSION_SECRET?.trim() ||
-    process.env.MONGODB_URI?.trim() ||
-    (process.env.NODE_ENV !== 'production' ? `tm-admin-dev:${process.cwd()}` : '');
-  if (envSecret && envSecret.length >= 8) {
+  const envSecret = process.env.AUTH_SESSION_SECRET?.trim();
+  if (envSecret && envSecret.length >= MIN_SESSION_SECRET_LENGTH) {
     return crypto.createHash('sha256').update(envSecret).digest();
   }
-  if (!global.__tmSessionSecret) {
-    global.__tmSessionSecret = crypto.randomBytes(32);
+  if (process.env.NODE_ENV === 'production') {
+    // Fail closed: production must never sign or verify sessions with a derived or per-process key.
+    throw new Error(
+      `AUTH_SESSION_SECRET must be set to at least ${MIN_SESSION_SECRET_LENGTH} characters in production.`
+    );
   }
-  return global.__tmSessionSecret;
+  // Development only: a stable key, so restarting the dev server does not invalidate every session.
+  return crypto.createHash('sha256').update(`tm-admin-dev:${process.cwd()}`).digest();
 }
 
 function getRevokedStore(): Map<string, number> {
@@ -196,7 +197,8 @@ export async function isJtiRevokedPersistent(jti: string): Promise<boolean> {
     }
     return false;
   } catch {
-    return false;
+    // Fail closed: if revocation state cannot be read, the session is treated as revoked.
+    return true;
   }
 }
 

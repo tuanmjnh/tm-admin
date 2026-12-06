@@ -47,23 +47,27 @@ test('Auth status endpoint returns standalone public metadata without leaking se
   assert.equal('passwordHash' in data, false);
 });
 
-test('Public self-registration and legacy TM-Hub auth routes are completely removed (404)', async () => {
-  const removedRoutes = [
+test('Only the four standalone auth routes are served; setup/registration/TM-Hub routes stay absent', async () => {
+  const absentRoutes = [
     { method: 'GET', path: '/register' },
     { method: 'POST', path: '/api/auth/register-portal' },
     { method: 'POST', path: '/api/auth/setup' },
     { method: 'POST', path: '/api/auth/totp' },
     { method: 'GET', path: '/api/auth/hub-callback' },
   ];
-  for (const ep of removedRoutes) {
+  for (const ep of absentRoutes) {
     const res = await fetch(`${BASE_URL}${ep.path}`, {
       method: ep.method,
       ...(ep.method === 'POST'
         ? { headers: { 'Content-Type': 'application/json' }, body: '{}' }
         : {}),
     });
-    assert.equal(res.status, 404, `Expected 404 on removed ${ep.method} ${ep.path}, got ${res.status}`);
+    assert.equal(res.status, 404, `Expected 404 on absent ${ep.method} ${ep.path}, got ${res.status}`);
   }
+
+  // /api/auth/login is POST-only; a GET must not be treated as a login attempt.
+  const loginGet = await fetch(`${BASE_URL}/api/auth/login`);
+  assert.equal(loginGet.status, 405);
 });
 
 test('Standalone auth endpoints validate payloads and emit X-Request-Id + Cache-Control: no-store', async () => {
