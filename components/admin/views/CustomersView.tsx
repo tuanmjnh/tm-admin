@@ -1,7 +1,7 @@
 'use client';
 
 import { apiFetch } from '@/lib/apiClient';
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   ChevronDown,
   Download,
@@ -22,7 +22,9 @@ import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
 import { ConfirmModal, ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
+import { ServerPaginationBar } from '@/components/tm-ui/ServerPaginationBar';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
+import { useServerPaginatedResource } from '../useServerPaginatedResource';
 import {
   formatVnd,
   type CustomerItem,
@@ -47,7 +49,7 @@ interface CustomersViewProps {
 
 export function CustomersView({
   customers,
-  setCustomers,
+  setCustomers: setParentCustomers,
   customerSegments,
   setCustomerSegments,
   orders,
@@ -393,7 +395,27 @@ export function CustomersView({
     setFormOpen(false);
   };
 
+  const customerFilters = useMemo(() => ({ segment: segmentFilter }), [segmentFilter]);
+  const paginatedCustomers = useServerPaginatedResource<CustomerItem>({
+    endpoint: '/api/customers',
+    enabled: dbConnected && subTab === 'customers',
+    fallbackItems: customers,
+    defaultLimit: 50,
+    query: search,
+    filters: customerFilters,
+  });
+
+  const { setItems: setPaginatedCustomerItems } = paginatedCustomers;
+  const setCustomers: React.Dispatch<React.SetStateAction<CustomerItem[]>> = useCallback(
+    (updater) => {
+      setParentCustomers(updater);
+      setPaginatedCustomerItems(updater);
+    },
+    [setParentCustomers, setPaginatedCustomerItems]
+  );
+
   const filtered = useMemo(() => {
+    if (dbConnected) return paginatedCustomers.items;
     const q = search.trim().toLowerCase();
     return customers.filter((c) => {
       if (segmentFilter !== 'all' && c.segment !== segmentFilter) return false;
@@ -405,7 +427,7 @@ export function CustomersView({
         c.email.toLowerCase().includes(q)
       );
     });
-  }, [customers, search, segmentFilter]);
+  }, [dbConnected, paginatedCustomers.items, customers, search, segmentFilter]);
 
   const matchedOrders = useMemo(() => {
     if (!detailCustomer) return [];
@@ -722,11 +744,25 @@ export function CustomersView({
       footerLeft={
         <span className="font-mono tabular-nums">
           {subTab === 'customers'
-            ? `${filtered.length} / ${customers.length}`
+            ? paginatedCustomers.total
             : `${filteredSegments.length} / ${customerSegments.length}`}{' '}
           {t('recordsCount')}
         </span>
       }
+      footerRight={
+        subTab === 'customers' ? (
+          <ServerPaginationBar
+            page={paginatedCustomers.page}
+            limit={paginatedCustomers.limit}
+            total={paginatedCustomers.total}
+            totalPages={paginatedCustomers.totalPages}
+            loading={paginatedCustomers.loading}
+            onPageChange={paginatedCustomers.setPage}
+            onLimitChange={paginatedCustomers.setLimit}
+          />
+        ) : undefined
+      }
+      loading={subTab === 'customers' ? paginatedCustomers.loading : false}
     >
       {subTab === 'segments' ? (
         <GridList
@@ -789,6 +825,7 @@ export function CustomersView({
         items={filtered}
         columns={columns}
         viewMode={viewMode}
+        loading={paginatedCustomers.loading && filtered.length === 0}
         onRowClick={(item) => setDetailCustomer(item)}
         rowActions={(item) => [
           {

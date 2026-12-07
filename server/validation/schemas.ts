@@ -1080,3 +1080,35 @@ export const createContentRedirectSchema = z.object({
 });
 
 export const updateContentRedirectSchema = createContentRedirectSchema.partial();
+
+// --- Priority 2.6: Async Exports & Scheduled Backups ---
+
+export const backgroundJobTypeSchema = z.enum([
+  'export_orders',
+  'export_finance',
+  'export_inventory',
+  'export_stock_movements',
+  'snapshot_backup',
+]);
+
+export const createBackgroundJobSchema = z.object({
+  type: backgroundJobTypeSchema,
+  filters: z
+    .object({
+      status: z.string().trim().max(40).optional(),
+      channel: z.string().trim().max(40).optional(),
+      txType: z.enum(['income', 'expense']).optional(),
+      movementType: z.enum(['import', 'export', 'transfer', 'adjust']).optional(),
+      dateFrom: z.string().trim().max(40).optional(),
+      dateTo: z.string().trim().max(40).optional(),
+    })
+    .optional()
+    .default({}),
+});
+
+export const triggerScheduledBackupSchema = z.object({
+  minIntervalHours: z.number().int().min(1).max(720).optional().default(12),
+  retentionDays: z.number().int().min(1).max(365).optional().default(14),
+  force: z.boolean().optional().default(false),
+  sync: z.boolean().optional().default(false),
+});

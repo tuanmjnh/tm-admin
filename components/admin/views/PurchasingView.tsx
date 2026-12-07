@@ -1,7 +1,7 @@
 'use client';
 
 import { apiFetch } from '@/lib/apiClient';
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Download,
@@ -19,7 +19,9 @@ import { downloadCsv, downloadJson } from '@/lib/csvExport';
 import { resolveLocalized } from '@/lib/i18n/messages';
 import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
+import { useServerPaginatedResource } from '@/components/admin/useServerPaginatedResource';
 import { Page } from '@/components/tm-ui/Page';
+import { ServerPaginationBar } from '@/components/tm-ui/ServerPaginationBar';
 import {
   PrintableDocumentModal,
   type PrintableDocumentData,
@@ -52,7 +54,7 @@ interface PurchasingViewProps {
 
 export function PurchasingView({
   purchaseOrders,
-  setPurchaseOrders,
+  setPurchaseOrders: setParentPurchaseOrders,
   suppliers,
   setSuppliers,
   products,
@@ -65,6 +67,23 @@ export function PurchasingView({
   const [subTab, setSubTab] = useState<'po' | 'suppliers'>('po');
   const [search, setSearch] = useState('');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
+
+  const paginatedPOs = useServerPaginatedResource<PurchaseOrderItem>({
+    endpoint: '/api/purchasing',
+    enabled: dbConnected && subTab === 'po',
+    fallbackItems: purchaseOrders,
+    query: search,
+    defaultLimit: 50,
+  });
+
+  const setPaginatedPOItems = paginatedPOs.setItems;
+  const setPurchaseOrders = useCallback<React.Dispatch<React.SetStateAction<PurchaseOrderItem[]>>>(
+    (updater) => {
+      setParentPurchaseOrders(updater);
+      setPaginatedPOItems(updater);
+    },
+    [setParentPurchaseOrders, setPaginatedPOItems]
+  );
 
   // PO detail, print & create
   const [detailPO, setDetailPO] = useState<PurchaseOrderItem | null>(null);
@@ -474,13 +493,14 @@ export function PurchasingView({
   };
 
   const filteredPOs = useMemo(() => {
+    if (dbConnected && subTab === 'po') return paginatedPOs.items;
     const q = search.trim().toLowerCase();
     if (!q) return purchaseOrders;
     return purchaseOrders.filter(
       (po) =>
         po.poCode.toLowerCase().includes(q) || po.supplierName.toLowerCase().includes(q)
     );
-  }, [purchaseOrders, search]);
+  }, [dbConnected, subTab, paginatedPOs.items, purchaseOrders, search]);
 
   const filteredSuppliers = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -760,10 +780,23 @@ export function PurchasingView({
       footerLeft={
         <span className="font-mono tabular-nums">
           {subTab === 'po'
-            ? `${filteredPOs.length} / ${purchaseOrders.length}`
+            ? `${filteredPOs.length} / ${dbConnected ? paginatedPOs.total : purchaseOrders.length}`
             : `${filteredSuppliers.length} / ${suppliers.length}`}{' '}
           {t('recordsCount')}
         </span>
+      }
+      footerRight={
+        dbConnected && subTab === 'po' ? (
+          <ServerPaginationBar
+            page={paginatedPOs.page}
+            limit={paginatedPOs.limit}
+            total={paginatedPOs.total}
+            totalPages={paginatedPOs.totalPages}
+            loading={paginatedPOs.loading}
+            onPageChange={paginatedPOs.setPage}
+            onLimitChange={paginatedPOs.setLimit}
+          />
+        ) : undefined
       }
     >
       {subTab === 'po' ? (
@@ -771,6 +804,7 @@ export function PurchasingView({
           items={filteredPOs}
           columns={poColumns}
           viewMode={viewMode}
+          loading={dbConnected ? paginatedPOs.loading : false}
           onRowClick={(item) => setDetailPO(item)}
           rowActions={(item) => {
             const acts: PageAction[] = [

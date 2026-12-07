@@ -506,3 +506,119 @@ export function printHtmlDocument(html: string): boolean {
   doc.close();
   return true;
 }
+
+export interface ThermalReceipt80mmPayload {
+  brandName: string;
+  companyAddress?: string;
+  companyPhone?: string;
+  orderCode: string;
+  createdAt: string;
+  customerName: string;
+  paymentSummary: string;
+  items: { sku?: string; name: string; quantity: number; unitPrice: number; lineTotal: number }[];
+  subtotal: number;
+  discount: number;
+  tax: number;
+  total: number;
+  cashReceived?: number;
+  changeDue?: number;
+  splitBreakdown?: Array<{ label: string; amount: number }>;
+  locale: 'vi' | 'en';
+  labels: {
+    receiptHeading: string;
+    customer: string;
+    payment: string;
+    subtotal: string;
+    discount: string;
+    tax: string;
+    total: string;
+    cashReceived: string;
+    changeDue: string;
+    thankYou: string;
+  };
+}
+
+/**
+ * Generates compact 80mm (72mm printable width) thermal POS receipt HTML for iframe printing.
+ */
+export function buildThermalReceipt80mmHtml(payload: ThermalReceipt80mmPayload): string {
+  const { locale, labels } = payload;
+  const rowsHtml = payload.items
+    .map(
+      (it) => `
+      <div class="item">
+        <div class="item-name">${escapeHtml(it.name)}</div>
+        <div class="item-meta">
+          <span>${escapeHtml(it.quantity)} × ${escapeHtml(formatMoney(it.unitPrice, locale))}</span>
+          <span class="strong">${escapeHtml(formatMoney(it.lineTotal, locale))}</span>
+        </div>
+      </div>`
+    )
+    .join('');
+
+  const splitHtml =
+    payload.splitBreakdown && payload.splitBreakdown.length > 0
+      ? payload.splitBreakdown
+          .filter((leg) => leg.amount > 0)
+          .map(
+            (leg) =>
+              `<div class="row sub"><span>• ${escapeHtml(leg.label)}</span><span>${escapeHtml(formatMoney(leg.amount, locale))}</span></div>`
+          )
+          .join('')
+      : '';
+
+  return `<!doctype html>
+<html lang="${locale}">
+<head>
+  <meta charset="utf-8" />
+  <title>${escapeHtml(payload.orderCode)}</title>
+  <style>
+    @page { size: 80mm auto; margin: 3mm; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; background: #fff; color: #0f172a; font-family: "Courier New", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 1.4; }
+    .ticket { width: 72mm; margin: 0 auto; padding: 2mm 1mm; }
+    .center { text-align: center; }
+    .brand { font-size: 14px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+    .muted { font-size: 10px; color: #475569; }
+    .dash { border-top: 1px dashed #94a3b8; margin: 6px 0; }
+    .heading { font-size: 12px; font-weight: 700; text-transform: uppercase; margin-top: 4px; }
+    .row { display: flex; justify-content: space-between; gap: 6px; padding: 1.5px 0; }
+    .row.sub { font-size: 10px; color: #334155; }
+    .row.total { font-size: 13px; font-weight: 700; padding-top: 4px; }
+    .strong { font-weight: 700; }
+    .item { padding: 3px 0; border-bottom: 1px dotted #cbd5e1; }
+    .item:last-child { border-bottom: 0; }
+    .item-name { font-weight: 600; word-break: break-word; }
+    .item-meta { display: flex; justify-content: space-between; font-size: 10.5px; color: #334155; margin-top: 1px; }
+    .thanks { margin-top: 10px; text-align: center; font-size: 10.5px; color: #334155; }
+  </style>
+</head>
+<body>
+  <div class="ticket">
+    <div class="center">
+      <div class="brand">${escapeHtml(payload.brandName)}</div>
+      ${payload.companyAddress ? `<div class="muted">${escapeHtml(payload.companyAddress)}</div>` : ''}
+      ${payload.companyPhone ? `<div class="muted">${escapeHtml(payload.companyPhone)}</div>` : ''}
+      <div class="heading">${escapeHtml(labels.receiptHeading)}</div>
+    </div>
+    <div class="dash"></div>
+    <div class="row"><span>#${escapeHtml(payload.orderCode)}</span><span>${escapeHtml(payload.createdAt)}</span></div>
+    <div class="row sub"><span>${escapeHtml(labels.customer)}:</span><span>${escapeHtml(payload.customerName)}</span></div>
+    <div class="row sub"><span>${escapeHtml(labels.payment)}:</span><span>${escapeHtml(payload.paymentSummary)}</span></div>
+    <div class="dash"></div>
+    <div>${rowsHtml}</div>
+    <div class="dash"></div>
+    <div class="row"><span>${escapeHtml(labels.subtotal)}</span><span>${escapeHtml(formatMoney(payload.subtotal, locale))}</span></div>
+    ${payload.discount > 0 ? `<div class="row"><span>${escapeHtml(labels.discount)}</span><span>-${escapeHtml(formatMoney(payload.discount, locale))}</span></div>` : ''}
+    ${payload.tax > 0 ? `<div class="row"><span>${escapeHtml(labels.tax)}</span><span>${escapeHtml(formatMoney(payload.tax, locale))}</span></div>` : ''}
+    <div class="row total"><span>${escapeHtml(labels.total)}</span><span>${escapeHtml(formatMoney(payload.total, locale))}</span></div>
+    ${splitHtml}
+    ${typeof payload.cashReceived === 'number' && payload.cashReceived > 0 ? `<div class="row sub"><span>${escapeHtml(labels.cashReceived)}</span><span>${escapeHtml(formatMoney(payload.cashReceived, locale))}</span></div>` : ''}
+    ${typeof payload.changeDue === 'number' && payload.changeDue > 0 ? `<div class="row sub strong"><span>${escapeHtml(labels.changeDue)}</span><span>${escapeHtml(formatMoney(payload.changeDue, locale))}</span></div>` : ''}
+    <div class="dash"></div>
+    <div class="thanks">${escapeHtml(labels.thankYou)}</div>
+  </div>
+</body>
+</html>`;
+}
+

@@ -21,12 +21,14 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { downloadCsv, downloadJson } from '@/lib/csvExport';
+import { useServerPaginatedResource } from '@/components/admin/useServerPaginatedResource';
 import { useAuth } from '@/components/tm-ui/AuthProvider';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
+import { ServerPaginationBar } from '@/components/tm-ui/ServerPaginationBar';
 import { ConfirmModal, ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
@@ -56,7 +58,7 @@ interface StaffViewProps {
 
 export function StaffView({
   staff,
-  setStaff,
+  setStaff: setParentStaff,
   warehouses = [],
   setTransactions,
   dbConnected,
@@ -69,6 +71,31 @@ export function StaffView({
   const [statusFilter, setStatusFilter] = useState<'all' | StaffItem['status']>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [detailStaff, setDetailStaff] = useState<StaffItem | null>(null);
+
+  const staffFilters = useMemo(
+    () => ({
+      status: statusFilter !== 'all' ? statusFilter : undefined,
+    }),
+    [statusFilter]
+  );
+
+  const paginatedStaff = useServerPaginatedResource<StaffItem>({
+    endpoint: '/api/staff',
+    enabled: dbConnected && subTab === 'profiles',
+    fallbackItems: staff,
+    query: search,
+    filters: staffFilters,
+    defaultLimit: 50,
+  });
+
+  const setPaginatedStaffItems = paginatedStaff.setItems;
+  const setStaff = useCallback<React.Dispatch<React.SetStateAction<StaffItem[]>>>(
+    (updater) => {
+      setParentStaff(updater);
+      setPaginatedStaffItems(updater);
+    },
+    [setParentStaff, setPaginatedStaffItems]
+  );
 
   // Create / Edit Slideover
   const [formOpen, setFormOpen] = useState(false);
@@ -415,6 +442,7 @@ export function StaffView({
   }, [staff]);
 
   const filtered = useMemo(() => {
+    if (dbConnected && subTab === 'profiles') return paginatedStaff.items;
     const q = search.trim().toLowerCase();
     return staff.filter((s) => {
       if (statusFilter !== 'all' && s.status !== statusFilter) return false;
@@ -426,7 +454,7 @@ export function StaffView({
         s.position.toLowerCase().includes(q)
       );
     });
-  }, [staff, search, statusFilter]);
+  }, [dbConnected, subTab, paginatedStaff.items, staff, search, statusFilter]);
 
   const pageActions: PageAction[] = useMemo(
     () => [
@@ -591,8 +619,23 @@ export function StaffView({
       }
       footerLeft={
         <span className="font-mono tabular-nums">
-          {filtered.length} / {staff.length} {t('recordsCount')}
+          {filtered.length} /{' '}
+          {dbConnected && subTab === 'profiles' ? paginatedStaff.total : staff.length}{' '}
+          {t('recordsCount')}
         </span>
+      }
+      footerRight={
+        dbConnected && subTab === 'profiles' ? (
+          <ServerPaginationBar
+            page={paginatedStaff.page}
+            limit={paginatedStaff.limit}
+            total={paginatedStaff.total}
+            totalPages={paginatedStaff.totalPages}
+            loading={paginatedStaff.loading}
+            onPageChange={paginatedStaff.setPage}
+            onLimitChange={paginatedStaff.setLimit}
+          />
+        ) : undefined
       }
     >
       <div className="space-y-4">
@@ -962,6 +1005,7 @@ export function StaffView({
           items={filtered}
           columns={columns}
           viewMode={viewMode}
+          loading={dbConnected && subTab === 'profiles' ? paginatedStaff.loading : false}
           onRowClick={(item) => setDetailStaff(item)}
           rowActions={(item) => [
             {

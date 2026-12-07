@@ -9,15 +9,18 @@ import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
+import { ServerPaginationBar } from '@/components/tm-ui/ServerPaginationBar';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
+import { useServerPaginatedResource } from '../useServerPaginatedResource';
 import type { AuditLogItem } from '../types';
 
 interface AuditLogViewProps {
   logs: AuditLogItem[];
+  dbConnected?: boolean;
   showToast: (msg: string) => void;
 }
 
-export function AuditLogView({ logs, showToast }: AuditLogViewProps) {
+export function AuditLogView({ logs, dbConnected = false, showToast }: AuditLogViewProps) {
   const { locale, t } = useI18n();
   const [search, setSearch] = useState('');
   const [moduleFilter, setModuleFilter] = useState<'all' | AuditLogItem['module']>('all');
@@ -40,7 +43,18 @@ export function AuditLogView({ logs, showToast }: AuditLogViewProps) {
     critical: { text: t('auditSevCritical'), color: 'text-rose-600 dark:text-rose-400' },
   };
 
+  const auditFilters = useMemo(() => ({ module: moduleFilter }), [moduleFilter]);
+  const paginatedLogs = useServerPaginatedResource<AuditLogItem>({
+    endpoint: '/api/audit',
+    enabled: dbConnected,
+    fallbackItems: logs,
+    defaultLimit: 50,
+    query: search,
+    filters: auditFilters,
+  });
+
   const filteredLogs = useMemo(() => {
+    if (dbConnected) return paginatedLogs.items;
     const q = search.trim().toLowerCase();
     return logs.filter((l) => {
       if (moduleFilter !== 'all' && l.module !== moduleFilter) return false;
@@ -58,7 +72,7 @@ export function AuditLogView({ logs, showToast }: AuditLogViewProps) {
         String(l.targetCode ?? '').toLowerCase().includes(q)
       );
     });
-  }, [logs, search, moduleFilter]);
+  }, [dbConnected, paginatedLogs.items, logs, search, moduleFilter]);
 
   const handleExportCsv = () => {
     downloadCsv(
@@ -217,14 +231,27 @@ export function AuditLogView({ logs, showToast }: AuditLogViewProps) {
       }
       footerLeft={
         <span className="font-mono tabular-nums">
-          {filteredLogs.length} / {logs.length} {t('recordsCount')}
+          {paginatedLogs.total} {t('recordsCount')}
         </span>
       }
+      footerRight={
+        <ServerPaginationBar
+          page={paginatedLogs.page}
+          limit={paginatedLogs.limit}
+          total={paginatedLogs.total}
+          totalPages={paginatedLogs.totalPages}
+          loading={paginatedLogs.loading}
+          onPageChange={paginatedLogs.setPage}
+          onLimitChange={paginatedLogs.setLimit}
+        />
+      }
+      loading={paginatedLogs.loading}
     >
       <GridList
         items={filteredLogs}
         columns={columns}
         viewMode={viewMode}
+        loading={paginatedLogs.loading && filteredLogs.length === 0}
         onRowClick={(item) => setDetailLog(item)}
         rowActions={(item) => [
           {

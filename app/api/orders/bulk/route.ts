@@ -1,12 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { Types } from 'mongoose';
 import { z } from 'zod';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { requireWorkspacePermission } from '@/server/auth/guard';
-import { getRequestId, logServerEvent } from '@/server/observability/logger';
-import { checkRateLimit } from '@/server/security/rateLimit';
-import { getOrderModel, type OrderDoc } from '@/server/models/Order';
-import { getAuditLogModel } from '@/server/models/AuditLog';
+import { getRequestId } from '@/server/observability/logger';
+import { checkRateLimitAsync } from '@/server/security/rateLimit';
+import { handleServiceRouteError } from '@/server/api/serviceError';
+import { bulkUpdateOrders } from '@/server/services/orderService';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -26,39 +25,6 @@ const bulkOrdersSchema = z.discriminatedUnion('action', [
   }),
 ]);
 
-function formatOrderDate(d: Date | string | undefined): string {
-  const date = d ? new Date(d) : new Date();
-  const dd = String(date.getDate()).padStart(2, '0');
-  const mm = String(date.getMonth() + 1).padStart(2, '0');
-  const yyyy = date.getFullYear();
-  return `${dd}/${mm}/${yyyy}`;
-}
-
-function serializeOrder(doc: OrderDoc & { _id: { toString: () => string } }) {
-  return {
-    id: doc._id.toString(),
-    orderCode: doc.orderCode,
-    customerName: doc.customerName,
-    customerPhone: doc.customerPhone ?? '',
-    customerEmail: doc.customerEmail ?? '',
-    channel: doc.channel,
-    items: doc.items ?? [],
-    subtotal: doc.subtotal ?? 0,
-    discount: doc.discount ?? 0,
-    total: doc.total ?? 0,
-    paidAmount:
-      typeof doc.paidAmount === 'number'
-        ? doc.paidAmount
-        : doc.paymentStatus === 'paid'
-          ? (doc.total ?? 0)
-          : 0,
-    paymentStatus: doc.paymentStatus,
-    status: doc.status,
-    note: doc.note ?? '',
-    createdAt: formatOrderDate(doc.createdAt),
-  };
-}
-
 /**
  * POST /api/orders/bulk
  * Batch fulfillment status or payment status update for non-cancelled Orders.
@@ -68,7 +34,7 @@ export async function POST(req: NextRequest) {
   const requestId = getRequestId(req);
   const baseHeaders = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
 
-  const rl = checkRateLimit(req, 'admin:orders-bulk', 20, 60_000);
+  const rl = await checkRateLimitAsync(req, 'admin:orders-bulk', 20, 60_000);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: 'Too many bulk order requests. Please wait.' },
@@ -103,63 +69,17 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const Order = getOrderModel(conn);
-    const AuditLog = getAuditLogModel(conn);
-    const data = parsed.data;
-    const uniqueIds = Array.from(new Set(data.ids));
-    const objectIds = uniqueIds.map((id) => new Types.ObjectId(id));
-
-    const filter = {
-      _id: { $in: objectIds },
-      status: { $ne: 'cancelled' as const },
-    };
-
-    const updateDoc =
-      data.action === 'set_status'
-        ? data.status === 'completed'
-          ? { $set: { status: 'completed', paymentStatus: 'paid' } }
-          : { $set: { status: data.status } }
-        : { $set: { paymentStatus: data.paymentStatus } };
-
-    const res = await Order.updateMany(filter, updateDoc);
-    const updatedDocs = await Order.find({ _id: { $in: objectIds } }).lean();
-
-    try {
-      await AuditLog.create({
-        actor: auth.user.displayName,
-        module: 'orders',
-        action: data.action === 'set_status' ? 'bulk_set_order_status' : 'bulk_set_order_payment',
-        targetCode: `BULK-${res.modifiedCount}`,
-        summary:
-          data.action === 'set_status'
-            ? `Updated order status to "${data.status}" for ${res.modifiedCount} orders`
-            : `Updated payment status to "${data.paymentStatus}" for ${res.modifiedCount} orders`,
-        severity: 'info',
-      });
-    } catch {
-      // Non-blocking audit log
-    }
-
-    return NextResponse.json(
-      {
-        ok: true,
-        action: data.action,
-        affectedCount: res.modifiedCount,
-        items: updatedDocs.map((d) =>
-          serializeOrder(
-            d as unknown as Parameters<typeof serializeOrder>[0]
-          )
-        ),
-      },
-      { headers: baseHeaders }
-    );
-  } catch (err) {
-    logServerEvent('error', 'orders.bulk.failed', requestId, {
-      error: err instanceof Error ? err.message : 'unknown',
+    const result = await bulkUpdateOrders(conn, {
+      ...parsed.data,
+      user: auth.user,
     });
-    return NextResponse.json(
-      { error: 'Unable to execute bulk order update' },
-      { status: 500, headers: baseHeaders }
-    );
+    return NextResponse.json({ ok: true, ...result }, { headers: baseHeaders });
+  } catch (err) {
+    return handleServiceRouteError(err, {
+      requestId,
+      event: 'orders.bulk.failed',
+      fallbackMessage: 'Unable to execute bulk order update',
+      headers: baseHeaders,
+    });
   }
 }

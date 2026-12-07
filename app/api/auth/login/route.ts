@@ -11,7 +11,7 @@ import { getMongoConnection } from '@/server/db/mongodb';
 import { getAccountModel, type AccountDoc } from '@/server/models/Account';
 import { getRequestId, logServerEvent, recordAuthMetric } from '@/server/observability/logger';
 import { getHomeRouteForRole, resolveUserPermissions } from '@/server/policies/permissions';
-import { checkRateLimit } from '@/server/security/rateLimit';
+import { checkRateLimitAsync } from '@/server/security/rateLimit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -33,7 +33,7 @@ export async function POST(req: NextRequest) {
   const requestId = getRequestId(req);
   const baseHeaders = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
 
-  const rl = checkRateLimit(req, 'auth:login', 10, 5 * 60 * 1000);
+  const rl = await checkRateLimitAsync(req, 'auth:login', 10, 5 * 60 * 1000);
   if (!rl.allowed) {
     const count = recordAuthMetric('login_rate_limited');
     logServerEvent('warn', 'auth.login.rate_limited', requestId, {

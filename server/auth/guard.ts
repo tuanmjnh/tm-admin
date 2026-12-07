@@ -1,7 +1,7 @@
 import 'server-only';
 import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { enforceRateLimit } from '@/server/security/rateLimit';
+import { enforceRateLimitAsync } from '@/server/security/rateLimit';
 import {
   getAuthenticatedUserVerified,
   type SessionUser,
@@ -39,17 +39,23 @@ export function invalidateWorkspaceAuthCache(): void {
 
 const MUTATION_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
-function enforceMutationRateLimit(
+async function enforceMutationRateLimit(
   req: NextRequest,
   bucketSuffix: string,
   requestId?: string
-): NextResponse | null {
+): Promise<NextResponse | null> {
   if (!MUTATION_METHODS.has(req.method.toUpperCase())) return null;
   const pathname =
     typeof req.nextUrl?.pathname === 'string' && req.nextUrl.pathname
       ? req.nextUrl.pathname
       : bucketSuffix;
-  return enforceRateLimit(req, `write:${pathname}:${req.method.toUpperCase()}`, 120, 60_000, requestId);
+  return enforceRateLimitAsync(
+    req,
+    `write:${pathname}:${req.method.toUpperCase()}`,
+    120,
+    60_000,
+    requestId
+  );
 }
 
 export function isCrossOriginCookieMutation(req: NextRequest): boolean {
@@ -103,7 +109,7 @@ async function authenticateRequest(
 }
 
 export async function requireAuthenticatedUser(req: NextRequest): Promise<GuardResult> {
-  const limited = enforceMutationRateLimit(req, 'authenticated');
+  const limited = await enforceMutationRateLimit(req, 'authenticated');
   if (limited) return { ok: false, response: limited };
   return authenticateRequest(req, NO_STORE_HEADERS);
 }
@@ -120,7 +126,7 @@ export async function requireRootUser(
     ? { ...NO_STORE_HEADERS, 'X-Request-Id': requestId }
     : NO_STORE_HEADERS;
 
-  const limited = enforceMutationRateLimit(req, 'root', requestId);
+  const limited = await enforceMutationRateLimit(req, 'root', requestId);
   if (limited) return { ok: false, response: limited };
 
   if (isCrossOriginCookieMutation(req)) {
@@ -170,7 +176,7 @@ export async function requireAdminUser(
     ? { ...NO_STORE_HEADERS, 'X-Request-Id': requestId }
     : NO_STORE_HEADERS;
 
-  const limited = enforceMutationRateLimit(req, 'admin', requestId);
+  const limited = await enforceMutationRateLimit(req, 'admin', requestId);
   if (limited) return { ok: false, response: limited };
 
   if (isCrossOriginCookieMutation(req)) {
@@ -215,7 +221,7 @@ export async function requirePermission(
   moduleName: PolicyModule,
   action: PolicyAction
 ): Promise<GuardResult> {
-  const limited = enforceMutationRateLimit(req, `${moduleName}:${action}`);
+  const limited = await enforceMutationRateLimit(req, `${moduleName}:${action}`);
   if (limited) return { ok: false, response: limited };
 
   const auth = await authenticateRequest(req, NO_STORE_HEADERS);
@@ -270,7 +276,7 @@ export async function requireWorkspacePermission(
     ? { ...NO_STORE_HEADERS, 'X-Request-Id': requestId }
     : NO_STORE_HEADERS;
 
-  const limited = enforceMutationRateLimit(req, `${moduleName}:${action}`, requestId);
+  const limited = await enforceMutationRateLimit(req, `${moduleName}:${action}`, requestId);
   if (limited) return { ok: false, response: limited };
 
   if (isCrossOriginCookieMutation(req)) {
@@ -350,7 +356,7 @@ export function verifyServiceKey(req: NextRequest): boolean {
  * 2) Authenticated `root` or `admin` Bearer/cookie session token.
  */
 export async function requireAdminOrServiceKey(req: NextRequest): Promise<ServiceGuardResult> {
-  const limited = enforceMutationRateLimit(req, 'service');
+  const limited = await enforceMutationRateLimit(req, 'service');
   if (limited) return { ok: false, response: limited };
 
   if (verifyServiceKey(req)) {

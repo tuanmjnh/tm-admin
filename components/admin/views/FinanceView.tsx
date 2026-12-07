@@ -24,7 +24,9 @@ import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
 import { ConfirmModal, ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
+import { ServerPaginationBar } from '@/components/tm-ui/ServerPaginationBar';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
+import { useServerPaginatedResource } from '../useServerPaginatedResource';
 import {
   formatVnd,
   type FinanceDebtsData,
@@ -50,7 +52,7 @@ interface FinanceViewProps {
 
 export function FinanceView({
   transactions,
-  setTransactions,
+  setTransactions: setParentTransactions,
   setOrders,
   setSuppliers,
   dbConnected,
@@ -314,7 +316,27 @@ export function FinanceView({
     return { income, expense, net: income - expense, pendingCount };
   }, [transactions]);
 
+  const financeFilters = useMemo(() => ({ type: typeFilter }), [typeFilter]);
+  const paginatedFinance = useServerPaginatedResource<FinanceTxItem>({
+    endpoint: '/api/finance',
+    enabled: dbConnected && subTab === 'cashbook',
+    fallbackItems: transactions,
+    defaultLimit: 50,
+    query: search,
+    filters: financeFilters,
+  });
+
+  const { setItems: setPaginatedFinanceItems } = paginatedFinance;
+  const setTransactions: React.Dispatch<React.SetStateAction<FinanceTxItem[]>> = useCallback(
+    (updater) => {
+      setParentTransactions(updater);
+      setPaginatedFinanceItems(updater);
+    },
+    [setParentTransactions, setPaginatedFinanceItems]
+  );
+
   const filtered = useMemo(() => {
+    if (dbConnected) return paginatedFinance.items;
     const q = search.trim().toLowerCase();
     return transactions.filter((tx) => {
       if (typeFilter !== 'all' && tx.type !== typeFilter) return false;
@@ -326,7 +348,7 @@ export function FinanceView({
         tx.referenceCode.toLowerCase().includes(q)
       );
     });
-  }, [transactions, search, typeFilter]);
+  }, [dbConnected, paginatedFinance.items, transactions, search, typeFilter]);
 
   const pageActions: PageAction[] = useMemo(
     () => [
@@ -526,9 +548,24 @@ export function FinanceView({
       }
       footerLeft={
         <span className="font-mono tabular-nums">
-          {filtered.length} / {transactions.length} {t('recordsCount')}
+          {subTab === 'cashbook' ? paginatedFinance.total : (debts?.receivables.length ?? 0) + (debts?.payables.length ?? 0)}{' '}
+          {t('recordsCount')}
         </span>
       }
+      footerRight={
+        subTab === 'cashbook' ? (
+          <ServerPaginationBar
+            page={paginatedFinance.page}
+            limit={paginatedFinance.limit}
+            total={paginatedFinance.total}
+            totalPages={paginatedFinance.totalPages}
+            loading={paginatedFinance.loading}
+            onPageChange={paginatedFinance.setPage}
+            onLimitChange={paginatedFinance.setLimit}
+          />
+        ) : undefined
+      }
+      loading={subTab === 'cashbook' ? paginatedFinance.loading : debtsLoading}
     >
       <div className="space-y-4">
         <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--tm-hairline)] pb-2">
@@ -733,6 +770,7 @@ export function FinanceView({
           items={filtered}
           columns={columns}
           viewMode={viewMode}
+          loading={paginatedFinance.loading && filtered.length === 0}
           onRowClick={openEdit}
           rowActions={(item) => {
             const acts: PageAction[] = [

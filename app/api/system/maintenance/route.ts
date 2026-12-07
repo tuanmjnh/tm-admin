@@ -39,6 +39,7 @@ import { getSystemConfigModel } from '@/server/models/SystemConfig';
 import { getWarehouseModel } from '@/server/models/Warehouse';
 import { recordAuditLog } from '@/server/audit/recordAudit';
 import { requireAdminUser } from '@/server/auth/guard';
+import { getRedisDiagnostics } from '@/server/cache/redisClient';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { reconcileAllCounters } from '@/server/reconciliation/reconcileCounters';
 import { checkRateLimit } from '@/server/security/rateLimit';
@@ -237,6 +238,7 @@ export async function GET(req: NextRequest) {
           hasPrimaryConfig: compatConfig.hasConfig,
           configSchemaMode: compatConfig.mode,
           hasDefaultLanguage: compatLanguages.some((l) => l.isDefault),
+          redis: getRedisDiagnostics(),
         },
       },
       { headers: baseHeaders }

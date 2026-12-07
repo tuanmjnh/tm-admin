@@ -1,7 +1,7 @@
 'use client';
 
 import { apiFetch } from '@/lib/apiClient';
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   ChevronDown,
@@ -21,8 +21,11 @@ import { downloadCsv, downloadJson } from '@/lib/csvExport';
 import { resolveLocalized } from '@/lib/i18n/messages';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { GridList } from '@/components/tm-ui/GridList';
+import { KanbanBoard, type KanbanColumnDef } from '@/components/tm-ui/KanbanBoard';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
+import { SavedViewsBar } from '@/components/tm-ui/SavedViewsBar';
+import { ServerPaginationBar } from '@/components/tm-ui/ServerPaginationBar';
 import {
   PrintableDocumentModal,
   type PrintableDocumentData,
@@ -30,6 +33,7 @@ import {
 import { ConfirmModal, ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
+import { useServerPaginatedResource } from '../useServerPaginatedResource';
 import { formatVnd, type OrderItem, type ProductItem } from '../types';
 import { Button } from '@/components/ui/button';
 import { AppSelect } from '@/components/ui/select';
@@ -46,7 +50,7 @@ interface OrdersViewProps {
 
 export function OrdersView({
   orders,
-  setOrders,
+  setOrders: setParentOrders,
   products,
   setProducts,
   dbConnected,
@@ -59,6 +63,7 @@ export function OrdersView({
   const [detailOrder, setDetailOrder] = useState<OrderItem | null>(null);
   const [printTarget, setPrintTarget] = useState<OrderItem | null>(null);
   const [cancelTarget, setCancelTarget] = useState<OrderItem | null>(null);
+  const [kanbanMovingId, setKanbanMovingId] = useState<string | null>(null);
 
   // Bulk selection state
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -299,7 +304,27 @@ export function OrdersView({
     setCreateOpen(false);
   };
 
+  const orderFilters = useMemo(() => ({ status: statusFilter }), [statusFilter]);
+  const paginatedOrders = useServerPaginatedResource<OrderItem>({
+    endpoint: '/api/orders',
+    enabled: dbConnected,
+    fallbackItems: orders,
+    defaultLimit: 50,
+    query: search,
+    filters: orderFilters,
+  });
+
+  const { setItems: setPaginatedOrderItems } = paginatedOrders;
+  const setOrders: React.Dispatch<React.SetStateAction<OrderItem[]>> = useCallback(
+    (updater) => {
+      setParentOrders(updater);
+      setPaginatedOrderItems(updater);
+    },
+    [setParentOrders, setPaginatedOrderItems]
+  );
+
   const filtered = useMemo(() => {
+    if (dbConnected) return paginatedOrders.items;
     const q = search.trim().toLowerCase();
     return orders.filter((o) => {
       if (statusFilter !== 'all' && o.status !== statusFilter) return false;
@@ -310,7 +335,7 @@ export function OrdersView({
         o.customerPhone.toLowerCase().includes(q)
       );
     });
-  }, [orders, search, statusFilter]);
+  }, [dbConnected, paginatedOrders.items, orders, search, statusFilter]);
 
   const pageActions: PageAction[] = useMemo(
     () => [
@@ -589,6 +614,77 @@ export function OrdersView({
     }
   };
 
+  const orderKanbanColumns = useMemo<KanbanColumnDef<OrderItem, OrderItem['status']>[]>(
+    () => [
+      {
+        id: 'pending',
+        title: t('orderStatusPending'),
+        tone: 'warning',
+        renderSummary: (cols) => (
+          <span className="font-mono tabular-nums">
+            {formatVnd(cols.reduce((s, o) => s + o.total, 0), locale)}
+          </span>
+        ),
+      },
+      {
+        id: 'confirmed',
+        title: t('orderStatusConfirmed'),
+        tone: 'info',
+        renderSummary: (cols) => (
+          <span className="font-mono tabular-nums">
+            {formatVnd(cols.reduce((s, o) => s + o.total, 0), locale)}
+          </span>
+        ),
+      },
+      {
+        id: 'shipping',
+        title: t('orderStatusShipping'),
+        tone: 'info',
+        renderSummary: (cols) => (
+          <span className="font-mono tabular-nums">
+            {formatVnd(cols.reduce((s, o) => s + o.total, 0), locale)}
+          </span>
+        ),
+      },
+      {
+        id: 'completed',
+        title: t('orderStatusCompleted'),
+        tone: 'success',
+        renderSummary: (cols) => (
+          <span className="font-mono tabular-nums">
+            {formatVnd(cols.reduce((s, o) => s + o.total, 0), locale)}
+          </span>
+        ),
+      },
+      {
+        id: 'cancelled',
+        title: t('orderStatusCancelled'),
+        tone: 'danger',
+      },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [locale]
+  );
+
+  const handleKanbanMoveOrder = async (item: OrderItem, nextStatus: OrderItem['status']) => {
+    if (nextStatus === item.status) return;
+    if (nextStatus === 'cancelled') {
+      setCancelTarget(item);
+      return;
+    }
+    setKanbanMovingId(item.id);
+    try {
+      await updateOrderPatch(
+        item,
+        nextStatus === 'completed'
+          ? { status: 'completed', paymentStatus: 'paid' }
+          : { status: nextStatus }
+      );
+    } finally {
+      setKanbanMovingId(null);
+    }
+  };
+
   return (
     <Page
       title={t('ordersTitle')}
@@ -599,6 +695,7 @@ export function OrdersView({
       searchPlaceholder={t('ordersSearchPlaceholder')}
       viewMode={viewMode}
       onViewModeChange={setViewMode}
+      allowKanban
       filters={
         <DropdownMenu
           actions={filterActions}
@@ -622,10 +719,50 @@ export function OrdersView({
       }
       footerLeft={
         <span className="font-mono tabular-nums">
-          {filtered.length} / {orders.length} {t('recordsCount')}
+          {paginatedOrders.total} {t('recordsCount')}
         </span>
       }
+      footerRight={
+        <ServerPaginationBar
+          page={paginatedOrders.page}
+          limit={paginatedOrders.limit}
+          total={paginatedOrders.total}
+          totalPages={paginatedOrders.totalPages}
+          loading={paginatedOrders.loading}
+          onPageChange={paginatedOrders.setPage}
+          onLimitChange={paginatedOrders.setLimit}
+        />
+      }
+      loading={paginatedOrders.loading}
     >
+      <SavedViewsBar
+        storageKey="orders"
+        currentState={{ search, statusFilter, viewMode }}
+        builtinPresets={[
+          {
+            id: 'default',
+            label: t('savedViewAllDefault'),
+            state: { search: '', statusFilter: 'all', viewMode: 'list' },
+          },
+          {
+            id: 'kanban-all',
+            label: t('viewKanban'),
+            state: { search: '', statusFilter: 'all', viewMode: 'kanban' },
+          },
+          {
+            id: 'pending-only',
+            label: t('orderStatusPending'),
+            state: { search: '', statusFilter: 'pending', viewMode: 'list' },
+          },
+        ]}
+        onApplyView={(next) => {
+          setSearch(next.search);
+          setStatusFilter(next.statusFilter as 'all' | OrderItem['status']);
+          setViewMode(next.viewMode);
+        }}
+        onToast={showToast}
+      />
+
       {selectedIds.length > 0 && (
         <div className="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-indigo-500/30 bg-indigo-500/[0.06] px-3 py-2 text-xs dark:bg-indigo-500/[0.1]">
           <span className="font-mono font-medium tabular-nums text-indigo-700 dark:text-indigo-300">
@@ -671,47 +808,82 @@ export function OrdersView({
         </div>
       )}
 
-      <GridList
-        items={filtered}
-        columns={columns}
-        viewMode={viewMode}
-        selectable
-        selectedIds={selectedIds}
-        onSelectionChange={setSelectedIds}
-        onRowClick={(item) => setDetailOrder(item)}
-        rowActions={buildOrderActions}
-        renderCard={(item, actionsMenu) => (
-          <article className="glass-panel flex h-full flex-col justify-between p-4">
-            <div className="flex items-start justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => setDetailOrder(item)}
-                className="min-w-0 flex-1 text-left"
-              >
-                <div className="font-mono text-xs font-semibold text-indigo-600 dark:text-indigo-400">
+      {viewMode === 'kanban' ? (
+        <KanbanBoard<OrderItem, OrderItem['status']>
+          items={filtered}
+          loading={paginatedOrders.loading && filtered.length === 0}
+          movingId={kanbanMovingId}
+          getColumnId={(item) => item.status}
+          canMoveTo={(item, nextStatus) => item.status !== 'cancelled' && item.status !== nextStatus}
+          onMoveItem={handleKanbanMoveOrder}
+          onCardClick={(item) => setDetailOrder(item)}
+          columns={orderKanbanColumns}
+          renderCard={(item) => (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-xs font-semibold text-indigo-600 dark:text-indigo-400">
                   {item.orderCode}
-                </div>
-                <h3 className="mt-0.5 truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  {item.customerName}
-                </h3>
-                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  {channelLabel[item.channel]} · {item.createdAt}
-                </p>
-              </button>
-              <div className="shrink-0">{actionsMenu}</div>
+                </span>
+                <span className="font-mono text-[11px] text-slate-400">{item.createdAt}</span>
+              </div>
+              <p className="truncate text-xs font-medium text-slate-900 dark:text-slate-100">
+                {item.customerName}
+              </p>
+              <div className="flex items-center justify-between border-t border-[var(--tm-hairline)] pt-1.5 text-[11px]">
+                <span className="text-slate-500 dark:text-slate-400">
+                  {channelLabel[item.channel]}
+                </span>
+                <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                  {formatVnd(item.total, locale)}
+                </span>
+              </div>
             </div>
+          )}
+        />
+      ) : (
+        <GridList
+          items={filtered}
+          columns={columns}
+          viewMode={viewMode}
+          loading={paginatedOrders.loading && filtered.length === 0}
+          selectable
+          selectedIds={selectedIds}
+          onSelectionChange={setSelectedIds}
+          onRowClick={(item) => setDetailOrder(item)}
+          rowActions={buildOrderActions}
+          renderCard={(item, actionsMenu) => (
+            <article className="glass-panel flex h-full flex-col justify-between p-4">
+              <div className="flex items-start justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDetailOrder(item)}
+                  className="min-w-0 flex-1 text-left"
+                >
+                  <div className="font-mono text-xs font-semibold text-indigo-600 dark:text-indigo-400">
+                    {item.orderCode}
+                  </div>
+                  <h3 className="mt-0.5 truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    {item.customerName}
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    {channelLabel[item.channel]} · {item.createdAt}
+                  </p>
+                </button>
+                <div className="shrink-0">{actionsMenu}</div>
+              </div>
 
-            <div className="mt-3 flex items-center justify-between border-t border-slate-200/70 pt-2.5 text-xs dark:border-white/[0.06]">
-              <span className={cn('font-medium', statusMeta[item.status].color)}>
-                {statusMeta[item.status].text}
-              </span>
-              <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                {formatVnd(item.total, locale)}
-              </span>
-            </div>
-          </article>
-        )}
-      />
+              <div className="mt-3 flex items-center justify-between border-t border-slate-200/70 pt-2.5 text-xs dark:border-white/[0.06]">
+                <span className={cn('font-medium', statusMeta[item.status].color)}>
+                  {statusMeta[item.status].text}
+                </span>
+                <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                  {formatVnd(item.total, locale)}
+                </span>
+              </div>
+            </article>
+          )}
+        />
+      )}
 
       {/* Order Detail Slideover */}
       <ResponsiveSlideover

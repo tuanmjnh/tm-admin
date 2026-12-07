@@ -12,32 +12,15 @@ import {
   parseListQuery,
   pickAllowedParam,
 } from '@/server/api/listQuery';
+import {
+  createNotificationAndBroadcast,
+  markAllNotificationsRead,
+  serializeNotification,
+} from '@/server/services/notificationService';
 import { createNotificationSchema } from '@/server/validation/schemas';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-
-function formatDateTime(d: Date | string | undefined): string {
-  const date = d ? new Date(d) : new Date();
-  const hh = String(date.getHours()).padStart(2, '0');
-  const mi = String(date.getMinutes()).padStart(2, '0');
-  const dd = String(date.getDate()).padStart(2, '0');
-  const mm = String(date.getMonth() + 1).padStart(2, '0');
-  return `${hh}:${mi} · ${dd}/${mm}`;
-}
-
-function serializeNotification(doc: NotificationDoc & { _id: { toString: () => string } }) {
-  return {
-    id: doc._id.toString(),
-    title: doc.title,
-    message: doc.message ?? '',
-    category: doc.category,
-    severity: doc.severity,
-    read: doc.read ?? false,
-    actor: doc.actor ?? 'Hệ thống',
-    createdAt: formatDateTime(doc.createdAt),
-  };
-}
 
 export async function GET(req: NextRequest) {
   const requestId = getRequestId(req);
@@ -151,17 +134,11 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const Notification = getNotificationModel(conn);
-    const created = await Notification.create({
-      ...parsed.data,
-      read: false,
-    });
+    const item = await createNotificationAndBroadcast(conn, parsed.data);
     return NextResponse.json(
       {
         connected: true,
-        item: serializeNotification(
-          created.toObject() as unknown as NotificationDoc & { _id: { toString: () => string } }
-        ),
+        item,
       },
       { status: 201, headers: baseHeaders }
     );
@@ -191,8 +168,7 @@ export async function PATCH(req: NextRequest) {
   }
 
   try {
-    const Notification = getNotificationModel(conn);
-    await Notification.updateMany({ read: false }, { $set: { read: true } });
+    await markAllNotificationsRead(conn);
     return NextResponse.json({ connected: true, markedAllRead: true }, { headers: baseHeaders });
   } catch (err) {
     logServerEvent('error', 'notifications.patch_failed', requestId, {

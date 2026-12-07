@@ -1,7 +1,7 @@
 'use client';
 
 import { apiFetch } from '@/lib/apiClient';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BellRing,
   Check,
@@ -24,8 +24,10 @@ import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
 import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
+import { ServerPaginationBar } from '@/components/tm-ui/ServerPaginationBar';
 import { StatusBadge, type StatusTone } from '@/components/tm-ui/StatusBadge';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
+import { useServerPaginatedResource } from '../useServerPaginatedResource';
 import type { NotificationItem } from '../types';
 import { AppSelect } from '@/components/ui/select';
 import { AppInput } from '@/components/ui/input';
@@ -76,7 +78,7 @@ interface NotificationsViewProps {
 
 export function NotificationsView({
   notifications,
-  setNotifications,
+  setNotifications: setParentNotifications,
   dbConnected,
   showToast,
 }: NotificationsViewProps) {
@@ -260,7 +262,35 @@ export function NotificationsView({
     [notifications]
   );
 
+  const notificationFilters = useMemo(
+    () => ({
+      category: categoryFilter,
+      read: unreadOnly ? 'false' : undefined,
+    }),
+    [categoryFilter, unreadOnly]
+  );
+  const paginatedNotifications = useServerPaginatedResource<NotificationItem>({
+    endpoint: '/api/notifications',
+    enabled: dbConnected,
+    fallbackItems: notifications,
+    defaultLimit: 50,
+    query: search,
+    filters: notificationFilters,
+  });
+
+  const { setItems: setPaginatedNotificationItems } = paginatedNotifications;
+  const setNotifications: React.Dispatch<React.SetStateAction<NotificationItem[]>> = useCallback(
+    (updater) => {
+      setParentNotifications(updater);
+      setPaginatedNotificationItems(updater);
+    },
+    [setParentNotifications, setPaginatedNotificationItems]
+  );
+
   const filtered = useMemo(() => {
+    if (dbConnected) {
+      return paginatedNotifications.items.filter((n) => categoryPrefs[n.category]);
+    }
     const q = search.trim().toLowerCase();
     return notifications.filter((n) => {
       if (!categoryPrefs[n.category]) return false;
@@ -273,7 +303,7 @@ export function NotificationsView({
         n.actor.toLowerCase().includes(q)
       );
     });
-  }, [notifications, search, categoryFilter, unreadOnly, categoryPrefs]);
+  }, [dbConnected, paginatedNotifications.items, notifications, search, categoryFilter, unreadOnly, categoryPrefs]);
 
   const pageActions: PageAction[] = useMemo(
     () => [
@@ -505,14 +535,27 @@ export function NotificationsView({
       }
       footerLeft={
         <span className="font-mono tabular-nums">
-          {filtered.length} / {notifications.length} {t('recordsCount')}
+          {paginatedNotifications.total} {t('recordsCount')}
         </span>
       }
+      footerRight={
+        <ServerPaginationBar
+          page={paginatedNotifications.page}
+          limit={paginatedNotifications.limit}
+          total={paginatedNotifications.total}
+          totalPages={paginatedNotifications.totalPages}
+          loading={paginatedNotifications.loading}
+          onPageChange={paginatedNotifications.setPage}
+          onLimitChange={paginatedNotifications.setLimit}
+        />
+      }
+      loading={paginatedNotifications.loading}
     >
       <GridList
         items={filtered}
         columns={columns}
         viewMode={viewMode}
+        loading={paginatedNotifications.loading && filtered.length === 0}
         onRowClick={(item) => {
           if (!item.read) void handleToggleRead(item);
         }}

@@ -7,37 +7,17 @@ import { getAuditLogModel } from '@/server/models/AuditLog';
 import { requireRootUser } from '@/server/auth/guard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { checkRateLimit } from '@/server/security/rateLimit';
+import {
+  ALLOWED_SNAPSHOT_COLLECTIONS,
+  MAX_SNAPSHOT_DOCS_PER_COLLECTION,
+  buildWorkspaceSnapshotPayload,
+  computeCollectionsSha256,
+} from '@/server/services/snapshotService';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-/**
- * Strict allowlist of business & CMS collections eligible for Root snapshot export/restore.
- * Security-sensitive collections (`accounts`, `provider_configs`, `revoked_sessions`, `audit_logs`)
- * are intentionally excluded so password hashes, sessions, and encrypted provider secrets
- * are never exported or overwritten via snapshot files.
- */
-const ALLOWED_SNAPSHOT_COLLECTIONS = [
-  'companies',
-  'system_configs',
-  'languages',
-  'categories',
-  'posts',
-  'static_pages',
-  'content_redirects',
-  'menus',
-  'menu_items',
-  'products',
-  'customers',
-  'customer_segments',
-  'suppliers',
-  'warehouses',
-  'promotions',
-  'shipping_carriers',
-  'roles',
-] as const;
-
-const MAX_DOCS_PER_COLLECTION = 2000;
+const MAX_DOCS_PER_COLLECTION = MAX_SNAPSHOT_DOCS_PER_COLLECTION;
 const MAX_BODY_BYTES = 8 * 1024 * 1024; // 8 MB
 const MAX_SANITIZE_DEPTH = 16;
 const OBJECT_ID_HEX_RE = /^[0-9a-fA-F]{24}$/;
@@ -68,37 +48,6 @@ const snapshotRestoreSchema = z.object({
   }),
 });
 
-function serializeForSnapshot(value: unknown, depth = 0): unknown {
-  if (depth > MAX_SANITIZE_DEPTH || value === null || value === undefined) {
-    return value ?? null;
-  }
-  if (value instanceof Types.ObjectId) {
-    return value.toHexString();
-  }
-  if (value instanceof Date) {
-    return value.toISOString();
-  }
-  if (typeof value === 'object' && '_bsontype' in (value as Record<string, unknown>)) {
-    const bsonVal = value as { _bsontype?: string; toHexString?: () => string; toString?: () => string };
-    if (bsonVal._bsontype === 'ObjectId' && typeof bsonVal.toHexString === 'function') {
-      return bsonVal.toHexString();
-    }
-    return typeof bsonVal.toString === 'function' ? bsonVal.toString() : null;
-  }
-  if (Array.isArray(value)) {
-    return value.map((item) => serializeForSnapshot(item, depth + 1));
-  }
-  if (typeof value === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
-      if (FORBIDDEN_KEYS.has(key)) continue;
-      out[key] = serializeForSnapshot(val, depth + 1);
-    }
-    return out;
-  }
-  return value;
-}
-
 function sanitizeIncomingValue(value: unknown, keyHint: string, depth = 0): unknown {
   if (depth > MAX_SANITIZE_DEPTH) return null;
   if (value === null || value === undefined) return value;
@@ -128,10 +77,6 @@ function sanitizeIncomingValue(value: unknown, keyHint: string, depth = 0): unkn
     return out;
   }
   return null;
-}
-
-function computeCollectionsSha256(collections: Record<string, unknown[]>): string {
-  return crypto.createHash('sha256').update(JSON.stringify(collections)).digest('hex');
 }
 
 function timingSafeHexEqual(a: string, b: string): boolean {
@@ -169,27 +114,10 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const db = conn.db;
-    const entries = await Promise.all(
-      ALLOWED_SNAPSHOT_COLLECTIONS.map(async (name) => {
-        const docs = await db.collection(name).find({}).limit(MAX_DOCS_PER_COLLECTION).toArray();
-        const serialized = docs.map((doc) => serializeForSnapshot(doc) as Record<string, unknown>);
-        return [name, serialized] as const;
-      })
+    const snapshot = await buildWorkspaceSnapshotPayload(
+      conn,
+      auth.user.username || auth.user.displayName || 'root'
     );
-
-    const collections: Record<string, Record<string, unknown>[]> = {};
-    const counts: Record<string, number> = {};
-    let totalDocuments = 0;
-
-    for (const [name, docs] of entries) {
-      collections[name] = docs;
-      counts[name] = docs.length;
-      totalDocuments += docs.length;
-    }
-
-    const sha256 = computeCollectionsSha256(collections);
-    const exportedAt = new Date().toISOString();
 
     try {
       const AuditLog = getAuditLogModel(conn);
@@ -198,25 +126,14 @@ export async function GET(req: NextRequest) {
         module: 'settings',
         action: 'snapshot_export',
         targetCode: 'ROOT-SNAPSHOT',
-        summary: `Exported workspace snapshot (${ALLOWED_SNAPSHOT_COLLECTIONS.length} collections, ${totalDocuments} docs, sha256:${sha256.slice(0, 12)})`,
+        summary: `Exported workspace snapshot (${ALLOWED_SNAPSHOT_COLLECTIONS.length} collections, ${snapshot.totalDocuments} docs, sha256:${snapshot.sha256.slice(0, 12)})`,
         severity: 'info',
       });
     } catch {
       // Non-blocking audit log
     }
 
-    return NextResponse.json(
-      {
-        version: '1.0',
-        exportedAt,
-        exportedBy: auth.user.username,
-        sha256,
-        totalDocuments,
-        counts,
-        collections,
-      },
-      { headers: baseHeaders }
-    );
+    return NextResponse.json(snapshot, { headers: baseHeaders });
   } catch (err) {
     logServerEvent('error', 'system.snapshot.export_failed', requestId, {
       error: err instanceof Error ? err.message : 'unknown',

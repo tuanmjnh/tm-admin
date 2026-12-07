@@ -7,7 +7,9 @@ import {
 } from '@/server/models/Inquiry';
 import { requireWorkspacePermission } from '@/server/auth/guard';
 import { recordAuditLog } from '@/server/audit/recordAudit';
+import { emitRealtimeEvent } from '@/server/events/realtimeBus';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
+import { pushAdminNotification } from '@/server/services/notificationService';
 import { createInquirySchema } from '@/server/validation/schemas';
 
 export const runtime = 'nodejs';
@@ -99,12 +101,31 @@ export async function POST(req: NextRequest) {
       severity: 'info',
       requestId,
     });
+    const item = serializeInquiry(
+      created as unknown as InquiryDoc & { _id: { toString: () => string } }
+    );
+    await pushAdminNotification(conn, {
+      title: `[${created.ticketCode}] ${created.subject}`,
+      message: `${created.customerName}${created.phone ? ` — ${created.phone}` : ''}`,
+      category: created.type === 'wholesale' ? 'order' : 'system',
+      severity: created.type === 'wholesale' ? 'warning' : 'info',
+      actor: auth.user.displayName || 'Admin',
+    });
+    emitRealtimeEvent({
+      type: 'inquiry.created',
+      payload: {
+        ticketCode: created.ticketCode,
+        type: created.type,
+        customerName: created.customerName,
+        subject: created.subject,
+        source: created.source || 'admin',
+        createdAt: item.createdAt,
+      },
+    });
     return NextResponse.json(
       {
         connected: true,
-        item: serializeInquiry(
-          created as unknown as InquiryDoc & { _id: { toString: () => string } }
-        ),
+        item,
       },
       { status: 201, headers: baseHeaders }
     );

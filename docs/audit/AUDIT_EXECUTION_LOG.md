@@ -816,6 +816,138 @@ An account with `role: 'customer'`/`'supplier'` and an empty `linkedEntityCode`,
 - **Not tested against live MongoDB**: Reconciliation and Trash/Restore routes were verified with TypeScript/ESLint and isolated model-stub unit tests, not against a live MongoDB database or browser UI.
 - Admin UI views currently operate on existing `DELETE` responses (now soft-deleting on the backend) without adding a dedicated Trash management tab yet unless requested next.
 
+---
+
+## Entry 025 — 2026-12-07 — Extract Domain Service Layer (`server/services/*`) (Step 7)
+
+### Work done
+
+| File | Change |
+|---|---|
+| `server/services/errors.ts`, `server/api/serviceError.ts` | Added HTTP-agnostic `ServiceError`, `resolveActorLabel`, `toAuditActor`, `formatShortDate`, and shared route translator `handleServiceRouteError` |
+| `server/services/inventoryService.ts` | Extracted `resolveWarehouse`, atomic `deductStockBatch`, `rollbackDeductedStock`, `incrementStockAndLogMovement`, `writeOrderExportMovements`, and `createStockMovement` |
+| `server/services/financeService.ts` | Extracted `serializeFinanceTx`, `recordOrderIncomeVoucher`, `recordPurchasePayableAndDebt`, `loadDebtReconciliation`, `recordDebtSettlement`, and `updateFinanceTransaction` |
+| `server/services/purchasingService.ts` | Extracted shared `normalizePoStatus`, `serializePurchaseOrder`, `createPurchaseOrder`, `updatePurchaseOrder`, and `receivePurchaseOrderItems` with unified receipt side effects |
+| `server/services/orderService.ts` | Extracted `serializeOrder`, `createOrder` (idempotency + stock deduction/rollback + export ledger + cashbook voucher + customer stats), `updateOrder`, and `bulkUpdateOrders` |
+| `server/services/quotationService.ts` | Extracted `createQuotation`, `updateQuotation`, and atomic `convertQuotationToOrder` delegating order/stock creation to `orderService` |
+| `app/api/{orders,orders/[id],orders/bulk,inventory/movements,purchasing,purchasing/[id],purchasing/[id]/receive,finance/[id],finance/debts,finance/payments,quotations,quotations/[id],quotations/[id]/convert}/route.ts` | Refactored 13 route handlers into thin HTTP controllers (auth, validation, service delegation, error mapping) |
+| `scripts/test-unit.mjs` | Added 2 unit tests exercising `orderService`, `inventoryService`, `quotationService`, `purchasingService`, and `financeService` end-to-end with model stubs |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `pnpm.cmd --dir "d:\Applications\tm-admin" run check:all` (`tsc --noEmit && eslint . && node scripts/check-client-boundary.mjs && node --test scripts/test-unit.mjs`) | 0 | `tsc` 0 errors, `eslint` 0 errors / 0 warnings, `check:boundary` 122 files / 0 violations, `test-unit` **14/14 passed** (`0 fail`, `0 skipped`) |
+
+### Limitations
+
+- **Not tested against live MongoDB or live HTTP**: Refactored domain routes and services were verified via TypeScript, ESLint, boundary scanning, and isolated model-stub unit tests (`scripts/test-unit.mjs`), not end-to-end against a running MongoDB instance.
+- Remaining Server Roadmap items (Priority 2.5 real-time SSE notifications/stock sync, Priority 2.6 scheduled backups & async CSV/Excel export, Priority 3.7 Redis adapters) remain for subsequent steps.
+
+---
+
+## Entry 026 — 2026-12-07 — Implement Realtime SSE Notifications & Inventory Sync (Step 8)
+
+### Work done
+
+| File | Change |
+|---|---|
+| `server/events/realtimeBus.ts` | Added singleton in-memory SSE pub/sub bus (`emitRealtimeEvent`, `subscribeRealtimeEvents`, `getRecentRealtimeEventsSince` bounded 100-event replay buffer for `Last-Event-ID`, subscriber isolation, and `canUserReceiveRealtimeEvent` RBAC + topic filter) |
+| `server/services/notificationService.ts` | Added `serializeNotification`, `createNotificationAndBroadcast`, `pushAdminNotification`, and `markAllNotificationsRead` persisting notifications and broadcasting `notification.created` / `notification.read_all` SSE events |
+| `server/services/orderService.ts`, `server/services/inventoryService.ts` | Emitted `order.created`, `order.updated`, `stock.updated`, and `stock.out_of_stock` SSE events plus automatic new-order and out-of-stock admin notifications after commit |
+| `app/api/notifications/route.ts`, `app/api/inquiries/route.ts`, `app/api/v1/public/inquiries/route.ts` | Wired notification endpoints and admin/public inquiry creation to `notificationService` and `inquiry.created` SSE broadcast |
+| `app/api/events/route.ts` | Added `GET /api/events` SSE streaming endpoint with `requireAuthenticatedUser`, portal role rejection (`403`), per-event RBAC + `?topics=` filtering, `Last-Event-ID` replay, 25s heartbeat keepalive, and clean abort/cancel cleanup |
+| `scripts/test-unit.mjs` | Added unit test covering `realtimeBus` RBAC/topic filters, `notificationService`, and `/api/events` SSE stream lifecycle (`15/15` total pass) |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `pnpm.cmd --dir "d:\Applications\tm-admin" run check:all` (`tsc --noEmit && eslint . && node scripts/check-client-boundary.mjs && node --test scripts/test-unit.mjs`) | 0 | `tsc` 0 errors, `eslint` 0 errors / 0 warnings, `check:boundary` 122 files / 0 violations, `test-unit` **15/15 passed** (`0 fail`, `0 skipped`) |
+
+### Limitations
+
+- **Not tested against live HTTP browser EventSource / MongoDB**: SSE stream formatting, `Last-Event-ID` replay, and abort cleanup were tested against the `GET /api/events` handler in Node unit tests rather than a live Next.js server & MongoDB instance.
+- **Single-process in-memory pub/sub**: `realtimeBus` broadcasts within one Node.js process; multi-instance horizontal scaling will need the Redis Pub/Sub bridge in Step 10 (Priority 3.7).
+- Remaining Server Roadmap items: Priority 2.6 (Scheduled Backups & Async CSV/Excel Export) and Priority 3.7 (Redis Adapters).
+
+---
+
+## Entry 027 — 2026-12-07 — Implement Async CSV Exports & Scheduled Snapshot Backups (Step 9)
+
+### Work done
+
+| File | Change |
+|---|---|
+| `server/models/BackgroundJob.ts`, `server/validation/schemas.ts` | Added `BackgroundJob` MongoDB model (TTL auto-expiry index, status/progress/checksum/download metadata) and Zod schemas `createBackgroundJobSchema` + `triggerScheduledBackupSchema` |
+| `server/events/realtimeBus.ts`, `app/api/events/route.ts` | Added `jobs` topic and RBAC-scoped `job.progress` SSE events (`snapshot_backup` restricted strictly to `root`) |
+| `server/services/snapshotService.ts`, `app/api/system/snapshot/route.ts` | Extracted `buildWorkspaceSnapshotPayload` & `computeCollectionsSha256` from `/api/system/snapshot` for shared use across manual and scheduled snapshot backups |
+| `server/jobs/jobService.ts` | Implemented batched async CSV exporter (`export_orders`, `export_finance`, `export_inventory`, `export_stock_movements`) with UTF-8 BOM, RFC-4180 escaping + spreadsheet formula-injection guard (`escapeCsvCell`), 10 MB output cap, live SSE progress tracking, and idempotent `triggerScheduledBackup` |
+| `app/api/system/jobs/route.ts`, `[id]/route.ts`, `[id]/download/route.ts`, `app/api/system/backups/scheduled/route.ts` | Added job queue API (`GET`/`POST` `202`), status/root-delete API, safe attachment download endpoint (`X-Content-Type-Options: nosniff`, `X-Content-Sha256`), and `X-Service-Key` / `root` scheduled backup trigger + history endpoint |
+| `scripts/test-unit.mjs` | Added unit test covering CSV formula guard, job RBAC, batched order export with SSE `job.progress`, and scheduled backup interval idempotency (`16/16` total pass) |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `pnpm.cmd --dir "d:\Applications\tm-admin" run check:all` (`tsc --noEmit && eslint . && node scripts/check-client-boundary.mjs && node --test scripts/test-unit.mjs`) | 0 | `tsc` 0 errors, `eslint` 0 errors / 0 warnings, `check:boundary` 122 files / 0 violations, `test-unit` **16/16 passed** (`0 fail`, `0 skipped`) |
+
+### Limitations
+
+- **Not tested against live MongoDB or live cron HTTP**: Background export batching, snapshot serialization, and scheduled backup idempotency were verified with TypeScript, ESLint, boundary scanning, and isolated model-stub unit tests rather than a live MongoDB database.
+- Remaining Server Roadmap item: Step 10 — Priority 3.7 (Redis Adapter for Rate Limit, RBAC/Module Cache & SSE multi-instance sync).
+
+---
+
+## Entry 028 — 2026-12-07 — Implement Zero-Dependency Redis Adapter for Rate Limit, RBAC/Module Cache & Multi-Instance SSE (Step 10)
+
+### Work done
+
+| File | Change |
+|---|---|
+| `server/cache/redisClient.ts` | Built zero-dependency TCP/TLS RESP2 Redis client (`encodeRespCommand`, `parseRespFrame`, `redisGet`, `redisSet`, `redisDel`, atomic `redisSlidingWindowLimit` Lua script, dedicated `subscribeRedisChannel`/`publishRedisChannel`, `getRedisDiagnostics`) configured via `REDIS_URL` with instant non-blocking fallback |
+| `server/cache/cacheInvalidation.ts` | Added shared cross-instance `tm:cache:invalidate` Pub/Sub listener so remote replicas drop stale local RBAC or Module Registry L1 caches immediately |
+| `server/security/rateLimit.ts`, `server/auth/guard.ts`, `app/api/{auth/login,auth/refresh,events,orders/bulk,system/backups/scheduled,v1/public/inquiries,v1/webhooks/shipping/[carrierCode]}/route.ts` | Added `checkRateLimitAsync` / `enforceRateLimitAsync` backed by atomic Redis sliding-window Lua with automatic in-memory fallback and wired across `guard.ts` + key auth/SSE/webhook/public endpoints |
+| `server/policies/permissions.ts`, `server/modules/registry.ts` | Upgraded RBAC (`S-12`) & Module Registry caches to L1 memory -> L2 Redis (`tm:rbac:roles:v1`, `tm:modules:v1:<tenant>`) -> L3 MongoDB, with cross-instance Pub/Sub invalidation |
+| `server/events/realtimeBus.ts`, `app/api/system/maintenance/route.ts` | Bridged SSE events across Node replicas via Redis Pub/Sub (`tm:realtime:events`, deduplicated by `originInstanceId`) and exposed `diagnostics.redis` in maintenance inspector |
+| `docs/ENVIRONMENT.md` | Documented optional `REDIS_URL` multi-instance configuration and fallback behavior |
+| `scripts/test-unit.mjs` | Added Test #17 verifying RESP2 codec, real TCP loopback sliding-window rate limit, L2 RBAC/Module cache hit + cross-instance invalidation, and SSE Redis Pub/Sub delivery (`17/17` total pass) |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `pnpm.cmd --dir "d:\Applications\tm-admin" run check:all` (`tsc --noEmit && eslint . && node scripts/check-client-boundary.mjs && node --test scripts/test-unit.mjs`) | 0 | `tsc` 0 errors, `eslint` 0 errors / 0 warnings, `check:boundary` 122 files / 0 violations, `test-unit` **17/17 passed** (`0 fail`, `0 skipped`) |
+
+### Limitations
+
+- **Not tested against an external live Redis Server**: TCP socket framing, RESP2 commands, `EVAL` sliding window, and Pub/Sub were tested end-to-end against an in-process `node:net` RESP2 loopback server in `scripts/test-unit.mjs`, not an external `redis-server` instance.
+- All planned Server Roadmap items (Steps 6A–10: Pagination, Audit/RateLimit, R-04/R-08, Domain Services, SSE Realtime, Async Exports & Scheduled Backups, Redis Adapter) are complete; UI phase begins next.
+
+---
+
+## Entry 029 — 2026-12-07 — Wire Realtime SSE Client, R-04 Reconcile, R-08 Trash & Async Jobs/Backups UI (Step UI 1)
+
+### Work done
+
+| File | Change |
+|---|---|
+| `components/admin/useAdminRealtimeEvents.ts`, `components/admin/AdminWorkspace.tsx` | Added `useAdminRealtimeEvents` `EventSource('/api/events')` hook syncing live notifications, POS/catalog `stock.updated` balances, `stock.out_of_stock` alert toasts, active `orders`/`inquiries` refreshes, `job.progress` custom events, and topbar Bell live status dot |
+| `components/admin/views/SystemJobsBackupCard.tsx` | Built Async CSV Exports (`export_orders`, `export_finance`, `export_inventory`, `export_stock_movements`) & Root Snapshot/Scheduled Backup control panel (`/api/system/jobs`, `/api/system/backups/scheduled`) with live SSE progress bar, fallback polling, authenticated Blob downloads, and Root delete confirmation |
+| `components/admin/views/SystemTrashCard.tsx` | Built Soft-Delete Trash & Restore Center (`/api/system/trash`) with entity filter chips, search filter, one-click Restore (`admin`/`root`), and Root-only permanent purge confirmation modal |
+| `components/admin/views/SystemMaintenancePanel.tsx` | Wired R-04 `reconcile_counters` Dry-Run & Apply buttons + summary report, added `diagnostics.redis` status indicator badge (`Redis Connected` / `Configured` / `In-Memory`), and mounted `SystemJobsBackupCard` + `SystemTrashCard` |
+| `lib/i18n/messages.ts` | Added bilingual (`vi`/`en`) keys for SSE status/alerts, R-04 counter reconciliation, Redis multi-instance diagnostics, Async Export/Scheduled Backups, and Trash/Restore |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `pnpm.cmd --dir "d:\Applications\tm-admin" run check:all` (`tsc --noEmit && eslint . && node scripts/check-client-boundary.mjs && node --test scripts/test-unit.mjs`) | 0 | `tsc` 0 errors, `eslint` 0 errors / 0 warnings, `check:boundary` 125 files / 0 violations, `test-unit` **17/17 passed** (`0 fail`, `0 skipped`) |
+
+### Limitations
+
+- **Not tested in live browser / Playwright**: SSE live DOM updates, Blob CSV downloads, Trash restore clicks, and responsive layout across 375/820/1440px viewports were verified statically (`tsc`, `eslint`, `check-client-boundary`), not rendered in a headless Chromium browser.
+- Next UI roadmap items: **Step UI 2** (Standardize `RowActions` on `ProvidersView`, `PurchasingView`, `RedirectsView` + server-side pagination UI controls across large tables) and **Step UI 3** (POS touch enhancements: Hold Order, split payment, 80mm thermal receipt print + Kanban view / Playwright regression suite).
 
 
 
@@ -824,3 +956,56 @@ An account with `role: 'customer'`/`'supplier'` and an empty `linkedEntityCode`,
 
 
 
+
+
+
+
+
+
+---
+
+## Entry 030 — 2026-12-07 — RowActions Audit & Server-Side Pagination UI Across 12 Admin Views (Step UI 2)
+
+### Work done
+
+| File | Change |
+|---|---|
+| `components/admin/views/*.tsx` (20 `<GridList>` views) | Audited `rowActions=` coverage across all 20 `<GridList>` views including `ProvidersView`, `PurchasingView`, and `RedirectsView` (`20/20` confirmed wired) |
+| `components/admin/useServerPaginatedResource.ts`, `components/tm-ui/ServerPaginationBar.tsx`, `components/tm-ui/Page.tsx`, `lib/i18n/messages.ts` | Built reusable debounced server-pagination hook (`page`, `limit`, `q`, filters, `sort`, `AbortController`), touch-friendly `ServerPaginationBar` using `AppSelect` (25/50/100 rows) + Prev/Next controls, revealed `ListFooter` across mobile/tablet breakpoints in `Page.tsx`, and added `vi`/`en` pagination strings (`pagShowingRange`, `pagPageOf`, `pagPerPage`, `pagPrev`, `pagNext`, `pagSyncing`) |
+| `components/admin/views/{OrdersView,ProductsView,CustomersView,FinanceView,AuditLogView,PostsView,InventoryView,NotificationsView,PurchasingView,QuotationsView,StaffView,MediaView}.tsx`, `components/admin/AdminWorkspace.tsx` | Wired `useServerPaginatedResource` + `ServerPaginationBar` + synced local state setter wrappers across all 12 paginated endpoints (`/api/orders`, `/api/products`, `/api/customers`, `/api/finance`, `/api/audit`, `/api/posts`, `/api/inventory/movements`, `/api/notifications`, `/api/purchasing`, `/api/quotations`, `/api/staff`, `/api/media`) and passed `dbConnected` to `AuditLogView` & `QuotationsView` in `AdminWorkspace.tsx` |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `pnpm.cmd --dir "d:\Applications\tm-admin" run check:all` (`tsc --noEmit && eslint . && node scripts/check-client-boundary.mjs && node --test scripts/test-unit.mjs`) | 0 | `tsc` 0 errors, `eslint` 0 errors / 0 warnings, `check:boundary` 127 files / 0 violations, `test-unit` **17/17 passed** (`0 fail`, `0 skipped`) |
+
+### Limitations
+
+- **Not tested in live browser / Playwright**: Debounced search roundtrips, page-size selector (`AppSelect`), Prev/Next paging under large datasets, and responsive mobile footer layout at 375/820/1440px were verified statically (`tsc`, `eslint`, `check-client-boundary`), not rendered in a live Chromium browser against MongoDB.
+- Next UI roadmap item: **Step UI 3** (POS touch enhancements: barcode/camera scan, Hold Order, split payment, 80mm thermal receipt print + Kanban/Saved Views + Playwright visual/functional regression suite).
+---
+
+## Entry 031 — 2026-12-07 — POS Touch Upgrades, Kanban & Saved Views, Hydration Fixes & Chromium E2E Suite (Step UI 3)
+
+### Work done
+
+| File | Change |
+|---|---|
+| `lib/i18n/messages.ts`, `lib/printDocument.ts` | Added bilingual (`vi`/`en`) keys for SKU/camera barcode scan, Hold Orders, Split Payment, 80mm thermal printing, Kanban columns, and Saved Views presets; implemented `buildThermalReceipt80mmHtml` (`72mm` printable width on `@page { size: 80mm auto }`) for hidden-iframe printing via `printHtmlDocument` |
+| `lib/useLocalStorageState.ts`, `components/admin/views/PosView.tsx` | Added `useSyncExternalStore`-backed `useLocalStorageJson` helper (zero SSR hydration mismatch); upgraded `PosView` with quick SKU/barcode scan + Enter lookup, `BarcodeDetector` camera scanner modal, persistent **Hold Order** tabs (up to 10 carts, swap-on-resume), **Split Payment** (Cash + Transfer + Card allocation with fill-remainder helper and multi-tender `POST /api/finance` income vouchers), and 80mm thermal receipt print preview |
+| `components/tm-ui/{types.ts,ViewModeToggle.tsx,Page.tsx,KanbanBoard.tsx,SavedViewsBar.tsx,index.ts}` | Extended `ViewMode` with `'kanban'`, added `allowKanban` toggle in `Page`/`ViewModeToggle`, built generic drag-and-drop + touch-menu `KanbanBoard`, and built `SavedViewsBar` (`localStorage` persisted presets via `useLocalStorageJson` + `ResponsiveModal` save flow) |
+| `components/admin/views/{OrdersView,QuotationsView,PostsView}.tsx`, `components/admin/AdminWorkspace.tsx` | Wired `KanbanBoard` + `SavedViewsBar` into Orders, Quotations (including conversion guard modal), and Posts; set `ssr: false` on authenticated lazy-loaded `AdminWorkspace` dynamic views to eliminate React 19 `Suspense` + Radix `useId()` hydration mismatches |
+| `scripts/test-ui-e2e.mjs`, `package.json` | Added `test:ui` zero-dependency real Chromium CDP E2E & responsive visual regression suite covering UI login, 1440/820/375px zero-overflow layout, POS product/hold/split flows, Orders/Quotations/Posts Kanban views, Saved Views persistence across reload, and zero browser runtime/hydration errors |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `node --test "D:\Applications\tm-admin\scripts\test-ui-e2e.mjs"` | 0 | **1/1 passed** (`0 fail`, `0 skipped`, `50.15s`) against real headless Chrome + live Next.js dev server (`1440x900`, `820x1180`, `375x812`) |
+| `pnpm.cmd --dir "d:\Applications\tm-admin" run check:all` (`tsc --noEmit && eslint . && node scripts/check-client-boundary.mjs && node --test scripts/test-unit.mjs`) | 0 | `tsc` 0 errors, `eslint` 0 errors / 0 warnings, `check:boundary` 130 files / 0 violations, `test-unit` **17/17 passed** (`0 fail`, `0 skipped`) |
+
+### Limitations
+
+- **Not tested against live physical hardware**: USB HID barcode scanner auto-enter works via the SKU form submit and camera barcode detection uses Web `BarcodeDetector`, whereas live camera frame decoding with a physical webcam and physical ESC/POS 80mm thermal printer paper output were not exercised in headless Chromium.
+- **UI Roadmap (Steps UI 1–3) & Server Roadmap (Steps 6A–10)** are now complete and verified.

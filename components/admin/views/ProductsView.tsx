@@ -1,7 +1,7 @@
 'use client';
 
 import { apiFetch } from '@/lib/apiClient';
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import {
   ArrowUpDown,
@@ -27,8 +27,10 @@ import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
 import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
+import { ServerPaginationBar } from '@/components/tm-ui/ServerPaginationBar';
 import { StatusBadge } from '@/components/tm-ui/StatusBadge';
 import type { EditorEngine, GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
+import { useServerPaginatedResource } from '../useServerPaginatedResource';
 import {
   formatVnd,
   type CategoryItem,
@@ -71,7 +73,7 @@ interface ProductsViewProps {
 
 export function ProductsView({
   products,
-  setProducts,
+  setProducts: setParentProducts,
   categories,
   defaultEditor,
   allowEditorSwitch,
@@ -180,7 +182,29 @@ export function ProductsView({
     setStockTarget(null);
   };
 
+  const productFilters = useMemo(() => ({ status: statusFilter }), [statusFilter]);
+  const paginatedProducts = useServerPaginatedResource<ProductItem>({
+    endpoint: '/api/products',
+    enabled: dbConnected,
+    fallbackItems: products,
+    defaultLimit: 50,
+    query: search,
+    filters: productFilters,
+    sortKey,
+    sortDir,
+  });
+
+  const { setItems: setPaginatedProductItems } = paginatedProducts;
+  const setProducts: React.Dispatch<React.SetStateAction<ProductItem[]>> = useCallback(
+    (updater) => {
+      setParentProducts(updater);
+      setPaginatedProductItems(updater);
+    },
+    [setParentProducts, setPaginatedProductItems]
+  );
+
   const filtered = useMemo(() => {
+    if (dbConnected) return paginatedProducts.items;
     const q = search.trim().toLowerCase();
     const list = products.filter((p) => {
       if (statusFilter !== 'all' && p.status !== statusFilter) return false;
@@ -197,7 +221,7 @@ export function ProductsView({
       if (sortKey === 'stock') return (a.stock - b.stock) * dir;
       return a.updatedAt.localeCompare(b.updatedAt) * dir;
     });
-  }, [products, search, statusFilter, sortKey, sortDir]);
+  }, [dbConnected, paginatedProducts.items, products, search, statusFilter, sortKey, sortDir]);
 
   const handleSort = (key: string) => {
     if (sortKey === key) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
@@ -525,9 +549,21 @@ export function ProductsView({
       }
       footerLeft={
         <span className="font-mono tabular-nums">
-          {filtered.length} / {products.length} {t('recordsCount')}
+          {paginatedProducts.total} {t('recordsCount')}
         </span>
       }
+      footerRight={
+        <ServerPaginationBar
+          page={paginatedProducts.page}
+          limit={paginatedProducts.limit}
+          total={paginatedProducts.total}
+          totalPages={paginatedProducts.totalPages}
+          loading={paginatedProducts.loading}
+          onPageChange={paginatedProducts.setPage}
+          onLimitChange={paginatedProducts.setLimit}
+        />
+      }
+      loading={paginatedProducts.loading}
     >
       {selectedIds.length > 0 && (
         <div className="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-indigo-500/30 bg-indigo-500/[0.06] px-3 py-2 text-xs dark:bg-indigo-500/[0.1]">
@@ -619,6 +655,7 @@ export function ProductsView({
         items={filtered}
         columns={columns}
         viewMode={viewMode}
+        loading={paginatedProducts.loading && filtered.length === 0}
         selectable
         selectedIds={selectedIds}
         onSelectionChange={setSelectedIds}

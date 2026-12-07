@@ -1,6 +1,16 @@
 import 'server-only';
 import type { Connection } from 'mongoose';
 import { hasModuleAction } from '@/lib/adminRbac';
+import {
+  ensureCacheInvalidationListener,
+  publishCacheInvalidation,
+} from '@/server/cache/cacheInvalidation';
+import {
+  isRedisConfigured,
+  redisDel,
+  redisGet,
+  redisSet,
+} from '@/server/cache/redisClient';
 import { getMongoConnection } from '@/server/db/mongodb';
 import {
   ALL_ROLE_ACTIONS,
@@ -46,6 +56,7 @@ interface RoleCacheEntry {
 }
 
 const RBAC_CACHE_TTL_MS = 15_000;
+const RBAC_REDIS_KEY = 'tm:rbac:roles:v1';
 
 declare global {
   var __tmRbacRoleCache: RoleCacheEntry | undefined;
@@ -53,6 +64,10 @@ declare global {
 
 export function invalidateRbacCache(): void {
   global.__tmRbacRoleCache = undefined;
+  if (isRedisConfigured()) {
+    void redisDel(RBAC_REDIS_KEY);
+    publishCacheInvalidation('rbac');
+  }
 }
 
 async function getDbRoleMatrixCache(conn?: Connection | null): Promise<RoleCacheEntry | null> {
@@ -60,6 +75,31 @@ async function getDbRoleMatrixCache(conn?: Connection | null): Promise<RoleCache
   const cached = global.__tmRbacRoleCache;
   if (cached && cached.expiresAt > now) {
     return cached;
+  }
+
+  ensureCacheInvalidationListener();
+
+  if (isRedisConfigured()) {
+    const rawRedis = await redisGet(RBAC_REDIS_KEY);
+    if (rawRedis) {
+      try {
+        const parsed = JSON.parse(rawRedis) as {
+          byCode: Array<[string, PermissionMatrix]>;
+          knownCodes: string[];
+        };
+        if (Array.isArray(parsed.byCode) && Array.isArray(parsed.knownCodes)) {
+          const entry: RoleCacheEntry = {
+            byCode: new Map(parsed.byCode),
+            knownCodes: new Set(parsed.knownCodes),
+            expiresAt: now + RBAC_CACHE_TTL_MS,
+          };
+          global.__tmRbacRoleCache = entry;
+          return entry;
+        }
+      } catch {
+        // Ignore malformed Redis cache entry and rebuild from MongoDB
+      }
+    }
   }
 
   const activeConn = conn ?? (await getMongoConnection());
@@ -89,6 +129,15 @@ async function getDbRoleMatrixCache(conn?: Connection | null): Promise<RoleCache
       expiresAt: now + RBAC_CACHE_TTL_MS,
     };
     global.__tmRbacRoleCache = entry;
+
+    if (isRedisConfigured()) {
+      const payload = JSON.stringify({
+        byCode: Array.from(byCode.entries()),
+        knownCodes: Array.from(knownCodes.values()),
+      });
+      void redisSet(RBAC_REDIS_KEY, payload, RBAC_CACHE_TTL_MS);
+    }
+
     return entry;
   } catch {
     return null;

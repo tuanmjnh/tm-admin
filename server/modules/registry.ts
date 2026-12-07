@@ -9,6 +9,16 @@ import {
   type RegistryModuleKey,
 } from '@/lib/moduleRegistry';
 import { resolveTenantCode } from '@/lib/tenantBranding.server';
+import {
+  ensureCacheInvalidationListener,
+  publishCacheInvalidation,
+} from '@/server/cache/cacheInvalidation';
+import {
+  isRedisConfigured,
+  redisDel,
+  redisGet,
+  redisSet,
+} from '@/server/cache/redisClient';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { getAuditLogModel } from '@/server/models/AuditLog';
 import { getModuleSettingModel } from '@/server/models/ModuleSetting';
@@ -20,6 +30,7 @@ interface TenantModuleCacheEntry {
 }
 
 const MODULE_CACHE_TTL_MS = 15_000;
+const MODULE_REDIS_KEY_PREFIX = 'tm:modules:v1:';
 
 declare global {
   var __tmModuleRegistryCache: Map<string, TenantModuleCacheEntry> | undefined;
@@ -39,10 +50,26 @@ export function getActiveTenantCode(rawTenantCode?: string): string {
 export function invalidateModuleRegistryCache(tenantCode?: string): void {
   const store = getCacheStore();
   if (tenantCode) {
-    store.delete(getActiveTenantCode(tenantCode));
+    const resolved = getActiveTenantCode(tenantCode);
+    store.delete(resolved);
+    if (isRedisConfigured()) {
+      void redisDel(`${MODULE_REDIS_KEY_PREFIX}${resolved}`);
+      publishCacheInvalidation('modules', resolved);
+    }
     return;
   }
+  const keysToDelete = Array.from(
+    new Set([
+      ...Array.from(store.keys()),
+      getActiveTenantCode(),
+      'default',
+    ])
+  ).map((code) => `${MODULE_REDIS_KEY_PREFIX}${code}`);
   store.clear();
+  if (isRedisConfigured()) {
+    void redisDel(...keysToDelete);
+    publishCacheInvalidation('modules');
+  }
 }
 
 async function loadTenantModuleCacheEntry(
@@ -55,6 +82,32 @@ async function loadTenantModuleCacheEntry(
   const cached = store.get(tenantCode);
   if (cached && cached.expiresAt > now) {
     return { tenantCode, entry: cached };
+  }
+
+  ensureCacheInvalidationListener();
+
+  const redisKey = `${MODULE_REDIS_KEY_PREFIX}${tenantCode}`;
+  if (isRedisConfigured()) {
+    const rawRedis = await redisGet(redisKey);
+    if (rawRedis) {
+      try {
+        const parsed = JSON.parse(rawRedis) as {
+          enabledMap: Record<RegistryModuleKey, boolean>;
+          metaByKey: Array<[string, { updatedBy: string; updatedAt: string | null }]>;
+        };
+        if (parsed.enabledMap && Array.isArray(parsed.metaByKey)) {
+          const entry: TenantModuleCacheEntry = {
+            enabledMap: parsed.enabledMap,
+            metaByKey: new Map(parsed.metaByKey),
+            expiresAt: now + MODULE_CACHE_TTL_MS,
+          };
+          store.set(tenantCode, entry);
+          return { tenantCode, entry };
+        }
+      } catch {
+        // Ignore malformed Redis module entry and reload from MongoDB
+      }
+    }
   }
 
   const enabledMap = buildDefaultEnabledModuleMap();
@@ -87,6 +140,15 @@ async function loadTenantModuleCacheEntry(
       expiresAt: now + MODULE_CACHE_TTL_MS,
     };
     store.set(tenantCode, entry);
+
+    if (isRedisConfigured()) {
+      const payload = JSON.stringify({
+        enabledMap,
+        metaByKey: Array.from(metaByKey.entries()),
+      });
+      void redisSet(redisKey, payload, MODULE_CACHE_TTL_MS);
+    }
+
     return { tenantCode, entry };
   } catch {
     return {

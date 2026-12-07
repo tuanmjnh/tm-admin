@@ -1,5 +1,9 @@
 import 'server-only';
 import { NextResponse, type NextRequest } from 'next/server';
+import {
+  isRedisConfigured,
+  redisSlidingWindowLimit,
+} from '@/server/cache/redisClient';
 
 interface BucketEntry {
   timestamps: number[];
@@ -84,6 +88,51 @@ export function enforceRateLimit(
   requestId?: string
 ): NextResponse | null {
   const rl = checkRateLimit(req, bucket, maxRequests, windowMs);
+  if (rl.allowed) return null;
+
+  const headers: Record<string, string> = {
+    'Retry-After': String(rl.retryAfterSec),
+    'Cache-Control': 'no-store',
+  };
+  if (requestId) {
+    headers['X-Request-Id'] = requestId;
+  }
+
+  return NextResponse.json(
+    { error: 'Too many requests. Please slow down.' },
+    { status: 429, headers }
+  );
+}
+
+/**
+ * Multi-instance sliding-window rate limiter backed by Redis Lua when `REDIS_URL`
+ * is configured, automatically falling back to per-process memory when unconfigured
+ * or when Redis is temporarily unreachable.
+ */
+export async function checkRateLimitAsync(
+  req: NextRequest,
+  bucket: string,
+  maxRequests: number,
+  windowMs: number
+): Promise<RateLimitResult> {
+  if (isRedisConfigured()) {
+    const key = `tm:rl:${bucket}:${getClientIp(req)}`;
+    const redisRes = await redisSlidingWindowLimit(key, maxRequests, windowMs);
+    if (redisRes) {
+      return redisRes;
+    }
+  }
+  return checkRateLimit(req, bucket, maxRequests, windowMs);
+}
+
+export async function enforceRateLimitAsync(
+  req: NextRequest,
+  bucket: string,
+  maxRequests: number,
+  windowMs: number,
+  requestId?: string
+): Promise<NextResponse | null> {
+  const rl = await checkRateLimitAsync(req, bucket, maxRequests, windowMs);
   if (rl.allowed) return null;
 
   const headers: Record<string, string> = {

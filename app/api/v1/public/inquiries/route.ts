@@ -4,11 +4,12 @@ import {
   type PublicCreateInquiryResponse,
 } from '@tuanmjnh/tm-admin-contracts/public/v1';
 import { getMongoConnection } from '@/server/db/mongodb';
+import { emitRealtimeEvent } from '@/server/events/realtimeBus';
 import { getInquiryModel } from '@/server/models/Inquiry';
-import { getNotificationModel } from '@/server/models/Notification';
 import { getSystemConfigModel } from '@/server/models/SystemConfig';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
-import { checkRateLimit } from '@/server/security/rateLimit';
+import { checkRateLimitAsync } from '@/server/security/rateLimit';
+import { pushAdminNotification } from '@/server/services/notificationService';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -29,7 +30,7 @@ export async function POST(req: NextRequest) {
   const requestId = getRequestId(req);
   const baseHeaders = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
 
-  const rl = checkRateLimit(req, 'public:inquiries', 8, 5 * 60 * 1000);
+  const rl = await checkRateLimitAsync(req, 'public:inquiries', 8, 5 * 60 * 1000);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: 'Too many submissions. Please wait a few minutes.' },
@@ -85,26 +86,36 @@ export async function POST(req: NextRequest) {
       ticketCode,
     });
 
-    // Also push an unread admin notification for immediate team visibility
-    try {
-      const Notification = getNotificationModel(conn);
-      await Notification.create({
-        title: `[${ticketCode}] ${parsed.data.subject}`,
-        message: `${parsed.data.customerName}${parsed.data.company ? ` (${parsed.data.company})` : ''} — ${parsed.data.phone || parsed.data.email}`,
-        category: parsed.data.type === 'wholesale' ? 'order' : 'system',
-        severity: parsed.data.type === 'wholesale' ? 'warning' : 'info',
-        read: false,
-        actor: 'Website',
-      });
-    } catch {
-      // Non-blocking notification insert
-    }
+    const createdAtIso = created.createdAt
+      ? new Date(created.createdAt).toISOString()
+      : new Date().toISOString();
+
+    // Push unread admin notification + emit realtime SSE events for immediate team visibility
+    await pushAdminNotification(conn, {
+      title: `[${ticketCode}] ${parsed.data.subject}`,
+      message: `${parsed.data.customerName}${parsed.data.company ? ` (${parsed.data.company})` : ''} — ${parsed.data.phone || parsed.data.email}`,
+      category: parsed.data.type === 'wholesale' ? 'order' : 'system',
+      severity: parsed.data.type === 'wholesale' ? 'warning' : 'info',
+      actor: 'Website',
+    });
+
+    emitRealtimeEvent({
+      type: 'inquiry.created',
+      payload: {
+        ticketCode: created.ticketCode,
+        type: created.type,
+        customerName: created.customerName,
+        subject: created.subject,
+        source: 'website',
+        createdAt: createdAtIso,
+      },
+    });
 
     const payload: PublicCreateInquiryResponse = {
       ok: true,
       ticketCode: created.ticketCode,
       status: 'new',
-      createdAt: created.createdAt ? new Date(created.createdAt).toISOString() : new Date().toISOString(),
+      createdAt: createdAtIso,
     };
 
     return NextResponse.json(payload, { status: 201, headers: baseHeaders });

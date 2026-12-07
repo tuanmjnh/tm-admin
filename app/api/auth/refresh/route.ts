@@ -13,7 +13,7 @@ import { getMongoConnection } from '@/server/db/mongodb';
 import { getAccountModel, type AccountDoc } from '@/server/models/Account';
 import { getRequestId, logServerEvent, recordAuthMetric } from '@/server/observability/logger';
 import { getHomeRouteForRole, resolveUserPermissions } from '@/server/policies/permissions';
-import { checkRateLimit } from '@/server/security/rateLimit';
+import { checkRateLimitAsync } from '@/server/security/rateLimit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -34,7 +34,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const rl = checkRateLimit(req, 'auth:refresh', 20, 5 * 60 * 1000);
+  const rl = await checkRateLimitAsync(req, 'auth:refresh', 20, 5 * 60 * 1000);
   if (!rl.allowed) {
     recordAuthMetric('refresh_failed');
     logServerEvent('warn', 'auth.refresh.rate_limited', requestId, {

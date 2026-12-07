@@ -113,6 +113,11 @@ import {
   type WarehouseItem,
 } from './types';
 import type { CommandItem } from './CommandPalette';
+import {
+  useAdminRealtimeEvents,
+  type RealtimeStockOutPayload,
+  type RealtimeStockUpdatedPayload,
+} from './useAdminRealtimeEvents';
 import type { CompanyFormData } from './views/SettingsView';
 import type { ContentPost } from './views/PostsView';
 import { Button } from '@/components/ui/button';
@@ -146,87 +151,108 @@ const AdminNotificationsSlideover = dynamic(
 );
 
 const DashboardView = dynamic(() => import('./views/DashboardView').then((m) => m.DashboardView), {
+  ssr: false,
   loading: loadingView,
 });
 const LanguagesView = dynamic(() => import('./views/LanguagesView').then((m) => m.LanguagesView), {
+  ssr: false,
   loading: loadingView,
 });
 
 const AuditLogView = dynamic(() => import('./views/AuditLogView').then((m) => m.AuditLogView), {
+  ssr: false,
   loading: loadingView,
 });
 const CategoriesView = dynamic(
   () => import('./views/CategoriesView').then((m) => m.CategoriesView),
-  { loading: loadingView }
+  { ssr: false, loading: loadingView }
 );
 const CustomersView = dynamic(() => import('./views/CustomersView').then((m) => m.CustomersView), {
+  ssr: false,
   loading: loadingView,
 });
 const FinanceView = dynamic(() => import('./views/FinanceView').then((m) => m.FinanceView), {
+  ssr: false,
   loading: loadingView,
 });
 const InquiriesView = dynamic(() => import('./views/InquiriesView').then((m) => m.InquiriesView), {
+  ssr: false,
   loading: loadingView,
 });
 const InventoryView = dynamic(() => import('./views/InventoryView').then((m) => m.InventoryView), {
+  ssr: false,
   loading: loadingView,
 });
 const MediaView = dynamic(() => import('./views/MediaView').then((m) => m.MediaView), {
+  ssr: false,
   loading: loadingView,
 });
 const MenusView = dynamic(() => import('./views/MenusView').then((m) => m.MenusView), {
+  ssr: false,
   loading: loadingView,
 });
 const NotificationsView = dynamic(
   () => import('./views/NotificationsView').then((m) => m.NotificationsView),
-  { loading: loadingView }
+  { ssr: false, loading: loadingView }
 );
 const OrdersView = dynamic(() => import('./views/OrdersView').then((m) => m.OrdersView), {
+  ssr: false,
   loading: loadingView,
 });
 const PagesView = dynamic(() => import('./views/PagesView').then((m) => m.PagesView), {
+  ssr: false,
   loading: loadingView,
 });
 const PosView = dynamic(() => import('./views/PosView').then((m) => m.PosView), {
+  ssr: false,
   loading: loadingView,
 });
 const PostsView = dynamic(() => import('./views/PostsView').then((m) => m.PostsView), {
+  ssr: false,
   loading: loadingView,
 });
 const ProductsView = dynamic(() => import('./views/ProductsView').then((m) => m.ProductsView), {
+  ssr: false,
   loading: loadingView,
 });
 const PromotionsView = dynamic(
   () => import('./views/PromotionsView').then((m) => m.PromotionsView),
-  { loading: loadingView }
+  { ssr: false, loading: loadingView }
 );
 const PurchasingView = dynamic(
   () => import('./views/PurchasingView').then((m) => m.PurchasingView),
-  { loading: loadingView }
+  { ssr: false, loading: loadingView }
 );
 const QuotationsView = dynamic(
   () => import('./views/QuotationsView').then((m) => m.QuotationsView),
-  { loading: loadingView }
+  { ssr: false, loading: loadingView }
 );
 const RedirectsView = dynamic(() => import('./views/RedirectsView').then((m) => m.RedirectsView), {
+  ssr: false,
   loading: loadingView,
 });
 const ReportsView = dynamic(() => import('./views/ReportsView').then((m) => m.ReportsView), {
+  ssr: false,
   loading: loadingView,
 });
 const RolesView = dynamic(() => import('./views/RolesView').then((m) => m.RolesView), {
+  ssr: false,
   loading: loadingView,
 });
 const SettingsView = dynamic(() => import('./views/SettingsView').then((m) => m.SettingsView), {
+  ssr: false,
   loading: loadingView,
 });
 const ProvidersView = dynamic(() => import('./views/ProvidersView').then((m) => m.ProvidersView), {
+  ssr: false,
   loading: loadingView,
 });
 const ShippingView = dynamic(() => import('./views/ShippingView').then((m) => m.ShippingView), {
+  ssr: false,
   loading: loadingView,
 });
 const StaffView = dynamic(() => import('./views/StaffView').then((m) => m.StaffView), {
+  ssr: false,
   loading: loadingView,
 });
 
@@ -782,6 +808,54 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
       }
     };
   }, []);
+
+  // Realtime SSE stream: syncs notifications, POS/catalog stock balances, orders, inquiries, and background job progress
+  const sseState = useAdminRealtimeEvents({
+    enabled: !authLoading && !requiresWorkspaceSignIn && isAuthSignedIn,
+    onNotificationCreated: useCallback((incoming: NotificationItem) => {
+      setNotifications((prev) => {
+        if (prev.some((n) => n.id === incoming.id)) return prev;
+        return [incoming, ...prev];
+      });
+    }, []),
+    onNotificationsReadAll: useCallback(() => {
+      setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    }, []),
+    onStockUpdated: useCallback((payload: RealtimeStockUpdatedPayload) => {
+      setProducts((prev) =>
+        prev.map((prod) => {
+          const matched =
+            (payload.productId && prod.id === payload.productId) ||
+            (payload.sku && prod.sku === payload.sku);
+          if (!matched) return prod;
+          const nextStock = Math.max(0, Number(payload.balanceAfter) || 0);
+          const nextStatus =
+            nextStock === 0 && prod.status === 'active'
+              ? 'out_of_stock'
+              : nextStock > 0 && prod.status === 'out_of_stock'
+                ? 'active'
+                : prod.status;
+          return { ...prod, stock: nextStock, status: nextStatus };
+        })
+      );
+    }, []),
+    onStockOutOfStock: useCallback(
+      (payload: RealtimeStockOutPayload) => {
+        showToast(t('sseStockOutAlert').replace('{name}', payload.productName));
+      },
+      [showToast, t]
+    ),
+    onOrderEvent: useCallback(() => {
+      if (loadedEndpointsRef.current.has('/api/orders')) {
+        void fetchEndpoints(['/api/orders'], { force: true });
+      }
+    }, [fetchEndpoints]),
+    onInquiryCreated: useCallback(() => {
+      if (loadedEndpointsRef.current.has('/api/inquiries')) {
+        void fetchEndpoints(['/api/inquiries'], { force: true });
+      }
+    }, [fetchEndpoints]),
+  });
 
   const recordAudit = useCallback(
     (
@@ -1608,16 +1682,28 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
               variant="outline"
               size="icon"
               onClick={() => setNotiSlideoverOpen(true)}
+              title={
+                sseState === 'connected'
+                  ? `${t('navNotifications')} · ${t('sseLiveBadge')}`
+                  : sseState === 'reconnecting'
+                    ? `${t('navNotifications')} · ${t('sseReconnectingBadge')}`
+                    : t('navNotifications')
+              }
               aria-label={t('navNotifications')}
               className="relative"
             >
               <Bell />
-              {unreadNotificationsCount > 0 && (
+              {unreadNotificationsCount > 0 ? (
                 <span
                   aria-hidden="true"
                   className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-indigo-600 ring-2 ring-white dark:bg-indigo-400 dark:ring-[#0e1117]"
                 />
-              )}
+              ) : sseState === 'connected' ? (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#0e1117]"
+                />
+              ) : null}
             </Button>
 
             {/* Quick Settings & Appearance Slideover Trigger (with connection status dot) */}
@@ -1814,6 +1900,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
             products={products}
             setProducts={setProducts}
             setOrders={setOrders}
+            dbConnected={dbConnected}
             showToast={showToast}
           />
         )}
@@ -1956,7 +2043,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
 
         {/* TAB: ACTIVITY & AUDIT LOG */}
         {activeTab === 'audit' && (
-          <AuditLogView logs={auditLogs} showToast={showToast} />
+          <AuditLogView logs={auditLogs} dbConnected={dbConnected} showToast={showToast} />
         )}
 
         {/* TAB: ROLES & PERMISSIONS */}

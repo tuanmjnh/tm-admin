@@ -1,0 +1,208 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { apiFetch } from '@/lib/apiClient';
+
+export interface ServerPaginatedOptions<T> {
+  endpoint: string;
+  enabled: boolean;
+  fallbackItems: T[];
+  defaultLimit?: number;
+  query?: string;
+  filters?: Record<string, string | number | boolean | undefined | null>;
+  sortKey?: string;
+  sortDir?: 'asc' | 'desc';
+}
+
+export interface ServerPaginatedState<T> {
+  items: T[];
+  setItems: React.Dispatch<React.SetStateAction<T[]>>;
+  page: number;
+  setPage: (next: number) => void;
+  limit: number;
+  setLimit: (next: number) => void;
+  total: number;
+  totalPages: number;
+  hasMore: boolean;
+  loading: boolean;
+  refresh: () => void;
+}
+
+/**
+ * Reusable client hook connecting GridList/Table views to the standardized
+ * server-side paginated GET endpoints (`page`, `limit`, `q`, `sort`, `order`, plus filters).
+ * Automatically falls back to `fallbackItems` when database mode is disabled.
+ */
+export function useServerPaginatedResource<T>({
+  endpoint,
+  enabled,
+  fallbackItems,
+  defaultLimit = 50,
+  query = '',
+  filters,
+  sortKey,
+  sortDir = 'desc',
+}: ServerPaginatedOptions<T>): ServerPaginatedState<T> {
+  const [serverItems, setServerItems] = useState<T[] | null>(null);
+  const [debouncedQuery, setDebouncedQuery] = useState(query);
+  const [limitState, setLimitState] = useState(defaultLimit);
+  const [total, setTotal] = useState(fallbackItems.length);
+  const [totalPages, setTotalPages] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const fallbackRef = useRef(fallbackItems);
+  useEffect(() => {
+    fallbackRef.current = fallbackItems;
+  }, [fallbackItems]);
+
+  const filterKey = useMemo(() => {
+    if (!filters) return '';
+    const entries = Object.entries(filters)
+      .filter(([, v]) => v !== undefined && v !== null && v !== '' && v !== 'all')
+      .sort(([a], [b]) => a.localeCompare(b));
+    return JSON.stringify(entries);
+  }, [filters]);
+
+  const criteriaSig = `${debouncedQuery.trim()}|${filterKey}|${sortKey ?? ''}|${sortDir}|${limitState}`;
+  const [pageState, setPageState] = useState<{ page: number; sig: string }>({
+    page: 1,
+    sig: criteriaSig,
+  });
+
+  const activePage = pageState.sig === criteriaSig ? pageState.page : 1;
+
+  // Debounce text search before hitting server
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(query);
+    }, 260);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+
+  const setPage = useCallback(
+    (next: number) => {
+      setPageState({ page: Math.max(1, next), sig: criteriaSig });
+    },
+    [criteriaSig]
+  );
+
+  const setLimit = useCallback(
+    (next: number) => {
+      const nextLimit = Math.max(10, next);
+      const nextSig = `${debouncedQuery.trim()}|${filterKey}|${sortKey ?? ''}|${sortDir}|${nextLimit}`;
+      setLimitState(nextLimit);
+      setPageState({ page: 1, sig: nextSig });
+    },
+    [debouncedQuery, filterKey, sortKey, sortDir]
+  );
+
+  const refresh = useCallback(() => {
+    setReloadNonce((n) => n + 1);
+  }, []);
+
+  useEffect(() => {
+    if (!enabled) {
+      return;
+    }
+
+    const controller = new AbortController();
+    const params = new URLSearchParams({
+      page: String(activePage),
+      limit: String(limitState),
+    });
+    const trimmedQ = debouncedQuery.trim();
+    if (trimmedQ) params.set('q', trimmedQ);
+    if (sortKey) {
+      params.set('sort', sortKey);
+      params.set('order', sortDir);
+    }
+    if (filterKey) {
+      try {
+        const parsed = JSON.parse(filterKey) as Array<[string, string | number | boolean]>;
+        for (const [k, v] of parsed) {
+          params.set(k, String(v));
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    let cancelled = false;
+    async function fetchPage() {
+      setLoading(true);
+      try {
+        const res = await apiFetch(`${endpoint}?${params.toString()}`, {
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as Record<string, unknown> | null;
+        if (cancelled || !data) return;
+        if (data.connected && Array.isArray(data.items)) {
+          setServerItems(data.items as T[]);
+          const nextTotal = Number(data.total);
+          const nextTotalPages = Number(data.totalPages);
+          setTotal(Number.isFinite(nextTotal) ? nextTotal : data.items.length);
+          setTotalPages(
+            Number.isFinite(nextTotalPages) && nextTotalPages >= 1 ? nextTotalPages : 1
+          );
+          setHasMore(Boolean(data.hasMore));
+        }
+      } catch {
+        // Keep current items cleanly on abort/transient error
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+    void fetchPage();
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [
+    enabled,
+    endpoint,
+    activePage,
+    limitState,
+    debouncedQuery,
+    filterKey,
+    sortKey,
+    sortDir,
+    reloadNonce,
+  ]);
+
+  const setItems: React.Dispatch<React.SetStateAction<T[]>> = useCallback(
+    (updater) => {
+      setServerItems((prev) => {
+        const base = prev ?? fallbackRef.current;
+        return typeof updater === 'function'
+          ? (updater as (curr: T[]) => T[])(base)
+          : updater;
+      });
+    },
+    []
+  );
+
+  const hasServerData = enabled && serverItems !== null;
+  const items = hasServerData ? serverItems : fallbackItems;
+  const effectiveTotal = hasServerData ? total : fallbackItems.length;
+  const effectiveTotalPages = hasServerData
+    ? totalPages
+    : Math.max(1, Math.ceil(fallbackItems.length / limitState));
+
+  return {
+    items,
+    setItems,
+    page: activePage,
+    setPage,
+    limit: limitState,
+    setLimit,
+    total: effectiveTotal,
+    totalPages: effectiveTotalPages,
+    hasMore: hasServerData ? hasMore : activePage < effectiveTotalPages,
+    loading: enabled ? loading : false,
+    refresh,
+  };
+}

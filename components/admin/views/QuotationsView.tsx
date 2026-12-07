@@ -1,7 +1,7 @@
 'use client';
 
 import { apiFetch } from '@/lib/apiClient';
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   ArrowRightCircle,
   ChevronDown,
@@ -18,11 +18,15 @@ import {
 import { cn } from '@/lib/utils';
 import { downloadCsv, downloadJson } from '@/lib/csvExport';
 import { resolveLocalized } from '@/lib/i18n/messages';
+import { useServerPaginatedResource } from '@/components/admin/useServerPaginatedResource';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { GridList } from '@/components/tm-ui/GridList';
+import { KanbanBoard, type KanbanColumnDef } from '@/components/tm-ui/KanbanBoard';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
+import { SavedViewsBar } from '@/components/tm-ui/SavedViewsBar';
+import { ServerPaginationBar } from '@/components/tm-ui/ServerPaginationBar';
 import {
   PrintableDocumentModal,
   type PrintableDocumentData,
@@ -51,6 +55,7 @@ interface QuotationsViewProps {
   products: ProductItem[];
   setProducts: React.Dispatch<React.SetStateAction<ProductItem[]>>;
   setOrders: React.Dispatch<React.SetStateAction<OrderItem[]>>;
+  dbConnected?: boolean;
   showToast: (msg: string) => void;
 }
 
@@ -73,11 +78,12 @@ function computeDefaultValidUntil(daysAhead = 14): string {
 
 export function QuotationsView({
   quotations,
-  setQuotations,
+  setQuotations: setParentQuotations,
   customers,
   products,
   setProducts,
   setOrders,
+  dbConnected = false,
   showToast,
 }: QuotationsViewProps) {
   const { locale, t, defaultContentLocale } = useI18n();
@@ -86,6 +92,31 @@ export function QuotationsView({
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [detailItem, setDetailItem] = useState<QuotationItem | null>(null);
   const [printTarget, setPrintTarget] = useState<QuotationItem | null>(null);
+
+  const quotationFilters = useMemo(
+    () => ({
+      status: statusFilter !== 'all' ? statusFilter : undefined,
+    }),
+    [statusFilter]
+  );
+
+  const paginatedQuotations = useServerPaginatedResource<QuotationItem>({
+    endpoint: '/api/quotations',
+    enabled: dbConnected,
+    fallbackItems: quotations,
+    query: search,
+    filters: quotationFilters,
+    defaultLimit: 50,
+  });
+
+  const setPaginatedQuotationItems = paginatedQuotations.setItems;
+  const setQuotations = useCallback<React.Dispatch<React.SetStateAction<QuotationItem[]>>>(
+    (updater) => {
+      setParentQuotations(updater);
+      setPaginatedQuotationItems(updater);
+    },
+    [setParentQuotations, setPaginatedQuotationItems]
+  );
 
   // Create / Edit modal state
   const [formOpen, setFormOpen] = useState(false);
@@ -111,6 +142,7 @@ export function QuotationsView({
   const [deleteTarget, setDeleteTarget] = useState<QuotationItem | null>(null);
   const [convertTarget, setConvertTarget] = useState<QuotationItem | null>(null);
   const [converting, setConverting] = useState(false);
+  const [kanbanMovingId, setKanbanMovingId] = useState<string | null>(null);
 
   const statusMeta: Record<QuotationStatus, { label: string; tone: StatusBadgeTone }> = {
     draft: { label: t('quotationStatusDraft'), tone: 'neutral' },
@@ -300,6 +332,40 @@ export function QuotationsView({
     }
   };
 
+  const handleKanbanStatusMove = async (item: QuotationItem, targetStatus: QuotationStatus) => {
+    if (item.status === 'converted' || item.status === targetStatus) return;
+    if (targetStatus === 'converted') {
+      if (canConvert(item)) setConvertTarget(item);
+      return;
+    }
+    setKanbanMovingId(item.id);
+    if (dbConnected) {
+      try {
+        const res = await apiFetch(`/api/quotations/${encodeURIComponent(item.id)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status: targetStatus }),
+        });
+        const data = await res.json().catch(() => null);
+        if (res.ok && data?.item) {
+          const updated = data.item as QuotationItem;
+          setQuotations((prev) => prev.map((q) => (q.id === updated.id ? updated : q)));
+          if (detailItem?.id === updated.id) setDetailItem(updated);
+          showToast(t('toastSavedQuotation'));
+          setKanbanMovingId(null);
+          return;
+        }
+      } catch {
+        // Soft fail
+      }
+    }
+    setQuotations((prev) =>
+      prev.map((q) => (q.id === item.id ? { ...q, status: targetStatus } : q))
+    );
+    showToast(t('toastSavedQuotation'));
+    setKanbanMovingId(null);
+  };
+
   const handleMarkSent = async (item: QuotationItem) => {
     if (item.status !== 'draft') return;
     try {
@@ -402,6 +468,7 @@ export function QuotationsView({
   };
 
   const filtered = useMemo(() => {
+    if (dbConnected) return paginatedQuotations.items;
     const q = search.trim().toLowerCase();
     return quotations.filter((item) => {
       if (statusFilter !== 'all' && item.status !== statusFilter) return false;
@@ -414,7 +481,7 @@ export function QuotationsView({
         item.convertedOrderCode.toLowerCase().includes(q)
       );
     });
-  }, [quotations, search, statusFilter]);
+  }, [dbConnected, paginatedQuotations.items, quotations, search, statusFilter]);
 
   const kpis = useMemo(() => {
     let pendingCount = 0;
@@ -673,6 +740,7 @@ export function QuotationsView({
       searchPlaceholder={t('quotationsSearchPlaceholder')}
       viewMode={viewMode}
       onViewModeChange={setViewMode}
+      allowKanban
       filters={
         <DropdownMenu
           actions={filterActions}
@@ -696,8 +764,22 @@ export function QuotationsView({
       }
       footerLeft={
         <span className="font-mono tabular-nums">
-          {filtered.length} / {quotations.length} {t('recordsCount')}
+          {filtered.length} / {dbConnected ? paginatedQuotations.total : quotations.length}{' '}
+          {t('recordsCount')}
         </span>
+      }
+      footerRight={
+        dbConnected ? (
+          <ServerPaginationBar
+            page={paginatedQuotations.page}
+            limit={paginatedQuotations.limit}
+            total={paginatedQuotations.total}
+            totalPages={paginatedQuotations.totalPages}
+            loading={paginatedQuotations.loading}
+            onPageChange={paginatedQuotations.setPage}
+            onLimitChange={paginatedQuotations.setLimit}
+          />
+        ) : undefined
       }
     >
       <div className="space-y-4">
@@ -736,10 +818,119 @@ export function QuotationsView({
           </BentoCard>
         </BentoGrid>
 
+        <SavedViewsBar
+          storageKey="quotations"
+          currentState={{ search, statusFilter, viewMode }}
+          onApplyView={(next) => {
+            setSearch(next.search);
+            setStatusFilter(next.statusFilter as 'all' | QuotationStatus);
+            setViewMode(next.viewMode);
+          }}
+          builtinPresets={[
+            {
+              id: 'default-list',
+              label: t('savedViewAllDefault'),
+              state: { search: '', statusFilter: 'all', viewMode: 'list' },
+            },
+            {
+              id: 'sent-quotes',
+              label: t('quotationStatusSent'),
+              state: { search: '', statusFilter: 'sent', viewMode: 'list' },
+            },
+            {
+              id: 'kanban-quotes',
+              label: t('viewKanban'),
+              state: { search: '', statusFilter: 'all', viewMode: 'kanban' },
+            },
+          ]}
+          onToast={showToast}
+          className="mb-0"
+        />
+
+        {viewMode === 'kanban' ? (
+          <KanbanBoard<QuotationItem, QuotationStatus>
+            items={filtered}
+            loading={dbConnected ? paginatedQuotations.loading : false}
+            movingId={kanbanMovingId}
+            getColumnId={(item) => item.status}
+            canMoveTo={(item, nextStatus) =>
+              item.status !== 'converted' &&
+              (nextStatus !== 'converted' || canConvert(item))
+            }
+            onMoveItem={handleKanbanStatusMove}
+            onCardClick={(item) => setDetailItem(item)}
+            columns={
+              [
+                {
+                  id: 'draft',
+                  title: t('quotationStatusDraft'),
+                  tone: 'neutral',
+                },
+                {
+                  id: 'sent',
+                  title: t('quotationStatusSent'),
+                  tone: 'info',
+                  renderSummary: (colItems) => (
+                    <span className="font-mono tabular-nums">
+                      {formatVnd(colItems.reduce((s, q) => s + q.total, 0), locale)}
+                    </span>
+                  ),
+                },
+                {
+                  id: 'accepted',
+                  title: t('quotationStatusAccepted'),
+                  tone: 'success',
+                  renderSummary: (colItems) => (
+                    <span className="font-mono tabular-nums">
+                      {formatVnd(colItems.reduce((s, q) => s + q.total, 0), locale)}
+                    </span>
+                  ),
+                },
+                {
+                  id: 'converted',
+                  title: t('quotationStatusConverted'),
+                  tone: 'success',
+                  renderSummary: (colItems) => (
+                    <span className="font-mono tabular-nums">
+                      {formatVnd(colItems.reduce((s, q) => s + q.total, 0), locale)}
+                    </span>
+                  ),
+                },
+                {
+                  id: 'rejected',
+                  title: t('quotationStatusRejected'),
+                  tone: 'danger',
+                },
+              ] satisfies KanbanColumnDef<QuotationItem, QuotationStatus>[]
+            }
+            renderCard={(item) => (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-xs font-medium text-indigo-600 dark:text-indigo-400">
+                    {item.quotationCode}
+                  </span>
+                  <span className="font-mono text-[11px] text-slate-400">{item.createdAt}</span>
+                </div>
+                <p className="truncate text-xs font-medium text-slate-900 dark:text-slate-100">
+                  {item.title || item.customerName}
+                </p>
+                <div className="flex items-center justify-between border-t border-[var(--tm-hairline)] pt-1.5 text-[11px]">
+                  <span className="truncate text-slate-500 dark:text-slate-400">
+                    {item.customerName}
+                  </span>
+                  <span className="shrink-0 font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                    {formatVnd(item.total, locale)}
+                  </span>
+                </div>
+              </div>
+            )}
+          />
+        ) : (
         <GridList
           items={filtered}
           columns={columns}
           viewMode={viewMode}
+          loading={dbConnected ? paginatedQuotations.loading : false}
           emptyTitle={t('quotationEmpty')}
           onRowClick={(item) => setDetailItem(item)}
           rowActions={buildRowActions}
@@ -783,6 +974,7 @@ export function QuotationsView({
             </article>
           )}
         />
+        )}
       </div>
 
       {/* Quotation Detail Slideover */}

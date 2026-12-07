@@ -19,6 +19,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test scripts/test-unit.mjs",
     "test:unit": "node --test scripts/test-unit.mjs",
+    "test:ui": "node --test scripts/test-ui-e2e.mjs",
     "test:live": "node --test scripts/verify-core.mjs",
     "check:boundary": "node scripts/check-client-boundary.mjs",
     "check:all": "tsc --noEmit && eslint . && node scripts/check-client-boundary.mjs && node --test scripts/test-unit.mjs",

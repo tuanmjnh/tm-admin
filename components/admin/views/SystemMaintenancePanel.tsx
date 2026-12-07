@@ -23,6 +23,8 @@ import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
 import { Button } from '@/components/ui/button';
+import { SystemJobsBackupCard } from './SystemJobsBackupCard';
+import { SystemTrashCard } from './SystemTrashCard';
 
 interface LegacyDomainAudit {
   domain: string;
@@ -80,6 +82,12 @@ interface MaintenanceReport {
     hasPrimaryConfig: boolean;
     configSchemaMode?: 'primary' | 'kv' | 'none';
     hasDefaultLanguage: boolean;
+    redis?: {
+      configured: boolean;
+      connected: boolean;
+      subscriberActive: boolean;
+      instanceId: string;
+    };
   };
 }
 
@@ -135,7 +143,7 @@ export function SystemMaintenancePanel({ showToast }: SystemMaintenancePanelProp
   const [loading, setLoading] = useState<boolean>(false);
   const [runningAction, setRunningAction] = useState<string | null>(null);
   const [pendingConfirmAction, setPendingConfirmAction] = useState<
-    'recalc_stock_status' | 'ensure_base_docs' | null
+    'recalc_stock_status' | 'ensure_base_docs' | 'reconcile_counters' | null
   >(null);
   const [error, setError] = useState<string>('');
   const [lastResult, setLastResult] = useState<MaintenanceActionOutput | null>(null);
@@ -214,16 +222,22 @@ export function SystemMaintenancePanel({ showToast }: SystemMaintenancePanelProp
   }, [isAdmin, getAuthHeader, locale]);
 
   const runAction = async (
-    action: 'dry_run_check' | 'recalc_stock_status' | 'ensure_base_docs'
+    action:
+      | 'dry_run_check'
+      | 'recalc_stock_status'
+      | 'ensure_base_docs'
+      | 'reconcile_counters',
+    dryRun = false
   ) => {
     if (!isAdmin || runningAction) return;
-    setRunningAction(action);
+    const actionKey = dryRun ? `${action}:dry` : action;
+    setRunningAction(actionKey);
     setError('');
     try {
       const res = await fetch('/api/system/maintenance', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
-        body: JSON.stringify({ action }),
+        body: JSON.stringify({ action, dryRun }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -232,7 +246,39 @@ export function SystemMaintenancePanel({ showToast }: SystemMaintenancePanelProp
       }
 
       let summaryText = '';
-      if (action === 'dry_run_check' && data.wouldUpdate) {
+      if (action === 'reconcile_counters' && data.reconciled) {
+        const r = data.reconciled as Record<string, number>;
+        summaryText = t('maintReconcileSummary')
+          .replace(
+            '{roles}',
+            dryRun ? String(r.rolesDrifted ?? 0) : `${r.rolesUpdated ?? 0}/${r.rolesDrifted ?? 0}`
+          )
+          .replace(
+            '{customers}',
+            dryRun
+              ? String(r.customersDrifted ?? 0)
+              : `${r.customersUpdated ?? 0}/${r.customersDrifted ?? 0}`
+          )
+          .replace(
+            '{suppliers}',
+            dryRun
+              ? String(r.suppliersDrifted ?? 0)
+              : `${r.suppliersUpdated ?? 0}/${r.suppliersDrifted ?? 0}`
+          )
+          .replace(
+            '{products}',
+            dryRun
+              ? String(r.productsDrifted ?? 0)
+              : `${r.productsUpdated ?? 0}/${r.productsDrifted ?? 0}`
+          )
+          .replace('{ledger}', String(r.stockLedgerDrifted ?? 0))
+          .replace(
+            '{orders}',
+            dryRun
+              ? String(r.ordersDrifted ?? 0)
+              : `${r.ordersUpdated ?? 0}/${r.ordersDrifted ?? 0}`
+          );
+      } else if (action === 'dry_run_check' && data.wouldUpdate) {
         const w = data.wouldUpdate;
         summaryText =
           locale === 'vi'
@@ -542,6 +588,36 @@ export function SystemMaintenancePanel({ showToast }: SystemMaintenancePanelProp
             <button
               type="button"
               disabled={Boolean(runningAction)}
+              onClick={() => void runAction('reconcile_counters', true)}
+              className="flex min-h-[42px] w-full items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3.5 text-left text-xs font-medium text-slate-800 transition-colors hover:bg-slate-50 disabled:opacity-50 dark:border-white/10 dark:bg-white/[0.03] dark:text-slate-100 dark:hover:bg-white/[0.06]"
+            >
+              <span className="inline-flex items-center gap-2">
+                <Play className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                {t('maintReconcileDryRun')}
+              </span>
+              {runningAction === 'reconcile_counters:dry' && (
+                <RefreshCw className="h-3.5 w-3.5 animate-spin text-slate-400" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              disabled={Boolean(runningAction)}
+              onClick={() => setPendingConfirmAction('reconcile_counters')}
+              className="flex min-h-[42px] w-full items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3.5 text-left text-xs font-medium text-slate-800 transition-colors hover:bg-slate-50 disabled:opacity-50 dark:border-white/10 dark:bg-white/[0.03] dark:text-slate-100 dark:hover:bg-white/[0.06]"
+            >
+              <span className="inline-flex items-center gap-2">
+                <Wrench className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                {t('maintActionReconcile')}
+              </span>
+              {runningAction === 'reconcile_counters' && (
+                <RefreshCw className="h-3.5 w-3.5 animate-spin text-slate-400" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              disabled={Boolean(runningAction)}
               onClick={() => setPendingConfirmAction('ensure_base_docs')}
               className="flex min-h-[42px] w-full items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3.5 text-left text-xs font-medium text-slate-800 transition-colors hover:bg-slate-50 disabled:opacity-50 dark:border-white/10 dark:bg-white/[0.03] dark:text-slate-100 dark:hover:bg-white/[0.06]"
             >
@@ -579,6 +655,45 @@ export function SystemMaintenancePanel({ showToast }: SystemMaintenancePanelProp
               </button>
             </div>
           </div>
+
+            <div className="mt-4 border-t border-slate-200/80 pt-3 dark:border-white/[0.07]">
+              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                {t('maintRedisLabel')}
+              </p>
+              <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                <span
+                  className={cn(
+                    'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium',
+                    report?.diagnostics?.redis?.connected
+                      ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                      : report?.diagnostics?.redis?.configured
+                        ? 'bg-amber-500/12 text-amber-700 dark:text-amber-300'
+                        : 'bg-slate-100 text-slate-600 dark:bg-white/[0.08] dark:text-slate-300'
+                  )}
+                >
+                  <span
+                    className={cn(
+                      'h-1.5 w-1.5 rounded-full',
+                      report?.diagnostics?.redis?.connected
+                        ? 'bg-emerald-500'
+                        : report?.diagnostics?.redis?.configured
+                          ? 'bg-amber-500'
+                          : 'bg-slate-400'
+                    )}
+                  />
+                  {report?.diagnostics?.redis?.connected
+                    ? t('maintRedisConnected')
+                    : report?.diagnostics?.redis?.configured
+                      ? t('maintRedisConfigured')
+                      : t('maintRedisFallback')}
+                </span>
+                {report?.diagnostics?.redis?.subscriberActive && (
+                  <span className="rounded-full bg-indigo-500/12 px-2 py-0.5 text-[11px] font-medium text-indigo-700 dark:text-indigo-300">
+                    {t('maintRedisSubscriber')}
+                  </span>
+                )}
+              </div>
+            </div>
 
           {lastResult && (
             <div className="mt-4 border-t border-slate-200/80 pt-3 dark:border-white/[0.07]">
@@ -701,6 +816,12 @@ export function SystemMaintenancePanel({ showToast }: SystemMaintenancePanelProp
           </div>
         </BentoCard>
       </BentoGrid>
+
+      {/* Async CSV Exports & Scheduled Backups */}
+      <SystemJobsBackupCard showToast={showToast} />
+
+      {/* R-08 Soft-Delete Trash & Restore */}
+      <SystemTrashCard showToast={showToast} />
 
       {/* Legacy Sen-Tuan Audit & Non-Destructive Sync Card */}
       <BentoCard
@@ -1036,21 +1157,30 @@ export function SystemMaintenancePanel({ showToast }: SystemMaintenancePanelProp
         onConfirm={() => {
           if (pendingConfirmAction) void runAction(pendingConfirmAction);
         }}
-        variant={pendingConfirmAction === 'recalc_stock_status' ? 'warning' : 'info'}
-        icon={pendingConfirmAction === 'recalc_stock_status' ? Wrench : ShieldCheck}
+        variant={
+          pendingConfirmAction === 'recalc_stock_status' ||
+          pendingConfirmAction === 'reconcile_counters'
+            ? 'warning'
+            : 'info'
+        }
+        icon={pendingConfirmAction === 'ensure_base_docs' ? ShieldCheck : Wrench}
         title={
           pendingConfirmAction === 'recalc_stock_status'
             ? t('maintActionRecalcStock')
-            : t('maintActionEnsureBase')
+            : pendingConfirmAction === 'reconcile_counters'
+              ? t('maintReconcileConfirmTitle')
+              : t('maintActionEnsureBase')
         }
         message={
           pendingConfirmAction === 'recalc_stock_status'
             ? locale === 'vi'
               ? 'Hệ thống sẽ tự động đồng bộ trạng thái hết hàng/đang bán của sản phẩm khớp với số lượng tồn kho hiện tại.'
               : 'Automatically reconcile product active/out_of_stock statuses to match current stock quantities.'
-            : locale === 'vi'
-              ? 'Hệ thống sẽ chỉ bổ sung bản ghi công ty, cấu hình hoặc ngôn ngữ mặc định nếu còn thiếu (không ghi đè dữ liệu hiện có).'
-              : 'Insert missing baseline company, config, or language documents without overwriting existing data.'
+            : pendingConfirmAction === 'reconcile_counters'
+              ? t('maintReconcileConfirmDesc')
+              : locale === 'vi'
+                ? 'Hệ thống sẽ chỉ bổ sung bản ghi công ty, cấu hình hoặc ngôn ngữ mặc định nếu còn thiếu (không ghi đè dữ liệu hiện có).'
+                : 'Insert missing baseline company, config, or language documents without overwriting existing data.'
         }
       />
 

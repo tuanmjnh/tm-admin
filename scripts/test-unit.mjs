@@ -1046,3 +1046,1001 @@ test('R-08 trashRegistry lists, restores, and permanently purges soft-deleted it
   assert.ok(purged);
   assert.equal(productRows.length, 0);
 });
+
+test('Domain Services: orderService + inventoryService + quotationService lifecycle, rollback, and conversion', async () => {
+  const prodAId = '660000000000000000000201';
+  const prodBId = '660000000000000000000202';
+  const quoteId = '660000000000000000000203';
+  const products = [
+    { _id: prodAId, sku: 'SKU-A', stock: 5, status: 'active' },
+    { _id: prodBId, sku: 'SKU-B', stock: 2, status: 'active' },
+  ];
+  const orders = [];
+  const movements = [];
+  const financeTxs = [];
+  const auditLogs = [];
+  const customers = [{ _id: 'cust1', email: 'c@example.com', phone: '0901112222', totalOrders: 0, totalSpent: 0 }];
+  const quotations = [
+    {
+      _id: quoteId,
+      code: 'BG-2612-1001',
+      customerName: 'Cong ty ABC',
+      customerEmail: 'c@example.com',
+      customerPhone: '0901112222',
+      status: 'accepted',
+      discount: 10000,
+      shippingFee: 20000,
+      items: [{ productId: prodAId, sku: 'SKU-A', productName: 'May in A', quantity: 2, unitPrice: 100000 }],
+    },
+  ];
+
+  const matchOr = (row, cond) => {
+    if (!cond || typeof cond !== 'object') return true;
+    if (Array.isArray(cond.$or)) {
+      return cond.$or.some((sub) => Object.entries(sub).every(([k, v]) => row[k] === v));
+    }
+    return Object.entries(cond).every(([k, v]) => {
+      if (v && typeof v === 'object' && '$gte' in v) return (row[k] ?? 0) >= v.$gte;
+      if (v && typeof v === 'object' && '$ne' in v) return row[k] !== v.$ne;
+      if (v && typeof v === 'object' && '$nin' in v) return !v.$nin.includes(row[k]);
+      return row[k] === v;
+    });
+  };
+
+  const makeDocProxy = (row) => ({
+    ...row,
+    async save() {
+      const target = products.find((p) => p._id === row._id);
+      if (target) Object.assign(target, this);
+    },
+    toObject() {
+      return { ...this };
+    },
+  });
+
+  const ProductModel = {
+    findOneAndUpdate: async (filter, { $inc }) => {
+      const target = products.find((p) => p._id === filter._id && (!filter.stock || p.stock >= filter.stock.$gte));
+      if (!target) return null;
+      target.stock += $inc.stock;
+      return makeDocProxy(target);
+    },
+    findByIdAndUpdate: async (id, { $inc }) => {
+      const target = products.find((p) => p._id === id);
+      if (!target) return null;
+      target.stock += $inc.stock;
+      return makeDocProxy(target);
+    },
+  };
+
+  const OrderModel = {
+    findOne: (q) => ({ lean: async () => orders.find((o) => matchOr(o, q)) ?? null }),
+    findById: (id) => ({ lean: async () => orders.find((o) => String(o._id) === String(id)) ?? null }),
+    create: async (doc) => {
+      if (doc.idempotencyKey && orders.some((o) => o.idempotencyKey === doc.idempotencyKey)) {
+        const err = new Error('dup');
+        err.code = 11000;
+        throw err;
+      }
+      const saved = { _id: `66000000000000000000090${orders.length + 1}`, createdAt: new Date(), ...doc };
+      orders.push(saved);
+      return makeDocProxy(saved);
+    },
+    findByIdAndUpdate: (id, { $set }) => ({
+      lean: async () => {
+        const found = orders.find((o) => String(o._id) === String(id));
+        if (!found) return null;
+        Object.assign(found, $set);
+        return found;
+      },
+    }),
+  };
+
+  const QuotationModel = {
+    findOne: (q) => ({ lean: async () => quotations.find((row) => matchOr(row, q)) ?? null }),
+    findOneAndUpdate: (q, { $set }) => ({
+      lean: async () => {
+        const found = quotations.find((row) => matchOr(row, q));
+        if (!found) return null;
+        Object.assign(found, $set);
+        return found;
+      },
+    }),
+    findByIdAndUpdate: (id, { $set }) => ({
+      lean: async () => {
+        const found = quotations.find((row) => String(row._id) === String(id));
+        if (!found) return null;
+        Object.assign(found, $set);
+        return found;
+      },
+    }),
+  };
+
+  const harness = createTsHarness({
+    '@/server/models/Product': { getProductModel: () => ProductModel },
+    '@/server/models/Order': { getOrderModel: () => OrderModel },
+    '@/server/models/Warehouse': {
+      getWarehouseModel: () => ({
+        findOne: () => ({ lean: async () => ({ _id: 'wh1', name: 'Kho trung tam' }) }),
+        findById: () => ({ lean: async () => ({ _id: 'wh1', name: 'Kho trung tam' }) }),
+      }),
+    },
+    '@/server/models/StockMovement': {
+      getStockMovementModel: () => ({
+        insertMany: async (rows) => movements.push(...rows),
+        create: async (row) => {
+          movements.push(row);
+          return row;
+        },
+      }),
+      serializeStockMovement: (d) => d,
+    },
+    '@/server/models/FinanceTransaction': {
+      getFinanceTransactionModel: () => ({
+        exists: async (q) => financeTxs.some((t) => matchOr(t, q)),
+        create: async (row) => {
+          financeTxs.push(row);
+          return row;
+        },
+      }),
+    },
+    '@/server/models/Customer': {
+      getCustomerModel: () => ({
+        findOneAndUpdate: async (q, { $inc }) => {
+          const c = customers.find((row) => matchOr(row, q));
+          if (c) {
+            c.totalOrders += $inc.totalOrders ?? 0;
+            c.totalSpent += $inc.totalSpent ?? 0;
+          }
+          return c ?? null;
+        },
+      }),
+    },
+    '@/server/models/Quotation': {
+      getQuotationModel: () => QuotationModel,
+      serializeQuotation: (d) => ({ id: String(d._id), status: d.status, convertedOrderCode: d.convertedOrderCode }),
+    },
+    '@/server/models/AuditLog': {
+      getAuditLogModel: () => ({
+        create: async (row) => {
+          auditLogs.push(row);
+          return row;
+        },
+      }),
+    },
+    '@/server/audit/recordAudit': {
+      recordAuditLog: async (_conn, entry) => auditLogs.push(entry),
+    },
+    '@/server/observability/logger': {
+      logServerEvent: () => {},
+    },
+  });
+
+  const { orderService, quotationService } = harness.withStubs((load) => ({
+    orderService: load('server/services/orderService.ts'),
+    quotationService: load('server/services/quotationService.ts'),
+  }));
+
+  // 1. Insufficient inventory on line 2 rolls back line 1 stock atomically
+  await assert.rejects(
+    () =>
+      orderService.createOrder({}, {
+        customerName: 'Khach le',
+        channel: 'pos',
+        items: [
+          { productId: prodAId, productName: 'May in A', quantity: 2, unitPrice: 100000 },
+          { productId: prodBId, productName: 'Giay in B', quantity: 9, unitPrice: 50000 },
+        ],
+        discount: 0,
+        paymentStatus: 'paid',
+        status: 'completed',
+        user: { displayName: 'Cashier' },
+        requestId: 'req-1',
+      }),
+    (err) => err.status === 409
+  );
+  assert.equal(products[0].stock, 5, 'prodA stock must roll back when prodB fails');
+
+  // 2. Successful paid POS order depletes prodB -> out_of_stock, creates finance voucher + movements + customer sync
+  const created = await orderService.createOrder({}, {
+    customerName: 'Cong ty ABC',
+    customerEmail: 'c@example.com',
+    channel: 'pos',
+    items: [
+      { productId: prodAId, productName: 'May in A', quantity: 1, unitPrice: 100000 },
+      { productId: prodBId, productName: 'Giay in B', quantity: 2, unitPrice: 50000 },
+    ],
+    discount: 10000,
+    paymentStatus: 'paid',
+    status: 'completed',
+    idempotencyKey: 'idem-order-1',
+    user: { displayName: 'Cashier' },
+    requestId: 'req-2',
+  });
+  assert.equal(created.replayed, false);
+  assert.equal(created.item.total, 190000);
+  assert.equal(products[0].stock, 4);
+  assert.equal(products[1].stock, 0);
+  assert.equal(products[1].status, 'out_of_stock');
+  assert.equal(movements.length, 2);
+  assert.equal(financeTxs.length, 1);
+  assert.equal(financeTxs[0].amount, 190000);
+  assert.equal(customers[0].totalOrders, 1);
+  assert.equal(customers[0].totalSpent, 190000);
+
+  // 3. Idempotent replay does not deduct again
+  const replayed = await orderService.createOrder({}, {
+    customerName: 'Cong ty ABC',
+    channel: 'pos',
+    items: [{ productId: prodAId, productName: 'May in A', quantity: 1, unitPrice: 100000 }],
+    discount: 0,
+    paymentStatus: 'paid',
+    status: 'completed',
+    idempotencyKey: 'idem-order-1',
+    user: { displayName: 'Cashier' },
+    requestId: 'req-3',
+  });
+  assert.equal(replayed.replayed, true);
+  assert.equal(products[0].stock, 4);
+
+  // 4. Cancelling order restores stock & flips out_of_stock -> active
+  const cancelled = await orderService.updateOrder({}, {
+    id: created.orderId,
+    patch: { status: 'cancelled' },
+    user: { displayName: 'Manager' },
+    requestId: 'req-4',
+  });
+  assert.equal(cancelled.stockRestoredCount, 2);
+  assert.equal(products[0].stock, 5);
+  assert.equal(products[1].stock, 2);
+  assert.equal(products[1].status, 'active');
+
+  // 5. Converting quotation creates wholesale order & marks quotation converted
+  const converted = await quotationService.convertQuotationToOrder({}, {
+    id: quoteId,
+    user: { displayName: 'Sales' },
+    requestId: 'req-5',
+  });
+  assert.equal(converted.quotation.status, 'converted');
+  assert.equal(converted.order.channel, 'wholesale');
+  assert.equal(converted.order.total, 210000); // 2*100k - 10k + 20k ship
+  assert.equal(products[0].stock, 3);
+});
+
+test('Domain Services: purchasingService + financeService partial receipt and supplier/order debt settlement', async () => {
+  const poId = '660000000000000000000301';
+  const prodId = '660000000000000000000302';
+  const supplierId = '660000000000000000000303';
+  const orderId = '660000000000000000000304';
+
+  const products = [{ _id: prodId, sku: 'SKU-P1', stock: 0, status: 'out_of_stock' }];
+  const suppliers = [{ _id: supplierId, supplierCode: 'NCC-01', name: 'Nha cung cap Alpha', debtBalance: 0 }];
+  const pos = [
+    {
+      _id: poId,
+      poCode: 'PN-2612-0001',
+      supplierId,
+      supplierName: 'Nha cung cap Alpha',
+      status: 'ordered',
+      items: [{ productId: prodId, sku: 'SKU-P1', productName: 'Hang A', quantity: 10, receivedQuantity: 0, unitCost: 50000, lineTotal: 500000 }],
+      total: 500000,
+    },
+  ];
+  const orders = [
+    { _id: orderId, orderCode: 'DH-2612-0009', customerName: 'Khach B', total: 300000, paidAmount: 100000, paymentStatus: 'partial', status: 'confirmed' },
+  ];
+  const financeTxs = [];
+  const movements = [];
+  const auditLogs = [];
+
+  const harness = createTsHarness({
+    '@/server/db/legacyCompat': { extractLocalizedString: (v, _l, fb = '') => (typeof v === 'string' && v) || fb },
+    '@/server/models/PurchaseOrder': {
+      getPurchaseOrderModel: () => ({
+        findById: (id) => ({ lean: async () => pos.find((p) => p._id === id) ?? null }),
+        findOneAndUpdate: ({ _id }, { $set }) => ({
+          lean: async () => {
+            const p = pos.find((row) => row._id === _id);
+            if (!p) return null;
+            Object.assign(p, $set);
+            return p;
+          },
+        }),
+      }),
+    },
+    '@/server/models/Product': {
+      getProductModel: () => ({
+        findByIdAndUpdate: async (id, { $inc }) => {
+          const p = products.find((row) => row._id === id);
+          if (!p) return null;
+          p.stock += $inc.stock;
+          return {
+            ...p,
+            async save() {
+              Object.assign(p, this);
+            },
+          };
+        },
+      }),
+    },
+    '@/server/models/Warehouse': {
+      getWarehouseModel: () => ({
+        findOne: () => ({ lean: async () => ({ _id: 'wh-1', name: 'Kho chinh' }) }),
+        findById: () => ({ lean: async () => ({ _id: 'wh-1', name: 'Kho chinh' }) }),
+      }),
+    },
+    '@/server/models/StockMovement': {
+      getStockMovementModel: () => ({
+        create: async (row) => {
+          movements.push(row);
+          return row;
+        },
+      }),
+    },
+    '@/server/models/Supplier': {
+      getSupplierModel: () => ({
+        findById: (id) => ({ lean: async () => suppliers.find((s) => s._id === id) ?? null }),
+        findByIdAndUpdate: (id, update) => {
+          const s = suppliers.find((row) => row._id === id);
+          if (s && update.$inc) s.debtBalance += update.$inc.debtBalance ?? 0;
+          if (s && update.$set) Object.assign(s, update.$set);
+          return { lean: async () => s ?? null };
+        },
+      }),
+    },
+    '@/server/models/Order': {
+      getOrderModel: () => ({
+        findById: (id) => ({ lean: async () => orders.find((o) => o._id === id) ?? null }),
+        findByIdAndUpdate: (id, { $set }) => ({
+          lean: async () => {
+            const o = orders.find((row) => row._id === id);
+            if (!o) return null;
+            Object.assign(o, $set);
+            return o;
+          },
+        }),
+      }),
+    },
+    '@/server/models/FinanceTransaction': {
+      getFinanceTransactionModel: () => ({
+        exists: async () => false,
+        create: async (row) => {
+          const saved = { _id: `tx-${financeTxs.length + 1}`, ...row };
+          financeTxs.push(saved);
+          return { ...saved, toObject: () => saved };
+        },
+      }),
+    },
+    '@/server/models/AuditLog': {
+      getAuditLogModel: () => ({
+        create: async (row) => {
+          auditLogs.push(row);
+          return row;
+        },
+      }),
+    },
+    '@/server/audit/recordAudit': {
+      recordAuditLog: async (_conn, entry) => auditLogs.push(entry),
+    },
+    '@/server/observability/logger': {
+      logServerEvent: () => {},
+    },
+  });
+
+  const { purchasingService, financeService } = harness.withStubs((load) => ({
+    purchasingService: load('server/services/purchasingService.ts'),
+    financeService: load('server/services/financeService.ts'),
+  }));
+
+  // 1. Partial receipt 4/10 -> PO partial, stock=4 active, supplier debt=200k
+  const r1 = await purchasingService.receivePurchaseOrderItems({}, {
+    id: poId,
+    items: [{ index: 0, receiveQty: 4 }],
+    user: { displayName: 'Kho' },
+    requestId: 'req-p1',
+  });
+  assert.equal(r1.item.status, 'partial');
+  assert.equal(r1.receivedQuantity, 4);
+  assert.equal(r1.receivedValue, 200000);
+  assert.equal(products[0].stock, 4);
+  assert.equal(products[0].status, 'active');
+  assert.equal(suppliers[0].debtBalance, 200000);
+
+  // 2. Cap supplier payment at remaining balance and settle
+  const paySup = await financeService.recordDebtSettlement({}, {
+    targetType: 'supplier',
+    targetId: supplierId,
+    amount: 500000, // exceeds 200k -> capped at 200k
+    paymentMethod: 'bank_transfer',
+    user: { displayName: 'Ke toan' },
+    requestId: 'req-p2',
+  });
+  assert.equal(paySup.transaction.amount, 200000);
+  assert.equal(suppliers[0].debtBalance, 0);
+
+  // 3. Order receivable settlement caps at remaining 200k and marks paid
+  const payOrd = await financeService.recordDebtSettlement({}, {
+    targetType: 'order',
+    targetId: orderId,
+    amount: 250000,
+    paymentMethod: 'cash',
+    user: { displayName: 'Ke toan' },
+    requestId: 'req-p3',
+  });
+  assert.equal(payOrd.transaction.amount, 200000);
+  assert.equal(payOrd.order.paymentStatus, 'paid');
+  assert.equal(payOrd.order.paidAmount, 300000);
+});
+
+test('Realtime SSE: event bus RBAC/topic filtering, notificationService broadcast, and /api/events stream lifecycle', async () => {
+  const notifications = [];
+  let activeAuthResult = {
+    ok: true,
+    user: { id: 'u-admin', email: 'a@t.local', displayName: 'Admin', role: 'admin', roleCodes: [] },
+  };
+  let resolvedPermissions = {};
+
+  const harness = createTsHarness({
+    'next/server': makeFakeNextServer(),
+    '@/server/auth/guard': {
+      requireAuthenticatedUser: async () => activeAuthResult,
+    },
+    '@/server/policies/permissions': {
+      resolveUserPermissions: async () => resolvedPermissions,
+    },
+    '@/server/security/rateLimit': {
+      enforceRateLimit: () => null,
+      enforceRateLimitAsync: async () => null,
+    },
+    '@/server/observability/logger': {
+      getRequestId: () => 'req-sse-1',
+      logServerEvent: () => {},
+    },
+    '@/server/models/Notification': {
+      getNotificationModel: () => ({
+        create: async (doc) => {
+          const saved = { _id: `notif-${notifications.length + 1}`, createdAt: new Date(), ...doc };
+          notifications.push(saved);
+          return { ...saved, toObject: () => saved };
+        },
+        updateMany: async () => {
+          for (const n of notifications) n.read = true;
+          return { modifiedCount: notifications.length };
+        },
+      }),
+    },
+  });
+
+  const { realtimeBus, notificationService, eventsRoute } = harness.withStubs((load) => ({
+    realtimeBus: load('server/events/realtimeBus.ts'),
+    notificationService: load('server/services/notificationService.ts'),
+    eventsRoute: load('app/api/events/route.ts'),
+  }));
+
+  realtimeBus.resetRealtimeBusForTests();
+
+  // 1. RBAC + topic filtering checks
+  const evOrder = realtimeBus.emitRealtimeEvent({
+    type: 'order.created',
+    payload: {
+      id: 'o1',
+      orderCode: 'DH-2612-0001',
+      customerName: 'Khach 1',
+      channel: 'pos',
+      total: 150000,
+      paymentStatus: 'paid',
+      status: 'completed',
+      createdAt: '07/12/2026',
+    },
+  });
+  const evStock = realtimeBus.emitRealtimeEvent({
+    type: 'stock.out_of_stock',
+    payload: {
+      productId: 'p1',
+      sku: 'SKU-1',
+      productName: 'Giay A4',
+      balanceAfter: 0,
+      referenceCode: 'DH-2612-0001',
+    },
+  });
+
+  assert.equal(realtimeBus.canUserReceiveRealtimeEvent(evOrder, { role: 'customer' }, {}), false);
+  assert.equal(realtimeBus.canUserReceiveRealtimeEvent(evOrder, { role: 'staff' }, { pos: ['view'] }), false);
+  assert.equal(realtimeBus.canUserReceiveRealtimeEvent(evStock, { role: 'staff' }, { pos: ['view'] }), true);
+  assert.equal(
+    realtimeBus.canUserReceiveRealtimeEvent(evStock, { role: 'admin' }, {}, new Set(['orders'])),
+    false
+  );
+
+  // 2. Notification broadcast persists + emits notification.created
+  const notif = await notificationService.createNotificationAndBroadcast({}, {
+    title: 'Het hang Giay A4',
+    message: 'Ton kho ve 0',
+    category: 'inventory',
+    severity: 'warning',
+  });
+  assert.equal(notifications.length, 1);
+  assert.equal(notif.title, 'Het hang Giay A4');
+
+  // 3. Portal role denied 403 on /api/events
+  activeAuthResult = {
+    ok: true,
+    user: { id: 'u-cust', email: 'c@t.local', displayName: 'Customer', role: 'customer', roleCodes: [] },
+  };
+  const deniedRes = await eventsRoute.GET({
+    headers: new Headers(),
+    nextUrl: { searchParams: new URLSearchParams() },
+  });
+  assert.equal(deniedRes.status, 403);
+
+  // 4. Authenticated admin connects with Last-Event-ID=1, receives connected + missed replay + live event, then cleans up on abort
+  activeAuthResult = {
+    ok: true,
+    user: { id: 'u-admin', email: 'a@t.local', displayName: 'Admin', role: 'admin', roleCodes: [] },
+  };
+  const abortController = new AbortController();
+  const streamRes = await eventsRoute.GET({
+    headers: new Headers({ 'last-event-id': String(evOrder.seq) }),
+    nextUrl: { searchParams: new URLSearchParams() },
+    signal: abortController.signal,
+  });
+  assert.equal(streamRes.status, 200);
+  assert.equal(streamRes.headers.get('content-type'), 'text/event-stream; charset=utf-8');
+  assert.equal(realtimeBus.getRealtimeSubscriberCount(), 1);
+
+  // Emit a live notification_read_all event while stream is open
+  await notificationService.markAllNotificationsRead({});
+  assert.equal(notifications[0].read, true);
+
+  const reader = streamRes.body.getReader();
+  const decoder = new TextDecoder();
+  let collected = '';
+  for (let i = 0; i < 6; i++) {
+    const chunk = await Promise.race([
+      reader.read(),
+      new Promise((resolve) => setTimeout(() => resolve({ done: true, value: undefined }), 100)),
+    ]);
+    if (chunk.value) collected += decoder.decode(chunk.value);
+    if (collected.includes('notification.read_all')) break;
+  }
+
+  assert.ok(collected.includes('event: connected'), 'Must emit initial connected event');
+  assert.ok(collected.includes('event: stock.out_of_stock'), 'Must replay missed stock event after Last-Event-ID');
+  assert.ok(collected.includes('event: notification.created'), 'Must replay missed notification event');
+  assert.ok(collected.includes('event: notification.read_all'), 'Must stream live notification.read_all event');
+
+  abortController.abort();
+  await reader.cancel();
+  assert.equal(realtimeBus.getRealtimeSubscriberCount(), 0);
+});
+
+test('Async Exports & Scheduled Backups: CSV formula guard, RBAC, job progress SSE, and backup idempotency', async () => {
+  const jobs = [];
+  const notifications = [];
+  const auditLogs = [];
+  const orders = [
+    {
+      _id: 'o-1',
+      orderCode: 'DH-2612-0010',
+      customerName: '=CMD|calc!A0',
+      customerPhone: '0901234567',
+      customerEmail: 'a@test.vn',
+      channel: 'pos',
+      status: 'completed',
+      paymentStatus: 'paid',
+      subtotal: 150000,
+      discount: 10000,
+      total: 140000,
+      paidAmount: 140000,
+      note: 'Line 1, "quoted"',
+      createdAt: new Date('2026-12-07T01:00:00Z'),
+    },
+  ];
+  const sampleProducts = [{ _id: 'p-1', sku: 'SKU-1' }];
+
+  const makeJobDoc = (row) => ({
+    ...row,
+    toObject: () => ({ ...row }),
+  });
+
+  const makeQueryChain = (arr) => ({
+    _limit: Infinity,
+    _skip: 0,
+    sort() { return this; },
+    skip(n) { this._skip = n; return this; },
+    limit(n) { this._limit = n; return this; },
+    select() { return this; },
+    async lean() {
+      const sliced = arr.slice(this._skip, this._skip + this._limit);
+      return sliced.map((item) => ({ ...item }));
+    },
+    async toArray() {
+      return arr.slice(this._skip, this._skip + this._limit);
+    },
+  });
+
+  const mockConn = {
+    db: {
+      collection: (name) => ({
+        find: () => makeQueryChain(name === 'products' ? sampleProducts : []),
+      }),
+    },
+  };
+
+  const harness = createTsHarness({
+    '@/server/db/legacyCompat': { extractLocalizedString: (v, _l, fb = '') => (typeof v === 'string' && v) || fb },
+    '@/server/models/BackgroundJob': {
+      getBackgroundJobModel: () => ({
+        create: async (doc) => {
+          const saved = {
+            _id: `66000000000000000000080${jobs.length + 1}`,
+            createdAt: new Date(),
+            ...doc,
+          };
+          jobs.push(saved);
+          return makeJobDoc(saved);
+        },
+        findOne: (q) => {
+          const matches = jobs.filter(
+            (j) =>
+              (!q.type || j.type === q.type) &&
+              (!q.status?.$in || q.status.$in.includes(j.status)) &&
+              (!q.createdAt?.$gte || new Date(j.createdAt) >= q.createdAt.$gte)
+          );
+          const sorted = matches.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+          return {
+            sort: () => ({
+              select: () => ({
+                lean: async () => sorted[0] ?? null,
+              }),
+            }),
+          };
+        },
+        findOneAndUpdate: ({ _id, status }, { $set }) => ({
+          lean: async () => {
+            const found = jobs.find((j) => String(j._id) === String(_id) && (!status || j.status === status));
+            if (!found) return null;
+            Object.assign(found, $set);
+            return { ...found };
+          },
+        }),
+        findByIdAndUpdate: (id, { $set }) => ({
+          select: () => ({
+            lean: async () => {
+              const found = jobs.find((j) => String(j._id) === String(id));
+              if (!found) return null;
+              Object.assign(found, $set);
+              return { ...found };
+            },
+          }),
+        }),
+      }),
+    },
+    '@/server/models/Order': {
+      getOrderModel: () => ({
+        countDocuments: async () => orders.length,
+        find: () => makeQueryChain(orders),
+      }),
+    },
+    '@/server/models/FinanceTransaction': {
+      getFinanceTransactionModel: () => ({ countDocuments: async () => 0, find: () => makeQueryChain([]) }),
+    },
+    '@/server/models/Product': {
+      getProductModel: () => ({ countDocuments: async () => 0, find: () => makeQueryChain([]) }),
+    },
+    '@/server/models/StockMovement': {
+      getStockMovementModel: () => ({ countDocuments: async () => 0, find: () => makeQueryChain([]) }),
+    },
+    '@/server/models/Notification': {
+      getNotificationModel: () => ({
+        create: async (doc) => {
+          const saved = { _id: `notif-${notifications.length + 1}`, createdAt: new Date(), ...doc };
+          notifications.push(saved);
+          return { ...saved, toObject: () => saved };
+        },
+      }),
+    },
+    '@/server/models/AuditLog': {
+      getAuditLogModel: () => ({
+        create: async (row) => {
+          auditLogs.push(row);
+          return row;
+        },
+      }),
+    },
+    '@/server/observability/logger': { logServerEvent: () => {} },
+  });
+
+  const { jobService, realtimeBus } = harness.withStubs((load) => ({
+    jobService: load('server/jobs/jobService.ts'),
+    realtimeBus: load('server/events/realtimeBus.ts'),
+  }));
+
+  realtimeBus.resetRealtimeBusForTests();
+
+  // 1. CSV formula injection & RFC-4180 escaping
+  assert.equal(jobService.escapeCsvCell('=cmd|calc!A0'), "'=cmd|calc!A0");
+  assert.equal(jobService.escapeCsvCell('+1+1'), "'+1+1");
+  assert.equal(jobService.escapeCsvCell('a, "b"'), '"a, ""b"""');
+  assert.equal(jobService.escapeCsvCell(-25000), '-25000');
+
+  // 2. Job RBAC boundaries
+  assert.equal(jobService.canUserAccessJobType({ role: 'admin' }, 'snapshot_backup', {}), false);
+  assert.equal(jobService.canUserAccessJobType({ role: 'root' }, 'snapshot_backup', {}), true);
+  assert.equal(
+    jobService.canUserAccessJobType({ role: 'staff' }, 'export_orders', { orders: ['view'] }),
+    true
+  );
+  assert.equal(
+    jobService.canUserAccessJobType({ role: 'staff' }, 'export_finance', { orders: ['view'] }),
+    false
+  );
+
+  // 3. Async order export emits SSE progress + produces BOM CSV with sanitized cells
+  const sseProgress = [];
+  const unsub = realtimeBus.subscribeRealtimeEvents((ev) => {
+    if (ev.type === 'job.progress') sseProgress.push(ev.payload);
+  });
+
+  const queued = await jobService.enqueueBackgroundJob(mockConn, {
+    type: 'export_orders',
+    user: { id: 'u1', displayName: 'Admin' },
+    requestId: 'req-job-1',
+    dispatchAsync: false,
+  });
+  assert.equal(queued.status, 'queued');
+
+  const completed = await jobService.runBackgroundJob(mockConn, queued.id, 'req-job-1');
+  assert.equal(completed.status, 'completed');
+  assert.equal(completed.progress, 100);
+  assert.equal(completed.processedRows, 1);
+  assert.ok(jobs[0].content.startsWith('\uFEFF'));
+  assert.ok(jobs[0].content.includes("'=CMD|calc!A0"));
+  assert.ok(jobs[0].content.includes('"Line 1, ""quoted"""'));
+  assert.ok(sseProgress.some((p) => p.status === 'running'));
+  assert.ok(sseProgress.some((p) => p.status === 'completed' && p.progress === 100));
+  unsub();
+
+  // 4. Scheduled backup runs synchronously & skips duplicate triggers within interval unless forced
+  const b1 = await jobService.triggerScheduledBackup(mockConn, {
+    minIntervalHours: 12,
+    retentionDays: 14,
+    force: false,
+    sync: true,
+    user: { id: 'cron', displayName: 'Scheduler' },
+    requestId: 'req-bak-1',
+  });
+  assert.equal(b1.skipped, false);
+  assert.equal(b1.job.status, 'completed');
+  assert.equal(b1.job.trigger, 'scheduled');
+
+  const b2 = await jobService.triggerScheduledBackup(mockConn, {
+    minIntervalHours: 12,
+    retentionDays: 14,
+    force: false,
+    sync: true,
+    user: { id: 'cron', displayName: 'Scheduler' },
+    requestId: 'req-bak-2',
+  });
+  assert.equal(b2.skipped, true);
+
+  const b3 = await jobService.triggerScheduledBackup(mockConn, {
+    minIntervalHours: 12,
+    retentionDays: 14,
+    force: true,
+    sync: true,
+    user: { id: 'cron', displayName: 'Scheduler' },
+    requestId: 'req-bak-3',
+  });
+  assert.equal(b3.skipped, false);
+});
+
+test('Redis Adapter: RESP2 wire codec, TCP loopback sliding-window rate limit, L2 RBAC/Module cache & SSE pub/sub', async () => {
+  const net = await import('node:net');
+  const prevRedisUrl = process.env.REDIS_URL;
+
+  const harness = createTsHarness({
+    'next/server': makeFakeNextServer(),
+    '@/server/db/mongodb': { getMongoConnection: async () => null },
+    '@/server/models/Role': {
+      ALL_ROLE_MODULES: ['orders', 'pos', 'settings'],
+      ALL_ROLE_ACTIONS: ['view', 'create', 'edit', 'delete'],
+      buildFullPermissionsMatrix: () => ({ orders: ['view', 'create', 'edit', 'delete'] }),
+      derivePermissionsFromLegacyRole: () => ({}),
+      getRoleModel: () => ({}),
+      loadSystemRouteLookup: async () => new Map(),
+    },
+    '@/server/models/ModuleSetting': { getModuleSettingModel: () => ({}) },
+    '@/server/models/AuditLog': { getAuditLogModel: () => ({ create: async () => ({}) }) },
+    '@/lib/tenantBranding.server': { resolveTenantCode: (c) => ({ tenantCode: c || 'default' }) },
+  });
+
+  const { redisClient, cacheInv, rateLimit, permissions, registry, realtimeBus } = harness.withStubs(
+    (load) => ({
+      redisClient: load('server/cache/redisClient.ts'),
+      cacheInv: load('server/cache/cacheInvalidation.ts'),
+      rateLimit: load('server/security/rateLimit.ts'),
+      permissions: load('server/policies/permissions.ts'),
+      registry: load('server/modules/registry.ts'),
+      realtimeBus: load('server/events/realtimeBus.ts'),
+    })
+  );
+
+  // 1. RESP2 encoding & chunked parsing (UTF-8 multi-byte bulk + nested arrays)
+  const encoded = redisClient.encodeRespCommand(['SET', 'k', 'Xin chào']);
+  const fullParsed = redisClient.parseRespFrame(encoded);
+  assert.equal(fullParsed.complete, true);
+  assert.deepEqual(fullParsed.value, ['SET', 'k', 'Xin chào']);
+  const half = redisClient.parseRespFrame(encoded.subarray(0, encoded.length - 3));
+  assert.equal(half.complete, false);
+
+  // 2. Fallback when REDIS_URL is unset
+  delete process.env.REDIS_URL;
+  assert.equal(redisClient.isRedisConfigured(), false);
+  const memRl = await rateLimit.checkRateLimitAsync(
+    makeFakeRequest({ method: 'POST', headers: { 'x-forwarded-for': '192.0.2.1' } }),
+    'redis:fallback',
+    2,
+    60_000
+  );
+  assert.equal(memRl.allowed, true);
+  assert.equal(memRl.remaining, 1);
+
+  // 3. Real TCP loopback RESP2 mock server testing Redis commands, sliding window Lua, L2 caches & Pub/Sub
+  const kvStore = new Map();
+  const zSets = new Map();
+  const subscribers = new Map();
+  const publishedMessages = [];
+  const sockets = new Set();
+
+  const server = net.createServer((sock) => {
+    sockets.add(sock);
+    sock.on('close', () => sockets.delete(sock));
+    let buf = Buffer.alloc(0);
+
+    const writeBulk = (s) => {
+      if (s === null || s === undefined) return Buffer.from('$-1\r\n', 'utf8');
+      const b = Buffer.from(String(s), 'utf8');
+      return Buffer.concat([Buffer.from(`$${b.length}\r\n`, 'utf8'), b, Buffer.from('\r\n', 'utf8')]);
+    };
+
+    sock.on('data', (chunk) => {
+      buf = Buffer.concat([buf, chunk]);
+      while (buf.length > 0) {
+        const frame = redisClient.parseRespFrame(buf, 0);
+        if (!frame.complete) break;
+        buf = buf.subarray(frame.nextOffset);
+        const args = frame.value;
+        if (!Array.isArray(args) || args.length === 0) continue;
+        const cmd = String(args[0]).toUpperCase();
+
+        if (cmd === 'GET') {
+          sock.write(writeBulk(kvStore.get(String(args[1])) ?? null));
+        } else if (cmd === 'SET') {
+          kvStore.set(String(args[1]), String(args[2]));
+          sock.write(Buffer.from('+OK\r\n', 'utf8'));
+        } else if (cmd === 'DEL') {
+          let deleted = 0;
+          for (const k of args.slice(1)) {
+            if (kvStore.delete(String(k))) deleted += 1;
+          }
+          sock.write(Buffer.from(`:${deleted}\r\n`, 'utf8'));
+        } else if (cmd === 'EVAL') {
+          const rlKey = String(args[3]);
+          const maxReq = Number(args[7]);
+          const list = zSets.get(rlKey) ?? [];
+          if (list.length >= maxReq) {
+            sock.write(Buffer.from('*3\r\n:0\r\n:0\r\n:30\r\n', 'utf8'));
+          } else {
+            list.push(Number(args[4]));
+            zSets.set(rlKey, list);
+            sock.write(Buffer.from(`*3\r\n:1\r\n:${maxReq - list.length}\r\n:0\r\n`, 'utf8'));
+          }
+        } else if (cmd === 'SUBSCRIBE') {
+          for (const ch of args.slice(1)) {
+            const channel = String(ch);
+            if (!subscribers.has(channel)) subscribers.set(channel, new Set());
+            subscribers.get(channel).add(sock);
+            sock.write(Buffer.concat([Buffer.from('*3\r\n', 'utf8'), writeBulk('subscribe'), writeBulk(channel), Buffer.from(':1\r\n', 'utf8')]));
+          }
+        } else if (cmd === 'PUBLISH') {
+          const channel = String(args[1]);
+          const message = String(args[2]);
+          publishedMessages.push({ channel, message });
+          const targets = subscribers.get(channel) ?? new Set();
+          for (const subSock of targets) {
+            subSock.write(Buffer.concat([Buffer.from('*3\r\n', 'utf8'), writeBulk('message'), writeBulk(channel), writeBulk(message)]));
+          }
+          sock.write(Buffer.from(`:${targets.size}\r\n`, 'utf8'));
+        } else {
+          sock.write(Buffer.from('+OK\r\n', 'utf8'));
+        }
+      }
+    });
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+
+  try {
+    process.env.REDIS_URL = `redis://127.0.0.1:${port}`;
+    redisClient.resetRedisAdapterForTests();
+    cacheInv.resetCacheInvalidationListenerForTests();
+    realtimeBus.resetRealtimeBusForTests();
+    permissions.invalidateRbacCache();
+    registry.invalidateModuleRegistryCache();
+    await new Promise((r) => setTimeout(r, 20));
+    publishedMessages.length = 0;
+
+    assert.equal(redisClient.isRedisConfigured(), true);
+    assert.equal(await redisClient.redisSet('tm:test:k', 'v1', 5000), true);
+    assert.equal(await redisClient.redisGet('tm:test:k'), 'v1');
+    assert.equal(await redisClient.redisDel('tm:test:k'), true);
+    assert.equal(await redisClient.redisGet('tm:test:k'), null);
+
+    // Distributed sliding window via Redis EVAL
+    const reqLoopback = makeFakeRequest({ method: 'POST', headers: { 'x-forwarded-for': '198.51.100.99' } });
+    const rl1 = await rateLimit.checkRateLimitAsync(reqLoopback, 'redis:loop', 1, 60_000);
+    const rl2 = await rateLimit.checkRateLimitAsync(reqLoopback, 'redis:loop', 1, 60_000);
+    assert.deepEqual(rl1, { allowed: true, remaining: 0, retryAfterSec: 0 });
+    assert.deepEqual(rl2, { allowed: false, remaining: 0, retryAfterSec: 30 });
+
+    // RBAC L2 Redis hit without MongoDB + invalidation publishes to tm:cache:invalidate
+    kvStore.set(
+      'tm:rbac:roles:v1',
+      JSON.stringify({ byCode: [['cashier', { pos: ['view', 'create'] }]], knownCodes: ['cashier'] })
+    );
+    const perms = await permissions.resolveUserPermissions({ role: 'staff', roleCodes: ['cashier'] }, null);
+    assert.deepEqual(perms, { pos: ['view', 'create'] });
+    permissions.invalidateRbacCache();
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(kvStore.has('tm:rbac:roles:v1'), false);
+    assert.ok(publishedMessages.some((m) => m.channel === 'tm:cache:invalidate' && m.message.includes('rbac')));
+
+    // Module Registry L2 Redis hit without MongoDB + invalidation
+    kvStore.set(
+      'tm:modules:v1:default',
+      JSON.stringify({ enabledMap: { pos: false, orders: true }, metaByKey: [] })
+    );
+    const modEnabled = await registry.isModuleEnabledForTenant('pos', 'default', null);
+    assert.equal(modEnabled, false);
+    registry.invalidateModuleRegistryCache('default');
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(kvStore.has('tm:modules:v1:default'), false);
+
+    // Cross-instance SSE delivery over Redis Pub/Sub from simulated remote instance
+    const receivedRemote = [];
+    const unsubSse = realtimeBus.subscribeRealtimeEvents((ev) => receivedRemote.push(ev));
+    await new Promise((r) => setTimeout(r, 50));
+    const pubCount = await redisClient.publishRedisChannel(
+      'tm:realtime:events',
+      JSON.stringify({
+        originInstanceId: 'remote-replica-2',
+        input: {
+          type: 'stock.out_of_stock',
+          payload: {
+            productId: 'p-remote',
+            sku: 'REM-1',
+            productName: 'Remote Item',
+            balanceAfter: 0,
+            referenceCode: 'DH-REM-1',
+          },
+        },
+      })
+    );
+    assert.equal(pubCount, true);
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(receivedRemote.length, 1);
+    assert.equal(receivedRemote[0].type, 'stock.out_of_stock');
+    assert.equal(receivedRemote[0].payload.productId, 'p-remote');
+    unsubSse();
+  } finally {
+    cacheInv.resetCacheInvalidationListenerForTests();
+    realtimeBus.resetRealtimeBusForTests();
+    redisClient.resetRedisAdapterForTests();
+    for (const s of sockets) s.destroy();
+    await new Promise((resolve) => server.close(resolve));
+    if (prevRedisUrl === undefined) delete process.env.REDIS_URL;
+    else process.env.REDIS_URL = prevRedisUrl;
+  }
+});

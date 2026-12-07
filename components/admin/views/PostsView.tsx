@@ -24,12 +24,16 @@ import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
 import { cn } from '@/lib/utils';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { GridList } from '@/components/tm-ui/GridList';
+import { KanbanBoard, type KanbanColumnDef } from '@/components/tm-ui/KanbanBoard';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
 import { ConfirmModal, ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import { RichTextEditor } from '@/components/tm-ui/RichTextEditor';
+import { SavedViewsBar } from '@/components/tm-ui/SavedViewsBar';
+import { ServerPaginationBar } from '@/components/tm-ui/ServerPaginationBar';
 import type { EditorEngine, GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
+import { useServerPaginatedResource } from '../useServerPaginatedResource';
 import { Button } from '@/components/ui/button';
 import { AppInput } from '@/components/ui/input';
 import { AppSelect } from '@/components/ui/select';
@@ -112,7 +116,7 @@ function parseDmyDateValue(raw?: string): number {
 
 export function PostsView({
   posts,
-  setPosts,
+  setPosts: setParentPosts,
   categories,
   defaultEditor,
   allowEditorSwitch,
@@ -130,6 +134,7 @@ export function PostsView({
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | ContentPost['status']>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
+  const [kanbanMovingId, setKanbanMovingId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [sortKey, setSortKey] = useState<string>('updatedAt');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
@@ -453,7 +458,40 @@ export function PostsView({
     }
   };
 
+  const postFilters = useMemo(() => ({ status: statusFilter }), [statusFilter]);
+  const serverPostSort = sortKey === 'views' || sortKey === 'updatedAt' ? sortKey : 'updatedAt';
+  const paginatedPosts = useServerPaginatedResource<ContentPost>({
+    endpoint: '/api/posts',
+    enabled: dbConnected,
+    fallbackItems: posts,
+    defaultLimit: 50,
+    query: search,
+    filters: postFilters,
+    sortKey: serverPostSort,
+    sortDir,
+  });
+
+  const { setItems: setPaginatedPostItems } = paginatedPosts;
+  const setPosts: React.Dispatch<React.SetStateAction<ContentPost[]>> = useCallback(
+    (updater) => {
+      setParentPosts(updater);
+      setPaginatedPostItems(updater);
+    },
+    [setParentPosts, setPaginatedPostItems]
+  );
+
   const filteredPosts = useMemo(() => {
+    if (dbConnected) {
+      if (sortKey === 'title') {
+        const dir = sortDir === 'asc' ? 1 : -1;
+        return [...paginatedPosts.items].sort((a, b) => {
+          const ta = resolveLocalized(a.title ?? {}, locale, defaultContentLocale);
+          const tb = resolveLocalized(b.title ?? {}, locale, defaultContentLocale);
+          return ta.localeCompare(tb) * dir;
+        });
+      }
+      return paginatedPosts.items;
+    }
     const q = search.trim().toLowerCase();
     const list = posts.filter((p) => {
       if (statusFilter !== 'all' && p.status !== statusFilter) return false;
@@ -477,7 +515,7 @@ export function PostsView({
       }
       return (parseDmyDateValue(a.updatedAt) - parseDmyDateValue(b.updatedAt)) * dir;
     });
-  }, [posts, search, statusFilter, sortKey, sortDir, locale, defaultContentLocale]);
+  }, [dbConnected, paginatedPosts.items, posts, search, statusFilter, sortKey, sortDir, locale, defaultContentLocale]);
 
   const contentActions: PageAction[] = useMemo(
     () => [
@@ -673,8 +711,9 @@ export function PostsView({
       searchPlaceholder={t('contentSearchPlaceholder')}
       viewMode={viewMode}
       onViewModeChange={setViewMode}
-      totalCount={filteredPosts.length}
-      loading={isLoadingList}
+      allowKanban
+      totalCount={paginatedPosts.total}
+      loading={isLoadingList || paginatedPosts.loading}
       filters={
         <DropdownMenu
           actions={statusFilterActions}
@@ -698,21 +737,128 @@ export function PostsView({
       }
       footerLeft={
         <span className="font-mono tabular-nums">
-          {filteredPosts.length} / {posts.length} {t('recordsCount')}
+          {paginatedPosts.total} {t('recordsCount')}
           {selectedIds.length > 0 ? ` · ${t('selectedCount')} ${selectedIds.length}` : ''}
+          {enabledLanguages.length > 0
+            ? ` · ${enabledLanguages.map((l) => l.code.toUpperCase()).join('/')}`
+            : ''}
         </span>
       }
       footerRight={
-        <span>
-          {t('kpiLanguages')}: {enabledLanguages.map((l) => l.code.toUpperCase()).join(' · ')}
-        </span>
+        <ServerPaginationBar
+          page={paginatedPosts.page}
+          limit={paginatedPosts.limit}
+          total={paginatedPosts.total}
+          totalPages={paginatedPosts.totalPages}
+          loading={paginatedPosts.loading}
+          onPageChange={paginatedPosts.setPage}
+          onLimitChange={paginatedPosts.setLimit}
+        />
       }
     >
+      <SavedViewsBar
+        storageKey="posts"
+        currentState={{ search, statusFilter, viewMode }}
+        onApplyView={(next) => {
+          setSearch(next.search);
+          setStatusFilter(next.statusFilter as 'all' | ContentPost['status']);
+          setViewMode(next.viewMode);
+        }}
+        builtinPresets={[
+          {
+            id: 'default-list',
+            label: t('savedViewAllDefault'),
+            state: { search: '', statusFilter: 'all', viewMode: 'list' },
+          },
+          {
+            id: 'drafts',
+            label: t('filterDraft'),
+            state: { search: '', statusFilter: 'draft', viewMode: 'list' },
+          },
+          {
+            id: 'kanban-editorial',
+            label: t('viewKanban'),
+            state: { search: '', statusFilter: 'all', viewMode: 'kanban' },
+          },
+        ]}
+        onToast={showToast}
+      />
+
+      {viewMode === 'kanban' ? (
+        <KanbanBoard<ContentPost, ContentPost['status']>
+          items={filteredPosts}
+          loading={isLoadingList || paginatedPosts.loading}
+          movingId={kanbanMovingId}
+          getColumnId={(item) => item.status}
+          onMoveItem={async (item, nextStatus) => {
+            const prevStatus = item.status;
+            if (prevStatus === nextStatus) return;
+            setKanbanMovingId(item.id);
+            setPosts((prev) =>
+              prev.map((p) => (p.id === item.id ? { ...p, status: nextStatus } : p))
+            );
+            if (dbConnected) {
+              try {
+                const res = await apiFetch(`/api/posts/${encodeURIComponent(item.id)}`, {
+                  method: 'PATCH',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ status: nextStatus }),
+                });
+                if (!res.ok) {
+                  setPosts((prev) =>
+                    prev.map((p) => (p.id === item.id ? { ...p, status: prevStatus } : p))
+                  );
+                  showToast(t('postStatusUpdateError'));
+                  setKanbanMovingId(null);
+                  return;
+                }
+                const data = await res.json().catch(() => null);
+                if (data?.item) {
+                  setPosts((prev) => prev.map((p) => (p.id === item.id ? data.item : p)));
+                }
+              } catch {
+                setPosts((prev) =>
+                  prev.map((p) => (p.id === item.id ? { ...p, status: prevStatus } : p))
+                );
+                showToast(t('postStatusNetworkError'));
+                setKanbanMovingId(null);
+                return;
+              }
+            }
+            showToast(t('toastUpdatedStatus'));
+            setKanbanMovingId(null);
+          }}
+          onCardClick={(item) => setPreviewPost(item)}
+          columns={
+            [
+              { id: 'draft', title: t('filterDraft'), tone: 'neutral' },
+              { id: 'scheduled', title: t('filterScheduled'), tone: 'warning' },
+              { id: 'published', title: t('filterPublished'), tone: 'success' },
+            ] satisfies KanbanColumnDef<ContentPost, ContentPost['status']>[]
+          }
+          renderCard={(item) => {
+            const displayTitle = resolveLocalized(item.title ?? {}, locale, defaultContentLocale);
+            return (
+              <div className="space-y-1.5">
+                <p className="line-clamp-2 text-xs font-medium text-slate-900 dark:text-slate-100">
+                  {displayTitle}
+                </p>
+                <div className="flex items-center justify-between border-t border-[var(--tm-hairline)] pt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                  <span className="truncate">{item.category}</span>
+                  <span className="shrink-0 font-mono tabular-nums">
+                    {(item.views ?? 0).toLocaleString(locale === 'vi' ? 'vi-VN' : 'en-US')} {t('viewsUnit')}
+                  </span>
+                </div>
+              </div>
+            );
+          }}
+        />
+      ) : (
       <GridList
         items={filteredPosts}
         columns={columns}
         viewMode={viewMode}
-        loading={isLoadingList}
+        loading={(isLoadingList || paginatedPosts.loading) && filteredPosts.length === 0}
         selectable
         selectedIds={selectedIds}
         onSelectionChange={setSelectedIds}
@@ -844,6 +990,7 @@ export function PostsView({
           )
         }
       />
+      )}
 
       {/* QUICK PREVIEW SLIDEOVER */}
       <ResponsiveSlideover

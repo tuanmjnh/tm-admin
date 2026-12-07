@@ -18,6 +18,7 @@
 | `MONGODB_DB_NAME` | Optional | `server/db/mongodb.ts` | Database name comes from the URI |
 | `MONGODB_DB` | Optional (**not in `.env.example`**) | `scripts/seed.mjs` only (fallback for the seed CLI's database name) | The seed CLI falls back to `MONGODB_DB_NAME`; the app itself never reads it — drift, see §7 |
 | `MONGODB_AUTH_SOURCE` | Optional | `server/db/mongodb.ts` | Driver default (`admin` for Atlas-style URIs) |
+| `REDIS_URL` | Optional | `server/cache/redisClient.ts`, `server/security/rateLimit.ts`, `server/policies/permissions.ts`, `server/modules/registry.ts`, `server/events/realtimeBus.ts` | Falls back automatically to single-process in-memory sliding-window rate limits, L1 RBAC/Module cache, and local SSE pub/sub |
 | `AUTH_SESSION_SECRET` | **Required in production, ≥ 32 chars** | `server/auth/session.ts` | Production: throws (fail closed). Development: derived dev key |
 | `APP_URL` | Recommended | metadata / canonical links | Relative metadata; canonical URLs may be wrong |
 | `TM_TENANT_CODE` | Optional (default `default`) | tenant branding resolver | `public/tenants/default/` assets |
@@ -67,6 +68,7 @@ Generate the secret with a password manager or `openssl rand -base64 48`. Rotati
 | `TM_ADMIN_SERVICE_KEY` | Machine clients to `/api/v1/service/*` get 401; admin sessions still work |
 | `TM_SITE_ALLOWED_ORIGINS` | Browser calls from the storefront origin are rejected by CORS |
 | `SEED_*` | No bootstrap accounts; sign-in is impossible until an account exists in MongoDB |
+| `REDIS_URL` | Single-process memory is used for rate limits, RBAC/Module caches, and SSE events |
 
 ## 6. Local development
 

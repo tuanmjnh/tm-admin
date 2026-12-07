@@ -104,6 +104,7 @@ interface PageProps {
   onResetFilters?: () => void;
   viewMode?: ViewMode;
   onViewModeChange?: (mode: ViewMode) => void;
+  allowKanban?: boolean;
   toolbarRight?: React.ReactNode;
   footerLeft?: React.ReactNode;
   footerRight?: React.ReactNode;
@@ -126,6 +127,7 @@ export function Page({
   onResetFilters,
   viewMode,
   onViewModeChange,
+  allowKanban = false,
   toolbarRight,
   footerLeft,
   footerRight,
@@ -209,7 +211,8 @@ export function Page({
               <ViewModeToggle
                 value={viewMode}
                 onChange={onViewModeChange}
-                labels={{ list: t('viewList'), grid: t('viewGrid') }}
+                allowKanban={allowKanban}
+                labels={{ list: t('viewList'), grid: t('viewGrid'), kanban: t('viewKanban') }}
               />
             )}
           </div>
@@ -230,7 +233,11 @@ export function Page({
             records: t('recordsCount'),
             loading: t('loading'),
           }}
-          className="hidden shrink-0 px-4 py-2.5 sm:px-6 md:flex"
+          className={
+            footerRight
+              ? 'flex shrink-0 px-3.5 py-2.5 pb-20 sm:px-6 md:pb-2.5'
+              : 'hidden shrink-0 px-4 py-2.5 sm:px-6 md:flex'
+          }
         />
       )}
     </div>

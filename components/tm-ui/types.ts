@@ -33,7 +33,7 @@ export interface AppearanceSettings {
 
 export type EditorEngine = 'tiptap' | 'tinymce';
 
-export type ViewMode = 'list' | 'grid';
+export type ViewMode = 'list' | 'grid' | 'kanban';
 
 export type ActionTone = 'primary' | 'neutral' | 'danger';
 

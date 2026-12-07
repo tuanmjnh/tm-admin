@@ -1,0 +1,526 @@
+import { Types, type Connection } from 'mongoose';
+import { recordAuditLog } from '@/server/audit/recordAudit';
+import { emitRealtimeEvent } from '@/server/events/realtimeBus';
+import { getAuditLogModel } from '@/server/models/AuditLog';
+import { getCustomerModel } from '@/server/models/Customer';
+import { getOrderModel, type OrderDoc } from '@/server/models/Order';
+import { logServerEvent } from '@/server/observability/logger';
+import { pushAdminNotification } from '@/server/services/notificationService';
+import {
+  ServiceError,
+  formatShortDate,
+  resolveActorLabel,
+  toAuditActor,
+  type ServiceActor,
+} from '@/server/services/errors';
+import { recordOrderIncomeVoucher } from '@/server/services/financeService';
+import {
+  deductStockBatch,
+  incrementStockAndLogMovement,
+  resolveWarehouse,
+  rollbackDeductedStock,
+  writeOrderExportMovements,
+  type DeductedStockEntry,
+} from '@/server/services/inventoryService';
+
+export function serializeOrder(doc: OrderDoc & { _id: { toString: () => string } }) {
+  return {
+    id: doc._id.toString(),
+    orderCode: doc.orderCode,
+    customerName: doc.customerName,
+    customerPhone: doc.customerPhone ?? '',
+    customerEmail: doc.customerEmail ?? '',
+    channel: doc.channel,
+    items: doc.items ?? [],
+    subtotal: doc.subtotal ?? 0,
+    discount: doc.discount ?? 0,
+    total: doc.total ?? 0,
+    paidAmount:
+      typeof doc.paidAmount === 'number'
+        ? doc.paidAmount
+        : doc.paymentStatus === 'paid'
+          ? (doc.total ?? 0)
+          : 0,
+    paymentStatus: doc.paymentStatus,
+    status: doc.status,
+    note: doc.note ?? '',
+    createdAt: formatShortDate(doc.createdAt),
+  };
+}
+
+export interface CreateOrderInput {
+  customerId?: string;
+  customerName: string;
+  customerPhone?: string;
+  customerEmail?: string;
+  channel: 'pos' | 'website' | 'wholesale';
+  items: Array<{
+    productId?: string;
+    sku?: string;
+    productName: string;
+    quantity: number;
+    unitPrice: number;
+  }>;
+  discount: number;
+  shippingFee?: number;
+  paymentStatus: 'unpaid' | 'partial' | 'paid' | 'refunded';
+  status: 'pending' | 'confirmed' | 'shipping' | 'completed' | 'cancelled';
+  note?: string;
+  warehouseId?: string;
+  idempotencyKey?: string;
+  skipIdempotencyReplay?: boolean;
+  movementActor?: string;
+  movementNotePrefix?: string;
+  skipAuditLog?: boolean;
+  formatInsufficientStock?: (productName: string) => string;
+  user: ServiceActor;
+  requestId: string;
+}
+
+export async function createOrder(conn: Connection, input: CreateOrderInput) {
+  const Order = getOrderModel(conn);
+  const deducted: DeductedStockEntry[] = [];
+
+  try {
+    if (input.idempotencyKey && !input.skipIdempotencyReplay) {
+      const existing = await Order.findOne({ idempotencyKey: input.idempotencyKey }).lean();
+      if (existing) {
+        return {
+          replayed: true,
+          item: serializeOrder(
+            existing as unknown as OrderDoc & { _id: { toString: () => string } }
+          ),
+          orderCode: existing.orderCode,
+        };
+      }
+    }
+
+    const computedItems = input.items.map((line) => ({
+      productId: line.productId ?? '',
+      sku: line.sku ?? '',
+      productName: line.productName,
+      quantity: line.quantity,
+      unitPrice: line.unitPrice,
+      lineTotal: line.quantity * line.unitPrice,
+    }));
+
+    const subtotal = computedItems.reduce((sum, line) => sum + line.lineTotal, 0);
+    const discount = Math.min(input.discount, subtotal);
+    const shippingFee = Math.max(0, input.shippingFee ?? 0);
+    const total = Math.max(0, subtotal - discount + shippingFee);
+
+    const batchDeducted = await deductStockBatch(
+      conn,
+      computedItems,
+      input.formatInsufficientStock
+        ? (line) => input.formatInsufficientStock!(line.productName)
+        : undefined
+    );
+    deducted.push(...batchDeducted);
+
+    const now = new Date();
+    const randomSuffix = String(Math.floor(1000 + Math.random() * 9000));
+    const orderCode = `DH-${now.getFullYear().toString().slice(-2)}${String(
+      now.getMonth() + 1
+    ).padStart(2, '0')}-${randomSuffix}`;
+
+    const created = await Order.create({
+      orderCode,
+      customerName: input.customerName,
+      customerPhone: input.customerPhone ?? '',
+      customerEmail: input.customerEmail ?? '',
+      channel: input.channel,
+      items: computedItems,
+      subtotal,
+      discount,
+      total,
+      paidAmount: input.paymentStatus === 'paid' ? total : 0,
+      paymentStatus: input.paymentStatus,
+      status: input.status,
+      note: input.note ?? '',
+      ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
+    });
+
+    if (deducted.length > 0) {
+      try {
+        await writeOrderExportMovements(conn, {
+          deducted,
+          orderCode,
+          warehouseId: input.warehouseId,
+          actor: input.movementActor || 'Hệ thống',
+          noteBuilder: input.movementNotePrefix
+            ? () => `${input.movementNotePrefix}${orderCode}`
+            : undefined,
+        });
+      } catch (ledgerErr) {
+        logServerEvent('warn', 'orders.stock_ledger.sync_failed', input.requestId, {
+          orderCode,
+          reason: ledgerErr instanceof Error ? ledgerErr.message : 'unknown',
+        });
+      }
+    }
+
+    if (input.paymentStatus === 'paid' && total > 0) {
+      try {
+        await recordOrderIncomeVoucher(conn, {
+          orderCode,
+          channel: input.channel,
+          customerName: input.customerName,
+          amount: total,
+          txCode: `PT-${orderCode.replace(/^DH-/, '')}`,
+          category: input.channel === 'pos' ? 'Doanh thu POS' : 'Doanh thu bán hàng',
+          note: `Thu tự động từ đơn ${orderCode}`,
+          dedupeByReference: true,
+        });
+      } catch (finErr) {
+        logServerEvent('warn', 'orders.finance_sync_failed', input.requestId, {
+          orderCode,
+          reason: finErr instanceof Error ? finErr.message : 'unknown',
+        });
+      }
+    }
+
+    const normalizedEmail = input.customerEmail?.trim().toLowerCase() ?? '';
+    const normalizedPhone = input.customerPhone?.trim() ?? '';
+    if (normalizedEmail || normalizedPhone || input.customerId) {
+      try {
+        const Customer = getCustomerModel(conn);
+        const matchConditions: Array<Record<string, unknown>> = [];
+        if (input.customerId && Types.ObjectId.isValid(input.customerId)) {
+          matchConditions.push({ _id: input.customerId });
+        }
+        if (normalizedEmail) matchConditions.push({ email: normalizedEmail });
+        if (normalizedPhone) matchConditions.push({ phone: normalizedPhone });
+        if (matchConditions.length > 0) {
+          await Customer.findOneAndUpdate(
+            { $or: matchConditions },
+            { $inc: { totalOrders: 1, totalSpent: total } }
+          );
+        }
+      } catch (custErr) {
+        logServerEvent('warn', 'orders.customer_sync_failed', input.requestId, {
+          orderCode,
+          reason: custErr instanceof Error ? custErr.message : 'unknown',
+        });
+      }
+    }
+
+    if (!input.skipAuditLog) {
+      await recordAuditLog(conn, {
+        user: toAuditActor(input.user),
+        module: 'orders',
+        action: 'Tạo đơn hàng',
+        summary: `${orderCode} · ${input.customerName} (${total.toLocaleString('vi-VN')} ₫)`,
+        targetCode: orderCode,
+        severity: 'info',
+        requestId: input.requestId,
+      });
+    }
+
+    const serializedOrder = serializeOrder(
+      created.toObject() as unknown as OrderDoc & { _id: { toString: () => string } }
+    );
+
+    emitRealtimeEvent({
+      type: 'order.created',
+      payload: {
+        id: serializedOrder.id,
+        orderCode: serializedOrder.orderCode,
+        customerName: serializedOrder.customerName,
+        channel: serializedOrder.channel,
+        total: serializedOrder.total,
+        paymentStatus: serializedOrder.paymentStatus,
+        status: serializedOrder.status,
+        createdAt: serializedOrder.createdAt,
+      },
+    });
+
+    await pushAdminNotification(conn, {
+      title: `Đơn hàng mới ${orderCode}`,
+      message: `${input.customerName} (${input.channel.toUpperCase()}) · ${total.toLocaleString('vi-VN')} ₫`,
+      category: 'order',
+      severity: 'info',
+      actor: resolveActorLabel(input.user),
+    });
+
+    for (const entry of deducted) {
+      const outOfStock = entry.balanceAfter === 0;
+      emitRealtimeEvent({
+        type: 'stock.updated',
+        payload: {
+          productId: entry.productId,
+          sku: entry.sku,
+          productName: entry.productName,
+          quantityDelta: -entry.quantity,
+          balanceAfter: entry.balanceAfter,
+          outOfStock,
+          movementType: 'export',
+          referenceCode: orderCode,
+        },
+      });
+      if (outOfStock) {
+        emitRealtimeEvent({
+          type: 'stock.out_of_stock',
+          payload: {
+            productId: entry.productId,
+            sku: entry.sku,
+            productName: entry.productName,
+            balanceAfter: 0,
+            referenceCode: orderCode,
+          },
+        });
+        await pushAdminNotification(conn, {
+          title: `Cảnh báo hết hàng: ${entry.productName}`,
+          message: `Sản phẩm ${entry.sku || entry.productName} đã hết tồn kho sau đơn ${orderCode}.`,
+          category: 'inventory',
+          severity: 'warning',
+          actor: resolveActorLabel(input.user),
+        });
+      }
+    }
+
+    return {
+      replayed: false,
+      item: serializedOrder,
+      orderId: created._id.toString(),
+      orderCode,
+    };
+  } catch (err) {
+    await rollbackDeductedStock(conn, deducted);
+
+    const mongoCode = (err as { code?: number })?.code;
+    if (mongoCode === 11000 && input.idempotencyKey && !input.skipIdempotencyReplay) {
+      const winner = await Order.findOne({ idempotencyKey: input.idempotencyKey }).lean();
+      if (winner) {
+        return {
+          replayed: true,
+          item: serializeOrder(
+            winner as unknown as OrderDoc & { _id: { toString: () => string } }
+          ),
+          orderCode: winner.orderCode,
+        };
+      }
+    }
+
+    throw err;
+  }
+}
+
+export async function updateOrder(
+  conn: Connection,
+  params: {
+    id: string;
+    patch: {
+      status?: 'pending' | 'confirmed' | 'shipping' | 'completed' | 'cancelled';
+      paymentStatus?: 'unpaid' | 'partial' | 'paid' | 'refunded';
+      note?: string;
+    };
+    user: ServiceActor;
+    requestId: string;
+  }
+) {
+  if (!Types.ObjectId.isValid(params.id)) {
+    throw new ServiceError(400, 'Invalid order identifier');
+  }
+
+  const Order = getOrderModel(conn);
+  const existing = await Order.findById(params.id).lean();
+  if (!existing) {
+    throw new ServiceError(404, 'Order not found');
+  }
+
+  if (
+    existing.status === 'cancelled' &&
+    params.patch.status !== undefined &&
+    params.patch.status !== 'cancelled'
+  ) {
+    throw new ServiceError(
+      409,
+      'Cancelled orders cannot be reopened; create a new order instead'
+    );
+  }
+
+  const isCancelling =
+    existing.status !== 'cancelled' && params.patch.status === 'cancelled';
+
+  const updateDoc: Record<string, unknown> = {};
+  if (params.patch.status !== undefined) updateDoc.status = params.patch.status;
+  if (params.patch.paymentStatus !== undefined) {
+    updateDoc.paymentStatus = params.patch.paymentStatus;
+    if (params.patch.paymentStatus === 'paid') {
+      updateDoc.paidAmount = existing.total ?? 0;
+    } else if (
+      params.patch.paymentStatus === 'unpaid' ||
+      params.patch.paymentStatus === 'refunded'
+    ) {
+      updateDoc.paidAmount = 0;
+    }
+  }
+  if (params.patch.note !== undefined) updateDoc.note = params.patch.note;
+
+  const updated = await Order.findByIdAndUpdate(
+    params.id,
+    { $set: updateDoc },
+    { new: true, runValidators: true }
+  ).lean();
+
+  if (!updated) {
+    throw new ServiceError(404, 'Order not found');
+  }
+
+  let restoredItems = 0;
+  if (isCancelling && Array.isArray(existing.items) && existing.items.length > 0) {
+    const { warehouseId, warehouseName } = await resolveWarehouse(conn);
+    const actor = resolveActorLabel(params.user);
+    const orderCodeBody = existing.orderCode.replace(/^DH-/, '');
+
+    for (let i = 0; i < existing.items.length; i++) {
+      const line = existing.items[i];
+      if (!line.productId || !Types.ObjectId.isValid(line.productId) || line.quantity <= 0) {
+        continue;
+      }
+      const restored = await incrementStockAndLogMovement(conn, {
+        productId: line.productId,
+        sku: line.sku,
+        productName: line.productName,
+        quantity: line.quantity,
+        movementCode: `NK-HUY-${orderCodeBody}-${i + 1}`,
+        warehouseId,
+        warehouseName,
+        referenceCode: existing.orderCode,
+        note: `Hoàn kho tự động do hủy đơn ${existing.orderCode}`,
+        actor,
+      });
+      if (restored) restoredItems++;
+    }
+
+    if (restoredItems > 0) {
+      await getAuditLogModel(conn).create({
+        module: 'orders',
+        action: 'order_cancelled_stock_restored',
+        summary: `Hủy đơn ${existing.orderCode} và hoàn kho ${restoredItems} dòng sản phẩm`,
+        actor,
+        targetCode: existing.orderCode,
+        severity: 'warning',
+      });
+    }
+  }
+
+  const doc = updated as unknown as OrderDoc & { _id: { toString: () => string } };
+  const becamePaid =
+    existing.paymentStatus !== 'paid' &&
+    params.patch.paymentStatus === 'paid' &&
+    doc.status !== 'cancelled' &&
+    (doc.total ?? 0) > 0;
+
+  if (becamePaid) {
+    try {
+      const previouslyPaid =
+        typeof existing.paidAmount === 'number' ? Math.max(0, existing.paidAmount) : 0;
+      const remainingDelta = Math.max(0, (doc.total ?? 0) - previouslyPaid);
+      const orderCodeBody = doc.orderCode.replace(/^DH-/, '');
+
+      if (existing.paymentStatus === 'partial' && remainingDelta > 0) {
+        const suffix = String(Date.now()).slice(-4);
+        await recordOrderIncomeVoucher(conn, {
+          orderCode: doc.orderCode,
+          channel: doc.channel,
+          customerName: doc.customerName,
+          amount: remainingDelta,
+          txCode: `PT-${orderCodeBody}-${suffix}`,
+          category: doc.channel === 'pos' ? 'Doanh thu POS' : 'Thu công nợ đơn hàng',
+          note: `Tất toán phần còn lại của đơn ${doc.orderCode}`,
+        });
+      } else {
+        await recordOrderIncomeVoucher(conn, {
+          orderCode: doc.orderCode,
+          channel: doc.channel,
+          customerName: doc.customerName,
+          amount: doc.total,
+          txCode: `PT-${orderCodeBody}`,
+          category: doc.channel === 'pos' ? 'Doanh thu POS' : 'Doanh thu bán hàng',
+          note: `Thu tự động khi xác nhận thanh toán đơn ${doc.orderCode}`,
+          dedupeByReference: true,
+        });
+      }
+    } catch (finErr) {
+      logServerEvent('warn', 'orders.finance_sync_failed', params.requestId, {
+        orderCode: doc.orderCode,
+        reason: finErr instanceof Error ? finErr.message : 'unknown',
+      });
+    }
+  }
+
+  const serializedUpdated = serializeOrder(doc);
+  emitRealtimeEvent({
+    type: 'order.updated',
+    payload: {
+      id: serializedUpdated.id,
+      orderCode: serializedUpdated.orderCode,
+      status: serializedUpdated.status,
+      paymentStatus: serializedUpdated.paymentStatus,
+      stockRestoredCount: restoredItems,
+    },
+  });
+
+  return {
+    stockRestoredCount: restoredItems,
+    item: serializedUpdated,
+  };
+}
+
+export async function bulkUpdateOrders(
+  conn: Connection,
+  params: {
+    action: 'set_status' | 'set_payment';
+    ids: string[];
+    status?: 'pending' | 'confirmed' | 'shipping' | 'completed';
+    paymentStatus?: 'unpaid' | 'partial' | 'paid' | 'refunded';
+    user: ServiceActor;
+  }
+) {
+  const Order = getOrderModel(conn);
+  const AuditLog = getAuditLogModel(conn);
+  const uniqueIds = Array.from(new Set(params.ids));
+  const objectIds = uniqueIds.map((id) => new Types.ObjectId(id));
+
+  const filter = {
+    _id: { $in: objectIds },
+    status: { $ne: 'cancelled' as const },
+  };
+
+  const updateDoc =
+    params.action === 'set_status'
+      ? params.status === 'completed'
+        ? { $set: { status: 'completed', paymentStatus: 'paid' } }
+        : { $set: { status: params.status } }
+      : { $set: { paymentStatus: params.paymentStatus } };
+
+  const res = await Order.updateMany(filter, updateDoc);
+  const updatedDocs = await Order.find({ _id: { $in: objectIds } }).lean();
+
+  try {
+    await AuditLog.create({
+      actor: resolveActorLabel(params.user),
+      module: 'orders',
+      action:
+        params.action === 'set_status' ? 'bulk_set_order_status' : 'bulk_set_order_payment',
+      targetCode: `BULK-${res.modifiedCount}`,
+      summary:
+        params.action === 'set_status'
+          ? `Updated order status to "${params.status}" for ${res.modifiedCount} orders`
+          : `Updated payment status to "${params.paymentStatus}" for ${res.modifiedCount} orders`,
+      severity: 'info',
+    });
+  } catch {
+    // Non-blocking audit log
+  }
+
+  return {
+    action: params.action,
+    affectedCount: res.modifiedCount,
+    items: updatedDocs.map((d) =>
+      serializeOrder(d as unknown as OrderDoc & { _id: { toString: () => string } })
+    ),
+  };
+}

@@ -29,11 +29,13 @@ import {
 import { cn } from '@/lib/utils';
 import { downloadJson } from '@/lib/csvExport';
 import { resolveLocalized, type LocalizedText } from '@/lib/i18n/messages';
+import { useServerPaginatedResource } from '@/components/admin/useServerPaginatedResource';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
+import { ServerPaginationBar } from '@/components/tm-ui/ServerPaginationBar';
 import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import { StatusBadge, type StatusTone } from '@/components/tm-ui/StatusBadge';
@@ -131,7 +133,7 @@ function MediaThumbnail({
 
 export function MediaView({
   assets,
-  setAssets,
+  setAssets: setParentAssets,
   dbConnected,
   showToast,
   onOpenProviders,
@@ -145,6 +147,34 @@ export function MediaView({
   const [providers, setProviders] = useState<MediaProviderStatusDTO[]>([]);
   const [loadingList, setLoadingList] = useState(false);
   const [syncingProvider, setSyncingProvider] = useState<string | null>(null);
+
+  const mediaFilters = useMemo(
+    () => ({
+      folder: folderFilter !== 'all' ? folderFilter : undefined,
+      provider:
+        providerFilter !== 'all' && providerFilter !== 'favorite' ? providerFilter : undefined,
+      favorite: providerFilter === 'favorite' ? 'true' : undefined,
+    }),
+    [folderFilter, providerFilter]
+  );
+
+  const paginatedMedia = useServerPaginatedResource<MediaAssetItem>({
+    endpoint: '/api/media',
+    enabled: dbConnected,
+    fallbackItems: assets,
+    query: search,
+    filters: mediaFilters,
+    defaultLimit: 50,
+  });
+
+  const setPaginatedMediaItems = paginatedMedia.setItems;
+  const setAssets = useCallback<React.Dispatch<React.SetStateAction<MediaAssetItem[]>>>(
+    (updater) => {
+      setParentAssets(updater);
+      setPaginatedMediaItems(updater);
+    },
+    [setParentAssets, setPaginatedMediaItems]
+  );
 
   // Create / Edit Slideover
   const [formOpen, setFormOpen] = useState(false);
@@ -209,13 +239,20 @@ export function MediaView({
     general: 'neutral',
   };
 
+  const refreshPaginatedMedia = paginatedMedia.refresh;
+
   const refreshMedia = useCallback(async () => {
+    if (dbConnected) {
+      refreshPaginatedMedia();
+    }
     setLoadingList(true);
     try {
-      const res = await apiFetch('/api/media?limit=300', { cache: 'no-store' });
+      const res = await apiFetch(dbConnected ? '/api/media?limit=1' : '/api/media?limit=300', {
+        cache: 'no-store',
+      });
       if (res.ok) {
         const data = await res.json();
-        if (Array.isArray(data.items)) setAssets(data.items);
+        if (!dbConnected && Array.isArray(data.items)) setAssets(data.items);
         if (Array.isArray(data.providers)) setProviders(data.providers);
       }
     } catch {
@@ -223,22 +260,21 @@ export function MediaView({
     } finally {
       setLoadingList(false);
     }
-  }, [setAssets]);
+  }, [dbConnected, refreshPaginatedMedia, setAssets]);
 
   useEffect(() => {
     let cancelled = false;
-    apiFetch('/api/media?limit=300', { cache: 'no-store' })
+    apiFetch('/api/media?limit=1', { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (cancelled || !data) return;
-        if (Array.isArray(data.items)) setAssets(data.items);
         if (Array.isArray(data.providers)) setProviders(data.providers);
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [setAssets]);
+  }, []);
 
   const cloudinaryProvider = useMemo(
     () => providers.find((p) => p.key === 'cloudinary'),
@@ -607,6 +643,7 @@ export function MediaView({
   };
 
   const filteredAssets = useMemo(() => {
+    if (dbConnected) return paginatedMedia.items;
     const q = search.trim().toLowerCase();
     return assets.filter((a) => {
       if (providerFilter === 'favorite' && !a.isFavorite) return false;
@@ -626,7 +663,7 @@ export function MediaView({
         inTags
       );
     });
-  }, [assets, search, providerFilter, folderFilter]);
+  }, [dbConnected, paginatedMedia.items, assets, search, providerFilter, folderFilter]);
 
   const folderFilterActions: PageAction[] = useMemo(
     () => [
@@ -896,10 +933,26 @@ export function MediaView({
       }
       footerLeft={
         <span className="font-mono tabular-nums">
-          {filteredAssets.length} / {assets.length} {t('recordsCount')}
+          {filteredAssets.length} / {dbConnected ? paginatedMedia.total : assets.length}{' '}
+          {t('recordsCount')}
         </span>
       }
-      footerRight={<span className="font-mono tabular-nums">{stats.totalSizeMb} MB</span>}
+      footerRight={
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="font-mono tabular-nums">{stats.totalSizeMb} MB</span>
+          {dbConnected && (
+            <ServerPaginationBar
+              page={paginatedMedia.page}
+              limit={paginatedMedia.limit}
+              total={paginatedMedia.total}
+              totalPages={paginatedMedia.totalPages}
+              loading={paginatedMedia.loading}
+              onPageChange={paginatedMedia.setPage}
+              onLimitChange={paginatedMedia.setLimit}
+            />
+          )}
+        </div>
+      }
     >
       <div className="space-y-4">
         {/* CONNECTED / ACTIVE STORAGE OVERVIEW */}
@@ -1098,7 +1151,7 @@ export function MediaView({
           items={filteredAssets}
           columns={mediaColumns}
           viewMode={viewMode}
-          loading={loadingList}
+          loading={loadingList || (dbConnected && paginatedMedia.loading)}
           onRowClick={openEdit}
           rowActions={rowMenuFor}
           emptyAction={

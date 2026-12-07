@@ -33,8 +33,10 @@ import {
 import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import { RowActions } from '@/components/tm-ui/RowActions';
+import { ServerPaginationBar } from '@/components/tm-ui/ServerPaginationBar';
 import { StatusBadge } from '@/components/tm-ui/StatusBadge';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
+import { useServerPaginatedResource } from '../useServerPaginatedResource';
 import type {
   ProductItem,
   StockMovementItem,
@@ -68,7 +70,7 @@ export function InventoryView({
   warehouses,
   setWarehouses,
   movements,
-  setMovements,
+  setMovements: setParentMovements,
   products,
   setProducts,
   dbConnected,
@@ -177,7 +179,27 @@ export function InventoryView({
     [warehouses]
   );
 
+  const movementFilters = useMemo(() => ({ type: typeFilter }), [typeFilter]);
+  const paginatedMovements = useServerPaginatedResource<StockMovementItem>({
+    endpoint: '/api/inventory/movements',
+    enabled: dbConnected && activeSubTab === 'ledger',
+    fallbackItems: movements,
+    defaultLimit: 50,
+    query: search,
+    filters: movementFilters,
+  });
+
+  const { setItems: setPaginatedMovementItems } = paginatedMovements;
+  const setMovements: React.Dispatch<React.SetStateAction<StockMovementItem[]>> = useCallback(
+    (updater) => {
+      setParentMovements(updater);
+      setPaginatedMovementItems(updater);
+    },
+    [setParentMovements, setPaginatedMovementItems]
+  );
+
   const filteredMovements = useMemo(() => {
+    if (dbConnected) return paginatedMovements.items;
     const q = search.trim().toLowerCase();
     return movements.filter((m) => {
       if (typeFilter !== 'all' && m.type !== typeFilter) return false;
@@ -190,7 +212,7 @@ export function InventoryView({
         m.referenceCode.toLowerCase().includes(q)
       );
     });
-  }, [movements, search, typeFilter]);
+  }, [dbConnected, paginatedMovements.items, movements, search, typeFilter]);
 
   const selectedProduct = useMemo(
     () => products.find((p) => p.id === mvProductId) ?? products[0],
@@ -859,12 +881,26 @@ export function InventoryView({
       footerLeft={
         <span className="font-mono tabular-nums">
           {activeSubTab === 'ledger'
-            ? `${filteredMovements.length} / ${movements.length} ${t('recordsCount')}`
+            ? `${paginatedMovements.total} ${t('recordsCount')}`
             : activeSubTab === 'balances'
               ? `${balanceGridItems.length} / ${balanceItems.length} SKU`
               : `${warehouses.length} ${t('invTabWarehouses').toLowerCase()}`}
         </span>
       }
+      footerRight={
+        activeSubTab === 'ledger' ? (
+          <ServerPaginationBar
+            page={paginatedMovements.page}
+            limit={paginatedMovements.limit}
+            total={paginatedMovements.total}
+            totalPages={paginatedMovements.totalPages}
+            loading={paginatedMovements.loading}
+            onPageChange={paginatedMovements.setPage}
+            onLimitChange={paginatedMovements.setLimit}
+          />
+        ) : undefined
+      }
+      loading={activeSubTab === 'ledger' ? paginatedMovements.loading : loadingBalances}
     >
       <div className="space-y-4">
         {/* Bento KPI Summary */}
@@ -916,6 +952,7 @@ export function InventoryView({
             items={filteredMovements}
             columns={columns}
             viewMode={viewMode}
+            loading={paginatedMovements.loading && filteredMovements.length === 0}
             onRowClick={(item) => setDetailMovement(item)}
             rowActions={(item) => [
               {
