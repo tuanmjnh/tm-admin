@@ -668,7 +668,7 @@ test('Phase A3 shared contracts & core helpers block private fields and normaliz
   assert.equal(resolveLocalized({ vi: 'Xin chào', en: 'Hello' }, 'en'), 'Hello');
 });
 
-test('Deep-grouped admin navigation prunes unauthorized sub-groups and resolves breadcrumbs', () => {
+test('Two-level admin navigation prunes unauthorized groups and resolves breadcrumbs', () => {
   const { withStubs } = createTsHarness();
   const adminRbacMod = withStubs((load) => load('lib/adminRbac.ts'));
   const sampleTree = [
@@ -678,53 +678,36 @@ test('Deep-grouped admin navigation prunes unauthorized sub-groups and resolves 
       items: [{ id: 'dashboard', label: 'Dashboard', icon: 'dash' }],
     },
     {
-      id: 'commerce',
-      label: 'Sales & Commerce',
-      items: [],
-      subGroups: [
-        {
-          id: 'orders-fulfillment',
-          label: 'Orders & Fulfillment',
-          items: [
-            { id: 'pos', label: 'POS', icon: 'pos' },
-            { id: 'orders', label: 'Orders', icon: 'orders' },
-          ],
-        },
-        {
-          id: 'crm-promotions',
-          label: 'CRM & Promotions',
-          items: [{ id: 'customers', label: 'Customers', icon: 'customers' }],
-        },
+      id: 'sales',
+      label: 'Orders & POS',
+      items: [
+        { id: 'pos', label: 'POS', icon: 'pos' },
+        { id: 'orders', label: 'Orders', icon: 'orders' },
       ],
+    },
+    {
+      id: 'crm',
+      label: 'CRM & Promotions',
+      items: [{ id: 'customers', label: 'Customers', icon: 'customers' }],
     },
     {
       id: 'system',
       label: 'System & Admin',
-      items: [],
-      subGroups: [
-        {
-          id: 'security-access',
-          label: 'Security & Access',
-          items: [{ id: 'roles', label: 'Roles', icon: 'roles' }],
-        },
-      ],
+      items: [{ id: 'roles', label: 'Roles', icon: 'roles' }],
     },
   ];
 
-  // Admin sees all 3 domains and all nested sub-groups
+  // Admin sees all 4 groups and all direct items
   const adminFiltered = adminRbacMod.filterAdminNavGroups(sampleTree, {}, true);
-  assert.equal(adminFiltered.length, 3);
-  assert.equal(adminFiltered[1].subGroups.length, 2);
-  assert.equal(adminRbacMod.flattenNavGroupItems(adminFiltered[1]).length, 3);
+  assert.equal(adminFiltered.length, 4);
+  assert.equal(adminRbacMod.flattenNavGroupItems(adminFiltered[1]).length, 2);
   assert.deepEqual(adminRbacMod.findNavBreadcrumbPath(adminFiltered, 'orders'), {
-    groupId: 'commerce',
-    groupLabel: 'Sales & Commerce',
-    subGroupId: 'orders-fulfillment',
-    subGroupLabel: 'Orders & Fulfillment',
+    groupId: 'sales',
+    groupLabel: 'Orders & POS',
     itemLabel: 'Orders',
   });
 
-  // Staff with only orders.view sees Overview + Commerce/Orders only; CRM sub-group and System domain are pruned
+  // Staff with only orders.view sees Overview + Orders only; CRM and System groups are pruned
   const staffFiltered = adminRbacMod.filterAdminNavGroups(
     sampleTree,
     { orders: ['view'] },
@@ -732,12 +715,10 @@ test('Deep-grouped admin navigation prunes unauthorized sub-groups and resolves 
   );
   assert.deepEqual(
     staffFiltered.map((g) => g.id),
-    ['overview', 'commerce']
+    ['overview', 'sales']
   );
-  assert.equal(staffFiltered[1].subGroups.length, 1);
-  assert.equal(staffFiltered[1].subGroups[0].id, 'orders-fulfillment');
   assert.deepEqual(
-    staffFiltered[1].subGroups[0].items.map((i) => i.id),
+    staffFiltered[1].items.map((i) => i.id),
     ['orders']
   );
 });

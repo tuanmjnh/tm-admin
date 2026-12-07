@@ -911,30 +911,24 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
       ],
     },
     {
-      id: 'commerce',
-      label: t('navDomainCommerce'),
+      id: 'sales',
+      label: t('navSubOrdersFulfillment'),
       icon: ShoppingBag,
-      items: [],
-      subGroups: [
-        {
-          id: 'orders-fulfillment',
-          label: t('navSubOrdersFulfillment'),
-          items: [
-            { id: 'pos', label: t('navPos'), icon: Store },
-            { id: 'orders', label: t('navOrders'), icon: ShoppingBag },
-            { id: 'quotations', label: t('navQuotations'), icon: ClipboardList },
-            { id: 'shipping', label: t('navShipping'), icon: Truck },
-          ],
-        },
-        {
-          id: 'crm-promotions',
-          label: t('navSubCrmPromotions'),
-          items: [
-            { id: 'customers', label: t('navCustomers'), icon: Users },
-            { id: 'inquiries', label: t('navInquiries'), icon: MessageSquare },
-            { id: 'promotions', label: t('navPromotions'), icon: Tag },
-          ],
-        },
+      items: [
+        { id: 'pos', label: t('navPos'), icon: Store },
+        { id: 'orders', label: t('navOrders'), icon: ShoppingBag },
+        { id: 'quotations', label: t('navQuotations'), icon: ClipboardList },
+        { id: 'shipping', label: t('navShipping'), icon: Truck },
+      ],
+    },
+    {
+      id: 'crm',
+      label: t('navSubCrmPromotions'),
+      icon: Users,
+      items: [
+        { id: 'customers', label: t('navCustomers'), icon: Users },
+        { id: 'inquiries', label: t('navInquiries'), icon: MessageSquare },
+        { id: 'promotions', label: t('navPromotions'), icon: Tag },
       ],
     },
     {
@@ -960,52 +954,26 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
       id: 'content',
       label: t('navDomainContent'),
       icon: FileText,
-      items: [],
-      subGroups: [
-        {
-          id: 'editorial-media',
-          label: t('navSubEditorialMedia'),
-          items: [
-            { id: 'content', label: t('navContent'), icon: FileText },
-            { id: 'pages', label: t('navPages'), icon: BookOpen },
-            { id: 'media', label: t('navMedia'), icon: ImageIcon },
-          ],
-        },
-        {
-          id: 'structure-seo',
-          label: t('navSubStructureSeo'),
-          items: [
-            { id: 'categories', label: t('navCategories'), icon: FolderTree },
-            { id: 'menus', label: t('navMenus'), icon: Compass },
-            { id: 'redirects', label: t('navRedirects'), icon: Link2 },
-          ],
-        },
+      items: [
+        { id: 'content', label: t('navContent'), icon: FileText },
+        { id: 'pages', label: t('navPages'), icon: BookOpen },
+        { id: 'media', label: t('navMedia'), icon: ImageIcon },
+        { id: 'categories', label: t('navCategories'), icon: FolderTree },
+        { id: 'menus', label: t('navMenus'), icon: Compass },
+        { id: 'redirects', label: t('navRedirects'), icon: Link2 },
       ],
     },
     {
       id: 'system',
       label: t('navDomainSystem'),
       icon: Settings,
-      items: [],
-      subGroups: [
-        {
-          id: 'security-access',
-          label: t('navSubSecurityAccess'),
-          items: [
-            { id: 'roles', label: t('navRoles'), icon: ShieldCheck },
-            { id: 'audit', label: t('navAudit'), icon: History },
-          ],
-        },
-        {
-          id: 'config-integrations',
-          label: t('navSubConfigIntegrations'),
-          items: [
-            { id: 'company-config', label: t('navCompanyConfig'), icon: Building2 },
-            { id: 'languages', label: t('navLanguages'), icon: Languages },
-            { id: 'ai-providers', label: t('navAiProviders'), icon: Cpu },
-            { id: 'infra-providers', label: t('navInfraProviders'), icon: Server },
-          ],
-        },
+      items: [
+        { id: 'roles', label: t('navRoles'), icon: ShieldCheck },
+        { id: 'audit', label: t('navAudit'), icon: History },
+        { id: 'company-config', label: t('navCompanyConfig'), icon: Building2 },
+        { id: 'languages', label: t('navLanguages'), icon: Languages },
+        { id: 'ai-providers', label: t('navAiProviders'), icon: Cpu },
+        { id: 'infra-providers', label: t('navInfraProviders'), icon: Server },
       ],
     },
   ];
@@ -1020,14 +988,6 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
     rawNavGroups.map((group) => ({
       ...group,
       items: group.items.filter((item) => isNavItemVisibleByModuleAndStaff(item.id)),
-      ...(group.subGroups
-        ? {
-            subGroups: group.subGroups.map((sub) => ({
-              ...sub,
-              items: sub.items.filter((item) => isNavItemVisibleByModuleAndStaff(item.id)),
-            })),
-          }
-        : {}),
     })),
     authPermissions,
     isAdminRole
@@ -1642,12 +1602,6 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                 {activeBreadcrumb && (
                   <span className="hidden min-w-0 items-center gap-1.5 truncate text-xs text-slate-400 dark:text-slate-500 md:inline-flex">
                     <span className="truncate">{activeBreadcrumb.groupLabel}</span>
-                    {activeBreadcrumb.subGroupLabel && (
-                      <>
-                        <span aria-hidden="true">/</span>
-                        <span className="truncate">{activeBreadcrumb.subGroupLabel}</span>
-                      </>
-                    )}
                     <span aria-hidden="true">/</span>
                   </span>
                 )}
@@ -2366,8 +2320,8 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                 keywords: 'language ngon ngu vi en',
                 onSelect: () => setLocale(locale === 'vi' ? 'en' : 'vi'),
               },
-              ...navGroups.flatMap((group) => [
-                ...group.items.map(
+              ...navGroups.flatMap((group) =>
+                group.items.map(
                   (nav): CommandItem => ({
                     id: `nav-${nav.id}`,
                     group: 'nav',
@@ -2379,23 +2333,8 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                     keywords: `${nav.id} ${getPathForTab(nav.id)} ${group.label} ${activeNavSubtitleMap[nav.id] ?? ''}`,
                     onSelect: () => setActiveTab(nav.id),
                   })
-                ),
-                ...(group.subGroups ?? []).flatMap((sub) =>
-                  sub.items.map(
-                    (nav): CommandItem => ({
-                      id: `nav-${nav.id}`,
-                      group: 'nav',
-                      label: nav.label,
-                      subtitle: activeNavSubtitleMap[nav.id],
-                      badge: `${group.label} · ${sub.label}`,
-                      active: activeTab === nav.id,
-                      icon: nav.icon,
-                      keywords: `${nav.id} ${getPathForTab(nav.id)} ${group.label} ${sub.label} ${activeNavSubtitleMap[nav.id] ?? ''}`,
-                      onSelect: () => setActiveTab(nav.id),
-                    })
-                  )
-                ),
-              ]),
+                )
+              ),
               {
                 id: 'legal-privacy',
                 group: 'legal',

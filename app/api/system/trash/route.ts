@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { Types } from 'mongoose';
 import { z } from 'zod';
 import { getMongoConnection } from '@/server/db/mongodb';
-import { requireAdminUser, requireRootUser } from '@/server/auth/guard';
+import { requireAdminUser } from '@/server/auth/guard';
 import { recordAuditLog } from '@/server/audit/recordAudit';
 import { invalidateRbacCache } from '@/server/policies/permissions';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
@@ -77,6 +77,9 @@ export async function POST(req: NextRequest) {
   const requestId = getRequestId(req);
   const headers = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
 
+  const auth = await requireAdminUser(req, requestId);
+  if (!auth.ok) return auth.response;
+
   let body: unknown;
   try {
     body = await req.json();
@@ -89,11 +92,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Invalid trash request payload' }, { status: 400, headers });
   }
 
-  const auth =
-    parsed.data.action === 'purge'
-      ? await requireRootUser(req, requestId)
-      : await requireAdminUser(req, requestId);
-  if (!auth.ok) return auth.response;
+  if (parsed.data.action === 'purge' && auth.user.role !== 'root') {
+    return NextResponse.json(
+      { error: 'Forbidden: root permission required for permanent purge' },
+      { status: 403, headers }
+    );
+  }
 
   const conn = await getMongoConnection();
   if (!conn) {
