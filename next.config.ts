@@ -1,60 +1,61 @@
-import fs from 'node:fs';
-import type {NextConfig} from 'next';
+import fs from "node:fs";
+import type { NextConfig } from "next";
 
 const pkg = JSON.parse(
-  fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')
+  fs.readFileSync(new URL("./package.json", import.meta.url), "utf8"),
 ) as { version?: string; license?: string };
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  devIndicators: false,
   env: {
-    NEXT_PUBLIC_APP_VERSION: pkg.version ?? '0.1.0',
-    NEXT_PUBLIC_APP_LICENSE: pkg.license ?? 'Apache-2.0',
+    NEXT_PUBLIC_APP_VERSION: pkg.version ?? "0.1.0",
+    NEXT_PUBLIC_APP_LICENSE: pkg.license ?? "Apache-2.0",
     NEXT_PUBLIC_APP_YEAR: String(new Date().getFullYear()),
   },
   typescript: {
     ignoreBuildErrors: false,
   },
   outputFileTracingIncludes: {
-    '/privacy': ['./content/legal/**/*'],
-    '/privacy-policy': ['./content/legal/**/*'],
-    '/terms': ['./content/legal/**/*'],
-    '/terms-of-service': ['./content/legal/**/*'],
+    "/privacy": ["./content/legal/**/*"],
+    "/privacy-policy": ["./content/legal/**/*"],
+    "/terms": ["./content/legal/**/*"],
+    "/terms-of-service": ["./content/legal/**/*"],
   },
   // Allow access to remote image placeholder.
   images: {
     remotePatterns: [
       {
-        protocol: 'https',
-        hostname: 'picsum.photos',
-        port: '',
-        pathname: '/**', // This allows any path under the hostname
+        protocol: "https",
+        hostname: "picsum.photos",
+        port: "",
+        pathname: "/**", // This allows any path under the hostname
       },
       {
-        protocol: 'https',
-        hostname: 'res.cloudinary.com',
-        port: '',
-        pathname: '/**',
+        protocol: "https",
+        hostname: "res.cloudinary.com",
+        port: "",
+        pathname: "/**",
       },
     ],
   },
   async headers() {
-    const isProd = process.env.NODE_ENV === 'production';
-    const extraFrameAncestors = (process.env.TM_FRAME_ANCESTORS ?? '')
-      .split(',')
+    const isProd = process.env.NODE_ENV === "production";
+    const extraFrameAncestors = (process.env.TM_FRAME_ANCESTORS ?? "")
+      .split(",")
       .map((s) => s.trim())
       .filter((s) => /^https?:\/\/[^\s;]+$/.test(s))
-      .join(' ');
+      .join(" ");
     const frameAncestors = [
       "'self'",
-      'https://*.google.com',
-      'https://*.googleusercontent.com',
-      'https://*.aistudio.google.com',
-      'https://*.run.app',
+      "https://*.google.com",
+      "https://*.googleusercontent.com",
+      "https://*.aistudio.google.com",
+      "https://*.run.app",
       extraFrameAncestors,
     ]
       .filter(Boolean)
-      .join(' ');
+      .join(" ");
 
     const cspDirectives = [
       "default-src 'self'",
@@ -71,24 +72,24 @@ const nextConfig: NextConfig = {
       "connect-src 'self' https: wss:",
       "worker-src 'self' blob:",
       `frame-ancestors ${frameAncestors}`,
-    ].join('; ');
+    ].join("; ");
 
     const securityHeaders = [
-      { key: 'X-Content-Type-Options', value: 'nosniff' },
-      { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+      { key: "X-Content-Type-Options", value: "nosniff" },
+      { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
       {
-        key: 'Permissions-Policy',
-        value: 'camera=(), microphone=(), geolocation=()',
+        key: "Permissions-Policy",
+        value: "camera=(), microphone=(), geolocation=()",
       },
       {
-        key: 'Content-Security-Policy',
+        key: "Content-Security-Policy",
         value: cspDirectives,
       },
       ...(isProd
         ? [
             {
-              key: 'Strict-Transport-Security',
-              value: 'max-age=31536000; includeSubDomains',
+              key: "Strict-Transport-Security",
+              value: "max-age=31536000; includeSubDomains",
             },
           ]
         : []),
@@ -96,21 +97,24 @@ const nextConfig: NextConfig = {
 
     return [
       {
-        source: '/sw.js',
+        source: "/sw.js",
         headers: [
-          { key: 'Cache-Control', value: 'no-cache, no-store, must-revalidate' },
+          {
+            key: "Cache-Control",
+            value: "no-cache, no-store, must-revalidate",
+          },
         ],
       },
       {
-        source: '/(.*)',
+        source: "/(.*)",
         headers: securityHeaders,
       },
     ];
   },
-  webpack: (config, {dev}) => {
+  webpack: (config, { dev }) => {
     // HMR is disabled in AI Studio via DISABLE_HMR env var.
     // Do not modify—file watching is disabled to prevent flickering during agent edits.
-    if (dev && process.env.DISABLE_HMR === 'true') {
+    if (dev && process.env.DISABLE_HMR === "true") {
       config.watchOptions = {
         ignored: /.*/,
       };
