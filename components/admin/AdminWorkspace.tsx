@@ -54,6 +54,7 @@ import {
   X,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { APP_VERSION } from '@/lib/appMeta';
 import { resolveLocalized } from '@/lib/i18n/messages';
 import {
   DEFAULT_SYSTEM_CONFIG,
@@ -1260,17 +1261,58 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
           <div
             className={cn(
               'flex h-14 shrink-0 items-center border-b border-slate-200/70 dark:border-white/[0.07]',
-              effectiveSidebarMode === 'rail' ? 'justify-center px-2' : 'justify-center px-2 lg:justify-start lg:px-3.5'
+              effectiveSidebarMode === 'rail'
+                ? 'justify-center px-2'
+                : 'justify-center px-2 lg:justify-between lg:px-3.5'
             )}
           >
-            <Link href="/" className="flex min-w-0 items-center gap-2.5" title={t('brand')}>
-              <BrandIcon size="md" />
-              {effectiveSidebarMode === 'expanded' && (
-                <span className="font-display hidden truncate text-[15px] font-medium tracking-tight text-slate-900 dark:text-white lg:inline">
-                  {t('brand')}
-                </span>
-              )}
-            </Link>
+            {effectiveSidebarMode === 'rail' ? (
+              <TooltipProvider delayDuration={150}>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      onClick={handleSidebarToggle}
+                      aria-label={t('sidebarActionToHidden')}
+                      className="flex h-10 w-10 items-center justify-center rounded-md transition-colors hover:bg-slate-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:hover:bg-white/[0.06]"
+                    >
+                      <BrandIcon size="md" />
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent side="right">
+                    {t('sidebarActionToHidden')}
+                  </TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
+            ) : (
+              <>
+                <Link href="/" className="flex min-w-0 items-center gap-2.5" title={t('brand')}>
+                  <BrandIcon size="md" />
+                  <span className="font-display hidden truncate text-[15px] font-medium tracking-tight text-slate-900 dark:text-white lg:inline">
+                    {t('brand')}
+                  </span>
+                </Link>
+                <TooltipProvider delayDuration={180}>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        onClick={handleSidebarToggle}
+                        aria-label={t('sidebarActionToRail')}
+                        className="hidden shrink-0 text-slate-500 hover:bg-slate-200/60 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.06] dark:hover:text-white lg:inline-flex"
+                      >
+                        <PanelLeftClose className="h-4 w-4" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent side="right">
+                      {t('sidebarActionToRail')}
+                    </TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
+              </>
+            )}
           </div>
 
           {effectiveSidebarMode === 'expanded' ? (
@@ -1285,7 +1327,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                 }}
               />
 
-              <div className="shrink-0 border-t border-[var(--tm-hairline)] px-3 py-2.5">
+              <div className="shrink-0 space-y-1 border-t border-[var(--tm-hairline)] px-3 py-2.5 text-center">
                 <div className="flex items-center justify-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
                   <Link
                     href="/privacy"
@@ -1303,6 +1345,9 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                     {t('legalTermsShort')}
                   </Link>
                 </div>
+                <p className="font-mono text-[10.5px] tabular-nums text-slate-400 dark:text-slate-500">
+                  v{APP_VERSION}
+                </p>
               </div>
             </>
           ) : (
@@ -1363,30 +1408,40 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
               </nav>
 
               <TooltipProvider delayDuration={150}>
-                <div className="mt-2 flex w-full shrink-0 items-center justify-center gap-1 border-t border-[var(--tm-hairline)] px-1 pt-2.5">
+                <div className="mt-2 flex w-full shrink-0 flex-col items-center gap-1.5 border-t border-[var(--tm-hairline)] px-1 pt-2.5">
+                  <div className="flex items-center justify-center gap-1">
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Link
+                          href="/privacy"
+                          aria-label={t('legalPrivacyTitle')}
+                          className="flex h-7 w-[26px] items-center justify-center rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/50 text-slate-500 transition-colors hover:border-[var(--tm-hairline-strong)] hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                        >
+                          <ShieldCheck className="h-3.5 w-3.5" />
+                        </Link>
+                      </TooltipTrigger>
+                      <TooltipContent side="right">{t('legalPrivacyTitle')}</TooltipContent>
+                    </Tooltip>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Link
+                          href="/terms"
+                          aria-label={t('legalTermsTitle')}
+                          className="flex h-7 w-[26px] items-center justify-center rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/50 text-slate-500 transition-colors hover:border-[var(--tm-hairline-strong)] hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                        >
+                          <Scale className="h-3.5 w-3.5" />
+                        </Link>
+                      </TooltipTrigger>
+                      <TooltipContent side="right">{t('legalTermsTitle')}</TooltipContent>
+                    </Tooltip>
+                  </div>
                   <Tooltip>
                     <TooltipTrigger asChild>
-                      <Link
-                        href="/privacy"
-                        aria-label={t('legalPrivacyTitle')}
-                        className="flex h-7 w-[26px] items-center justify-center rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/50 text-slate-500 transition-colors hover:border-[var(--tm-hairline-strong)] hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
-                      >
-                        <ShieldCheck className="h-3.5 w-3.5" />
-                      </Link>
+                      <span className="cursor-default font-mono text-[10px] tabular-nums text-slate-400 dark:text-slate-500">
+                        v{APP_VERSION}
+                      </span>
                     </TooltipTrigger>
-                    <TooltipContent side="right">{t('legalPrivacyTitle')}</TooltipContent>
-                  </Tooltip>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Link
-                        href="/terms"
-                        aria-label={t('legalTermsTitle')}
-                        className="flex h-7 w-[26px] items-center justify-center rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/50 text-slate-500 transition-colors hover:border-[var(--tm-hairline-strong)] hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
-                      >
-                        <Scale className="h-3.5 w-3.5" />
-                      </Link>
-                    </TooltipTrigger>
-                    <TooltipContent side="right">{t('legalTermsTitle')}</TooltipContent>
+                    <TooltipContent side="right">v{APP_VERSION}</TooltipContent>
                   </Tooltip>
                 </div>
               </TooltipProvider>
@@ -1473,26 +1528,31 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                       onSelectItem={() => setMobileMenuOpen(false)}
                     />
 
-                    <div className="flex items-center justify-center gap-3 border-t border-[var(--tm-hairline)] pt-3 text-[11px] text-slate-500 dark:text-slate-400">
-                      <Link
-                        href="/privacy"
-                        onClick={() => setMobileMenuOpen(false)}
-                        className="inline-flex items-center gap-1.5 transition-colors hover:text-slate-900 dark:hover:text-white"
-                      >
-                        <ShieldCheck className="h-3.5 w-3.5" />
-                        <span>{t('legalPrivacyTitle')}</span>
-                      </Link>
-                      <span aria-hidden="true" className="opacity-50">
-                        ·
-                      </span>
-                      <Link
-                        href="/terms"
-                        onClick={() => setMobileMenuOpen(false)}
-                        className="inline-flex items-center gap-1.5 transition-colors hover:text-slate-900 dark:hover:text-white"
-                      >
-                        <Scale className="h-3.5 w-3.5" />
-                        <span>{t('legalTermsTitle')}</span>
-                      </Link>
+                    <div className="space-y-1.5 border-t border-[var(--tm-hairline)] pt-3 text-center">
+                      <div className="flex items-center justify-center gap-3 text-[11px] text-slate-500 dark:text-slate-400">
+                        <Link
+                          href="/privacy"
+                          onClick={() => setMobileMenuOpen(false)}
+                          className="inline-flex items-center gap-1.5 transition-colors hover:text-slate-900 dark:hover:text-white"
+                        >
+                          <ShieldCheck className="h-3.5 w-3.5" />
+                          <span>{t('legalPrivacyShort')}</span>
+                        </Link>
+                        <span aria-hidden="true" className="opacity-50">
+                          ·
+                        </span>
+                        <Link
+                          href="/terms"
+                          onClick={() => setMobileMenuOpen(false)}
+                          className="inline-flex items-center gap-1.5 transition-colors hover:text-slate-900 dark:hover:text-white"
+                        >
+                          <Scale className="h-3.5 w-3.5" />
+                          <span>{t('legalTermsShort')}</span>
+                        </Link>
+                      </div>
+                      <p className="font-mono text-[10.5px] tabular-nums text-slate-400 dark:text-slate-500">
+                        v{APP_VERSION}
+                      </p>
                     </div>
                   </nav>
 
@@ -1563,40 +1623,26 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
         {/* Top Glass Header (h-14, 2-line page identity, no mobile top-left hamburger) */}
         <header className="tm-chrome-glass sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 px-3.5 dark:border-white/[0.07] sm:px-6">
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <TooltipProvider delayDuration={180}>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    onClick={handleSidebarToggle}
-                    aria-label={
-                      effectiveSidebarMode === 'expanded'
-                        ? t('sidebarActionToRail')
-                        : effectiveSidebarMode === 'rail'
-                          ? t('sidebarActionToHidden')
-                          : t('sidebarActionToExpanded')
-                    }
-                    className="hidden shrink-0 md:inline-flex"
-                  >
-                    {effectiveSidebarMode === 'expanded' ? (
-                      <PanelLeftClose />
-                    ) : effectiveSidebarMode === 'rail' ? (
-                      <PanelLeftDashed />
-                    ) : (
+            {effectiveSidebarMode === 'hidden' && (
+              <TooltipProvider delayDuration={180}>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="outline"
+                      size="icon"
+                      onClick={handleSidebarToggle}
+                      aria-label={t('sidebarActionToExpanded')}
+                      className="hidden shrink-0 md:inline-flex"
+                    >
                       <PanelLeftOpen />
-                    )}
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent side="bottom" align="start">
-                  {effectiveSidebarMode === 'expanded'
-                    ? t('sidebarActionToRail')
-                    : effectiveSidebarMode === 'rail'
-                      ? t('sidebarActionToHidden')
-                      : t('sidebarActionToExpanded')}
-                </TooltipContent>
-              </Tooltip>
-            </TooltipProvider>
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom" align="start">
+                    {t('sidebarActionToExpanded')}
+                  </TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
+            )}
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 items-center gap-1.5">
                 {activeBreadcrumb && (

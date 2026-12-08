@@ -1,7 +1,17 @@
+import fs from 'node:fs';
 import type {NextConfig} from 'next';
+
+const pkg = JSON.parse(
+  fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')
+) as { version?: string; license?: string };
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  env: {
+    NEXT_PUBLIC_APP_VERSION: pkg.version ?? '0.1.0',
+    NEXT_PUBLIC_APP_LICENSE: pkg.license ?? 'Apache-2.0',
+    NEXT_PUBLIC_APP_YEAR: String(new Date().getFullYear()),
+  },
   typescript: {
     ignoreBuildErrors: false,
   },
