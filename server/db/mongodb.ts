@@ -3,6 +3,7 @@ import net from 'node:net';
 import mongoose, { type Connection } from 'mongoose';
 import {
   createMongoConnectionManager,
+  redactMongoUriCredentials,
   type MongoConnectionManager,
 } from '@tuanmjnh/tm-mongo';
 
@@ -182,7 +183,7 @@ function probeTcpReachable(host: string, port: number, timeoutMs: number): Promi
 }
 
 function sanitizeLogMessage(message: string): string {
-  return message
+  return redactMongoUriCredentials(message)
     .replace(/mongodb(\+srv)?:\/\/\S+/gi, '[REDACTED_URI]')
     .replace(/\/\/[^@\s]+@/g, '//[REDACTED]@');
 }

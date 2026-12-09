@@ -1,69 +1,71 @@
 # TM_SITE_API_CONTRACT — Public & Service v1 API Contract (`tm-admin` ↔ `tm-site`)
 
-> Authoritative Phase A3 integration contract (`A3-T2`, `A3-T3`, `A3-T5`, `A3-T6`, `ADR-011`).
+> Authoritative HTTP v1 Public & Service API contract (`ADR-011`, updated 2026-12-08 for `ADR-012` / revised `D5`).
 > Producer: `tm-admin` (`app/api/v1/public/*`, `app/api/v1/service/*`, `app/api/v1/openapi/route.ts`).
-> Consumer: external `tm-site` project (separate repository, out of scope for `tm-admin` implementation).
-> Shared npm bridge: `@tuanmjnh/tm-admin-contracts@^0.2.0` and `@tuanmjnh/tm-core@^0.6.0`.
-> Related: [`../audit/OWNER_DECISIONS.md`](../audit/OWNER_DECISIONS.md) (`D3`, `D5`), [`../audit/ARCHITECTURE_DECISIONS.md`](../audit/ARCHITECTURE_DECISIONS.md) (`ADR-007`, `ADR-011`), [`../integration/tm-platform-packages.md`](../integration/tm-platform-packages.md), [`../audit/API_SECURITY_AUDIT.md`](../audit/API_SECURITY_AUDIT.md).
+> Consumer: optional HTTP interface for `tm-site`, partner integrations, or diagnostics (under revised `D5` / `ADR-012`, `tm-site` may connect directly to shared MongoDB via `@tuanmjnh/tm-data-contracts@^0.1.1` and is NOT required to depend on these HTTP endpoints for every storefront read).
+> Shared npm bridge: `@tuanmjnh/tm-data-contracts@^0.1.1`, `@tuanmjnh/tm-admin-contracts@^0.2.1`, and `@tuanmjnh/tm-core@^0.6.1`.
+> Related: [`../audit/OWNER_DECISIONS.md`](../audit/OWNER_DECISIONS.md) (`D3`, revised `D5`), [`../audit/ARCHITECTURE_DECISIONS.md`](../audit/ARCHITECTURE_DECISIONS.md) (`ADR-007`, `ADR-011`, `ADR-012`), [`../architecture/DATA_OWNERSHIP_MATRIX.md`](../architecture/DATA_OWNERSHIP_MATRIX.md), [`../integration/tm-platform-packages.md`](../integration/tm-platform-packages.md), [`../audit/API_SECURITY_AUDIT.md`](../audit/API_SECURITY_AUDIT.md).
 
 ---
 
 ## 1. Architectural Boundary & Shared npm Bridge
 
-`tm-site` is developed and deployed as a **separate project**. It must **never** connect directly to `tm-admin`'s MongoDB database or import Mongoose models. All reads and writes cross the versioned HTTP v1 boundary defined here and validated via shared npm packages:
+Under revised **`D5` / `ADR-012`** (2026-12-08), `tm-admin` and `tm-site` are **independent applications** that may connect directly to the same MongoDB database using separate `@tuanmjnh/tm-mongo` + Mongoose lifecycles governed by [`../architecture/DATA_OWNERSHIP_MATRIX.md`](../architecture/DATA_OWNERSHIP_MATRIX.md). The HTTP v1 endpoints documented here remain fully supported as an **independent, allowlisted consumer interface**:
 
 | Package | Version | Role |
 |---|---|---|
-| `@tuanmjnh/tm-admin-contracts` | `^0.2.0` | Shared Zod schemas, TypeScript DTOs, `PUBLIC_API_CONTRACT_VERSION` (`'2026-04-v1'`), `FORBIDDEN_PUBLIC_FIELDS`, and `assertNoPrivatePublicFields` across `./common`, `./public/v1`, and `./service/v1`. |
-| `@tuanmjnh/tm-core` | `^0.6.0` | Shared pure runtime helpers (`sanitizePublicHref`, `resolveLocalized`, `clampPagination`, `normalizeRedirectFromPath`) ensuring producer (`tm-admin`) and consumer (`tm-site`) apply identical normalization rules. |
+| `@tuanmjnh/tm-data-contracts` | `^0.1.1` | Canonical MongoDB collection schemas (`COLLECTION_REGISTRY`), enums, and document types shared by `tm-admin` and `tm-site`. |
+| `@tuanmjnh/tm-admin-contracts` | `^0.2.1` | Shared HTTP v1 Zod schemas, TypeScript DTOs, `PUBLIC_API_CONTRACT_VERSION` (`'2026-04-v1'`), `FORBIDDEN_PUBLIC_FIELDS`, `assertNoPrivatePublicFields`, `buildPublicMenuTree`, and `buildPublicCategoryTree` across `./common`, `./public/v1`, and `./service/v1`. |
+| `@tuanmjnh/tm-core` | `^0.6.1` | Shared pure runtime helpers (`sanitizePublicHref`, `resolveLocalized`, `clampPagination`, `normalizeRedirectFromPath`, `normalizePhoneDigits`, `calculateOrderLineTotal`) ensuring producer and consumers apply identical normalization rules. |
 
 ### Global Contract Rules
 
 1. **Explicit Allowlist DTOs (`ADR-011`)**: every `/api/v1/public/*` and `/api/v1/service/*` route maps lean MongoDB records into explicit allowlisted DTO objects. Raw Mongoose documents are never returned.
-2. **Forbidden Private Fields**: public responses must never contain `costPrice`, `unitCost`, `margin`, `internalNote`, `passwordHash`, `encryptedSecrets`, `webhookSecretEncrypted`, `accessTokenEncrypted`, `supplierId`, `supplierCode`, `supplierName`, `debtBalance`, `baseSalary`, `hubUserId`, `linkedEntityCode`, or `lastWebhookDigest` (enforced via `FORBIDDEN_PUBLIC_FIELDS` in `scripts/verify-core.mjs`). Exception: the dedicated supplier PO lookup route (§3.2) is a verified-supplier endpoint outside the public storefront contract.
-3. **Global Publish Gate**: all `/api/v1/public/*` routes inspect `SystemConfig.publishToWebsite` (`key: 'primary'`). When explicitly `false`, routes fail closed with HTTP `403` (`{ enabled: false, error: 'Public API disabled' }`).
+2. **Forbidden Private Fields**: public responses must never contain `costPrice`, `unitCost`, `margin`, `internalNote`, `passwordHash`, `encryptedSecrets`, `webhookSecretEncrypted`, `accessTokenEncrypted`, `supplierId`, `supplierCode`, `supplierName`, `debtBalance`, `baseSalary`, `hubUserId`, `linkedEntityCode`, or `lastWebhookDigest` (enforced via `FORBIDDEN_PUBLIC_FIELDS` in `scripts/verify-core.mjs` & `scripts/test-unit.mjs`). Exception: the dedicated supplier PO lookup route (§3.2) is a verified-supplier endpoint outside the public storefront contract.
+3. **Global Publish Gate**: all `/api/v1/public/*` routes inspect `SystemConfig.publishToWebsite` (`key: 'primary'`). When explicitly `false`, catalog/content/bootstrap/redirect/inquiry routes fail closed with HTTP **`404`** (`{ error: 'Public API disabled' }`), while `/api/v1/public/orders/lookup` returns HTTP **`403`** (`{ error: 'Public API disabled' }`).
 4. **Correlation & Headers**: every v1 route emits `X-Request-Id` and explicit `Cache-Control` headers.
-5. **Money Representation (`R-06`)**: numeric money fields (`price`, `compareAtPrice`, `subtotal`, `discount`, `total`, `unitPrice`, `lineTotal`) are returned as raw numbers matching `SystemConfig` currency conventions without string formatting. Consumers format display values using `currency` metadata from `/api/v1/public/bootstrap`.
-6. **Commerce & Identity Authority (`D3`, `D5`)**: `tm-admin` remains the authoritative system of record for catalog pricing, stock, orders, and workspace/portal accounts. When `tm-site` adds customer login or checkout in its separate repository, it must authenticate and submit orders through versioned `tm-admin` APIs (future `contracts@0.3.0+`) rather than maintaining a parallel password store or mutating business collections directly.
+5. **Money Representation (`R-06`)**: numeric money fields (`price`, `compareAtPrice`, `subtotal`, `discount`, `total`, `unitPrice`, `lineTotal`) are returned as raw numbers matching `SystemConfig` currency conventions without string formatting. Consumers format display values using `currency` metadata from `/api/v1/public/bootstrap` or `system_configs`.
+6. **Commerce & Identity Authority (`D3`, revised `D5`, `ADR-012`)**: `tm-admin` remains the primary administrative owner of catalog, content, navigation, config, inventory, and backoffice workflows. `tm-site` reads allowlisted collections directly or via HTTP v1; direct writes from `tm-site` are strictly governed by `DATA_OWNERSHIP_MATRIX.md` (§2 & §4). `accounts` remains `tm-admin`-only (`Site role: None`).
 
 ---
 
 ## 2. Public Storefront API Surface (`@tuanmjnh/tm-admin-contracts/public/v1`)
 
-All 8 routes below are contract-frozen in `@tuanmjnh/tm-admin-contracts@0.2.0` and verified against Zod schemas in `scripts/verify-core.mjs`.
+All 8 routes below are contract-frozen in `@tuanmjnh/tm-admin-contracts@^0.2.1` and verified against Zod schemas in `scripts/verify-core.mjs` & `scripts/test-unit.mjs`.
 
 | Route | Method | Auth | Rate Limit | Cache-Control | Contract Schema |
 |---|---|---|---|---|---|
-| `/api/v1/public/bootstrap` | `GET` | Public (`publishToWebsite`) | None (read-only) | `public, s-maxage=60, stale-while-revalidate=300` | `PublicBootstrapResponseSchema` |
-| `/api/v1/public/branding` | `GET` | Public (`publishToWebsite`) | None (read-only) | `public, s-maxage=60, stale-while-revalidate=300` | `PublicBrandingResponseSchema` |
-| `/api/v1/public/push-config` | `GET` | Public (`publishToWebsite`) | None (read-only) | `public, s-maxage=60, stale-while-revalidate=300` | `PublicPushConfigResponseSchema` |
-| `/api/v1/public/products` | `GET` | Public (`publishToWebsite`) | None (read-only) | `public, s-maxage=30, stale-while-revalidate=120` | `PublicProductsResponseSchema` |
-| `/api/v1/public/pages` | `GET` | Public (`publishToWebsite`) | None (read-only) | `public, s-maxage=60, stale-while-revalidate=300` | `PublicPagesResponseSchema` |
-| `/api/v1/public/posts` | `GET` | Public (`publishToWebsite`) | None (read-only) | `public, s-maxage=60, stale-while-revalidate=300` | `PublicPostsResponseSchema` |
-| `/api/v1/public/redirects` | `GET` | Public (`publishToWebsite`) | None (read-only) | `public, s-maxage=60, stale-while-revalidate=300` | `PublicRedirectLookupResponseSchema` / `PublicRedirectListResponseSchema` |
-| `/api/v1/public/inquiries` | `POST` | Public (`publishToWebsite`) | `8 / 5 min / IP` (`public:inquiries`) | `no-store` | `PublicCreateInquiryRequestSchema` / `PublicCreateInquiryResponseSchema` |
+| `/api/v1/public/bootstrap` | `GET` | Public (`publishToWebsite`, `404` when off) | `120 / 60s / IP` (`public:bootstrap`) | `public, s-maxage=60, stale-while-revalidate=300` | `PublicBootstrapResponseSchema` |
+| `/api/v1/public/branding` | `GET` | Public (`publishToWebsite`, `404` when off) | None | `public, s-maxage=60, stale-while-revalidate=300` | `PublicBrandingResponseSchema` |
+| `/api/v1/public/push-config` | `GET` | Public (`publishToWebsite`, `404` when off) | None | `public, s-maxage=60, stale-while-revalidate=300` | `PublicPushConfigResponseSchema` |
+| `/api/v1/public/products` | `GET` | Public (`publishToWebsite`, `404` when off) | `120 / 60s / IP` (`public:products`) | `public, s-maxage=30, stale-while-revalidate=120` | `PublicProductsResponseSchema` |
+| `/api/v1/public/pages` | `GET` | Public (`publishToWebsite`, `404` when off) | `120 / 60s / IP` (`public:pages`) | `public, s-maxage=60, stale-while-revalidate=300` | `PublicPagesResponseSchema` |
+| `/api/v1/public/posts` | `GET` | Public (`publishToWebsite`, `404` when off) | `120 / 60s / IP` (`public:posts`) | `public, s-maxage=60, stale-while-revalidate=300` | `PublicPostsResponseSchema` |
+| `/api/v1/public/redirects` | `GET` | Public (`publishToWebsite`, `404` when off) | `180 / 60s / IP` (`public:redirects`) | `public, s-maxage=60, stale-while-revalidate=300` | `PublicRedirectLookupResponseSchema` / `PublicRedirectListResponseSchema` |
+| `/api/v1/public/inquiries` | `POST` | Public (`publishToWebsite`, `404` when off) | `8 / 5 min / IP` (`public:inquiries`) | `no-store` | `PublicCreateInquiryRequestSchema` / `PublicCreateInquiryResponseSchema` |
 
 ### 2.1 Field Allowlists & Exclusions
 
 - **`GET /api/v1/public/bootstrap`** (`?locale=vi`)
-  - **Allowed**: `version`, `enabled`, `locale`, `company` (`name`, `shortName`, `tagline`, `logo`, `logoDark`, `favicon`, `email`, `phone`, `hotline`, `address`, `website`, `taxId`, `workingHours`, `socialLinks`, `seo`), `localization` (`defaultLocale`, `locales[]`), `currency` (`default`, `supported[]`), `menus` (`header[]`, `footer[]`, `quickLinks[]` — every `url` sanitized via `sanitizePublicHref`), `categories` (`products[]`, `posts[]`), `pages[]`, `generatedAt`.
-  - **Excluded**: internal settings, provider secrets, draft pages, inactive categories/menus, internal notes.
+  - **Allowed**: `version`, `enabled`, `locale`, `company` (`name`, `shortName`, `tagline`, `logo`, `logoDark`, `favicon`, `email`, `phone`, `hotline`, `address`, `website`, `taxId`, `workingHours`, `socialLinks`, `seo`), `localization` (`defaultLocale`, `locales[]`), `currency` (`default`, `supported[]`), `menus` (`header[]`, `footer[]`, `quick[]` — inactive/deleted groups excluded; tree validated via `buildPublicMenuTree` to prune inactive subtrees, break cycles, promote orphans, sort deterministically, and sanitize every `href` via `sanitizePublicHref`), `categories` (`products[]`, `posts[]`), `pages[]`, `generatedAt`.
+  - **Excluded**: internal settings, provider secrets, draft pages, inactive categories, inactive/deleted menu groups and items, internal notes.
 - **`GET /api/v1/public/branding`** (`?locale=vi`)
   - **Allowed**: `version`, `enabled`, `locale`, `company` (`name`, `shortName`, `tagline`, `logo`, `logoDark`, `favicon`, `email`, `phone`, `hotline`, `address`, `website`, `socialLinks`, `seo`), `currency`, `localization`.
   - **Excluded**: internal system flags, secrets, provider configuration.
 - **`GET /api/v1/public/push-config`**
   - **Allowed**: `enabled`, `vapidPublicKey`, `subject` (read from `infra:web_push` `ProviderConfig.config` only).
   - **Excluded**: `vapidPrivateKey`, `encryptedSecrets`, any non-push provider config.
-- **`GET /api/v1/public/products`** (`?locale=vi&q=&categoryId=&slug=&sku=&featured=true&page=1&limit=20`)
+- **`GET /api/v1/public/products`** (`?locale=vi&categoryId=&page=1&limit=20`)
   - **Allowed per item**: `id`, `sku`, `barcode`, `uom`, `name`, `slug`, `summary`, `description`, `price`, `compareAtPrice`, `inStock`, `stock`, `categoryId`, `featured`, `thumbnail`, `gallery[]`, `tags[]`, `attributes[]`, `options[]`, `variants[]` (`sku`, `title`, `price`, `compareAtPrice`, `inStock`, `stock`, `image`, `attributes`), `seo`, `updatedAt`.
-  - **Pagination**: `clampPagination` (`limit` 1..100, default 20), returns `total`, `page`, `limit`.
-  - **Excluded**: `costPrice`, variant cost/margin fields, draft/archived products (only `status: 'active'` returned), supplier references, internal notes.
+  - **Pagination**: `clampPagination` (`limit` 1..50, default 20), returns `total`, `page`, `limit`.
+  - **Visibility**: includes `status: 'active'` and `status: 'out_of_stock'` (with `isDeleted: { $ne: true }`).
+  - **Excluded**: `costPrice`, variant cost/margin fields, `lowStockThreshold`, draft/archived/deleted products, supplier references, internal notes.
 - **`GET /api/v1/public/pages`** (`?locale=vi&slug=`)
   - **Allowed per item**: `id`, `title`, `slug`, `content`, `seo`, `updatedAt` (ISO string). Only `status: 'published'`.
   - **Excluded**: draft/archived pages, internal author metadata.
-- **`GET /api/v1/public/posts`** (`?locale=vi&slug=&category=&q=&page=1&limit=12`)
+- **`GET /api/v1/public/posts`** (`?locale=vi&slug=&page=1&limit=20`)
   - **Allowed per item**: `id`, `title`, `slug`, `excerpt`, `content`, `category`, `featuredImage`, `tags[]`, `seo`, `publishedAt`, `updatedAt` (ISO string). Only `status: 'published'`.
-  - **Pagination**: `clampPagination` (`limit` 1..50, default 12), returns `total`, `page`, `limit`.
+  - **Pagination**: `clampPagination` (`limit` 1..50, default 20), returns `total`, `page`, `limit`.
   - **Excluded**: draft/archived posts, internal author notes.
 - **`GET /api/v1/public/redirects`** (`?path=/old-path` or no `path` for list)
   - **Lookup mode (`?path=`)**: normalizes path with `normalizeRedirectFromPath`; matches active `exact` then longest-prefix `prefix` rule; returns `{ enabled: true, matched, redirect: { id, fromPath, toPath, matchType, statusCode } | null }`.
@@ -113,13 +115,13 @@ Two lookup endpoints exist under `/api/v1/public/*` for direct portal/tracking l
 
 ## 4. Server-to-Server Service API Surface (`@tuanmjnh/tm-admin-contracts/service/v1`)
 
-All 3 routes require `requireAdminOrServiceKey`: either header `X-Service-Key` matching `TM_ADMIN_SERVICE_KEY` (≥ 16 chars, SHA-256 + `timingSafeEqual`) OR an authenticated `root`/`admin` workspace session.
+All 3 routes require `requireAdminOrServiceKey`: either header `X-Service-Key` matching `TM_ADMIN_SERVICE_KEY` (≥ 16 chars, SHA-256 + `timingSafeEqual`) OR an authenticated `root`/`admin` workspace session. Each route enforces a `60 / 60s / IP` rate limit.
 
-| Route | Method | Cache-Control | Contract Schema | Key Fields & Exclusions |
-|---|---|---|---|---|
-| `/api/v1/service/summary` | `GET` | `no-store` | `ServiceSummaryResponseSchema` | `service: 'tm-admin'`, `version: 'v1'`, `authMode: 'service_key' \| 'session'`, `publishToWebsite`, `counts` (`products`, `activeProducts`, `orders`, `customers`, `inquiries`, `pendingInquiries`, `publishedPosts`, `publishedPages`), `generatedAt`. *(Contract drift fixed 2026-12-06: `authMode` aligned to `'service_key' \| 'session'`.)* |
-| `/api/v1/service/catalog` | `GET` (`?q=&status=active\|all&page=1&limit=50`) | `no-store` | `ServiceCatalogResponseSchema` | `total`, `page`, `limit`, `items[{ id, sku, barcode, name, slug, price, compareAtPrice, stock, lowStockThreshold, status, categoryId, featured, thumbnail, updatedAt }]`. **Explicitly excludes `costPrice`.** |
-| `/api/v1/service/orders` | `GET` (`?status=&channel=&from=&to=&page=1&limit=50`) | `no-store` | `ServiceOrdersResponseSchema` | Read-only ERP reconciliation list: `total`, `page`, `limit`, `items[{ id, orderCode, customerName, customerPhone, channel, status, paymentStatus, subtotal, discount, total, paidAmount, itemCount, createdAt, updatedAt }]`. |
+| Route | Method | Rate Limit | Cache-Control | Contract Schema | Key Fields & Exclusions |
+|---|---|---|---|---|---|
+| `/api/v1/service/summary` | `GET` | `60 / 60s / IP` | `no-store` | `ServiceSummaryResponseSchema` | `service: 'tm-admin'`, `version: 'v1'`, `authMode: 'service_key' \| 'session'`, `publishToWebsite`, `counts` (`products`, `activeProducts`, `orders`, `customers`, `inquiries`, `pendingInquiries`, `publishedPosts`, `publishedPages`), `generatedAt`. |
+| `/api/v1/service/catalog` | `GET` (`?status=active\|all&page=1&limit=30`, max `100`) | `60 / 60s / IP` | `no-store` | `ServiceCatalogResponseSchema` | `total`, `page`, `limit`, `items[{ id, sku, barcode, name, slug, price, compareAtPrice, stock, lowStockThreshold, status, categoryId, featured, thumbnail, updatedAt }]`. **Explicitly excludes `costPrice`.** |
+| `/api/v1/service/orders` | `GET` (`?status=&channel=&page=1&limit=30`, max `100`) | `60 / 60s / IP` | `no-store` | `ServiceOrdersResponseSchema` | Read-only ERP reconciliation list (reads both `OrderAdminDoc` and `OrderSiteCompatDoc`): `total`, `page`, `limit`, `items[{ id, orderCode, customerName, customerPhone, channel, status, paymentStatus, subtotal, discount, total, paidAmount, itemCount, createdAt, updatedAt }]`. |
 
 ### OpenAPI Discovery
 

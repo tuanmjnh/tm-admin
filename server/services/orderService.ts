@@ -1,4 +1,5 @@
 import { Types, type Connection } from 'mongoose';
+import { calculateOrderLineTotal } from '@tuanmjnh/tm-core';
 import { recordAuditLog } from '@/server/audit/recordAudit';
 import { emitRealtimeEvent } from '@/server/events/realtimeBus';
 import { getAuditLogModel } from '@/server/models/AuditLog';
@@ -23,27 +24,140 @@ import {
   type DeductedStockEntry,
 } from '@/server/services/inventoryService';
 
+export function normalizeCompatOrderStatus(raw: unknown): OrderDoc['status'] {
+  if (raw === 'delivered') return 'completed';
+  if (
+    raw === 'pending' ||
+    raw === 'confirmed' ||
+    raw === 'shipping' ||
+    raw === 'completed' ||
+    raw === 'cancelled'
+  ) {
+    return raw;
+  }
+  return 'pending';
+}
+
+export function normalizeCompatOrderChannel(
+  rawChannel: unknown,
+  rawSource?: unknown
+): OrderDoc['channel'] {
+  if (rawChannel === 'pos' || rawChannel === 'website' || rawChannel === 'wholesale') {
+    return rawChannel;
+  }
+  if (rawSource === 'tm-site' || rawSource === 'website') {
+    return 'website';
+  }
+  return 'website';
+}
+
+export function normalizeCompatOrderItems(rawItems: unknown): OrderDoc['items'] {
+  if (!Array.isArray(rawItems)) return [];
+  return rawItems.map((entry) => {
+    const it = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
+    const quantity = Math.max(1, Math.round(Number(it.quantity ?? 1) || 1));
+    const unitPrice = Math.max(0, Number(it.unitPrice ?? 0) || 0);
+    const baseName =
+      typeof it.productName === 'string' && it.productName.trim()
+        ? it.productName.trim()
+        : typeof it.name === 'string' && it.name.trim()
+          ? it.name.trim()
+          : typeof it.sku === 'string'
+            ? it.sku
+            : '';
+    const variantLabel =
+      typeof it.variantLabel === 'string' ? it.variantLabel.trim() : '';
+    const productName =
+      typeof it.productName === 'string' && it.productName.trim()
+        ? baseName
+        : variantLabel && baseName
+          ? `${baseName} (${variantLabel})`
+          : baseName;
+    const lineTotal =
+      typeof it.lineTotal === 'number' && Number.isFinite(it.lineTotal)
+        ? Math.max(0, it.lineTotal)
+        : calculateOrderLineTotal(quantity, unitPrice);
+    return {
+      productId: typeof it.productId === 'string' ? it.productId : '',
+      sku: typeof it.sku === 'string' ? it.sku : '',
+      productName,
+      quantity,
+      unitPrice,
+      lineTotal,
+    };
+  });
+}
+
 export function serializeOrder(doc: OrderDoc & { _id: { toString: () => string } }) {
+  const raw = doc as unknown as Record<string, unknown>;
+  const shippingAddr =
+    raw.shippingAddress && typeof raw.shippingAddress === 'object'
+      ? (raw.shippingAddress as Record<string, unknown>)
+      : null;
+  const items = normalizeCompatOrderItems(raw.items);
+  const subtotal =
+    typeof raw.subtotal === 'number' && Number.isFinite(raw.subtotal)
+      ? raw.subtotal
+      : items.reduce((sum, line) => sum + line.lineTotal, 0);
+  const discount =
+    typeof raw.discount === 'number' && Number.isFinite(raw.discount)
+      ? raw.discount
+      : typeof raw.discountAmount === 'number' && Number.isFinite(raw.discountAmount)
+        ? raw.discountAmount
+        : 0;
+  const total =
+    typeof raw.total === 'number' && Number.isFinite(raw.total)
+      ? raw.total
+      : typeof raw.grandTotal === 'number' && Number.isFinite(raw.grandTotal)
+        ? raw.grandTotal
+        : Math.max(0, subtotal - discount);
+  const paymentStatus: OrderDoc['paymentStatus'] =
+    raw.paymentStatus === 'paid' ||
+    raw.paymentStatus === 'partial' ||
+    raw.paymentStatus === 'refunded' ||
+    raw.paymentStatus === 'unpaid'
+      ? raw.paymentStatus
+      : 'unpaid';
+  const customerPhone =
+    typeof raw.customerPhone === 'string' && raw.customerPhone.trim()
+      ? raw.customerPhone.trim()
+      : typeof raw.phone === 'string' && raw.phone.trim()
+        ? raw.phone.trim()
+        : typeof shippingAddr?.phone === 'string'
+          ? shippingAddr.phone.trim()
+          : '';
+  const orderCode =
+    typeof raw.orderCode === 'string' && raw.orderCode.trim()
+      ? raw.orderCode.trim()
+      : typeof raw.code === 'string'
+        ? raw.code.trim()
+        : '';
+
   return {
     id: doc._id.toString(),
-    orderCode: doc.orderCode,
-    customerName: doc.customerName,
-    customerPhone: doc.customerPhone ?? '',
-    customerEmail: doc.customerEmail ?? '',
-    channel: doc.channel,
-    items: doc.items ?? [],
-    subtotal: doc.subtotal ?? 0,
-    discount: doc.discount ?? 0,
-    total: doc.total ?? 0,
+    orderCode,
+    customerName:
+      typeof raw.customerName === 'string' && raw.customerName.trim()
+        ? raw.customerName.trim()
+        : typeof shippingAddr?.fullName === 'string'
+          ? shippingAddr.fullName.trim()
+          : '',
+    customerPhone,
+    customerEmail: typeof raw.customerEmail === 'string' ? raw.customerEmail : '',
+    channel: normalizeCompatOrderChannel(raw.channel, raw.source),
+    items,
+    subtotal,
+    discount,
+    total,
     paidAmount:
-      typeof doc.paidAmount === 'number'
-        ? doc.paidAmount
-        : doc.paymentStatus === 'paid'
-          ? (doc.total ?? 0)
+      typeof raw.paidAmount === 'number'
+        ? raw.paidAmount
+        : paymentStatus === 'paid'
+          ? total
           : 0,
-    paymentStatus: doc.paymentStatus,
-    status: doc.status,
-    note: doc.note ?? '',
+    paymentStatus,
+    status: normalizeCompatOrderStatus(raw.status),
+    note: typeof raw.note === 'string' ? raw.note : '',
     createdAt: formatShortDate(doc.createdAt),
   };
 }

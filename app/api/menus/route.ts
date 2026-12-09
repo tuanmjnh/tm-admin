@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isValidObjectId, Types } from 'mongoose';
 import { getMongoConnection } from '@/server/db/mongodb';
 import {
   getMenuItemModel,
+  normalizeMenuLocation,
   serializeMenuItem,
   type MenuItemDoc,
 } from '@/server/models/MenuItem';
@@ -108,8 +110,18 @@ export async function POST(req: NextRequest) {
 
   try {
     const MenuItem = getMenuItemModel(conn);
+    let resolvedLocation = parsed.data.location;
+    if (parsed.data.menuId && conn.db && isValidObjectId(parsed.data.menuId)) {
+      const groupDoc = await conn.db
+        .collection('menus')
+        .findOne({ _id: new Types.ObjectId(parsed.data.menuId) });
+      if (groupDoc && typeof groupDoc.position === 'string') {
+        resolvedLocation = normalizeMenuLocation(groupDoc.position);
+      }
+    }
     const created = await MenuItem.create({
       ...parsed.data,
+      location: resolvedLocation,
       menu: parsed.data.menuId ?? null,
     });
     await recordAuditLog(conn, {

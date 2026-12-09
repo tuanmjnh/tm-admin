@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { resolveLocalized, sanitizePublicHref } from '@tuanmjnh/tm-core';
-import type { PublicBootstrapResponse } from '@tuanmjnh/tm-admin-contracts/public/v1';
+import {
+  buildPublicMenuTree,
+  type PublicBootstrapResponse,
+  type PublicMenuItem,
+  type PublicMenuTreeNode,
+} from '@tuanmjnh/tm-admin-contracts/public/v1';
 import { getMongoConnection } from '@/server/db/mongodb';
 import {
   loadCompatCompany,
@@ -11,6 +16,7 @@ import {
 import { getCategoryModel, type CategoryDoc } from '@/server/models/Category';
 import {
   getMenuItemModel,
+  normalizeMenuLocation,
   serializeMenuItem,
   type MenuItemDoc,
 } from '@/server/models/MenuItem';
@@ -20,6 +26,30 @@ import { localeCodeSchema } from '@/server/validation/schemas';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+
+function flattenSafePublicMenuTree(nodes: readonly PublicMenuTreeNode[]): PublicMenuItem[] {
+  const out: PublicMenuItem[] = [];
+  const walk = (list: readonly PublicMenuTreeNode[], parentId: string | null) => {
+    for (const node of list) {
+      out.push({
+        id: node.id,
+        menuId: node.menuId,
+        location: node.location,
+        label: node.label,
+        href: node.href,
+        linkType: node.linkType,
+        parentId,
+        openInNewTab: node.openInNewTab,
+        sortOrder: node.sortOrder,
+      });
+      if (node.children.length > 0) {
+        walk(node.children, node.id);
+      }
+    }
+  };
+  walk(nodes, null);
+  return out;
+}
 
 /**
  * Public read-only bootstrap endpoint for TM-Site consumers.
@@ -78,14 +108,25 @@ export async function GET(req: NextRequest) {
         .limit(500)
         .lean(),
       conn.db
-        ? conn.db.collection('menus').find({ isDeleted: { $ne: true } }).sort({ sort: 1 }).toArray()
+        ? conn.db.collection('menus').find({}).sort({ sort: 1 }).toArray()
         : Promise.resolve([]),
     ]);
 
     const menuPositionById = new Map<string, string>();
+    const blockedMenuGroupIds = new Set<string>();
     for (const m of rawMenus) {
       const id = m._id.toString();
-      const pos = typeof m.position === 'string' ? m.position : 'header';
+      const rawGroup = m as unknown as Record<string, unknown>;
+      const isDeleted = rawGroup.isDeleted === true;
+      const isInactive =
+        rawGroup.isActive === false ||
+        rawGroup.active === false ||
+        rawGroup.status === 'inactive';
+      if (isDeleted || isInactive) {
+        blockedMenuGroupIds.add(id);
+        continue;
+      }
+      const pos = normalizeMenuLocation(rawGroup.position ?? rawGroup.location);
       menuPositionById.set(id, pos);
     }
 
@@ -104,14 +145,14 @@ export async function GET(req: NextRequest) {
         decimalPlaces: c.decimalPlaces,
       }));
 
-    const resolvedMenus = menuItemDocs
+    const serializedMenuInputs = menuItemDocs
       .map((m) =>
         serializeMenuItem(
           m as unknown as MenuItemDoc & { _id: { toString: () => string } },
           menuPositionById
         )
       )
-      .filter((item) => item.active)
+      .filter((item) => !item.menuId || !blockedMenuGroupIds.has(item.menuId))
       .map((item) => ({
         id: item.id,
         menuId: item.menuId,
@@ -124,7 +165,19 @@ export async function GET(req: NextRequest) {
         parentId: item.parentId,
         openInNewTab: item.openInNewTab,
         sortOrder: item.sortOrder,
+        active: item.active,
       }));
+
+    const buildSafeLocationMenu = (location: 'header' | 'footer' | 'quick'): PublicMenuItem[] =>
+      flattenSafePublicMenuTree(
+        buildPublicMenuTree(serializedMenuInputs.filter((item) => item.location === location))
+      );
+
+    const resolvedMenus = [
+      ...buildSafeLocationMenu('header'),
+      ...buildSafeLocationMenu('footer'),
+      ...buildSafeLocationMenu('quick'),
+    ];
 
     const resolvedCategories = categoryDocs
       .filter((c) => {

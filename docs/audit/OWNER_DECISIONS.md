@@ -1,7 +1,7 @@
 # Owner Decisions Required
 
-> Status: **`D0`, `D1`, `D2`, `D4`, `D6`, and `D7` are decided**; **`D3` and `D5` are scoped to the external `tm-site` project** (see below).
-> Baseline: `nuxt4-cms` `fabe4aa` · 2026-12-05; direction revised & A1–A3 decisions recorded 2026-12-06
+> Status: **`D0`, `D1`, `D2`, `D4`, `D5` (revised 2026-12-08), `D6`, and `D7` are decided**; **`D3` is scoped to external `tm-site`** and **`D5` commerce checkout schema convergence** remains gated before enabling `tm-site` production checkout (see below).
+> Baseline: `nuxt4-cms` `fabe4aa` · 2026-12-05; A1–A3 decisions recorded 2026-12-06; `D5` superseded 2026-12-08 (`ADR-012`).
 > Each decision lists what is blocked until it is answered.
 
 ## D0 — Which repository is TM-Admin? (blocking everything) — **DECIDED: B, Next-first**
@@ -72,11 +72,11 @@ Impact: supplier portal permissions, purchase orders, quotations, supplier-scope
 ## D3 — How TM-Site authenticates customers — **SCOPED EXTERNAL (TM-Site is a separate project)**
 
 ```
-D3 — scoped 2026-12-06 by owner
-Choice: `tm-site` is developed and deployed as a separate project outside `tm-admin`. `tm-admin` does not build TM-Site storefront/BFF code; instead, `tm-admin` exposes versioned HTTP v1 endpoints bridged via `@tuanmjnh/tm-admin-contracts@^0.2.0` and `@tuanmjnh/tm-core@^0.6.0`.
-Rationale: keeps the admin codebase clean and decoupled from storefront delivery while preserving a single shared TypeScript/Zod contract package on npm.
-Evidence accepted: `docs/api/TM_SITE_API_CONTRACT.md`, `docs/integration/tm-platform-packages.md`, `@tuanmjnh/tm-admin-contracts@0.2.0`.
-Consequences accepted: Phase A4 (TM-Site BFF and customer checkout journeys) is out of scope for this repository. When the separate `tm-site` repository introduces customer sign-in, it must authenticate against `tm-admin` (or a shared identity contract in `contracts@0.3.0+`) with explicit audience/scope and HttpOnly cookies on the Site origin — never by sharing MongoDB directly or maintaining a second password store.
+D3 — scoped 2026-12-06 by owner (cross-reference aligned 2026-12-08 with revised D5 / ADR-012)
+Choice: `tm-site` is developed and deployed as a separate project outside `tm-admin`. `tm-admin` does not build TM-Site storefront/BFF code; shared contracts live in `@tuanmjnh/tm-data-contracts@^0.1.1`, `@tuanmjnh/tm-admin-contracts@^0.2.1`, and `@tuanmjnh/tm-core@^0.6.1`.
+Rationale: keeps the admin codebase clean and decoupled from storefront delivery while preserving canonical shared TypeScript/Zod contracts on npm.
+Evidence accepted: `docs/api/TM_SITE_API_CONTRACT.md`, `docs/architecture/DATA_OWNERSHIP_MATRIX.md`, `docs/integration/tm-platform-packages.md`, `@tuanmjnh/tm-data-contracts@0.1.1`, `@tuanmjnh/tm-admin-contracts@0.2.1`.
+Consequences accepted: Phase A4 (TM-Site storefront and customer checkout journeys) is out of scope for this repository. Note that while `D5` (2026-12-08) allows `tm-site` to connect directly to shared MongoDB for allowlisted storefront collections, `accounts` (`passwordHash`, sessions, RBAC) remains strictly `tm-admin`-only (`Site role: None`). When `tm-site` introduces customer sign-in, it must use a dedicated identity boundary (`contracts@0.3.0+` or a shared identity service) with explicit audience/scope and HttpOnly cookies on the Site origin — never reading `accounts.passwordHash` directly or duplicating admin credentials.
 ```
 
 - Option A (deferred to external `tm-site` + future `contracts@0.3.0`): TM-Site delegates to TM-Admin over a server-to-server contract, with distinct token audience.
@@ -101,17 +101,35 @@ Consequences accepted: `ModuleSetting` is additive model #33 (`module_settings`)
 
 **Blocks nothing now** (answered 2026-12-06). Unblocked and completed A2-T4 through A2-T7.
 
-## D5 — Commerce authority — **DECIDED: TM-Admin authoritative; TM-Site is an external HTTP consumer**
+## D5 — Shared MongoDB, Independent App Runtimes & Commerce Authority — **REVISED 2026-12-08 (`ADR-012`; supersedes 2026-12-06 HTTP-only rule)**
 
 ```
-D5 — decided 2026-12-06 by owner
-Choice: `tm-admin` remains the sole system of record for catalog pricing, stock, orders, and business state. `tm-site` is a separate repository that consumes versioned `/api/v1/public/*` and `/api/v1/service/*` contracts via `@tuanmjnh/tm-admin-contracts@^0.2.0` and never connects directly to `tm-admin` MongoDB.
-Rationale: enforces clean service boundaries across two repositories and prevents storefront code from bypassing inventory/pricing invariants.
-Evidence accepted: `docs/api/TM_SITE_API_CONTRACT.md`, `ADR-003`, `ADR-011`.
-Consequences accepted: `tm-admin` owns and tests public/service DTO allowlists (`assertNoPrivatePublicFields` + Zod schemas); future storefront checkout write endpoints (cart revalidation, idempotent order creation) will be specified in `contracts@0.3.0+` when the external `tm-site` project needs them.
+D5 — revised 2026-12-08 by owner; supersedes the 2026-12-06 HTTP-only MongoDB restriction
+Choice: Shared MongoDB with independent app runtimes governed by canonical `@tuanmjnh/tm-data-contracts` and `DATA_OWNERSHIP_MATRIX.md`.
+1. `tm-admin` and `tm-site` are both permitted to connect independently to the same MongoDB database.
+2. Both apps use `@tuanmjnh/tm-mongo` / `mongoose` with completely separate connection lifecycles — shared packages never export a runtime Mongoose model or connection singleton shared across apps.
+3. `tm-platform` (`@tuanmjnh/tm-data-contracts@^0.1.1`, `@tuanmjnh/tm-admin-contracts@^0.2.1`, `@tuanmjnh/tm-core@^0.6.1`, `@tuanmjnh/tm-mongo@^0.1.2`) is the canonical source for shared data contracts, schemas, constants, and pure helpers.
+4. Each app owns its own local Mongoose models, repositories, services, and API handlers.
+5. `tm-admin` remains the primary administrative owner of catalog, categories, content, menus, system/company config, promotions, inventory, and operational workflows defined in `docs/architecture/DATA_OWNERSHIP_MATRIX.md`.
+6. `tm-site` may read allowlisted shared collections directly from MongoDB using explicit public-safe projections/allowlists; existing `/api/v1/public/*` and `/api/v1/service/*` HTTP endpoints remain supported as an optional consumer interface, not a mandatory storefront dependency.
+7. Writes from `tm-site` are restricted to an explicit operation allowlist (`inquiries` create-new-ticket; `orders` checkout only after schema convergence, server-side price/stock revalidation, atomic/transactional stock updates, and idempotency keys are verified).
+8. Every app must stay compatible with the published collection contracts in `@tuanmjnh/tm-data-contracts` and prove compatibility with automated parity tests.
+9. MongoDB URIs and credentials exist strictly in server runtime environments and must never leak to browsers, client bundles, or logs (enforced via `check:boundary` and `redactMongoUriCredentials`).
+Rationale: Allows `tm-site` to render storefront pages with low latency and zero runtime coupling to `tm-admin` uptime while keeping data ownership, privacy projections, and commerce write invariants strictly governed by shared npm contracts.
+Evidence accepted: `docs/update-2026.12.08/TM-ADMIN-UPGRADE-BRIEF.md`, `docs/architecture/DATA_OWNERSHIP_MATRIX.md`, `docs/audit/ARCHITECTURE_DECISIONS.md` (`ADR-012`), `@tuanmjnh/tm-data-contracts@0.1.1`.
+Consequences accepted: `tm-admin` must read both `OrderAdminDoc` and `OrderSiteCompatDoc` shapes seamlessly, keep menu group/item location semantics deterministic, and maintain model↔contract parity tests. Production storefront checkout direct-writes remain gated until owner approves final order & promotion field convergence (`OrderAdminDoc` vs `OrderSiteCompatDoc` and `promotions` lookup vs hardcoded `tm-site` promo codes) and atomic stock/idempotency invariants are proven in integration tests.
 ```
 
-**Blocks nothing in `tm-admin` A1–A3.** Phase A4 execution lives in the external `tm-site` project.
+> **Historical record — SUPERSEDED on 2026-12-08 by revised `D5` & `ADR-012` (kept for audit trail only; do NOT follow the "never connects directly to MongoDB" rule below):**
+> ```
+> D5 — decided 2026-12-06 by owner [SUPERSEDED 2026-12-08]
+> Choice: `tm-admin` remains the sole system of record for catalog pricing, stock, orders, and business state. `tm-site` is a separate repository that consumes versioned `/api/v1/public/*` and `/api/v1/service/*` contracts via `@tuanmjnh/tm-admin-contracts@^0.2.0` and never connects directly to `tm-admin` MongoDB.
+> Rationale: enforces clean service boundaries across two repositories and prevents storefront code from bypassing inventory/pricing invariants.
+> Evidence accepted: `docs/api/TM_SITE_API_CONTRACT.md`, `ADR-003`, `ADR-011`.
+> Consequences accepted: `tm-admin` owns and tests public/service DTO allowlists (`assertNoPrivatePublicFields` + Zod schemas); future storefront checkout write endpoints (cart revalidation, idempotent order creation) will be specified in `contracts@0.3.0+` when the external `tm-site` project needs them.
+> ```
+
+**Blocks nothing in `tm-admin` runtime/read operations.** Open sub-decision before enabling `tm-site` production checkout writes: converge canonical `orders` write fields (`discount` vs `discountAmount`, `total` vs `grandTotal`, `items[].productName` vs `items[].name`) and `promotions` database validation.
 
 ## D6 — Fate of the `nuxt4-cms` checkout — **DECIDED: A, read-only reference**
 

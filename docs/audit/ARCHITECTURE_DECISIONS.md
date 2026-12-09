@@ -1,9 +1,9 @@
 # Architecture Decision Records
 
 > Scope: the decisions this repository already lives by, written down with the evidence that proves them.
-> Basis: source and documents updated on 2026-12-06 through Phase A1–A3 (`tm-admin`, 100 route handlers, 33 Mongoose models). Each ADR is `Verified` against source unless it says otherwise.
-> Related: [`MASTER.md`](./MASTER.md) §5 (immutable rules), [`OWNER_DECISIONS.md`](./OWNER_DECISIONS.md) (`D0`…`D7`), [`../architecture/AUTH_AND_RBAC.md`](../architecture/AUTH_AND_RBAC.md), [`../architecture/MODULE_SPECS.md`](../architecture/MODULE_SPECS.md), [`../architecture/MODULE_REGISTRY.md`](../architecture/MODULE_REGISTRY.md), [`../api/TM_SITE_API_CONTRACT.md`](../api/TM_SITE_API_CONTRACT.md).
-> `D1` (`A`), `D2` (`B`), `D4` (`B`), and `D5` (external `tm-site` HTTP consumer) were decided on 2026-12-06 and folded into ADR-006, ADR-010, and ADR-011. `D3` (external `tm-site` storefront customer sign-in) remains deferred to the separate `tm-site` project (`contracts@0.3.0+`).
+> Basis: source and documents updated through 2026-12-08 (`tm-admin`, 35 Mongoose models, shared service layer, `@tuanmjnh/tm-data-contracts@0.1.1`). Each ADR is `Verified` against source unless it says otherwise.
+> Related: [`MASTER.md`](./MASTER.md) §5 (immutable rules), [`OWNER_DECISIONS.md`](./OWNER_DECISIONS.md) (`D0`…`D7`), [`../architecture/AUTH_AND_RBAC.md`](../architecture/AUTH_AND_RBAC.md), [`../architecture/DATA_OWNERSHIP_MATRIX.md`](../architecture/DATA_OWNERSHIP_MATRIX.md), [`../architecture/MODULE_SPECS.md`](../architecture/MODULE_SPECS.md), [`../architecture/MODULE_REGISTRY.md`](../architecture/MODULE_REGISTRY.md), [`../api/TM_SITE_API_CONTRACT.md`](../api/TM_SITE_API_CONTRACT.md).
+> `D1` (`A`), `D2` (`B`), `D4` (`B`), and `D5` (revised 2026-12-08: shared MongoDB with independent app runtimes) are folded into ADR-006, ADR-010, ADR-011, and ADR-012. `D3` (external `tm-site` storefront customer sign-in) remains deferred to the separate `tm-site` project (`contracts@0.3.0+`).
 
 ## How to read this file
 
@@ -188,17 +188,38 @@ Add a new ADR instead of editing an accepted one; when a decision changes, mark 
 
 ## ADR-011 — Public and Service v1 APIs use explicit DTO allowlists validated by shared npm contracts
 
-**Status**: Accepted (2026-12-06, `D5`, Phase A3)
+**Status**: Accepted (2026-12-06; **amended by ADR-012 on 2026-12-08** — HTTP v1 API remains active and allowlisted as an optional consumer interface, no longer the sole allowed transport for `tm-site`)
 
-**Context**: `tm-site` is developed as a separate repository and consumes `tm-admin` over HTTP. Returning raw Mongoose documents or ad-hoc JSON shapes risks leaking internal cost, margin, supplier, or secret fields and causes silent schema drift between producer and consumer.
+**Context**: Public and service HTTP consumers must never receive raw Mongoose documents or ad-hoc JSON shapes that risk leaking internal cost, margin, supplier, or secret fields or causing silent schema drift between producer and consumer.
 
-**Decision**: Every `/api/v1/public/*` and `/api/v1/service/*` route handler builds its response from an explicit field allowlist typed against `@tuanmjnh/tm-admin-contracts@^0.2.0` (`./public/v1`, `./service/v1`) and normalized with shared helpers from `@tuanmjnh/tm-core@^0.6.0` (`sanitizePublicHref`, `resolveLocalized`, `clampPagination`, `normalizeRedirectFromPath`). No raw Mongoose document is ever returned, and automated contract tests in `scripts/verify-core.mjs` assert both Zod schema conformance and `assertNoPrivatePublicFields` (`FORBIDDEN_PUBLIC_FIELDS`) against live endpoints.
+**Decision**: Every `/api/v1/public/*` and `/api/v1/service/*` route handler builds its response from an explicit field allowlist typed against `@tuanmjnh/tm-admin-contracts@^0.2.1` (`./public/v1`, `./service/v1`) and normalized with shared helpers from `@tuanmjnh/tm-core@^0.6.1` (`sanitizePublicHref`, `resolveLocalized`, `clampPagination`, `normalizeRedirectFromPath`, `normalizePhoneDigits`). No raw Mongoose document is ever returned, and automated contract tests in `scripts/verify-core.mjs` and `scripts/test-unit.mjs` assert both Zod schema conformance and `assertNoPrivatePublicFields` (`FORBIDDEN_PUBLIC_FIELDS`).
 
-**Consequences**: Any breaking change to a public or service v1 payload requires a coordinated version bump in `@tuanmjnh/tm-admin-contracts`. Two special lookup routes (`/api/v1/public/orders/lookup`, `/api/v1/public/supplier/orders`) remain outside the `0.2.0` storefront catalog contract and follow the documented `S-08` interim risk posture until `contracts@0.3.0+`.
+**Consequences**: Any breaking change to a public or service v1 payload requires a coordinated version bump in `@tuanmjnh/tm-admin-contracts`. Under `ADR-012`, `tm-site` is no longer forced to call these HTTP routes for every storefront read, but these endpoints remain preserved and backward-compatible for external consumers and diagnostics. Two special lookup routes (`/api/v1/public/orders/lookup`, `/api/v1/public/supplier/orders`) follow the documented `S-08` interim risk posture until `contracts@0.3.0+`.
 
-**Evidence**: `app/api/v1/public/{bootstrap,branding,push-config,products,pages,posts,redirects,inquiries}/route.ts`; `app/api/v1/service/{summary,catalog,orders}/route.ts`; `scripts/verify-core.mjs`; [`../api/TM_SITE_API_CONTRACT.md`](../api/TM_SITE_API_CONTRACT.md).
+**Evidence**: `app/api/v1/public/{bootstrap,branding,push-config,products,pages,posts,redirects,inquiries}/route.ts`; `app/api/v1/service/{summary,catalog,orders}/route.ts`; `scripts/verify-core.mjs`; `scripts/test-unit.mjs`; [`../api/TM_SITE_API_CONTRACT.md`](../api/TM_SITE_API_CONTRACT.md).
 
-**Open**: `D3` (storefront customer sign-in) and future storefront checkout write endpoints will extend `@tuanmjnh/tm-admin-contracts` in `0.3.0+` when the separate `tm-site` project requires them.
+**Open**: `D3` (storefront customer sign-in) will extend `@tuanmjnh/tm-admin-contracts` in `0.3.0+` when the separate `tm-site` project requires it.
+
+---
+
+## ADR-012 — Shared MongoDB with independent app runtimes and canonical `@tuanmjnh/tm-data-contracts`
+
+**Status**: Accepted (2026-12-08; supersedes the HTTP-only MongoDB restriction in 2026-12-06 `D5`)
+
+**Context**: Requiring `tm-site` to fetch every storefront catalog, content, and navigation payload over HTTP from `tm-admin` coupled storefront availability and latency to the admin deployment. At the same time, sharing MongoDB without formal collection schemas, ownership boundaries, and privacy allowlists risks schema drift and accidental exposure of sensitive admin data.
+
+**Decision**:
+1. `tm-admin` and `tm-site` operate as independent applications that may connect directly to the same MongoDB database, each managing its own `@tuanmjnh/tm-mongo` / Mongoose connection lifecycle, local models, repositories, services, and API routes.
+2. `@tuanmjnh/tm-data-contracts` (`^0.1.1`) is the canonical contract package for all shared MongoDB collection document shapes, enums, and `COLLECTION_REGISTRY` metadata. Shared packages never export runtime Mongoose models or shared connection singletons.
+3. Collection read/write authority and sensitive-field exclusions are strictly governed by [`../architecture/DATA_OWNERSHIP_MATRIX.md`](../architecture/DATA_OWNERSHIP_MATRIX.md): `tm-admin` is the primary administrative owner of catalog, content, navigation, config, inventory, and internal backoffice collections; `tm-site` reads only allowlisted shared collections via public-safe projections and writes only permitted operations (`inquiries` create-new-ticket; `orders` checkout gated behind `D5` schema convergence and atomic stock/idempotency controls).
+4. `tm-admin` preserves all `/api/v1/public/*` and `/api/v1/service/*` endpoints (`ADR-011`) as an independent consumer interface and ensures order readers (`server/services/orderService.ts`, `/api/v1/public/orders/lookup`, `/api/v1/service/orders`) accept both `OrderAdminDoc` and `OrderSiteCompatDoc` shapes.
+5. MongoDB URIs and credentials stay strictly server-side (`ADR-004`, `check:boundary`) and are redacted from logs via `redactMongoUriCredentials` (`@tuanmjnh/tm-mongo@^0.1.2`).
+
+**Consequences**: Every change to a shared collection schema must remain backward-compatible with `@tuanmjnh/tm-data-contracts` and pass automated model↔contract parity tests in `scripts/test-unit.mjs`. Production direct-checkout writes from `tm-site` remain disabled until the open `D5` sub-decision on canonical `orders` & `promotions` write fields and transactional stock reservation is resolved.
+
+**Evidence**: [`OWNER_DECISIONS.md`](./OWNER_DECISIONS.md) (`D5` revised 2026-12-08); [`../architecture/DATA_OWNERSHIP_MATRIX.md`](../architecture/DATA_OWNERSHIP_MATRIX.md); `server/models/MenuItem.ts`; `server/services/orderService.ts`; `server/db/mongodb.ts`; `app/api/v1/public/bootstrap/route.ts`; `scripts/test-unit.mjs`.
+
+**Open**: Final owner sign-off on `orders` field convergence (`OrderAdminDoc` vs `OrderSiteCompatDoc`) and `promotions` DB lookup before enabling `tm-site` production checkout writes.
 
 ---
 
@@ -207,5 +228,6 @@ Add a new ADR instead of editing an accepted one; when a decision changes, mark 
 | Decision | Would amend | Effect |
 |---|---|---|
 | `D3` | ADR-002 / ADR-011 | Deferred to external `tm-site` project (`contracts@0.3.0+`): storefront customer sign-in audience/token propagation when `tm-site` adds customer login |
+| `D5` (checkout sub-decision) | ADR-012 | Converge `tm-site` checkout write fields (`orders` & `promotions`) and prove transactional stock/idempotency before enabling `tm-site` production checkout |
 
-`D1` (`A`), `D2` (`B`), `D4` (`B`), and `D5` (external `tm-site` HTTP consumer) were answered on 2026-12-06 and have left this table; their effects are written into ADR-006, ADR-010, and ADR-011.
+`D1` (`A`), `D2` (`B`), `D4` (`B`), and `D5` (shared MongoDB with independent app runtimes, revised 2026-12-08) have been answered and folded into ADR-006, ADR-010, ADR-011, and ADR-012.

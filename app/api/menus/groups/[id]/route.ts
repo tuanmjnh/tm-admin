@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { isValidObjectId, Types } from 'mongoose';
 import { z } from 'zod';
 import { getMongoConnection } from '@/server/db/mongodb';
+import { getMenuItemModel, normalizeMenuLocation } from '@/server/models/MenuItem';
 import { mapToRecord } from '@/server/models/Post';
 import { requireWorkspacePermission } from '@/server/auth/guard';
 import { recordAuditLog } from '@/server/audit/recordAudit';
@@ -72,6 +73,15 @@ export async function PATCH(
 
     if (!updated) {
       return NextResponse.json({ error: 'Menu group not found' }, { status: 404, headers: baseHeaders });
+    }
+
+    if (parsed.data.position !== undefined) {
+      const normalizedLoc = normalizeMenuLocation(parsed.data.position);
+      const MenuItem = getMenuItemModel(conn);
+      await MenuItem.updateMany(
+        { $or: [{ menuId: id }, { menu: id }] },
+        { $set: { location: normalizedLoc } }
+      ).catch(() => {});
     }
 
     await recordAuditLog(conn, {

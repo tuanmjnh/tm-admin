@@ -1009,3 +1009,30 @@ An account with `role: 'customer'`/`'supplier'` and an empty `linkedEntityCode`,
 
 - **Not tested against live physical hardware**: USB HID barcode scanner auto-enter works via the SKU form submit and camera barcode detection uses Web `BarcodeDetector`, whereas live camera frame decoding with a physical webcam and physical ESC/POS 80mm thermal printer paper output were not exercised in headless Chromium.
 - **UI Roadmap (Steps UI 1–3) & Server Roadmap (Steps 6A–10)** are now complete and verified.
+
+---
+
+## Entry 032 — 2026-12-08 — Upgrade `@tuanmjnh/*` Platform Packages, Revised `D5` / `ADR-012`, `DATA_OWNERSHIP_MATRIX`, Menu & Order Interop, and Reproducible CI Lockfile
+
+### Work done
+
+| File | Change |
+|---|---|
+| `package.json`, `pnpm-lock.yaml`, `.gitignore`, `.github/workflows/ci.yml` | Installed `@tuanmjnh/tm-data-contracts@0.1.1` and upgraded `@tuanmjnh/tm-admin-contracts@0.2.1`, `@tuanmjnh/tm-core@0.6.1`, `@tuanmjnh/tm-mongo@0.1.2`, `@tuanmjnh/tm-ai-client@0.7.0`, `@tuanmjnh/tm-storage@0.2.0`; un-ignored and generated reproducible `pnpm-lock.yaml` (pnpm 10) for `--frozen-lockfile` CI; added `pnpm run build` step to `.github/workflows/ci.yml` |
+| `docs/audit/OWNER_DECISIONS.md`, `docs/audit/ARCHITECTURE_DECISIONS.md`, `docs/architecture/DATA_OWNERSHIP_MATRIX.md`, `docs/integration/tm-platform-packages.md`, `docs/api/TM_SITE_API_CONTRACT.md` | Superseded obsolete 2026-12-06 `D5` HTTP-only MongoDB restriction with revised `D5` & `ADR-012` (shared MongoDB with independent app runtimes and canonical `@tuanmjnh/tm-data-contracts`); created `DATA_OWNERSHIP_MATRIX.md` covering all 14 shared collections (`COLLECTION_REGISTRY`) + 22 `tm-admin`-only collections + commerce write invariants; fixed all 6 verified contract drifts in `TM_SITE_API_CONTRACT.md` (publish gate `404`/`403`, rate limits, `menus.quick`, products/posts/service-orders query params & max limits) |
+| `server/models/MenuItem.ts`, `app/api/menus/route.ts`, `app/api/menus/groups/[id]/route.ts`, `app/api/v1/public/bootstrap/route.ts` | Re-exported `MenuLocation`/`MenuLinkType` from `@tuanmjnh/tm-data-contracts/navigation`; fixed `serializeMenuItem` so linked group `position` takes precedence over schema default `location: 'header'`; persisted group position on `POST /api/menus` and cascaded `PATCH /api/menus/groups/[id]` position changes to `menu_items`; filtered inactive/deleted menu groups and built safe menu trees via `buildPublicMenuTree` (`@tuanmjnh/tm-admin-contracts@0.2.1`) in `/api/v1/public/bootstrap` |
+| `server/services/orderService.ts`, `app/api/v1/public/orders/lookup/route.ts`, `app/api/v1/service/orders/route.ts`, `server/db/mongodb.ts` | Adopted `calculateOrderLineTotal` & `normalizePhoneDigits` (`@tuanmjnh/tm-core@0.6.1`) and `redactMongoUriCredentials` (`@tuanmjnh/tm-mongo@0.1.2`); normalized both `OrderAdminDoc` and `OrderSiteCompatDoc` shapes (`discountAmount`, `grandTotal`, `delivered` → `completed`, `source: 'tm-site'`, `shippingAddress`, `items[].name` + `variantLabel`) across Admin, public lookup, and service order readers |
+| `scripts/test-unit.mjs` | Added Tests 18–20 verifying `@tuanmjnh/tm-data-contracts@0.1.1` `COLLECTION_REGISTRY` & schema parity, MongoDB URI credential redaction, menu group location precedence, inactive/deleted group filtering, `buildPublicMenuTree` safety (cycle/orphan/disabled-subtree/XSS hrefs), and `OrderSiteCompatDoc` interoperability |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `npm run check:all` (`next typegen && tsc --noEmit && eslint . && check:boundary && node --test scripts/test-unit.mjs`) | 0 | `tsc` 0 errors, `eslint` 0 errors / 0 warnings, `check:boundary` 0 violations, `test-unit` **20/20 passed** |
+| `compile_applet` (`next build`) + `lint_applet` | 0 | Production build and lint succeeded |
+
+### Limitations & Open Owner Decisions
+
+- **No production DB migrations or writes run**; all schema/model parity and bootstrap/order interop tests run offline against fixtures/stubs.
+- **Open `D5` commerce checkout sub-decision**: before enabling `tm-site` direct production checkout writes to `orders`, owner must approve canonical order field convergence (`discount` vs `discountAmount`, `total` vs `grandTotal`, `items[].productName` vs `items[].name`) and `promotions` DB validation (replacing hardcoded `TMSITE10`/`TMSTUDIO10`), and prove atomic stock reservation + idempotency in integration tests.
+

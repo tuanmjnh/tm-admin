@@ -7,6 +7,10 @@ import { getOrderModel, type OrderDoc } from '@/server/models/Order';
 import { requireAdminOrServiceKey } from '@/server/auth/guard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { checkRateLimit } from '@/server/security/rateLimit';
+import {
+  normalizeCompatOrderChannel,
+  normalizeCompatOrderStatus,
+} from '@/server/services/orderService';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -85,16 +89,30 @@ export async function GET(req: NextRequest) {
       total,
       items: docs.map((d) => {
         const doc = d as unknown as OrderDoc & { _id: { toString: () => string } };
+        const raw = d as unknown as Record<string, unknown>;
+        const subtotal = typeof raw.subtotal === 'number' ? raw.subtotal : 0;
+        const discount =
+          typeof raw.discount === 'number'
+            ? raw.discount
+            : typeof raw.discountAmount === 'number'
+              ? raw.discountAmount
+              : 0;
+        const totalAmt =
+          typeof raw.total === 'number'
+            ? raw.total
+            : typeof raw.grandTotal === 'number'
+              ? raw.grandTotal
+              : Math.max(0, subtotal - discount);
         return {
           id: doc._id.toString(),
           orderCode: doc.orderCode,
           customerName: doc.customerName,
-          channel: doc.channel,
-          status: doc.status,
+          channel: normalizeCompatOrderChannel(raw.channel, raw.source),
+          status: normalizeCompatOrderStatus(raw.status),
           paymentStatus: doc.paymentStatus,
-          subtotal: doc.subtotal,
-          discount: doc.discount,
-          total: doc.total,
+          subtotal,
+          discount,
+          total: totalAmt,
           itemCount: Array.isArray(doc.items) ? doc.items.length : 0,
           createdAt: doc.createdAt ? new Date(doc.createdAt).toISOString() : null,
         };

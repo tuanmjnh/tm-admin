@@ -12,7 +12,8 @@
  * - Tenant-scoped Module Registry (D4 = B, locked core modules, 403 MODULE_DISABLED)
  * - Provider secret AES-256-GCM v1 -> v2 key rotation (S-06) + masking
  * - Inventory non-negative stock & order idempotency / integer VND arithmetic invariants
- * - Phase A3 shared contract guards (@tuanmjnh/tm-admin-contracts@0.2.0 & @tuanmjnh/tm-core@0.6.0)
+ * - Phase A3 shared contract guards (@tuanmjnh/tm-admin-contracts@0.2.1 & @tuanmjnh/tm-core@0.6.1)
+ * - Shared MongoDB data contracts parity (@tuanmjnh/tm-data-contracts@0.1.1), menu tree safety & OrderSiteCompatDoc interop
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -23,14 +24,44 @@ import crypto from 'node:crypto';
 import ts from 'typescript';
 import {
   assertNoPrivatePublicFields,
+  buildPublicMenuTree,
   FORBIDDEN_PUBLIC_FIELDS,
+  PublicBootstrapResponseSchema,
 } from '@tuanmjnh/tm-admin-contracts/public/v1';
 import {
+  calculateOrderLineTotal,
   clampPagination,
+  normalizePhoneDigits,
   normalizeRedirectFromPath,
   resolveLocalized,
   sanitizePublicHref,
 } from '@tuanmjnh/tm-core';
+import { redactMongoUriCredentials } from '@tuanmjnh/tm-mongo';
+import { COLLECTION_REGISTRY } from '@tuanmjnh/tm-data-contracts/registry';
+import {
+  CompanyDocSchema,
+  LanguageDocSchema,
+  SystemConfigDocSchema,
+} from '@tuanmjnh/tm-data-contracts/config';
+import {
+  MenuGroupDocSchema,
+  MenuItemDocSchema,
+} from '@tuanmjnh/tm-data-contracts/navigation';
+import {
+  CategoryDocSchema,
+  ProductDocSchema,
+} from '@tuanmjnh/tm-data-contracts/catalog';
+import {
+  ContentRedirectDocSchema,
+  PostDocSchema,
+  StaticPageDocSchema,
+} from '@tuanmjnh/tm-data-contracts/content';
+import {
+  InquiryDocSchema,
+  OrderAdminDocSchema,
+  OrderSiteCompatDocSchema,
+  PromotionDocSchema,
+} from '@tuanmjnh/tm-data-contracts/commerce';
 
 const ROOT_DIR = process.cwd();
 
@@ -71,6 +102,12 @@ function createTsHarness(stubs = {}) {
         const rel = `${request.slice(2)}.ts`;
         if (fs.existsSync(path.join(ROOT_DIR, rel))) {
           return compileRel(rel);
+        }
+      }
+      if ((request.startsWith('./') || request.startsWith('../')) && parent?.filename) {
+        const resolved = path.resolve(path.dirname(parent.filename), `${request}.ts`);
+        if (fs.existsSync(resolved)) {
+          return compileRel(path.relative(ROOT_DIR, resolved));
         }
       }
       return origLoad.call(this, request, parent, isMain);
@@ -2025,3 +2062,530 @@ test('Redis Adapter: RESP2 wire codec, TCP loopback sliding-window rate limit, L
     else process.env.REDIS_URL = prevRedisUrl;
   }
 });
+
+// ---------------------------------------------------------------------------
+// 18. @tuanmjnh/tm-data-contracts@0.1.1 Model <-> Contract Parity & Log Redaction
+// ---------------------------------------------------------------------------
+test('Shared data contracts parity: COLLECTION_REGISTRY matches tm-admin models & schemas parse admin docs', () => {
+  const modelsDir = path.join(ROOT_DIR, 'server/models');
+  const modelFiles = fs.readdirSync(modelsDir).filter((f) => f.endsWith('.ts'));
+  const declaredCollections = new Set();
+  for (const file of modelFiles) {
+    const src = fs.readFileSync(path.join(modelsDir, file), 'utf8');
+    const match = src.match(/collection:\s*['"]([^'"]+)['"]/);
+    if (match) declaredCollections.add(match[1]);
+  }
+
+  // Every shared collection in COLLECTION_REGISTRY (except untyped `menus` & legacy `site_menus`)
+  // must correspond to an active tm-admin Mongoose model collection name.
+  const nonModelShared = new Set(['menus', 'site_menus']);
+  for (const entry of COLLECTION_REGISTRY) {
+    if (nonModelShared.has(entry.collectionName)) continue;
+    assert.equal(
+      declaredCollections.has(entry.collectionName),
+      true,
+      `Expected tm-admin model for shared collection "${entry.collectionName}"`
+    );
+  }
+
+  const now = new Date().toISOString();
+
+  // Config contracts
+  assert.ok(
+    SystemConfigDocSchema.parse({
+      key: 'primary',
+      publishToWebsite: true,
+      defaultLocale: 'vi',
+      supportedLocales: ['vi', 'en'],
+      defaultCurrency: 'VND',
+      supportedCurrencies: ['VND', 'USD'],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  assert.ok(
+    CompanyDocSchema.parse({
+      key: 'primary',
+      name: { vi: 'TM Studio', en: 'TM Studio' },
+      email: 'hello@tmstudio.vn',
+      phone: '0901234567',
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  assert.ok(
+    LanguageDocSchema.parse({
+      code: 'vi',
+      name: 'Vietnamese',
+      nativeName: 'Tiếng Việt',
+      isActive: true,
+      isDefault: true,
+    })
+  );
+
+  // Navigation contracts
+  assert.ok(
+    MenuGroupDocSchema.parse({
+      _id: '507f1f77bcf86cd799439011',
+      name: 'Header Menu',
+      position: 'header',
+      isActive: true,
+      isDeleted: false,
+    })
+  );
+  assert.ok(
+    MenuItemDocSchema.parse({
+      _id: '507f1f77bcf86cd799439012',
+      menuId: '507f1f77bcf86cd799439011',
+      location: 'header',
+      label: { vi: 'Sản phẩm', en: 'Products' },
+      href: { vi: '/products', en: '/products' },
+      linkType: 'internal',
+      openInNewTab: false,
+      sortOrder: 1,
+      active: true,
+    })
+  );
+
+  // Catalog & Content contracts
+  assert.ok(
+    CategoryDocSchema.parse({
+      _id: '507f1f77bcf86cd799439013',
+      type: 'product',
+      name: { vi: 'Máy ảnh', en: 'Cameras' },
+      slug: { vi: 'may-anh', en: 'cameras' },
+      active: true,
+      sortOrder: 1,
+    })
+  );
+  assert.ok(
+    ProductDocSchema.parse({
+      _id: '507f1f77bcf86cd799439014',
+      sku: 'CAM-001',
+      name: { vi: 'Máy ảnh Pro', en: 'Camera Pro' },
+      slug: { vi: 'may-anh-pro', en: 'camera-pro' },
+      price: 15000000,
+      costPrice: 11000000,
+      stock: 5,
+      status: 'active',
+      isDeleted: false,
+    })
+  );
+  assert.ok(
+    PostDocSchema.parse({
+      _id: '507f1f77bcf86cd799439015',
+      title: { vi: 'Tin mới', en: 'News' },
+      slug: { vi: 'tin-moi', en: 'news' },
+      status: 'published',
+      isDeleted: false,
+    })
+  );
+  assert.ok(
+    StaticPageDocSchema.parse({
+      _id: '507f1f77bcf86cd799439016',
+      title: { vi: 'Giới thiệu', en: 'About' },
+      slug: { vi: 'gioi-thieu', en: 'about' },
+      status: 'published',
+      showInSitemap: true,
+      isDeleted: false,
+    })
+  );
+  assert.ok(
+    ContentRedirectDocSchema.parse({
+      _id: '507f1f77bcf86cd799439017',
+      fromPath: '/old-link',
+      toPath: '/new-link',
+      matchType: 'exact',
+      statusCode: 301,
+      active: true,
+    })
+  );
+
+  // Commerce contracts
+  assert.ok(
+    InquiryDocSchema.parse({
+      _id: '507f1f77bcf86cd799439018',
+      ticketCode: 'INQ-2026-0001',
+      type: 'contact',
+      customerName: 'Nguyen Van A',
+      phone: '0901234567',
+      subject: 'Tư vấn sản phẩm',
+      message: 'Xin tư vấn sản phẩm',
+      status: 'new',
+    })
+  );
+  assert.ok(
+    PromotionDocSchema.parse({
+      _id: '507f1f77bcf86cd799439019',
+      code: 'SAVE10',
+      name: 'Save 10%',
+      type: 'percent',
+      value: 10,
+      status: 'active',
+    })
+  );
+  assert.ok(
+    OrderAdminDocSchema.parse({
+      _id: '507f1f77bcf86cd799439020',
+      orderCode: 'DH-2026-0001',
+      customerName: 'Tran B',
+      customerPhone: '0909888777',
+      channel: 'pos',
+      status: 'confirmed',
+      paymentStatus: 'paid',
+      subtotal: 500000,
+      discount: 50000,
+      total: 450000,
+      paidAmount: 450000,
+      items: [
+        {
+          productId: '507f1f77bcf86cd799439014',
+          sku: 'CAM-001',
+          productName: 'Camera Pro',
+          quantity: 1,
+          unitPrice: 500000,
+          lineTotal: 500000,
+        },
+      ],
+    })
+  );
+
+  // MongoDB URI credential redaction via @tuanmjnh/tm-mongo@0.1.2
+  const redacted = redactMongoUriCredentials(
+    'Failed connecting to mongodb+srv://adminUser:SuperSecretP4ss@cluster0.example.mongodb.net/sen-tuan'
+  );
+  assert.equal(redacted.includes('SuperSecretP4ss'), false);
+  assert.equal(redacted.includes('cluster0.example.mongodb.net'), true);
+});
+
+// ---------------------------------------------------------------------------
+// 19. Menu Serialization, Group Location Precedence, Inactive Group Filtering & Safe Tree
+// ---------------------------------------------------------------------------
+test('Menu serialization & public bootstrap: group position wins over default location, inactive groups filtered, safe tree built', async () => {
+  const { withStubs } = createTsHarness({
+    mongoose: {
+      Schema: class FakeSchema {
+        index() {}
+      },
+      models: {},
+    },
+  });
+
+  const menuItemMod = withStubs((load) => load('server/models/MenuItem.ts'));
+
+  // Group position ('footer', 'quick') MUST win over Mongoose default location ('header')
+  const footerDoc = {
+    _id: 'item-footer-1',
+    menuId: 'grp-footer',
+    location: 'header', // schema default should NOT overwrite group position
+    label: { vi: 'Chính sách bảo mật', en: 'Privacy Policy' },
+    href: '/privacy',
+    linkType: 'internal',
+    sortOrder: 2,
+    active: true,
+  };
+  const serializedFooter = menuItemMod.serializeMenuItem(
+    footerDoc,
+    new Map([
+      ['grp-footer', 'footer'],
+      ['grp-quick', 'quick'],
+    ])
+  );
+  assert.equal(serializedFooter.location, 'footer');
+
+  const quickDoc = {
+    _id: 'item-quick-1',
+    menuId: 'grp-quick',
+    location: 'header',
+    label: { vi: 'Hotline', en: 'Hotline' },
+    href: 'tel:+84901234567',
+    linkType: 'external',
+    sortOrder: 1,
+    active: true,
+  };
+  const serializedQuick = menuItemMod.serializeMenuItem(
+    quickDoc,
+    new Map([['grp-quick', 'quick']])
+  );
+  assert.equal(serializedQuick.location, 'quick');
+
+  // buildPublicMenuTree (@tuanmjnh/tm-admin-contracts@0.2.1): deterministic sort, prune disabled subtree,
+  // promote orphan, break cycles, sanitize unsafe schemes
+  const tree = buildPublicMenuTree([
+    { id: 'n2', parentId: null, location: 'header', label: 'B', href: '/b', linkType: 'internal', openInNewTab: false, sortOrder: 2, active: true },
+    { id: 'n1', parentId: null, location: 'header', label: 'A', href: 'javascript:alert(1)', linkType: 'internal', openInNewTab: false, sortOrder: 1, active: true },
+    { id: 'off', parentId: null, location: 'header', label: 'Hidden', href: '/hidden', linkType: 'internal', openInNewTab: false, sortOrder: 3, active: false },
+    { id: 'off-child', parentId: 'off', location: 'header', label: 'Hidden Child', href: '/hidden-child', linkType: 'internal', openInNewTab: false, sortOrder: 1, active: true },
+    { id: 'orphan', parentId: 'missing-parent', location: 'header', label: 'Orphan', href: '/orphan', linkType: 'internal', openInNewTab: false, sortOrder: 4, active: true },
+    { id: 'cyc1', parentId: 'cyc2', location: 'header', label: 'Cycle 1', href: '/cyc1', linkType: 'internal', openInNewTab: false, sortOrder: 5, active: true },
+    { id: 'cyc2', parentId: 'cyc1', location: 'header', label: 'Cycle 2', href: '/cyc2', linkType: 'internal', openInNewTab: false, sortOrder: 6, active: true },
+  ]);
+  assert.equal(tree[0].id, 'n1');
+  assert.equal(tree[0].href, '/'); // unsafe javascript: sanitized to safe root path
+  assert.equal(tree[1].id, 'n2');
+  const allIds = [];
+  const collectIds = (nodes) => {
+    for (const n of nodes) {
+      allIds.push(n.id);
+      if (n.children) collectIds(n.children);
+    }
+  };
+  collectIds(tree);
+  assert.equal(allIds.includes('off'), false);
+  assert.equal(allIds.includes('off-child'), false);
+  assert.equal(allIds.includes('orphan'), true);
+  assert.equal(allIds.includes('cyc1'), true);
+  assert.equal(allIds.includes('cyc2'), true);
+
+  // End-to-end bootstrap route test with stubbed MongoDB connection verifying inactive group filtering
+  const fakeNext = makeFakeNextServer();
+  const makeQuery = (rows) => ({
+    sort() { return this; },
+    limit() { return this; },
+    select() { return this; },
+    lean() { return Promise.resolve(rows); },
+  });
+
+  const fakeMenuGroups = [
+    { _id: 'grp-header', name: 'Header', position: 'header', isActive: true, isDeleted: false },
+    { _id: 'grp-footer-active', name: 'Footer', position: 'footer', isActive: true, isDeleted: false },
+    { _id: 'grp-quick-active', name: 'Quick', position: 'quick', isActive: true, isDeleted: false },
+    { _id: 'grp-disabled', name: 'Disabled Group', position: 'header', isActive: false, isDeleted: false },
+    { _id: 'grp-deleted', name: 'Deleted Group', position: 'footer', isActive: true, isDeleted: true },
+  ];
+  const fakeMenuItems = [
+    { _id: 'mi-1', menuId: 'grp-header', location: 'header', label: { vi: 'Trang chủ', en: 'Home' }, href: '/', linkType: 'internal', sortOrder: 1, active: true },
+    { _id: 'mi-2', menuId: 'grp-footer-active', location: 'header', label: { vi: 'Liên hệ', en: 'Contact' }, href: '/contact', linkType: 'internal', sortOrder: 1, active: true },
+    { _id: 'mi-3', menuId: 'grp-quick-active', location: 'header', label: { vi: 'Tư vấn', en: 'Support' }, href: '/support', linkType: 'internal', sortOrder: 1, active: true },
+    { _id: 'mi-blocked-inactive', menuId: 'grp-disabled', location: 'header', label: { vi: 'Ẩn 1', en: 'Hidden 1' }, href: '/hidden-1', linkType: 'internal', sortOrder: 2, active: true },
+    { _id: 'mi-blocked-deleted', menuId: 'grp-deleted', location: 'footer', label: { vi: 'Ẩn 2', en: 'Hidden 2' }, href: '/hidden-2', linkType: 'internal', sortOrder: 2, active: true },
+  ];
+
+  const fakeConn = {
+    db: {
+      collection(name) {
+        if (name === 'menus') {
+          return {
+            find() {
+              return {
+                sort() {
+                  return {
+                    toArray: () => Promise.resolve(fakeMenuGroups),
+                  };
+                },
+                toArray: () => Promise.resolve(fakeMenuGroups),
+              };
+            },
+          };
+        }
+        return {
+          estimatedDocumentCount: () => Promise.resolve(0),
+          findOne: () => Promise.resolve(null),
+          find() {
+            return {
+              sort() {
+                return {
+                  toArray: () => Promise.resolve([]),
+                };
+              },
+              toArray: () => Promise.resolve([]),
+            };
+          },
+        };
+      },
+    },
+  };
+
+  const bootHarness = createTsHarness({
+    'next/server': fakeNext,
+    '@/server/db/mongodb': { getMongoConnection: async () => fakeConn },
+    '@/server/security/rateLimit': { checkRateLimit: () => ({ allowed: true, remaining: 119, retryAfterSec: 0 }) },
+    '@/server/db/legacyCompat': {
+      loadCompatSystemConfig: async () => ({
+        config: {
+          key: 'primary',
+          publishToWebsite: true,
+          defaultLocale: 'vi',
+          supportedLocales: ['vi', 'en'],
+          defaultCurrency: 'VND',
+          supportedCurrencies: ['VND'],
+        },
+      }),
+      loadCompatCompany: async () => ({
+        company: {
+          key: 'primary',
+          name: { vi: 'TM Co', en: 'TM Co' },
+          brandName: 'TM Studio',
+          phone: '0901234567',
+          address: 'Ho Chi Minh City',
+          email: 'info@tm.vn',
+          taxCode: 'PRIVATE-TAX',
+        },
+      }),
+      loadCompatLanguages: async () => [
+        { code: 'vi', name: 'Vietnamese', nativeName: 'Tiếng Việt', isDefault: true, isActive: true },
+        { code: 'en', name: 'English', nativeName: 'English', isDefault: false, isActive: true },
+      ],
+      normalizeLocalizedRecord: (val) => (val && typeof val === 'object' ? val : { vi: String(val ?? '') }),
+    },
+    '@/server/models/MenuItem': {
+      ...menuItemMod,
+      getMenuItemModel: () => ({
+        find: () => makeQuery(fakeMenuItems),
+      }),
+    },
+    '@/server/models/Category': {
+      getCategoryModel: () => ({
+        find: () => makeQuery([]),
+      }),
+    },
+  });
+
+  const bootRoute = bootHarness.withStubs((load) => load('app/api/v1/public/bootstrap/route.ts'));
+  const bootUrl = 'https://admin.example.com/api/v1/public/bootstrap?locale=en';
+  const res = await bootRoute.GET({
+    ...makeFakeRequest({ url: bootUrl }),
+    nextUrl: new URL(bootUrl),
+  });
+  assert.equal(res.status, 200);
+  const payload = res.body;
+
+  // Contract schema + zero private field leakage
+  PublicBootstrapResponseSchema.parse(payload);
+  assertNoPrivatePublicFields(payload);
+
+  // Group filtering + location precedence assertions
+  assert.deepEqual(payload.menus.header.map((i) => i.id), ['mi-1']);
+  assert.deepEqual(payload.menus.footer.map((i) => i.id), ['mi-2']);
+  assert.deepEqual(payload.menus.quick.map((i) => i.id), ['mi-3']);
+  assert.equal(payload.menus.header[0].label, 'Home'); // locale='en' resolved
+  assert.equal(payload.menus.footer[0].location, 'footer');
+  assert.equal(payload.menus.quick[0].location, 'quick');
+});
+
+// ---------------------------------------------------------------------------
+// 20. Commerce Interoperability: OrderSiteCompatDoc <-> tm-admin Order Reader
+// ---------------------------------------------------------------------------
+test('Order interoperability: tm-admin serializeOrder reads both OrderSiteCompatDoc and OrderAdminDoc cleanly', () => {
+  const { withStubs } = createTsHarness({
+    mongoose: {
+      Schema: class FakeSchema { index() {} },
+      models: {},
+    },
+  });
+
+  const orderService = withStubs((load) => load('server/services/orderService.ts'));
+
+  // 1. Validate canonical OrderSiteCompatDoc created by tm-site
+  const siteCompatOrder = {
+    _id: '507f1f77bcf86cd799439055',
+    orderCode: 'WEB-2026-8899',
+    status: 'delivered',
+    paymentStatus: 'paid',
+    paymentMethod: 'bank_transfer',
+    source: 'tm-site',
+    customerName: 'Le Minh C',
+    customerPhone: '0909-123-456',
+    promoCode: 'TMSITE10',
+    subtotal: 2000000,
+    discountAmount: 200000,
+    shippingFee: 30000,
+    total: 1830000,
+    grandTotal: 1830000,
+    itemCount: 2,
+    shippingCity: 'Ho Chi Minh',
+    shippingAddress: {
+      fullName: 'Le Minh C',
+      phone: '0909-123-456',
+      email: 'c@example.com',
+      address: '123 Nguyen Hue, Q1',
+      city: 'Ho Chi Minh',
+    },
+    items: [
+      {
+        productId: '507f1f77bcf86cd799439014',
+        sku: 'CAM-001',
+        name: 'Camera Pro',
+        variantLabel: 'Matte Black',
+        quantity: 2,
+        unitPrice: 1000000,
+      },
+    ],
+    createdAt: new Date('2026-12-08T01:00:00.000Z'),
+    updatedAt: new Date('2026-12-08T02:00:00.000Z'),
+  };
+
+  // Must parse canonical OrderSiteCompatDocSchema from @tuanmjnh/tm-data-contracts@0.1.1
+  OrderSiteCompatDocSchema.parse({
+    ...siteCompatOrder,
+    createdAt: siteCompatOrder.createdAt.toISOString(),
+    updatedAt: siteCompatOrder.updatedAt.toISOString(),
+  });
+
+  const serializedSite = orderService.serializeOrder(siteCompatOrder);
+  assert.equal(serializedSite.orderCode, 'WEB-2026-8899');
+  assert.equal(serializedSite.status, 'completed'); // delivered -> completed
+  assert.equal(serializedSite.channel, 'website'); // source: 'tm-site' -> website
+  assert.equal(serializedSite.customerName, 'Le Minh C');
+  assert.equal(serializedSite.customerPhone, '0909-123-456');
+  assert.equal(normalizePhoneDigits(serializedSite.customerPhone), '0909123456');
+  assert.equal(serializedSite.discount, 200000);
+  assert.equal(serializedSite.total, 1830000);
+  assert.equal(serializedSite.items.length, 1);
+  assert.equal(serializedSite.items[0].productName, 'Camera Pro (Matte Black)');
+  assert.equal(serializedSite.items[0].lineTotal, calculateOrderLineTotal(2, 1000000));
+  assert.equal(serializedSite.items[0].lineTotal, 2000000);
+
+  // Also handles sparse legacy site orders using code / shippingAddress / grandTotal fallback
+  const sparseSiteSerialized = orderService.serializeOrder({
+    _id: '507f1f77bcf86cd799439057',
+    code: 'WEB-SPARSE-1',
+    status: 'delivered',
+    source: 'tm-site',
+    discountAmount: 50000,
+    grandTotal: 450000,
+    shippingAddress: { fullName: 'Sparse Buyer', phone: '0988777666' },
+    items: [{ sku: 'SKU-1', name: 'Tripod', quantity: 1, unitPrice: 500000 }],
+  });
+  assert.equal(sparseSiteSerialized.orderCode, 'WEB-SPARSE-1');
+  assert.equal(sparseSiteSerialized.customerName, 'Sparse Buyer');
+  assert.equal(sparseSiteSerialized.customerPhone, '0988777666');
+  assert.equal(sparseSiteSerialized.discount, 50000);
+  assert.equal(sparseSiteSerialized.total, 450000);
+  assert.equal(sparseSiteSerialized.status, 'completed');
+
+  // 2. Standard OrderAdminDoc continues to serialize identically with zero regression
+  const adminOrder = {
+    _id: '507f1f77bcf86cd799439056',
+    orderCode: 'DH-2026-0042',
+    customerName: 'Pham D',
+    customerPhone: '0912345678',
+    channel: 'pos',
+    status: 'confirmed',
+    paymentStatus: 'partial',
+    subtotal: 1500000,
+    discount: 100000,
+    total: 1400000,
+    paidAmount: 500000,
+    items: [
+      {
+        productId: '507f1f77bcf86cd799439014',
+        sku: 'CAM-001',
+        productName: 'Camera Pro',
+        quantity: 3,
+        unitPrice: 500000,
+        lineTotal: 1500000,
+      },
+    ],
+  };
+  const serializedAdmin = orderService.serializeOrder(adminOrder);
+  assert.equal(serializedAdmin.orderCode, 'DH-2026-0042');
+  assert.equal(serializedAdmin.channel, 'pos');
+  assert.equal(serializedAdmin.status, 'confirmed');
+  assert.equal(serializedAdmin.discount, 100000);
+  assert.equal(serializedAdmin.total, 1400000);
+  assert.equal(serializedAdmin.paidAmount, 500000);
+  assert.equal(serializedAdmin.items[0].productName, 'Camera Pro');
+  assert.equal(serializedAdmin.items[0].lineTotal, 1500000);
+});
+

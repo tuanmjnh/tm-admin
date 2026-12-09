@@ -1,16 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { normalizePhoneDigits } from '@tuanmjnh/tm-core';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { getOrderModel, type OrderDoc } from '@/server/models/Order';
 import { getSystemConfigModel } from '@/server/models/SystemConfig';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { checkRateLimit } from '@/server/security/rateLimit';
+import {
+  normalizeCompatOrderChannel,
+  normalizeCompatOrderItems,
+  normalizeCompatOrderStatus,
+} from '@/server/services/orderService';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-
-function normalizePhone(raw: string): string {
-  return raw.replace(/[^0-9]/g, '');
-}
 
 function maskCustomerName(name: string): string {
   const parts = name.trim().split(/\s+/);
@@ -35,7 +37,7 @@ export async function GET(req: NextRequest) {
   }
 
   const code = (req.nextUrl.searchParams.get('code') ?? '').trim().toUpperCase();
-  const phone = normalizePhone(req.nextUrl.searchParams.get('phone') ?? '');
+  const phone = normalizePhoneDigits(req.nextUrl.searchParams.get('phone') ?? '');
 
   if (!code || code.length > 40 || phone.length < 4 || phone.length > 20) {
     return NextResponse.json(
@@ -71,7 +73,20 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ found: false, error: 'Order not found' }, { status: 404, headers: baseHeaders });
     }
 
-    const storedPhone = normalizePhone(doc.customerPhone ?? '');
+    const raw = doc as unknown as Record<string, unknown>;
+    const shippingAddr =
+      raw.shippingAddress && typeof raw.shippingAddress === 'object'
+        ? (raw.shippingAddress as Record<string, unknown>)
+        : null;
+    const storedPhoneRaw =
+      typeof raw.customerPhone === 'string' && raw.customerPhone.trim()
+        ? raw.customerPhone
+        : typeof raw.phone === 'string' && raw.phone.trim()
+          ? raw.phone
+          : typeof shippingAddr?.phone === 'string'
+            ? shippingAddr.phone
+            : '';
+    const storedPhone = normalizePhoneDigits(storedPhoneRaw);
     const phoneMatches =
       storedPhone.length > 0 &&
       (storedPhone === phone ||
@@ -81,19 +96,37 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ found: false, error: 'Order not found' }, { status: 404, headers: baseHeaders });
     }
 
+    const items = normalizeCompatOrderItems(raw.items);
+    const subtotal =
+      typeof raw.subtotal === 'number' && Number.isFinite(raw.subtotal)
+        ? raw.subtotal
+        : items.reduce((sum, line) => sum + line.lineTotal, 0);
+    const discount =
+      typeof raw.discount === 'number' && Number.isFinite(raw.discount)
+        ? raw.discount
+        : typeof raw.discountAmount === 'number' && Number.isFinite(raw.discountAmount)
+          ? raw.discountAmount
+          : 0;
+    const total =
+      typeof raw.total === 'number' && Number.isFinite(raw.total)
+        ? raw.total
+        : typeof raw.grandTotal === 'number' && Number.isFinite(raw.grandTotal)
+          ? raw.grandTotal
+          : Math.max(0, subtotal - discount);
+
     return NextResponse.json(
       {
         found: true,
         order: {
           orderCode: doc.orderCode,
           customerLabel: maskCustomerName(doc.customerName),
-          channel: doc.channel,
-          status: doc.status,
+          channel: normalizeCompatOrderChannel(raw.channel, raw.source),
+          status: normalizeCompatOrderStatus(raw.status),
           paymentStatus: doc.paymentStatus,
-          subtotal: doc.subtotal,
-          discount: doc.discount,
-          total: doc.total,
-          items: (doc.items ?? []).map((it) => ({
+          subtotal,
+          discount,
+          total,
+          items: items.map((it) => ({
             sku: it.sku,
             productName: it.productName,
             quantity: it.quantity,

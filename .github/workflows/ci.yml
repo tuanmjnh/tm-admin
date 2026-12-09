@@ -60,3 +60,6 @@ jobs:
 
       - name: Standalone unit & security test suite
         run: pnpm test
+
+      - name: Production build
+        run: pnpm run build

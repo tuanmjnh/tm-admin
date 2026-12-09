@@ -1,9 +1,20 @@
 import 'server-only';
 import { Schema, type Connection, type Model } from 'mongoose';
+import type {
+  MenuLinkType as SharedMenuLinkType,
+  MenuLocation as SharedMenuLocation,
+} from '@tuanmjnh/tm-data-contracts/navigation';
 import { mapToRecord } from './Post';
 
-export type MenuLocation = 'header' | 'footer' | 'quick';
-export type MenuLinkType = 'internal' | 'category' | 'external';
+export type MenuLocation = SharedMenuLocation;
+export type MenuLinkType = SharedMenuLinkType;
+
+export function normalizeMenuLocation(raw: unknown): MenuLocation {
+  if (raw === 'footer' || raw === 'quick' || raw === 'header') {
+    return raw;
+  }
+  return 'header';
+}
 
 export interface MenuItemDoc {
   menuId?: string | null;
@@ -63,14 +74,17 @@ export function serializeMenuItem(
 ) {
   const raw = doc as unknown as Record<string, unknown>;
   const labelRec = mapToRecord(doc.label);
-  const label = Object.keys(labelRec).length > 0 ? labelRec : mapToRecord(raw.title as Map<string, string>);
+  const label =
+    Object.keys(labelRec).length > 0 ? labelRec : mapToRecord(raw.title as Map<string, string>);
   const hrefRec = mapToRecord(doc.href);
-  const href = Object.keys(hrefRec).length > 0 ? hrefRec : mapToRecord(raw.url as Map<string, string>);
+  const href =
+    Object.keys(hrefRec).length > 0 ? hrefRec : mapToRecord(raw.url as Map<string, string>);
   const menuId = raw.menuId ? String(raw.menuId) : raw.menu ? String(raw.menu) : null;
   const posFromGroup = menuId && menuPositionById ? menuPositionById.get(menuId) : undefined;
-  const rawLoc = raw.location ?? posFromGroup;
-  const location: MenuLocation =
-    rawLoc === 'footer' || rawLoc === 'quick' ? rawLoc : 'header';
+  // When an item belongs to a MenuGroup, the group's position is the source of truth
+  // so Mongoose's default `location: 'header'` never silently overrides footer/quick groups.
+  const rawLoc = posFromGroup ?? raw.location;
+  const location: MenuLocation = normalizeMenuLocation(rawLoc);
   const linkType: MenuLinkType =
     raw.linkType === 'category' || raw.linkType === 'external' || raw.linkType === 'internal'
       ? raw.linkType
