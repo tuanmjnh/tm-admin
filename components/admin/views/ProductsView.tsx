@@ -28,6 +28,7 @@ import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
 import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
 import { ServerPaginationBar } from '@/components/tm-ui/ServerPaginationBar';
+import { SmartImage } from '@/components/tm-ui/SmartImage';
 import { StatusBadge } from '@/components/tm-ui/StatusBadge';
 import type { EditorEngine, GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import { useServerPaginatedResource } from '../useServerPaginatedResource';
@@ -313,18 +314,26 @@ export function ProductsView({
       label: t('colProduct'),
       render: (item) => (
         <div className="flex min-w-0 items-center gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-md border border-[var(--tm-hairline)] bg-slate-100 dark:bg-white/[0.04]">
-            {item.thumbnail ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={item.thumbnail}
-                alt={resolveLocalized(item.name, locale, defaultContentLocale)}
-                referrerPolicy="no-referrer"
-                className="h-full w-full object-cover"
-              />
-            ) : (
-              <ImageIcon className="h-4 w-4 text-slate-400" />
-            )}
+          <div className="h-10 w-10 shrink-0 overflow-hidden rounded-md border border-[var(--tm-hairline)]">
+            <SmartImage
+              src={item.thumbnail}
+              alt={resolveLocalized(item.name, locale, defaultContentLocale)}
+              title={resolveLocalized(item.name, locale, defaultContentLocale)}
+              preset="xs"
+              fit="cover"
+              zoomable={Boolean(item.thumbnail)}
+              showZoomHint={false}
+              lightboxItems={
+                item.thumbnail
+                  ? [
+                      item.thumbnail,
+                      ...(item.gallery ?? []).filter((g) => g !== item.thumbnail),
+                    ]
+                  : undefined
+              }
+              containerClassName="h-full w-full"
+              fallbackIcon={<ImageIcon className="h-4 w-4 text-slate-400" />}
+            />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
@@ -705,17 +714,14 @@ export function ProductsView({
                 onClick={() => setPreviewProduct(item)}
                 className="relative flex aspect-[16/10] w-full items-center justify-center overflow-hidden bg-slate-100 dark:bg-white/[0.04]"
               >
-                {item.thumbnail ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={item.thumbnail}
-                    alt={resolveLocalized(item.name, locale, defaultContentLocale)}
-                    referrerPolicy="no-referrer"
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <ImageIcon className="h-7 w-7 text-slate-300 dark:text-slate-600" />
-                )}
+                <SmartImage
+                  src={item.thumbnail}
+                  alt={resolveLocalized(item.name, locale, defaultContentLocale)}
+                  preset="card"
+                  fit="cover"
+                  containerClassName="h-full w-full"
+                  fallbackIcon={<ImageIcon className="h-7 w-7 text-slate-300 dark:text-slate-600" />}
+                />
                 {item.variants && item.variants.length > 0 && (
                   <span className="absolute top-2 left-2">
                     <StatusBadge

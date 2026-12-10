@@ -233,6 +233,28 @@ export async function GET(req: NextRequest) {
             ...(company.website ? { website: company.website } : {}),
             ...(company.hotline ? { hotline: company.hotline } : {}),
             ...(company.logo ? { logo: company.logo } : {}),
+            ...(Array.isArray(company.addresses) && company.addresses.length > 0
+              ? {
+                  addresses: company.addresses
+                    .filter((loc) => loc.isActive !== false)
+                    .map((loc) => ({
+                      id: loc.id,
+                      label: resolveLocalized(loc.label, locale, defaultLocale),
+                      address: resolveLocalized(loc.address, locale, defaultLocale),
+                      fullAddress: resolveLocalized(
+                        loc.fullAddress,
+                        locale,
+                        defaultLocale,
+                        resolveLocalized(loc.address, locale, defaultLocale)
+                      ),
+                      ...(loc.phone ? { phone: loc.phone } : {}),
+                      ...(loc.email ? { email: loc.email } : {}),
+                      mapEmbed: loc.mapEmbed ?? null,
+                      isDefault: Boolean(loc.isDefault),
+                      sortOrder: loc.sortOrder,
+                    })),
+                }
+              : {}),
           }
         : null,
       seo: {

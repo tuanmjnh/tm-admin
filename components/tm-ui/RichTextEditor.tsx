@@ -210,7 +210,10 @@ export function RichTextEditor({
     if (trimmed && (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('/'))) {
       const safeSrc = escapeHtmlAttr(trimmed);
       const safeAlt = escapeHtmlAttr(imageAlt.trim());
-      exec('insertHTML', `<figure><img src="${safeSrc}" alt="${safeAlt}" /></figure><p></p>`);
+      exec(
+        'insertHTML',
+        `<figure><img src="${safeSrc}" alt="${safeAlt}" loading="lazy" decoding="async" /></figure><p></p>`
+      );
     }
     setActivePopover(null);
     setImageUrl('https://');
@@ -243,7 +246,10 @@ export function RichTextEditor({
       .filter((u) => /^https?:\/\//i.test(u) || u.startsWith('/'));
     if (urls.length > 0) {
       const imgs = urls
-        .map((u) => `<img src="${escapeHtmlAttr(u)}" alt="Gallery image" />`)
+        .map(
+          (u) =>
+            `<img src="${escapeHtmlAttr(u)}" alt="Gallery image" loading="lazy" decoding="async" />`
+        )
         .join('');
       exec('insertHTML', `<figure data-gallery="true">${imgs}</figure><p></p>`);
     }

@@ -7,6 +7,8 @@ const pkg = JSON.parse(
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  compress: true,
+  poweredByHeader: false,
   devIndicators: false,
   env: {
     NEXT_PUBLIC_APP_VERSION: pkg.version ?? "0.1.0",
@@ -22,18 +24,28 @@ const nextConfig: NextConfig = {
     "/terms": ["./content/legal/**/*"],
     "/terms-of-service": ["./content/legal/**/*"],
   },
-  // Allow access to remote image placeholder.
+  // Responsive image optimization (AVIF/WebP + allowed responsive widths)
   images: {
+    formats: ["image/avif", "image/webp"],
+    minimumCacheTTL: 2592000,
+    deviceSizes: [640, 750, 828, 1080, 1200, 1920, 2048],
+    imageSizes: [32, 64, 96, 128, 256, 384],
     remotePatterns: [
       {
         protocol: "https",
         hostname: "picsum.photos",
         port: "",
-        pathname: "/**", // This allows any path under the hostname
+        pathname: "/**",
       },
       {
         protocol: "https",
         hostname: "res.cloudinary.com",
+        port: "",
+        pathname: "/**",
+      },
+      {
+        protocol: "https",
+        hostname: "images.unsplash.com",
         port: "",
         pathname: "/**",
       },

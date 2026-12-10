@@ -1,4 +1,3 @@
-@import url("https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap");
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
@@ -9,8 +8,8 @@
 
 :root {
   color-scheme: light;
-  --font-body: 'Be Vietnam Pro';
-  --font-mono: 'JetBrains Mono';
+  --font-body: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
   --tm-canvas: #f5f7fb;
   --tm-surface: rgba(255, 255, 255, 0.72);
   --tm-surface-solid: #ffffff;
@@ -636,3 +635,13 @@ select option {
 *::-webkit-scrollbar-corner {
   background: transparent;
 }
+
+@keyframes tm-lightbox-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+

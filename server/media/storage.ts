@@ -10,6 +10,11 @@ import type {
   MediaProvider,
   MediaResourceType,
 } from '@/server/models/MediaAsset';
+import {
+  validateGlbBuffer,
+  validateGltfJsonBuffer,
+  validateUsdzBuffer,
+} from '@/server/media/model3dValidation';
 
 const IS_SERVERLESS_RUNTIME = Boolean(
   process.env.VERCEL ||
@@ -34,6 +39,11 @@ export const ALLOWED_MEDIA_FOLDERS: readonly MediaFolder[] = [
 
 export const MAX_IMAGE_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
 export const MAX_MEDIA_UPLOAD_BYTES = 25 * 1024 * 1024; // 25 MB (video/audio/pdf)
+const RAW_MODEL3D_CAP = Number(process.env.TM_MAX_MODEL3D_UPLOAD_BYTES);
+export const MAX_MODEL3D_UPLOAD_BYTES =
+  Number.isFinite(RAW_MODEL3D_CAP) && RAW_MODEL3D_CAP >= 5 * 1024 * 1024 && RAW_MODEL3D_CAP <= 150 * 1024 * 1024
+    ? Math.floor(RAW_MODEL3D_CAP)
+    : 50 * 1024 * 1024; // 50 MB default for 3D models
 
 interface AllowedMimeSpec {
   ext: string;
@@ -53,6 +63,9 @@ const ALLOWED_MIME_SPECS: Record<string, AllowedMimeSpec> = {
   'video/webm': { ext: 'webm', resourceType: 'video', maxBytes: MAX_MEDIA_UPLOAD_BYTES },
   'audio/mpeg': { ext: 'mp3', resourceType: 'audio', maxBytes: MAX_MEDIA_UPLOAD_BYTES },
   'audio/wav': { ext: 'wav', resourceType: 'audio', maxBytes: MAX_MEDIA_UPLOAD_BYTES },
+  'model/gltf-binary': { ext: 'glb', resourceType: 'model3d', maxBytes: MAX_MODEL3D_UPLOAD_BYTES },
+  'model/gltf+json': { ext: 'gltf', resourceType: 'model3d', maxBytes: MAX_MODEL3D_UPLOAD_BYTES },
+  'model/vnd.usdz+zip': { ext: 'usdz', resourceType: 'model3d', maxBytes: MAX_MODEL3D_UPLOAD_BYTES },
 };
 
 const EXT_TO_MIME: Record<string, string> = {
@@ -67,6 +80,9 @@ const EXT_TO_MIME: Record<string, string> = {
   '.webm': 'video/webm',
   '.mp3': 'audio/mpeg',
   '.wav': 'audio/wav',
+  '.glb': 'model/gltf-binary',
+  '.gltf': 'model/gltf+json',
+  '.usdz': 'model/vnd.usdz+zip',
 };
 
 export function normalizeMediaFolder(input?: string | null): MediaFolder {
@@ -176,6 +192,38 @@ export function detectVerifiedMime(
     const ext = filename ? path.extname(filename).toLowerCase() : '';
     if (normalizedDeclared === 'audio/mpeg' || ext === '.mp3') {
       detected = 'audio/mpeg';
+    }
+  }
+  // GLB (Binary glTF 2.0): magic "glTF" (0x46546C67)
+  else if (buffer.length >= 20 && buffer.readUInt32LE(0) === 0x46546c67) {
+    const glbCheck = validateGlbBuffer(buffer);
+    if (glbCheck.ok) {
+      detected = 'model/gltf-binary';
+    }
+  }
+  // USDZ (Apple AR Quick Look ZIP container): magic "PK\x03\x04"
+  else if (buffer.length >= 30 && buffer.readUInt32LE(0) === 0x04034b50) {
+    const normalizedDeclared = (declaredMime || '').toLowerCase();
+    const ext = filename ? path.extname(filename).toLowerCase() : '';
+    if (normalizedDeclared === 'model/vnd.usdz+zip' || ext === '.usdz') {
+      const usdzCheck = validateUsdzBuffer(buffer);
+      if (usdzCheck.ok) {
+        detected = 'model/vnd.usdz+zip';
+      }
+    }
+  }
+  // glTF JSON 2.0: JSON object starting with "{" + declared .gltf / model/gltf+json
+  else if (headText.startsWith('{')) {
+    const normalizedDeclared = (declaredMime || '').toLowerCase();
+    const ext = filename ? path.extname(filename).toLowerCase() : '';
+    if (
+      normalizedDeclared === 'model/gltf+json' ||
+      ext === '.gltf'
+    ) {
+      const gltfCheck = validateGltfJsonBuffer(buffer);
+      if (gltfCheck.ok) {
+        detected = 'model/gltf+json';
+      }
     }
   }
 
@@ -363,13 +411,15 @@ export function validateExternalMediaUrl(rawUrl: string): ValidatedExternalUrl |
   const ext = path.extname(rawBase).toLowerCase();
   const inferredMime = getSafeMimeForExtension(ext) ?? 'image/jpeg';
   const resourceType: MediaResourceType =
-    ext === '.mp4' || ext === '.webm'
-      ? 'video'
-      : ext === '.mp3' || ext === '.wav'
-        ? 'audio'
-        : ext === '.pdf'
-          ? 'document'
-          : 'image';
+    ext === '.glb' || ext === '.gltf' || ext === '.usdz'
+      ? 'model3d'
+      : ext === '.mp4' || ext === '.webm'
+        ? 'video'
+        : ext === '.mp3' || ext === '.wav'
+          ? 'audio'
+          : ext === '.pdf'
+            ? 'document'
+            : 'image';
 
   const host = parsed.hostname.toLowerCase();
   const provider: MediaProvider = host.includes('res.cloudinary.com')
@@ -411,6 +461,9 @@ export interface StoredUploadResult {
   resourceType: MediaResourceType;
   mimeType: string;
   sizeKb: number;
+  sizeBytes: number;
+  extension: string;
+  format: string;
   width: number;
   height: number;
   checksum: string;
@@ -429,7 +482,9 @@ export async function saveLocalUpload(params: {
 }): Promise<StoredUploadResult> {
   const verified = detectVerifiedMime(params.buffer, params.declaredMime, params.originalName);
   if (!verified) {
-    throw new Error('Định dạng tệp không được hỗ trợ (chỉ chấp nhận JPG, PNG, WebP, GIF, AVIF, PDF, MP4, WebM, MP3, WAV)');
+    throw new Error(
+      'Định dạng tệp không hợp lệ hoặc không được hỗ trợ (hỗ trợ JPG, PNG, WebP, GIF, AVIF, PDF, MP4, WebM, MP3, WAV, GLB, GLTF, USDZ)'
+    );
   }
   if (params.buffer.length > verified.maxBytes) {
     throw new Error(
@@ -477,6 +532,9 @@ export async function saveLocalUpload(params: {
     resourceType: verified.resourceType,
     mimeType: verified.mimeType,
     sizeKb: Math.max(1, Math.round(params.buffer.length / 1024)),
+    sizeBytes: params.buffer.length,
+    extension: verified.ext,
+    format: verified.ext,
     width: dims.width,
     height: dims.height,
     checksum,
@@ -683,7 +741,7 @@ export async function uploadToCloudinary(params: {
   const cloudResourceType =
     verified.resourceType === 'video' || verified.resourceType === 'audio'
       ? 'video'
-      : verified.resourceType === 'document'
+      : verified.resourceType === 'document' || verified.resourceType === 'model3d'
         ? 'raw'
         : 'image';
 
@@ -706,6 +764,7 @@ export async function uploadToCloudinary(params: {
   }
 
   const checksum = crypto.createHash('sha256').update(params.buffer).digest('hex');
+  const uploadedBytes = typeof data.bytes === 'number' ? data.bytes : params.buffer.length;
 
   return {
     name: params.originalName.trim().slice(0, 180) || `${publicIdBase}.${verified.ext}`,
@@ -715,12 +774,10 @@ export async function uploadToCloudinary(params: {
     folder: params.folder,
     resourceType: verified.resourceType,
     mimeType: verified.mimeType,
-    sizeKb: Math.max(
-      1,
-      Math.round(
-        (typeof data.bytes === 'number' ? data.bytes : params.buffer.length) / 1024
-      )
-    ),
+    sizeKb: Math.max(1, Math.round(uploadedBytes / 1024)),
+    sizeBytes: uploadedBytes,
+    extension: verified.ext,
+    format: typeof data.format === 'string' && data.format ? data.format.toLowerCase() : verified.ext,
     width: typeof data.width === 'number' ? data.width : 0,
     height: typeof data.height === 'number' ? data.height : 0,
     checksum,
@@ -1024,6 +1081,9 @@ export async function uploadToS3(params: {
     resourceType: verified.resourceType,
     mimeType: verified.mimeType,
     sizeKb: Math.max(1, Math.round(params.buffer.length / 1024)),
+    sizeBytes: params.buffer.length,
+    extension: verified.ext,
+    format: verified.ext,
     width: dims.width,
     height: dims.height,
     checksum: payloadHash,

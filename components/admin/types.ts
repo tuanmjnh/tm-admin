@@ -41,6 +41,21 @@ export interface ProductSeoData {
   keywords: string[];
 }
 
+export interface ProductModel3DItem {
+  url: string;
+  format: 'glb' | 'gltf';
+  posterUrl: string;
+  usdzUrl?: string;
+  assetId?: string;
+  posterAssetId?: string;
+  usdzAssetId?: string;
+  autoRotate: boolean;
+  cameraControls: boolean;
+  autoPlayAnimation: boolean;
+  fileSizeBytes?: number;
+  checksum?: string;
+}
+
 export interface ProductItem {
   id: string;
   sku: string;
@@ -59,6 +74,7 @@ export interface ProductItem {
   lowStockThreshold: number;
   thumbnail?: string;
   gallery?: string[];
+  model3d?: ProductModel3DItem | null;
   tags?: string[];
   attributes?: ProductAttributeItem[];
   options?: ProductOptionItem[];
@@ -319,7 +335,20 @@ export type MediaFolderKey =
 
 export type MediaProviderKey = 'local' | 'link' | 'cloudinary' | 's3' | 'external';
 
-export type MediaResourceTypeKey = 'image' | 'video' | 'audio' | 'document' | 'other';
+export type MediaResourceTypeKey = 'image' | 'video' | 'audio' | 'document' | 'model3d' | 'other';
+
+export type MediaAssetStatusKey = 'uploading' | 'processing' | 'ready' | 'failed' | 'archived';
+
+export interface MediaAssetUsageItem {
+  id: string;
+  assetId: string;
+  ownerCollection: 'products' | 'posts' | 'static_pages' | 'companies' | 'banners';
+  ownerId: string;
+  ownerLabel: string;
+  fieldPath: string;
+  role: 'primary' | 'gallery' | 'poster' | 'ar' | 'inline';
+  updatedAt?: string;
+}
 
 export interface MediaProviderStatusDTO {
   key: MediaProviderKey;
@@ -342,6 +371,9 @@ export interface MediaAssetItem {
   resourceType?: MediaResourceTypeKey;
   mimeType: string;
   sizeKb: number;
+  sizeBytes?: number;
+  extension?: string;
+  format?: string;
   width: number;
   height: number;
   checksum?: string;
@@ -349,8 +381,22 @@ export interface MediaAssetItem {
   sourceNote?: string;
   isFavorite?: boolean;
   usageCount?: number;
+  usageRefCount?: number;
   lastUsedAt?: string | null;
-  providerMeta?: Record<string, unknown>;
+  status?: MediaAssetStatusKey;
+  version?: number;
+  parentAssetId?: string | null;
+  isDeleted?: boolean;
+  deletedAt?: string | null;
+  deletedBy?: string;
+  aiMeta?: {
+    sourceAssetId?: string;
+    provider?: string;
+    model?: string;
+    promptSummary?: string;
+    approvedAt?: string;
+    approvedBy?: string;
+  };
   alt: LocalizedText;
   tags: string[];
   uploadedBy: string;

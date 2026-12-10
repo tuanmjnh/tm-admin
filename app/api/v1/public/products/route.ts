@@ -101,7 +101,21 @@ export async function GET(req: NextRequest) {
       Product.countDocuments(query),
     ]);
 
-    const payload: PublicProductsResponse = {
+    const payload: PublicProductsResponse & {
+      items: Array<
+        PublicProductsResponse['items'][number] & {
+          model3d?: {
+            url: string;
+            format: 'glb' | 'gltf';
+            posterUrl: string;
+            usdzUrl?: string;
+            autoRotate: boolean;
+            cameraControls: boolean;
+            autoPlayAnimation: boolean;
+          };
+        }
+      >;
+    } = {
       locale,
       page,
       limit,
@@ -129,6 +143,19 @@ export async function GET(req: NextRequest) {
           status: p.status === 'out_of_stock' ? 'out_of_stock' : 'active',
           thumbnail: p.thumbnail,
           gallery: p.gallery,
+          ...(p.model3d
+            ? {
+                model3d: {
+                  url: p.model3d.url,
+                  format: p.model3d.format,
+                  posterUrl: p.model3d.posterUrl,
+                  ...(p.model3d.usdzUrl ? { usdzUrl: p.model3d.usdzUrl } : {}),
+                  autoRotate: p.model3d.autoRotate,
+                  cameraControls: p.model3d.cameraControls,
+                  autoPlayAnimation: p.model3d.autoPlayAnimation,
+                },
+              }
+            : {}),
           tags: p.tags,
           attributes: p.attributes,
           options: p.options,

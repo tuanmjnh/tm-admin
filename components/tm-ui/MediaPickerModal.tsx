@@ -1,9 +1,10 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Image from 'next/image';
 import {
+  Box,
   Check,
+  Expand,
   FileText,
   Film,
   HardDrive,
@@ -17,8 +18,11 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '@/lib/apiClient';
 import { cn } from '@/lib/utils';
+import type { LightboxImageItem } from '@/lib/imageUrl';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
+import { ImageLightbox } from '@/components/tm-ui/ImageLightbox';
 import { ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
+import { SmartImage } from '@/components/tm-ui/SmartImage';
 import { StatusBadge, type StatusTone } from '@/components/tm-ui/StatusBadge';
 import { Button } from '@/components/ui/button';
 import { AppInput } from '@/components/ui/input';
@@ -28,6 +32,7 @@ import type {
   MediaFolderKey,
   MediaProviderKey,
   MediaProviderStatusDTO,
+  MediaResourceTypeKey,
 } from '@/components/admin/types';
 
 export interface MediaPickerModalProps {
@@ -36,6 +41,7 @@ export interface MediaPickerModalProps {
   onSelect: (assets: MediaAssetItem[]) => void;
   multiple?: boolean;
   defaultFolder?: MediaFolderKey;
+  resourceTypeFilter?: MediaResourceTypeKey | 'all';
   selectedUrls?: string[];
   title?: string;
 }
@@ -48,15 +54,17 @@ const PROVIDER_TONE: Record<MediaProviderKey, StatusTone> = {
   external: 'neutral',
 };
 
-function isNextImageCompatible(url: string): boolean {
-  return (
-    url.startsWith('https://picsum.photos/') ||
-    url.startsWith('https://res.cloudinary.com/')
-  );
-}
-
 function PickerThumb({ item }: { item: MediaAssetItem }) {
   const type = item.resourceType || 'image';
+  if (type === 'model3d') {
+    const extLabel = (item.format || item.extension || '3D').toUpperCase();
+    return (
+      <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-indigo-950/80 text-indigo-200">
+        <Box className="h-6 w-6 text-indigo-300" />
+        <span className="font-mono text-[10px] uppercase">{extLabel}</span>
+      </div>
+    );
+  }
   if (type === 'document') {
     return (
       <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-slate-100 text-slate-500 dark:bg-white/[0.04] dark:text-slate-400">
@@ -81,25 +89,13 @@ function PickerThumb({ item }: { item: MediaAssetItem }) {
       </div>
     );
   }
-  if (isNextImageCompatible(item.url)) {
-    return (
-      <Image
-        src={item.url}
-        alt={item.name}
-        fill
-        sizes="(max-width: 640px) 50vw, 200px"
-        referrerPolicy="no-referrer"
-        className="object-cover"
-      />
-    );
-  }
   return (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
+    <SmartImage
       src={item.url}
       alt={item.name}
-      referrerPolicy="no-referrer"
-      className="h-full w-full object-cover"
+      preset="card"
+      fit="cover"
+      containerClassName="h-full w-full"
     />
   );
 }
@@ -110,6 +106,7 @@ export function MediaPickerModal({
   onSelect,
   multiple = false,
   defaultFolder = 'products',
+  resourceTypeFilter = 'all',
   selectedUrls = [],
   title,
 }: MediaPickerModalProps) {
@@ -118,6 +115,8 @@ export function MediaPickerModal({
   const [activeTab, setActiveTab] = useState<'library' | 'upload' | 'link'>('library');
   const [loading, setLoading] = useState(false);
   const [assets, setAssets] = useState<MediaAssetItem[]>([]);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [lightboxIndex, setLightboxIndex] = useState(0);
   const [providers, setProviders] = useState<MediaProviderStatusDTO[]>([]);
   const [sourceFilter, setSourceFilter] = useState<'all' | MediaProviderKey | 'favorite'>('all');
   const [folderFilter, setFolderFilter] = useState<'all' | MediaFolderKey>('all');
@@ -255,6 +254,10 @@ export function MediaPickerModal({
   const filteredAssets = useMemo(() => {
     const q = search.trim().toLowerCase();
     return assets.filter((a) => {
+      if (resourceTypeFilter !== 'all') {
+        const type = a.resourceType || 'image';
+        if (type !== resourceTypeFilter) return false;
+      }
       if (sourceFilter === 'favorite' && !a.isFavorite) return false;
       if (sourceFilter !== 'all' && sourceFilter !== 'favorite') {
         const p = a.provider || 'link';
@@ -269,7 +272,31 @@ export function MediaPickerModal({
         a.tags.some((tg) => tg.toLowerCase().includes(q))
       );
     });
-  }, [assets, sourceFilter, folderFilter, search]);
+  }, [assets, resourceTypeFilter, sourceFilter, folderFilter, search]);
+
+  const pickerLightboxItems = useMemo<LightboxImageItem[]>(() => {
+    return filteredAssets
+      .filter((a) => !a.resourceType || a.resourceType === 'image')
+      .map((a) => ({
+        id: a.id,
+        src: a.url,
+        fullSrc: a.url,
+        title: a.name,
+        alt: a.name,
+        width: a.width > 0 ? a.width : undefined,
+        height: a.height > 0 ? a.height : undefined,
+        sizeBytes: a.sizeKb > 0 ? a.sizeKb * 1024 : undefined,
+        provider: a.provider || 'link',
+      }));
+  }, [filteredAssets]);
+
+  const openPickerLightbox = (item: MediaAssetItem) => {
+    const idx = pickerLightboxItems.findIndex((x) => x.id === item.id);
+    if (idx >= 0) {
+      setLightboxIndex(idx);
+      setLightboxOpen(true);
+    }
+  };
 
   const togglePick = (asset: MediaAssetItem) => {
     if (!multiple) {
@@ -528,14 +555,22 @@ export function MediaPickerModal({
                 {filteredAssets.map((item) => {
                   const selected = pickedIds.includes(item.id);
                   const providerKey = item.provider || 'link';
+                  const isImage = !item.resourceType || item.resourceType === 'image';
                   return (
-                    <button
+                    <div
                       key={item.id}
-                      type="button"
+                      role="button"
+                      tabIndex={0}
                       onClick={() => togglePick(item)}
                       onDoubleClick={() => trackAndEmit([item])}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          togglePick(item);
+                        }
+                      }}
                       className={cn(
-                        'group relative overflow-hidden rounded-lg border text-left transition-colors',
+                        'group relative cursor-pointer overflow-hidden rounded-lg border text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500',
                         selected
                           ? 'border-indigo-500 ring-2 ring-indigo-500/35'
                           : 'border-[var(--tm-hairline)] hover:border-indigo-500/50'
@@ -547,6 +582,19 @@ export function MediaPickerModal({
                           <span className="absolute top-1.5 right-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-indigo-600 text-white shadow">
                             <Check className="h-3 w-3" />
                           </span>
+                        )}
+                        {isImage && (
+                          <button
+                            type="button"
+                            aria-label={t('lightboxViewFullscreen')}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openPickerLightbox(item);
+                            }}
+                            className="absolute bottom-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-md border border-white/15 bg-slate-950/65 text-white opacity-0 backdrop-blur-xs transition-opacity hover:bg-slate-950/90 group-hover:opacity-100"
+                          >
+                            <Expand className="h-3 w-3" />
+                          </button>
                         )}
                         {item.isFavorite && (
                           <span className="absolute top-1.5 left-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-amber-500/90 text-white">
@@ -568,7 +616,7 @@ export function MediaPickerModal({
                           </span>
                         </div>
                       </div>
-                    </button>
+                    </div>
                   );
                 })}
               </div>
@@ -628,7 +676,13 @@ export function MediaPickerModal({
               ref={fileRef}
               type="file"
               multiple={multiple}
-              accept="image/jpeg,image/png,image/webp,image/gif,image/avif,application/pdf,video/mp4,video/webm"
+              accept={
+                resourceTypeFilter === 'model3d'
+                  ? '.glb,.gltf,.usdz,model/gltf-binary,model/gltf+json,model/vnd.usdz+zip'
+                  : resourceTypeFilter === 'image'
+                    ? 'image/jpeg,image/png,image/webp,image/gif,image/avif'
+                    : 'image/jpeg,image/png,image/webp,image/gif,image/avif,application/pdf,video/mp4,video/webm,audio/mpeg,audio/wav,.glb,.gltf,.usdz'
+              }
               onChange={(e) => void handleFileUpload(e.target.files)}
               className="hidden"
             />
@@ -738,6 +792,13 @@ export function MediaPickerModal({
           </div>
         )}
       </div>
+
+      <ImageLightbox
+        open={lightboxOpen}
+        onOpenChange={setLightboxOpen}
+        items={pickerLightboxItems}
+        initialIndex={lightboxIndex}
+      />
     </ResponsiveModal>
   );
 }

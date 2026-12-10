@@ -48,6 +48,9 @@ export function BrandIcon({
         alt={resolvedAlt}
         width={cfg.px}
         height={cfg.px}
+        decoding="async"
+        fetchPriority={size === 'xl' || size === 'lg' ? 'high' : 'auto'}
+        referrerPolicy="no-referrer"
         className="h-full w-full object-cover select-none"
       />
     </span>

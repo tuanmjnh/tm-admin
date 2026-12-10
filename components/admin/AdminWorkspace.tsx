@@ -414,7 +414,6 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
     left: number;
   } | null>(null);
   const railCloseTimerRef = useRef<number | null>(null);
-  const [splashMinDone, setSplashMinDone] = useState(false);
 
   const openRailFlyout = useCallback((groupId: string, estHeight: number, el: HTMLElement) => {
     if (railCloseTimerRef.current !== null) {
@@ -469,11 +468,6 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
         window.clearTimeout(railCloseTimerRef.current);
       }
     };
-  }, []);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => setSplashMinDone(true), 650);
-    return () => window.clearTimeout(timer);
   }, []);
 
   useEffect(() => {
@@ -536,6 +530,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
     email: 'contact@sentuan.vn',
     phone: '028 7300 8899',
     address: '214 Nguyễn Thị Minh Khai, Quận 3, TP. Hồ Chí Minh',
+    addresses: [],
     about: {
       vi: 'Hệ thống phân phối sản phẩm bán lẻ và giải pháp quản trị thương mại đa kênh.',
       en: 'Retail distribution and omnichannel commerce management solutions.',
@@ -1055,15 +1050,27 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
     async (scope: 'company' | 'config') => {
       if (dbConnected) {
         try {
-          await apiFetch('/api/settings', {
+          const res = await apiFetch('/api/settings', {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(
               scope === 'company' ? { company: companyForm } : { config: configForm }
             ),
           });
+          const data = await res.json().catch(() => null);
+          if (!res.ok) {
+            showToast(data?.error || t('errorGeneric'));
+            return;
+          }
+          if (scope === 'company' && data?.company) {
+            setCompanyForm(data.company as CompanyFormData);
+          }
+          if (scope === 'config' && data?.config) {
+            setConfigForm(mergeSystemConfig(data.config as Partial<SystemConfigData>));
+          }
         } catch {
-          // Ignore network error
+          showToast(t('errorGeneric'));
+          return;
         }
       }
       recordAudit(
@@ -1138,7 +1145,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
     return (
       <div className="relative flex min-h-screen w-full items-center justify-center p-4 text-slate-900 dark:text-slate-100">
         <AnimatePresence>
-          {(authLoading || !splashMinDone) && (
+          {authLoading && (
             <AppLoadingScreen variant="splash" phase="workspace" />
           )}
         </AnimatePresence>
@@ -1244,7 +1251,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
   return (
     <div className="relative flex h-dvh w-full overflow-hidden text-slate-900 dark:text-slate-100">
       <AnimatePresence>
-        {(authLoading || !splashMinDone) && (
+        {authLoading && (
           <AppLoadingScreen variant="splash" phase="workspace" />
         )}
       </AnimatePresence>

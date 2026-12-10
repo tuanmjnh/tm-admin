@@ -15,6 +15,11 @@ import {
 } from '@/server/api/listQuery';
 import { createProductSchema } from '@/server/validation/schemas';
 import { validateExternalMediaUrl } from '@/server/media/storage';
+import {
+  collectProductMediaRefs,
+  validateAndPrepareProductModel3D,
+} from '@/server/products/productModel3dHelper';
+import { syncOwnerMediaUsages } from '@/server/media/usageService';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -180,6 +185,18 @@ export async function POST(req: NextRequest) {
     effectiveStock === 0 && data.status === 'active' ? 'out_of_stock' : data.status;
 
   try {
+    let preparedModel3d;
+    if (data.model3d) {
+      const checked = await validateAndPrepareProductModel3D(conn, data.model3d);
+      if (!checked.ok) {
+        return NextResponse.json({ error: checked.error }, { status: 400, headers: baseHeaders });
+      }
+      preparedModel3d = checked.model3d;
+    }
+
+    const cleanThumbnail = sanitizeImageUrlField(data.thumbnail);
+    const cleanGallery = (data.gallery || []).map(sanitizeImageUrlField).filter(Boolean);
+
     const Product = getProductModel(conn);
     const created = await Product.create({
       sku: data.sku,
@@ -197,8 +214,9 @@ export async function POST(req: NextRequest) {
       costPrice: data.costPrice,
       stock: effectiveStock,
       lowStockThreshold: data.lowStockThreshold,
-      thumbnail: sanitizeImageUrlField(data.thumbnail),
-      gallery: (data.gallery || []).map(sanitizeImageUrlField).filter(Boolean),
+      thumbnail: cleanThumbnail,
+      gallery: cleanGallery,
+      ...(preparedModel3d ? { model3d: preparedModel3d } : {}),
       tags: data.tags || [],
       attributes: data.attributes || [],
       options: data.options || [],
@@ -208,10 +226,22 @@ export async function POST(req: NextRequest) {
       editorPreference: data.editorPreference,
     });
 
+    await syncOwnerMediaUsages(conn, {
+      ownerCollection: 'products',
+      ownerId: created._id.toString(),
+      ownerLabel: `${data.sku} · ${data.name?.vi || data.name?.en || data.sku}`,
+      refs: collectProductMediaRefs({
+        thumbnail: cleanThumbnail,
+        gallery: cleanGallery,
+        variants: cleanVariants,
+        model3d: preparedModel3d ?? null,
+      }),
+    });
+
     await recordAuditLog(conn, {
       user: auth.user,
       module: 'products',
-      action: 'Tạo sản phẩm',
+      action: preparedModel3d ? 'Tạo sản phẩm (kèm mô hình 3D)' : 'Tạo sản phẩm',
       summary: `${data.sku} · ${data.name?.vi || data.name?.en || data.sku}`,
       targetCode: data.sku,
       severity: 'info',

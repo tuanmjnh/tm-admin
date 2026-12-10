@@ -50,6 +50,8 @@ import type { PageAction } from '@/components/tm-ui/types';
 import { ModuleRegistryPanel } from './ModuleRegistryPanel';
 import { SeedStudioPanel } from './SeedStudioPanel';
 import { SystemMaintenancePanel } from './SystemMaintenancePanel';
+import { CompanyLocationsCard } from './CompanyLocationsCard';
+import type { CompanyAddressItem } from '@/lib/mapsEmbed';
 import { AppSelect } from '@/components/ui/select';
 import { AppInput } from '@/components/ui/input';
 import { AppTextarea } from '@/components/ui/textarea';
@@ -61,6 +63,7 @@ export interface CompanyFormData {
   email: string;
   phone: string;
   address: string;
+  addresses?: CompanyAddressItem[];
   about: LocalizedText;
 }
 
@@ -645,6 +648,19 @@ export function SettingsView({
               </div>
             </div>
           </BentoCard>
+
+          <CompanyLocationsCard
+            addresses={companyForm.addresses ?? []}
+            companyLocale={companyLocale}
+            onChange={(nextAddresses, primaryAddressFallback) =>
+              setCompanyForm((f) => ({
+                ...f,
+                addresses: nextAddresses,
+                address: primaryAddressFallback || f.address,
+              }))
+            }
+            showToast={showToast}
+          />
         </BentoGrid>
       )}
 

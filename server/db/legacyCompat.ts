@@ -10,6 +10,12 @@ import {
 } from '@/lib/systemConfig';
 import { getLanguageModel } from '@/server/models/Language';
 import { getSystemConfigModel, type SystemConfigDoc } from '@/server/models/SystemConfig';
+import {
+  derivePrimaryAddressString,
+  extractGoogleMapsEmbedUrl,
+  normalizeCompanyAddresses,
+  type CompanyAddressItem,
+} from '@/lib/mapsEmbed';
 
 const POSITIONAL_LOCALE_ORDER = ['vi', 'en', 'zh', 'ja', 'ko', 'fr', 'de', 'th'] as const;
 
@@ -135,6 +141,7 @@ export interface CompatCompanyDto {
   email: string;
   phone: string;
   address: string;
+  addresses: CompanyAddressItem[];
   about: Record<string, string>;
   website?: string;
   hotline?: string;
@@ -157,11 +164,124 @@ function extractCompanyAddress(rawAddress: unknown): string {
     if (typeof defaultEntry === 'string') return defaultEntry.trim();
     if (typeof defaultEntry === 'object') {
       const obj = defaultEntry as Record<string, unknown>;
-      return extractLocalizedString(obj.address ?? obj.label ?? obj.text ?? obj);
+      return extractLocalizedString(obj.fullAddress ?? obj.address ?? obj.label ?? obj.text ?? obj);
     }
     return '';
   }
   return extractLocalizedString(rawAddress);
+}
+
+function parseRawCompanyAddresses(
+  rawAddresses: unknown,
+  rawLegacyAddress: unknown,
+  fallbackPhone: string,
+  fallbackEmail: string
+): CompanyAddressItem[] {
+  if (Array.isArray(rawAddresses) && rawAddresses.length > 0) {
+    const mapped: Partial<CompanyAddressItem>[] = rawAddresses
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+      .map((item, idx) => {
+        const mapCheck = extractGoogleMapsEmbedUrl(
+          typeof item.mapEmbed === 'string' ? item.mapEmbed : null
+        );
+        return {
+          id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `loc-${idx + 1}`,
+          label: normalizeLocalizedRecord(item.label),
+          address: normalizeLocalizedRecord(item.address),
+          fullAddress: normalizeLocalizedRecord(item.fullAddress),
+          phone: typeof item.phone === 'string' ? item.phone.trim() : '',
+          email: typeof item.email === 'string' ? item.email.trim() : '',
+          mapEmbed: mapCheck.ok ? mapCheck.url : null,
+          isDefault: Boolean(item.isDefault),
+          isActive: item.isActive !== false,
+          sortOrder:
+            typeof item.sortOrder === 'number'
+              ? item.sortOrder
+              : typeof item.sort === 'number'
+                ? item.sort
+                : idx,
+        };
+      });
+    return normalizeCompanyAddresses(mapped);
+  }
+
+  // Synthesize read-only canonical array from legacy `address` field (string, object, or array)
+  if (Array.isArray(rawLegacyAddress) && rawLegacyAddress.length > 0) {
+    const mapped: Partial<CompanyAddressItem>[] = rawLegacyAddress.map((entry, idx) => {
+      if (typeof entry === 'string') {
+        const text = entry.trim();
+        return {
+          id: `loc-${idx + 1}`,
+          label:
+            idx === 0
+              ? { vi: 'Trụ sở chính', en: 'Headquarters' }
+              : { vi: `Chi nhánh ${idx}`, en: `Branch ${idx}` },
+          address: text ? { vi: text } : {},
+          fullAddress: text ? { vi: text } : {},
+          phone: idx === 0 ? fallbackPhone : '',
+          email: idx === 0 ? fallbackEmail : '',
+          mapEmbed: null,
+          isDefault: idx === 0,
+          isActive: true,
+          sortOrder: idx,
+        };
+      }
+      const obj = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
+      const addrRec = normalizeLocalizedRecord(obj.address);
+      const fullRec = normalizeLocalizedRecord(obj.fullAddress);
+      const labelRec = normalizeLocalizedRecord(obj.label);
+      const mapCheck = extractGoogleMapsEmbedUrl(
+        typeof obj.mapEmbed === 'string' ? obj.mapEmbed : null
+      );
+      return {
+        id: typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : `loc-${idx + 1}`,
+        label:
+          Object.keys(labelRec).length > 0
+            ? labelRec
+            : idx === 0
+              ? { vi: 'Trụ sở chính', en: 'Headquarters' }
+              : { vi: `Chi nhánh ${idx}`, en: `Branch ${idx}` },
+        address: Object.keys(addrRec).length > 0 ? addrRec : fullRec,
+        fullAddress: Object.keys(fullRec).length > 0 ? fullRec : addrRec,
+        phone: typeof obj.phone === 'string' ? obj.phone.trim() : '',
+        email: typeof obj.email === 'string' ? obj.email.trim() : '',
+        mapEmbed: mapCheck.ok ? mapCheck.url : null,
+        isDefault: Boolean(obj.isDefault),
+        isActive: obj.isActive !== false,
+        sortOrder:
+          typeof obj.sortOrder === 'number'
+            ? obj.sortOrder
+            : typeof obj.sort === 'number'
+              ? obj.sort
+              : idx,
+      };
+    });
+    return normalizeCompanyAddresses(mapped);
+  }
+
+  const scalarAddr = extractCompanyAddress(rawLegacyAddress);
+  if (scalarAddr) {
+    const rec =
+      rawLegacyAddress && typeof rawLegacyAddress === 'object' && !Array.isArray(rawLegacyAddress)
+        ? normalizeLocalizedRecord(rawLegacyAddress)
+        : { vi: scalarAddr };
+    return normalizeCompanyAddresses([
+      {
+        id: 'hq-primary',
+        label: { vi: 'Trụ sở chính', en: 'Headquarters' },
+        address: rec,
+        fullAddress: rec,
+        phone: fallbackPhone,
+        email: fallbackEmail,
+        mapEmbed: null,
+        isDefault: true,
+        isActive: true,
+        sortOrder: 0,
+      },
+    ]);
+  }
+
+  return [];
 }
 
 export function serializeCompatCompany(rawDoc: Record<string, unknown>): CompatCompanyDto {
@@ -181,16 +301,24 @@ export function serializeCompatCompany(rawDoc: Record<string, unknown>): CompatC
   const about =
     Object.keys(aboutMap).length > 0 ? aboutMap : normalizeLocalizedRecord(rawDoc.desc);
 
+  const email = typeof rawDoc.email === 'string' ? rawDoc.email.trim() : '';
+  const phone =
+    (typeof rawDoc.phone === 'string' && rawDoc.phone.trim()) ||
+    (typeof rawDoc.hotline === 'string' && rawDoc.hotline.trim()) ||
+    '';
+
+  const addresses = parseRawCompanyAddresses(rawDoc.addresses, rawDoc.address, phone, email);
+  const legacyAddressStr = extractCompanyAddress(rawDoc.address);
+  const primaryAddress = legacyAddressStr || derivePrimaryAddressString(addresses);
+
   return {
     companyName,
     brandName,
     taxCode: typeof rawDoc.taxCode === 'string' ? rawDoc.taxCode.trim() : '',
-    email: typeof rawDoc.email === 'string' ? rawDoc.email.trim() : '',
-    phone:
-      (typeof rawDoc.phone === 'string' && rawDoc.phone.trim()) ||
-      (typeof rawDoc.hotline === 'string' && rawDoc.hotline.trim()) ||
-      '',
-    address: extractCompanyAddress(rawDoc.address),
+    email,
+    phone,
+    address: primaryAddress,
+    addresses,
     about,
     ...(typeof rawDoc.website === 'string' && rawDoc.website.trim()
       ? { website: rawDoc.website.trim() }
@@ -233,6 +361,13 @@ export async function saveCompatCompany(
     (await col.findOne({ isDeleted: { $ne: true } }, { sort: { updatedAt: -1 } })) ??
     (await col.findOne({}));
 
+  const normalizedAddresses =
+    patch.addresses !== undefined ? normalizeCompanyAddresses(patch.addresses) : undefined;
+  const derivedPrimaryAddress =
+    normalizedAddresses && normalizedAddresses.length > 0
+      ? derivePrimaryAddressString(normalizedAddresses, patch.address ?? '')
+      : patch.address;
+
   const now = new Date();
   if (!existing) {
     const doc = {
@@ -242,7 +377,8 @@ export async function saveCompatCompany(
       taxCode: patch.taxCode ?? '',
       email: patch.email ?? '',
       phone: patch.phone ?? '',
-      address: patch.address ?? '',
+      address: derivedPrimaryAddress ?? '',
+      addresses: normalizedAddresses ?? [],
       about: patch.about ?? {},
       createdAt: now,
       updatedAt: now,
@@ -278,7 +414,10 @@ export async function saveCompatCompany(
     setFields.about = patch.about;
     if (isLegacySchema) setFields.desc = patch.about;
   }
-  if (patch.address !== undefined) {
+  if (normalizedAddresses !== undefined) {
+    setFields.addresses = normalizedAddresses;
+  }
+  if (derivedPrimaryAddress !== undefined) {
     if (Array.isArray(raw.address)) {
       // Preserve legacy address[] array structure non-destructively
       const nextAddresses = raw.address.map((item) =>
@@ -290,24 +429,24 @@ export async function saveCompatCompany(
       const targetIdx = defaultIdx >= 0 ? defaultIdx : 0;
       if (nextAddresses.length === 0) {
         nextAddresses.push({
-          address: { vi: patch.address },
+          address: { vi: derivedPrimaryAddress },
           isDefault: true,
           sort: 0,
         });
       } else if (nextAddresses[targetIdx] && typeof nextAddresses[targetIdx] === 'object') {
         const entry = nextAddresses[targetIdx] as Record<string, unknown>;
         const prevAddr = normalizeLocalizedRecord(entry.address);
-        entry.address = { ...prevAddr, vi: patch.address };
+        entry.address = { ...prevAddr, vi: derivedPrimaryAddress };
       } else {
         nextAddresses[targetIdx] = {
-          address: { vi: patch.address },
+          address: { vi: derivedPrimaryAddress },
           isDefault: true,
           sort: 0,
         };
       }
       setFields.address = nextAddresses;
     } else {
-      setFields.address = patch.address;
+      setFields.address = derivedPrimaryAddress;
     }
   }
 

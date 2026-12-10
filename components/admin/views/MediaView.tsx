@@ -2,14 +2,19 @@
 
 import { apiFetch } from '@/lib/apiClient';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Image from 'next/image';
+import dynamic from 'next/dynamic';
 import {
+  Archive,
+  Box,
+  Check,
   ChevronDown,
   Cloud,
   Copy,
   Database,
   Edit3,
+  Expand,
   ExternalLink,
+  Eye,
   FileJson,
   FileText,
   Film,
@@ -21,6 +26,7 @@ import {
   Plus,
   RefreshCw,
   Settings,
+  Sparkles,
   Star,
   Trash2,
   Upload,
@@ -29,28 +35,53 @@ import {
 import { cn } from '@/lib/utils';
 import { downloadJson } from '@/lib/csvExport';
 import { resolveLocalized, type LocalizedText } from '@/lib/i18n/messages';
+import type { ImagePreset, LightboxImageItem } from '@/lib/imageUrl';
 import { useServerPaginatedResource } from '@/components/admin/useServerPaginatedResource';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
+import { ImageLightbox } from '@/components/tm-ui/ImageLightbox';
 import { Page } from '@/components/tm-ui/Page';
 import { ServerPaginationBar } from '@/components/tm-ui/ServerPaginationBar';
-import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
+import { ConfirmModal, ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
+import { SmartImage } from '@/components/tm-ui/SmartImage';
 import { StatusBadge, type StatusTone } from '@/components/tm-ui/StatusBadge';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import type {
   MediaAssetItem,
+  MediaAssetUsageItem,
   MediaFolderKey,
   MediaProviderKey,
   MediaProviderStatusDTO,
+  MediaResourceTypeKey,
 } from '../types';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { AppSelect } from '@/components/ui/select';
 import { AppInput } from '@/components/ui/input';
 import { AppTextarea } from '@/components/ui/textarea';
+
+const LazyModel3DPreview = dynamic(() => import('@/components/tm-ui/Model3DPreview'), {
+  ssr: false,
+  loading: () => (
+    <div className="flex aspect-[16/10] w-full items-center justify-center rounded-lg border border-[var(--tm-hairline)] bg-slate-100 dark:bg-[#0e1118]">
+      <Loader2 className="h-5 w-5 animate-spin text-indigo-500" />
+    </div>
+  ),
+});
+
+interface AiMetadataSuggestion {
+  title: string;
+  alt: { vi: string; en: string };
+  caption: { vi: string; en: string };
+  tags: string[];
+  folder: MediaFolderKey;
+  seoDescription: { vi: string; en: string };
+  providerKey: string;
+  model: string;
+}
 
 interface MediaViewProps {
   assets: MediaAssetItem[];
@@ -68,22 +99,30 @@ const PROVIDER_TONE: Record<MediaProviderKey, StatusTone> = {
   external: 'neutral',
 };
 
-function isNextImageCompatible(url: string): boolean {
-  return (
-    url.startsWith('https://picsum.photos/') ||
-    url.startsWith('https://res.cloudinary.com/')
-  );
-}
-
 function MediaThumbnail({
   src,
   alt,
   resourceType,
+  format,
+  preset = 'card',
+  className,
 }: {
   src: string;
   alt: string;
   resourceType?: MediaAssetItem['resourceType'];
+  format?: string;
+  preset?: ImagePreset;
+  className?: string;
 }) {
+  if (resourceType === 'model3d') {
+    const label = (format || '3D').toUpperCase();
+    return (
+      <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-indigo-950/80 text-indigo-200">
+        <Box className="h-7 w-7 text-indigo-300" />
+        <span className="font-mono text-[10px] uppercase">{label}</span>
+      </div>
+    );
+  }
   if (resourceType === 'document') {
     return (
       <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-slate-100 text-slate-500 dark:bg-white/[0.04] dark:text-slate-400">
@@ -108,25 +147,17 @@ function MediaThumbnail({
       </div>
     );
   }
-  if (isNextImageCompatible(src)) {
-    return (
-      <Image
-        src={src}
-        alt={alt}
-        fill
-        sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
-        referrerPolicy="no-referrer"
-        className="object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-      />
-    );
-  }
   return (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
+    <SmartImage
       src={src}
       alt={alt}
-      referrerPolicy="no-referrer"
-      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+      preset={preset}
+      fit="cover"
+      containerClassName="h-full w-full"
+      className={cn(
+        'transition-transform duration-300 group-hover:scale-[1.03]',
+        className
+      )}
     />
   );
 }
@@ -143,10 +174,17 @@ export function MediaView({
   const [search, setSearch] = useState('');
   const [providerFilter, setProviderFilter] = useState<'all' | MediaProviderKey | 'favorite'>('all');
   const [folderFilter, setFolderFilter] = useState<'all' | MediaFolderKey>('all');
+  const [resourceTypeFilter, setResourceTypeFilter] = useState<'all' | MediaResourceTypeKey>('all');
+  const [usageFilter, setUsageFilter] = useState<'all' | 'used' | 'orphan'>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
   const [providers, setProviders] = useState<MediaProviderStatusDTO[]>([]);
   const [loadingList, setLoadingList] = useState(false);
   const [syncingProvider, setSyncingProvider] = useState<string | null>(null);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [lightboxIndex, setLightboxIndex] = useState(0);
+
+  // Verified AI capabilities for Media Center (never guessed on client)
+  const [aiCanAssistMetadata, setAiCanAssistMetadata] = useState(false);
 
   const mediaFilters = useMemo(
     () => ({
@@ -154,8 +192,10 @@ export function MediaView({
       provider:
         providerFilter !== 'all' && providerFilter !== 'favorite' ? providerFilter : undefined,
       favorite: providerFilter === 'favorite' ? 'true' : undefined,
+      resourceType: resourceTypeFilter !== 'all' ? resourceTypeFilter : undefined,
+      usage: usageFilter !== 'all' ? usageFilter : undefined,
     }),
-    [folderFilter, providerFilter]
+    [folderFilter, providerFilter, resourceTypeFilter, usageFilter]
   );
 
   const paginatedMedia = useServerPaginatedResource<MediaAssetItem>({
@@ -182,6 +222,14 @@ export function MediaView({
   const [linkBatchMode, setLinkBatchMode] = useState(false);
   const [editing, setEditing] = useState<MediaAssetItem | null>(null);
   const [altLocale, setAltLocale] = useState<string>(defaultContentLocale);
+  const [showEdit3dPreview, setShowEdit3dPreview] = useState(false);
+
+  // Usage tracking & AI Metadata Assistant inside Edit Slideover
+  const [editingUsages, setEditingUsages] = useState<MediaAssetUsageItem[]>([]);
+  const [loadingUsages, setLoadingUsages] = useState(false);
+  const [aiSuggesting, setAiSuggesting] = useState(false);
+  const [aiSuggestion, setAiSuggestion] = useState<AiMetadataSuggestion | null>(null);
+  const [aiError, setAiError] = useState('');
 
   // Upload form fields
   const [uploadTargetProvider, setUploadTargetProvider] = useState<'local' | 'cloudinary' | 's3'>('local');
@@ -200,9 +248,16 @@ export function MediaView({
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
 
-  // Delete confirm
+  // Delete confirm & 409 In-Use conflict protection
   const [deleteTarget, setDeleteTarget] = useState<MediaAssetItem | null>(null);
   const [deleteRemoteFile, setDeleteRemoteFile] = useState(false);
+  const [deleteConflict, setDeleteConflict] = useState<{
+    item: MediaAssetItem;
+    usageCount: number;
+    usages: MediaAssetUsageItem[];
+    error: string;
+  } | null>(null);
+  const [archiving, setArchiving] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const providerLabel = useMemo<Record<MediaProviderKey, string>>(
@@ -269,6 +324,13 @@ export function MediaView({
       .then((data) => {
         if (cancelled || !data) return;
         if (Array.isArray(data.providers)) setProviders(data.providers);
+      })
+      .catch(() => {});
+    apiFetch('/api/media/ai/metadata', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data) return;
+        setAiCanAssistMetadata(Boolean(data.capabilities?.text_generation));
       })
       .catch(() => {});
     return () => {
@@ -361,8 +423,83 @@ export function MediaView({
     setDraftTags(item.tags.join(', '));
     setDraftSourceNote(item.sourceNote || '');
     setDraftFavorite(Boolean(item.isFavorite));
+    setShowEdit3dPreview(false);
+    setAiSuggestion(null);
+    setAiError('');
+    setEditingUsages([]);
     setFormError('');
     setFormOpen(true);
+
+    if (dbConnected) {
+      setLoadingUsages(true);
+      apiFetch(`/api/media/${encodeURIComponent(item.id)}`, { cache: 'no-store' })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (data && Array.isArray(data.usages)) {
+            setEditingUsages(data.usages);
+          }
+        })
+        .catch(() => {})
+        .finally(() => setLoadingUsages(false));
+    }
+  };
+
+  const handleRequestAiMetadata = async () => {
+    if (!editing) return;
+    setAiSuggesting(true);
+    setAiError('');
+    setAiSuggestion(null);
+    try {
+      const res = await apiFetch('/api/media/ai/metadata', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          assetId: editing.id,
+          name: draftName.trim() || editing.name,
+          url: editing.url,
+          resourceType: editing.resourceType || 'image',
+          mimeType: editing.mimeType,
+          folder: draftFolder,
+          currentAlt: draftAlt,
+          currentTags: draftTags
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean),
+          sourceNote: draftSourceNote.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.suggestion) {
+        setAiError(data.error || t('mediaAiSuggestError'));
+        return;
+      }
+      setAiSuggestion(data.suggestion as AiMetadataSuggestion);
+    } catch {
+      setAiError(t('mediaAiSuggestError'));
+    } finally {
+      setAiSuggesting(false);
+    }
+  };
+
+  const handleApplyAiSuggestion = () => {
+    if (!aiSuggestion) return;
+    if (aiSuggestion.title) setDraftName(aiSuggestion.title);
+    setDraftAlt((prev) => ({
+      ...prev,
+      ...(aiSuggestion.alt.vi ? { vi: aiSuggestion.alt.vi } : {}),
+      ...(aiSuggestion.alt.en ? { en: aiSuggestion.alt.en } : {}),
+    }));
+    if (aiSuggestion.tags.length > 0) {
+      setDraftTags(aiSuggestion.tags.join(', '));
+    }
+    if (aiSuggestion.folder) {
+      setDraftFolder(aiSuggestion.folder);
+    }
+    const captionNote = aiSuggestion.caption[locale === 'en' ? 'en' : 'vi'] || aiSuggestion.caption.vi;
+    if (captionNote && !draftSourceNote.trim()) {
+      setDraftSourceNote(captionNote);
+    }
+    showToast(t('mediaAiAppliedReviewToast'));
   };
 
   const handleCopyUrl = async (item: MediaAssetItem) => {
@@ -625,18 +762,65 @@ export function MediaView({
     }
   };
 
+  const handleArchiveAsset = async (item: MediaAssetItem) => {
+    setArchiving(true);
+    try {
+      const res = await apiFetch(`/api/media/${encodeURIComponent(item.id)}?archive=true`, {
+        method: 'DELETE',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || t('errorGeneric'));
+        return;
+      }
+      setAssets((prev) => prev.filter((a) => a.id !== item.id));
+      setDeleteConflict(null);
+      setDeleteTarget(null);
+      setFormOpen(false);
+      showToast(t('mediaToastArchived'));
+    } catch {
+      showToast(t('errorGeneric'));
+    } finally {
+      setArchiving(false);
+    }
+  };
+
   const handleDelete = async () => {
     if (!deleteTarget) return;
-    const id = deleteTarget.id;
+    const target = deleteTarget;
+    const id = target.id;
     const query = deleteRemoteFile ? '?deleteRemote=true' : '';
-    setAssets((prev) => prev.filter((a) => a.id !== id));
     if (dbConnected) {
       try {
-        await apiFetch(`/api/media/${encodeURIComponent(id)}${query}`, { method: 'DELETE' });
+        const res = await apiFetch(`/api/media/${encodeURIComponent(id)}${query}`, {
+          method: 'DELETE',
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 409 && data?.inUse) {
+          setDeleteTarget(null);
+          setDeleteRemoteFile(false);
+          setDeleteConflict({
+            item: target,
+            usageCount: Number(data.usageCount) || 1,
+            usages: Array.isArray(data.usages) ? data.usages : [],
+            error: data.error || t('mediaInUseDeleteBlocked'),
+          });
+          return;
+        }
+        if (!res.ok) {
+          showToast(data.error || t('errorGeneric'));
+          setDeleteTarget(null);
+          setDeleteRemoteFile(false);
+          return;
+        }
       } catch {
-        // Ignore
+        showToast(t('errorGeneric'));
+        setDeleteTarget(null);
+        setDeleteRemoteFile(false);
+        return;
       }
     }
+    setAssets((prev) => prev.filter((a) => a.id !== id));
     setDeleteTarget(null);
     setDeleteRemoteFile(false);
     showToast(t('toastDeletedMedia'));
@@ -651,6 +835,11 @@ export function MediaView({
         if ((a.provider || 'link') !== providerFilter) return false;
       }
       if (folderFilter !== 'all' && a.folder !== folderFilter) return false;
+      if (resourceTypeFilter !== 'all' && (a.resourceType || 'image') !== resourceTypeFilter) {
+        return false;
+      }
+      if (usageFilter === 'used' && (a.usageRefCount ?? a.usageCount ?? 0) === 0) return false;
+      if (usageFilter === 'orphan' && (a.usageRefCount ?? a.usageCount ?? 0) > 0) return false;
       if (!q) return true;
       const inAlt = Object.values(a.alt || {}).some((v) => v.toLowerCase().includes(q));
       const inTags = (a.tags || []).some((tg) => tg.toLowerCase().includes(q));
@@ -663,7 +852,45 @@ export function MediaView({
         inTags
       );
     });
-  }, [dbConnected, paginatedMedia.items, assets, search, providerFilter, folderFilter]);
+  }, [
+    dbConnected,
+    paginatedMedia.items,
+    assets,
+    search,
+    providerFilter,
+    folderFilter,
+    resourceTypeFilter,
+    usageFilter,
+  ]);
+
+  const lightboxImageItems = useMemo<LightboxImageItem[]>(() => {
+    return filteredAssets
+      .filter((a) => !a.resourceType || a.resourceType === 'image')
+      .map((a) => ({
+        id: a.id,
+        src: a.url,
+        fullSrc: a.url,
+        title: a.name,
+        alt: resolveLocalized(a.alt, locale, defaultContentLocale) || a.name,
+        caption: a.sourceNote || a.originHost || undefined,
+        width: a.width > 0 ? a.width : undefined,
+        height: a.height > 0 ? a.height : undefined,
+        sizeBytes: a.sizeKb > 0 ? a.sizeKb * 1024 : undefined,
+        provider: a.provider || 'link',
+      }));
+  }, [filteredAssets, locale, defaultContentLocale]);
+
+  const openSlideshowFor = useCallback(
+    (item: MediaAssetItem) => {
+      if (item.resourceType && item.resourceType !== 'image') return;
+      const idx = lightboxImageItems.findIndex((x) => x.id === item.id);
+      if (idx >= 0) {
+        setLightboxIndex(idx);
+        setLightboxOpen(true);
+      }
+    },
+    [lightboxImageItems]
+  );
 
   const folderFilterActions: PageAction[] = useMemo(
     () => [
@@ -750,6 +977,16 @@ export function MediaView({
   );
 
   const rowMenuFor = (item: MediaAssetItem): PageAction[] => [
+    ...(!item.resourceType || item.resourceType === 'image'
+      ? [
+          {
+            id: 'view-fullscreen',
+            label: t('lightboxOpenSlideshow'),
+            icon: Expand,
+            onSelect: () => openSlideshowFor(item),
+          },
+        ]
+      : []),
     {
       id: 'edit',
       label: t('actionEdit'),
@@ -768,6 +1005,16 @@ export function MediaView({
       icon: Star,
       onSelect: () => void handleToggleFavorite(item),
     },
+    ...(dbConnected
+      ? [
+          {
+            id: 'archive',
+            label: t('mediaArchiveAction'),
+            icon: Archive,
+            onSelect: () => void handleArchiveAsset(item),
+          },
+        ]
+      : []),
     {
       id: 'delete',
       label: t('actionDelete'),
@@ -802,15 +1049,33 @@ export function MediaView({
         render: (item) => {
           const altText =
             resolveLocalized(item.alt, locale, defaultContentLocale) || item.sourceNote || item.url;
+          const isImage = !item.resourceType || item.resourceType === 'image';
           return (
             <div className="flex min-w-0 items-center gap-3">
-              <div className="relative h-10 w-14 shrink-0 overflow-hidden rounded-md bg-slate-100 dark:bg-white/[0.05]">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (isImage) {
+                    openSlideshowFor(item);
+                  } else {
+                    openEdit(item);
+                  }
+                }}
+                aria-label={isImage ? t('lightboxViewFullscreen') : item.name}
+                className={cn(
+                  'relative h-10 w-14 shrink-0 overflow-hidden rounded-md bg-slate-100 dark:bg-white/[0.05]',
+                  isImage && 'cursor-zoom-in'
+                )}
+              >
                 <MediaThumbnail
                   src={item.url}
                   alt={item.name}
                   resourceType={item.resourceType}
+                  format={item.format || item.extension}
+                  preset="thumb"
                 />
-              </div>
+              </button>
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
                   {item.isFavorite && (
@@ -893,7 +1158,31 @@ export function MediaView({
   }, [assets.length, stats, showCloudinary, showS3, providerFilter, locale]);
 
   const activeFilterCount =
-    (folderFilter === 'all' ? 0 : 1) + (providerFilter === 'all' ? 0 : 1);
+    (folderFilter === 'all' ? 0 : 1) +
+    (providerFilter === 'all' ? 0 : 1) +
+    (resourceTypeFilter === 'all' ? 0 : 1) +
+    (usageFilter === 'all' ? 0 : 1);
+
+  const resourceTypeActions: PageAction[] = [
+    { id: 'all', label: t('mediaTypeAll'), onSelect: () => setResourceTypeFilter('all') },
+    { id: 'image', label: t('mediaTypeImage'), onSelect: () => setResourceTypeFilter('image') },
+    { id: 'model3d', label: t('mediaTypeModel3d'), onSelect: () => setResourceTypeFilter('model3d') },
+    { id: 'video', label: t('mediaTypeVideo'), onSelect: () => setResourceTypeFilter('video') },
+    { id: 'audio', label: t('mediaTypeAudio'), onSelect: () => setResourceTypeFilter('audio') },
+    { id: 'document', label: t('mediaTypeDocument'), onSelect: () => setResourceTypeFilter('document') },
+  ];
+
+  const activeResourceTypeLabel =
+    resourceTypeActions.find((a) => a.id === resourceTypeFilter)?.label || t('mediaTypeAll');
+
+  const usageFilterActions: PageAction[] = [
+    { id: 'all', label: t('mediaUsageAll'), onSelect: () => setUsageFilter('all') },
+    { id: 'used', label: t('mediaUsageUsed'), onSelect: () => setUsageFilter('used') },
+    { id: 'orphan', label: t('mediaUsageOrphan'), onSelect: () => setUsageFilter('orphan') },
+  ];
+
+  const activeUsageLabel =
+    usageFilterActions.find((a) => a.id === usageFilter)?.label || t('mediaUsageAll');
 
   return (
     <Page
@@ -909,27 +1198,68 @@ export function MediaView({
       onResetFilters={() => {
         setFolderFilter('all');
         setProviderFilter('all');
+        setResourceTypeFilter('all');
+        setUsageFilter('all');
       }}
       filters={
-        <DropdownMenu
-          actions={folderFilterActions}
-          align="left"
-          sheetTitle={t('mediaFieldFolder')}
-          widthClass="w-48"
-          trigger={({ toggle }) => (
-            <Button
-              type="button"
-              variant="outline"
-              size="md"
-              onClick={toggle}
-              className="shrink-0"
-            >
-              <Filter className="h-3.5 w-3.5 text-slate-400" />
-              <span>{activeFolderLabel}</span>
-              <ChevronDown className="h-3 w-3 opacity-60" />
-            </Button>
-          )}
-        />
+        <div className="flex flex-wrap items-center gap-1.5">
+          <DropdownMenu
+            actions={folderFilterActions}
+            align="left"
+            sheetTitle={t('mediaFieldFolder')}
+            widthClass="w-48"
+            trigger={({ toggle }) => (
+              <Button
+                type="button"
+                variant="outline"
+                size="md"
+                onClick={toggle}
+                className="shrink-0"
+              >
+                <Filter className="h-3.5 w-3.5 text-slate-400" />
+                <span>{activeFolderLabel}</span>
+                <ChevronDown className="h-3 w-3 opacity-60" />
+              </Button>
+            )}
+          />
+          <DropdownMenu
+            actions={resourceTypeActions}
+            align="left"
+            sheetTitle={t('mediaTypeFilterLabel')}
+            widthClass="w-44"
+            trigger={({ toggle }) => (
+              <Button
+                type="button"
+                variant="outline"
+                size="md"
+                onClick={toggle}
+                className="shrink-0"
+              >
+                <Box className="h-3.5 w-3.5 text-slate-400" />
+                <span>{activeResourceTypeLabel}</span>
+                <ChevronDown className="h-3 w-3 opacity-60" />
+              </Button>
+            )}
+          />
+          <DropdownMenu
+            actions={usageFilterActions}
+            align="left"
+            sheetTitle={t('mediaUsageFilterLabel')}
+            widthClass="w-44"
+            trigger={({ toggle }) => (
+              <Button
+                type="button"
+                variant="outline"
+                size="md"
+                onClick={toggle}
+                className="shrink-0"
+              >
+                <span>{activeUsageLabel}</span>
+                <ChevronDown className="h-3 w-3 opacity-60" />
+              </Button>
+            )}
+          />
+        </div>
       }
       footerLeft={
         <span className="font-mono tabular-nums">
@@ -1179,31 +1509,57 @@ export function MediaView({
                 <div className="relative aspect-[16/10] w-full overflow-hidden bg-slate-100 dark:bg-white/[0.04]">
                   <button
                     type="button"
-                    onClick={() => openEdit(item)}
-                    className="relative block h-full w-full"
+                    onClick={() =>
+                      !item.resourceType || item.resourceType === 'image'
+                        ? openSlideshowFor(item)
+                        : openEdit(item)
+                    }
+                    aria-label={
+                      !item.resourceType || item.resourceType === 'image'
+                        ? t('lightboxViewFullscreen')
+                        : item.name
+                    }
+                    className={cn(
+                      'relative block h-full w-full',
+                      (!item.resourceType || item.resourceType === 'image') && 'cursor-zoom-in'
+                    )}
                   >
                     <MediaThumbnail
                       src={item.url}
                       alt={altText}
                       resourceType={item.resourceType}
+                      format={item.format || item.extension}
+                      preset="card"
                     />
                   </button>
                   <div className="pointer-events-none absolute top-2 left-2 flex items-center gap-1">
                     <StatusBadge label={providerLabel[p]} tone={PROVIDER_TONE[p]} />
                   </div>
-                  <button
-                    type="button"
-                    aria-label={t('mediaPinFavorite')}
-                    onClick={() => void handleToggleFavorite(item)}
-                    className={cn(
-                      'absolute top-2 right-2 flex h-7 w-7 items-center justify-center rounded-md border backdrop-blur-xs transition-colors',
-                      item.isFavorite
-                        ? 'border-amber-400/60 bg-amber-500/90 text-white'
-                        : 'border-white/20 bg-slate-900/45 text-white/80 opacity-0 hover:bg-slate-900/70 group-hover:opacity-100'
+                  <div className="absolute top-2 right-2 flex items-center gap-1">
+                    {(!item.resourceType || item.resourceType === 'image') && (
+                      <button
+                        type="button"
+                        aria-label={t('lightboxViewFullscreen')}
+                        onClick={() => openSlideshowFor(item)}
+                        className="flex h-7 w-7 items-center justify-center rounded-md border border-white/20 bg-slate-900/55 text-white/85 opacity-0 backdrop-blur-xs transition-all hover:bg-slate-900/80 hover:text-white group-hover:opacity-100"
+                      >
+                        <Expand className="h-3.5 w-3.5" />
+                      </button>
                     )}
-                  >
-                    <Star className={cn('h-3.5 w-3.5', item.isFavorite && 'fill-current')} />
-                  </button>
+                    <button
+                      type="button"
+                      aria-label={t('mediaPinFavorite')}
+                      onClick={() => void handleToggleFavorite(item)}
+                      className={cn(
+                        'flex h-7 w-7 items-center justify-center rounded-md border backdrop-blur-xs transition-colors',
+                        item.isFavorite
+                          ? 'border-amber-400/60 bg-amber-500/90 text-white'
+                          : 'border-white/20 bg-slate-900/45 text-white/80 opacity-0 hover:bg-slate-900/70 group-hover:opacity-100'
+                      )}
+                    >
+                      <Star className={cn('h-3.5 w-3.5', item.isFavorite && 'fill-current')} />
+                    </button>
+                  </div>
                 </div>
                 <div className="flex items-start justify-between gap-2 p-3.5">
                   <button
@@ -1297,13 +1653,55 @@ export function MediaView({
 
           {editing && (
             <div className="space-y-2.5">
-              <div className="relative aspect-[16/10] w-full overflow-hidden rounded-lg border border-[var(--tm-hairline)] bg-slate-100 dark:bg-white/[0.03]">
-                <MediaThumbnail
-                  src={draftUrl || editing.url}
-                  alt={draftName || editing.name}
-                  resourceType={editing.resourceType}
-                />
-              </div>
+              {editing.resourceType === 'model3d' && showEdit3dPreview ? (
+                <LazyModel3DPreview url={draftUrl || editing.url} />
+              ) : (
+                <div
+                  onClick={() => {
+                    if (!editing.resourceType || editing.resourceType === 'image') {
+                      openSlideshowFor(editing);
+                    }
+                  }}
+                  className={cn(
+                    'group relative aspect-[16/10] w-full overflow-hidden rounded-lg border border-[var(--tm-hairline)] bg-slate-100 dark:bg-white/[0.03]',
+                    (!editing.resourceType || editing.resourceType === 'image') && 'cursor-zoom-in'
+                  )}
+                >
+                  <MediaThumbnail
+                    src={draftUrl || editing.url}
+                    alt={draftName || editing.name}
+                    resourceType={editing.resourceType}
+                    format={editing.format || editing.extension}
+                    preset="preview"
+                  />
+                  {(!editing.resourceType || editing.resourceType === 'image') && (
+                    <span className="pointer-events-none absolute right-2 top-2 inline-flex h-7 w-7 items-center justify-center rounded-md border border-white/15 bg-slate-950/65 text-white opacity-0 backdrop-blur-sm transition-opacity group-hover:opacity-100">
+                      <Expand className="h-3.5 w-3.5" />
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {editing.resourceType === 'model3d' && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/30 px-3 py-2 text-xs">
+                  <span className="font-mono text-[11px] uppercase text-indigo-600 dark:text-indigo-400">
+                    3D · {(editing.format || editing.extension || 'GLB').toUpperCase()}
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={showEdit3dPreview ? 'default' : 'outline'}
+                    onClick={() => setShowEdit3dPreview((v) => !v)}
+                    className="h-7 rounded-md font-normal"
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    <span>
+                      {showEdit3dPreview ? t('prod3dHidePreview') : t('prod3dOpenPreview')}
+                    </span>
+                  </Button>
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 px-3 py-2 text-[11px]">
                 <div className="flex flex-wrap items-center gap-2">
                   <StatusBadge
@@ -1313,7 +1711,8 @@ export function MediaView({
                   <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
                     {editing.width > 0 ? `${editing.width}×${editing.height}px · ` : ''}
                     {editing.sizeKb > 0 ? `${editing.sizeKb} KB · ` : ''}
-                    ×{editing.usageCount ?? 1} {t('mediaUsesUnit')}
+                    ×{editingUsages.length > 0 ? editingUsages.length : (editing.usageCount ?? 0)}{' '}
+                    {t('mediaUsesUnit')}
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -1337,6 +1736,131 @@ export function MediaView({
                   </a>
                 </div>
               </div>
+
+              {/* USAGE REFERENCES PANEL */}
+              {dbConnected && (
+                <div className="rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/25 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-slate-800 dark:text-slate-200">
+                      {t('mediaUsagesTitle')} ({editingUsages.length})
+                    </span>
+                    {loadingUsages && <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-400" />}
+                  </div>
+                  {!loadingUsages && editingUsages.length === 0 ? (
+                    <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                      {t('mediaUsagesEmpty')}
+                    </p>
+                  ) : (
+                    <div className="mt-2 space-y-1.5">
+                      {editingUsages.map((u) => (
+                        <div
+                          key={u.id}
+                          className="flex items-center justify-between gap-2 rounded-md border border-[var(--tm-hairline)] bg-white px-2.5 py-1.5 text-[11px] dark:bg-white/[0.03]"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate font-medium text-slate-800 dark:text-slate-100">
+                              {u.ownerLabel}
+                            </p>
+                            <p className="truncate font-mono text-[10px] text-slate-500">
+                              {u.ownerCollection} · {u.fieldPath}
+                            </p>
+                          </div>
+                          <StatusBadge label={u.role} tone="info" />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* REVIEW-FIRST AI METADATA ASSISTANT (only shown when text_generation is configured) */}
+              {aiCanAssistMetadata && (
+                <div className="space-y-2 rounded-lg border border-indigo-500/25 bg-indigo-500/[0.04] p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="flex items-center gap-1.5 text-xs font-medium text-slate-900 dark:text-slate-100">
+                        <Sparkles className="h-3.5 w-3.5 text-indigo-500" />
+                        <span>{t('mediaAiAssistantTitle')}</span>
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {t('mediaAiAssistantDesc')}
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={aiSuggesting}
+                      onClick={() => void handleRequestAiMetadata()}
+                      className="h-7 rounded-md font-normal"
+                    >
+                      {aiSuggesting ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-3.5 w-3.5 text-indigo-500" />
+                      )}
+                      <span>
+                        {aiSuggesting ? t('mediaAiSuggesting') : t('mediaAiSuggestBtn')}
+                      </span>
+                    </Button>
+                  </div>
+
+                  {aiError && (
+                    <p className="text-[11px] text-rose-600 dark:text-rose-400">{aiError}</p>
+                  )}
+
+                  {aiSuggestion && (
+                    <div className="space-y-2 rounded-md border border-[var(--tm-hairline)] bg-white p-2.5 text-[11px] dark:bg-[#0d1017]">
+                      <div className="grid grid-cols-1 gap-1.5">
+                        <p>
+                          <span className="text-slate-500">ALT (VI):</span>{' '}
+                          <span className="text-slate-900 dark:text-slate-100">
+                            {aiSuggestion.alt.vi || '—'}
+                          </span>
+                        </p>
+                        <p>
+                          <span className="text-slate-500">ALT (EN):</span>{' '}
+                          <span className="text-slate-900 dark:text-slate-100">
+                            {aiSuggestion.alt.en || '—'}
+                          </span>
+                        </p>
+                        <p>
+                          <span className="text-slate-500">Tags:</span>{' '}
+                          <span className="font-mono text-slate-700 dark:text-slate-200">
+                            {aiSuggestion.tags.join(', ') || '—'}
+                          </span>
+                        </p>
+                        <p>
+                          <span className="text-slate-500">{t('mediaFieldFolder')}:</span>{' '}
+                          <span className="font-mono text-slate-700 dark:text-slate-200">
+                            {folderLabel[aiSuggestion.folder]}
+                          </span>
+                        </p>
+                      </div>
+                      <div className="flex items-center justify-end gap-1.5 pt-1">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setAiSuggestion(null)}
+                          className="h-7 rounded-md font-normal"
+                        >
+                          {t('cancel')}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={handleApplyAiSuggestion}
+                          className="h-7 rounded-md font-normal"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          <span>{t('mediaAiApplyBtn')}</span>
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -1372,7 +1896,7 @@ export function MediaView({
                 ref={fileInputRef}
                 type="file"
                 multiple
-                accept="image/jpeg,image/png,image/webp,image/gif,image/avif,application/pdf,video/mp4,video/webm,audio/mpeg,audio/wav"
+                accept="image/jpeg,image/png,image/webp,image/gif,image/avif,application/pdf,video/mp4,video/webm,audio/mpeg,audio/wav,.glb,.gltf,.usdz,model/gltf-binary,model/gltf+json,model/vnd.usdz+zip"
                 onChange={(e) => handleQueueFiles(e.target.files)}
                 className="hidden"
               />
@@ -1638,6 +2162,75 @@ export function MediaView({
         }
         confirmLabel={t('deleteConfirmBtn')}
         danger
+      />
+
+      {/* 409 IN-USE DELETE PROTECTION MODAL */}
+      <ResponsiveModal
+        open={Boolean(deleteConflict)}
+        onClose={() => setDeleteConflict(null)}
+        title={t('mediaInUseModalTitle')}
+        description={deleteConflict?.error}
+        size="md"
+        footer={
+          deleteConflict && (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="md"
+                onClick={() => setDeleteConflict(null)}
+              >
+                {t('close')}
+              </Button>
+              <Button
+                type="button"
+                size="md"
+                disabled={archiving}
+                onClick={() => void handleArchiveAsset(deleteConflict.item)}
+              >
+                {archiving ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Archive className="h-3.5 w-3.5" />
+                )}
+                <span>{t('mediaArchiveInsteadBtn')}</span>
+              </Button>
+            </>
+          )
+        }
+      >
+        {deleteConflict && (
+          <div className="space-y-2">
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              {t('mediaInUseListHint')} ({deleteConflict.usageCount})
+            </p>
+            <div className="max-h-60 space-y-1.5 overflow-y-auto">
+              {deleteConflict.usages.map((u) => (
+                <div
+                  key={u.id}
+                  className="flex items-center justify-between gap-2 rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/30 px-3 py-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate font-medium text-slate-900 dark:text-slate-100">
+                      {u.ownerLabel}
+                    </p>
+                    <p className="truncate font-mono text-[11px] text-slate-500">
+                      {u.ownerCollection} · {u.fieldPath}
+                    </p>
+                  </div>
+                  <StatusBadge label={u.role} tone="info" />
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </ResponsiveModal>
+
+      <ImageLightbox
+        open={lightboxOpen}
+        onOpenChange={setLightboxOpen}
+        items={lightboxImageItems}
+        initialIndex={lightboxIndex}
       />
     </Page>
   );

@@ -1,8 +1,11 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
+import dynamic from 'next/dynamic';
 import {
+  Box,
   Edit3,
+  Eye,
   Globe,
   Image as ImageIcon,
   Layers,
@@ -21,6 +24,7 @@ import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { MediaPickerModal } from '@/components/tm-ui/MediaPickerModal';
 import { ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
 import { RichTextEditor } from '@/components/tm-ui/RichTextEditor';
+import { SmartImage } from '@/components/tm-ui/SmartImage';
 import type { EditorEngine } from '@/components/tm-ui/types';
 import { Button } from '@/components/ui/button';
 import { AppInput } from '@/components/ui/input';
@@ -31,9 +35,19 @@ import {
   type CategoryItem,
   type ProductAttributeItem,
   type ProductItem,
+  type ProductModel3DItem,
   type ProductOptionItem,
   type ProductVariantItem,
 } from '../../types';
+
+const LazyModel3DPreview = dynamic(() => import('@/components/tm-ui/Model3DPreview'), {
+  ssr: false,
+  loading: () => (
+    <div className="flex aspect-[16/10] w-full items-center justify-center rounded-lg border border-[var(--tm-hairline)] bg-slate-100 dark:bg-[#0e1118]">
+      <Loader2 className="h-5 w-5 animate-spin text-indigo-500" />
+    </div>
+  ),
+});
 
 interface ProductFormModalProps {
   open: boolean;
@@ -65,7 +79,9 @@ export function ProductFormModal({
     [categories]
   );
 
-  const [modalTab, setModalTab] = useState<'general' | 'media' | 'variants' | 'seo'>('general');
+  const [modalTab, setModalTab] = useState<'general' | 'media' | 'model3d' | 'variants' | 'seo'>(
+    'general'
+  );
   const [editLocale, setEditLocale] = useState<string>(() =>
     editing
       ? enabledLanguages.some((l) => l.code === locale)
@@ -144,9 +160,51 @@ export function ProductFormModal({
   const [draftEngine, setDraftEngine] = useState<EditorEngine>(() =>
     editing ? editing.editorPreference : defaultEditor
   );
+  const [draftModel3dUrl, setDraftModel3dUrl] = useState(() => editing?.model3d?.url ?? '');
+  const [draftModel3dFormat, setDraftModel3dFormat] = useState<'glb' | 'gltf'>(() =>
+    editing?.model3d?.format === 'gltf' ? 'gltf' : 'glb'
+  );
+  const [draftModel3dPosterUrl, setDraftModel3dPosterUrl] = useState(
+    () => editing?.model3d?.posterUrl ?? ''
+  );
+  const [draftModel3dUsdzUrl, setDraftModel3dUsdzUrl] = useState(
+    () => editing?.model3d?.usdzUrl ?? ''
+  );
+  const [draftModel3dAssetId, setDraftModel3dAssetId] = useState(
+    () => editing?.model3d?.assetId ?? ''
+  );
+  const [draftModel3dPosterAssetId, setDraftModel3dPosterAssetId] = useState(
+    () => editing?.model3d?.posterAssetId ?? ''
+  );
+  const [draftModel3dUsdzAssetId, setDraftModel3dUsdzAssetId] = useState(
+    () => editing?.model3d?.usdzAssetId ?? ''
+  );
+  const [draftModel3dAutoRotate, setDraftModel3dAutoRotate] = useState(
+    () => Boolean(editing?.model3d?.autoRotate)
+  );
+  const [draftModel3dCameraControls, setDraftModel3dCameraControls] = useState(
+    () => editing?.model3d?.cameraControls !== false
+  );
+  const [draftModel3dAutoPlay, setDraftModel3dAutoPlay] = useState(
+    () => Boolean(editing?.model3d?.autoPlayAnimation)
+  );
+  const [draftModel3dFileSize, setDraftModel3dFileSize] = useState<number | undefined>(
+    () => editing?.model3d?.fileSizeBytes
+  );
+  const [draftModel3dChecksum, setDraftModel3dChecksum] = useState(
+    () => editing?.model3d?.checksum ?? ''
+  );
+  const [show3dLivePreview, setShow3dLivePreview] = useState(false);
+
   const [aiGenerating, setAiGenerating] = useState(false);
   const [mediaPickerTarget, setMediaPickerTarget] = useState<
-    null | { mode: 'thumbnail' } | { mode: 'gallery' } | { mode: 'variant'; index: number }
+    | null
+    | { mode: 'thumbnail' }
+    | { mode: 'gallery' }
+    | { mode: 'variant'; index: number }
+    | { mode: 'model3d' }
+    | { mode: 'model3dPoster' }
+    | { mode: 'model3dUsdz' }
   >(null);
 
   const handleGenerateVariantMatrix = () => {
@@ -272,6 +330,33 @@ export function ProductFormModal({
       .map((s) => s.trim())
       .filter(Boolean);
 
+    const cleanModel3dUrl = draftModel3dUrl.trim();
+    const cleanModel3dPosterUrl = draftModel3dPosterUrl.trim();
+    if (cleanModel3dUrl && !cleanModel3dPosterUrl) {
+      setModalTab('model3d');
+      showToast(t('prod3dPosterRequiredError'));
+      return;
+    }
+
+    const nextModel3d: ProductModel3DItem | null = cleanModel3dUrl
+      ? {
+          url: cleanModel3dUrl,
+          format: draftModel3dFormat,
+          posterUrl: cleanModel3dPosterUrl,
+          ...(draftModel3dUsdzUrl.trim() ? { usdzUrl: draftModel3dUsdzUrl.trim() } : {}),
+          ...(draftModel3dAssetId.trim() ? { assetId: draftModel3dAssetId.trim() } : {}),
+          ...(draftModel3dPosterAssetId.trim()
+            ? { posterAssetId: draftModel3dPosterAssetId.trim() }
+            : {}),
+          ...(draftModel3dUsdzAssetId.trim() ? { usdzAssetId: draftModel3dUsdzAssetId.trim() } : {}),
+          autoRotate: draftModel3dAutoRotate,
+          cameraControls: draftModel3dCameraControls,
+          autoPlayAnimation: draftModel3dAutoPlay,
+          ...(draftModel3dFileSize !== undefined ? { fileSizeBytes: draftModel3dFileSize } : {}),
+          ...(draftModel3dChecksum.trim() ? { checksum: draftModel3dChecksum.trim() } : {}),
+        }
+      : null;
+
     const payload = {
       sku: draftSku.trim().toUpperCase() || `ST-${Date.now().toString().slice(-4)}`,
       barcode: draftBarcode.trim(),
@@ -289,6 +374,7 @@ export function ProductFormModal({
       lowStockThreshold: Math.max(0, Math.round(draftLowStock)),
       thumbnail: draftThumbnail.trim(),
       gallery: draftGallery.map((g) => g.trim()).filter(Boolean),
+      model3d: nextModel3d,
       tags,
       attributes: cleanAttributes,
       options: cleanOptions,
@@ -310,14 +396,16 @@ export function ProductFormModal({
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
           });
-          if (res.ok) {
-            const data = await res.json();
-            if (data?.item) {
-              onSaved(data.item, true);
-              showToast(t('toastSavedProduct'));
-              onClose();
-              return;
-            }
+          const data = await res.json().catch(() => null);
+          if (!res.ok) {
+            showToast(data?.error || t('errorGeneric'));
+            return;
+          }
+          if (data?.item) {
+            onSaved(data.item, true);
+            showToast(t('toastSavedProduct'));
+            onClose();
+            return;
           }
         } catch {
           // Fall back locally
@@ -332,14 +420,16 @@ export function ProductFormModal({
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
           });
-          if (res.ok) {
-            const data = await res.json();
-            if (data?.item) {
-              onSaved(data.item, false);
-              showToast(t('toastSavedProduct'));
-              onClose();
-              return;
-            }
+          const data = await res.json().catch(() => null);
+          if (!res.ok) {
+            showToast(data?.error || t('errorGeneric'));
+            return;
+          }
+          if (data?.item) {
+            onSaved(data.item, false);
+            showToast(t('toastSavedProduct'));
+            onClose();
+            return;
           }
         } catch {
           // Fall back locally
@@ -390,6 +480,11 @@ export function ProductFormModal({
                     id: 'media',
                     label: `${t('prodTabMedia')} (${(draftThumbnail ? 1 : 0) + draftGallery.length})`,
                     icon: ImageIcon,
+                  },
+                  {
+                    id: 'model3d',
+                    label: draftModel3dUrl ? `${t('prodTabModel3d')} (1)` : t('prodTabModel3d'),
+                    icon: Box,
                   },
                   {
                     id: 'variants',
@@ -761,18 +856,16 @@ export function ProductFormModal({
                 </div>
 
                 <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center">
-                  <div className="flex h-28 w-40 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[var(--tm-hairline)] bg-slate-100 dark:bg-white/[0.04]">
-                    {draftThumbnail ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={draftThumbnail}
-                        alt="Thumbnail preview"
-                        referrerPolicy="no-referrer"
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <ImageIcon className="h-6 w-6 text-slate-400" />
-                    )}
+                  <div className="h-28 w-40 shrink-0 overflow-hidden rounded-lg border border-[var(--tm-hairline)]">
+                    <SmartImage
+                      src={draftThumbnail}
+                      alt="Thumbnail preview"
+                      preset="card"
+                      fit="cover"
+                      zoomable={Boolean(draftThumbnail)}
+                      containerClassName="h-full w-full"
+                      fallbackIcon={<ImageIcon className="h-6 w-6 text-slate-400" />}
+                    />
                   </div>
                   <div className="flex-1">
                     <AppInput
@@ -819,12 +912,16 @@ export function ProductFormModal({
                         key={`${imgUrl}-${idx}`}
                         className="group relative aspect-square overflow-hidden rounded-lg border border-[var(--tm-hairline)] bg-slate-100 dark:bg-white/[0.04]"
                       >
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
+                        <SmartImage
                           src={imgUrl}
                           alt={`Gallery ${idx + 1}`}
-                          referrerPolicy="no-referrer"
-                          className="h-full w-full object-cover"
+                          preset="card"
+                          fit="cover"
+                          zoomable
+                          showZoomHint={false}
+                          lightboxItems={draftGallery}
+                          lightboxIndex={idx}
+                          containerClassName="h-full w-full"
                         />
                         <div className="absolute top-1.5 right-1.5 flex items-center gap-1">
                           <button
@@ -848,6 +945,254 @@ export function ProductFormModal({
                         </div>
                       </div>
                     ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2B: 3D MODEL (GLB / GLTF + POSTER + OPTIONAL USDZ) */}
+          {modalTab === 'model3d' && (
+            <div className="space-y-4">
+              <div className="rounded-lg border border-[var(--tm-hairline)] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-medium text-slate-900 dark:text-slate-100">
+                      {t('prod3dSectionTitle')}
+                    </h3>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {t('prod3dSectionSubtitle')}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setMediaPickerTarget({ mode: 'model3d' })}
+                      className="h-8 rounded-md font-normal"
+                    >
+                      <Box className="h-3.5 w-3.5" />
+                      <span>{t('prod3dPickFile')}</span>
+                    </Button>
+                    {draftModel3dUrl && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setDraftModel3dUrl('');
+                          setDraftModel3dPosterUrl('');
+                          setDraftModel3dUsdzUrl('');
+                          setDraftModel3dAssetId('');
+                          setDraftModel3dPosterAssetId('');
+                          setDraftModel3dUsdzAssetId('');
+                          setDraftModel3dFileSize(undefined);
+                          setDraftModel3dChecksum('');
+                          setShow3dLivePreview(false);
+                        }}
+                        className="h-8 rounded-md font-normal text-rose-600"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>{t('prod3dUnlinkBtn')}</span>
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-4">
+                  <label className="block sm:col-span-3">
+                    <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                      {t('prod3dUrlLabel')}
+                    </span>
+                    <AppInput
+                      type="text"
+                      value={draftModel3dUrl}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setDraftModel3dUrl(val);
+                        setDraftModel3dAssetId('');
+                        if (val.toLowerCase().split('?')[0].endsWith('.gltf')) {
+                          setDraftModel3dFormat('gltf');
+                        } else if (val.toLowerCase().split('?')[0].endsWith('.glb')) {
+                          setDraftModel3dFormat('glb');
+                        }
+                      }}
+                      placeholder="https://... /api/media/file/.../model.glb"
+                      className="mt-1.5 h-9 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-white px-3 font-mono text-xs text-slate-900 dark:bg-[#0d1017] dark:text-slate-100"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                      {t('prod3dFormatLabel')}
+                    </span>
+                    <AppSelect
+                      value={draftModel3dFormat}
+                      onChange={(e) =>
+                        setDraftModel3dFormat(e.target.value === 'gltf' ? 'gltf' : 'glb')
+                      }
+                      className="mt-1.5 h-9 rounded-md font-mono text-xs"
+                    >
+                      <option value="glb">GLB (Binary)</option>
+                      <option value="gltf">glTF (JSON)</option>
+                    </AppSelect>
+                  </label>
+                </div>
+
+                {/* REQUIRED POSTER FALLBACK */}
+                <div className="mt-4 rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/30 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="text-xs font-medium text-slate-800 dark:text-slate-200">
+                        {t('prod3dPosterLabel')} *
+                      </span>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {t('prod3dPosterHint')}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {draftThumbnail && draftModel3dPosterUrl !== draftThumbnail && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setDraftModel3dPosterUrl(draftThumbnail);
+                            setDraftModel3dPosterAssetId('');
+                          }}
+                          className="h-7 rounded-md font-normal"
+                        >
+                          <span>{t('prod3dUseProductThumb')}</span>
+                        </Button>
+                      )}
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setMediaPickerTarget({ mode: 'model3dPoster' })}
+                        className="h-7 rounded-md font-normal"
+                      >
+                        <ImageIcon className="h-3.5 w-3.5" />
+                        <span>{t('prod3dPickPoster')}</span>
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="mt-2.5 flex flex-col gap-2.5 sm:flex-row sm:items-center">
+                    <div className="h-16 w-24 shrink-0 overflow-hidden rounded-md border border-[var(--tm-hairline)] bg-slate-100 dark:bg-white/[0.04]">
+                      <SmartImage
+                        src={draftModel3dPosterUrl}
+                        alt="3D Poster"
+                        preset="thumb"
+                        fit="cover"
+                        containerClassName="h-full w-full"
+                        fallbackIcon={<ImageIcon className="h-4 w-4 text-slate-400" />}
+                      />
+                    </div>
+                    <div className="flex-1">
+                      <AppInput
+                        type="text"
+                        value={draftModel3dPosterUrl}
+                        onChange={(e) => {
+                          setDraftModel3dPosterUrl(e.target.value);
+                          setDraftModel3dPosterAssetId('');
+                        }}
+                        placeholder="https://... /api/media/file/.../poster.webp"
+                        className="h-8 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-white px-2.5 font-mono text-xs dark:bg-[#0d1017]"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* OPTIONAL APPLE AR USDZ */}
+                <div className="mt-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                      {t('prod3dUsdzLabel')}
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setMediaPickerTarget({ mode: 'model3dUsdz' })}
+                      className="h-7 rounded-md font-normal"
+                    >
+                      <Box className="h-3 w-3" />
+                      <span>{t('prod3dPickUsdz')}</span>
+                    </Button>
+                  </div>
+                  <AppInput
+                    type="text"
+                    value={draftModel3dUsdzUrl}
+                    onChange={(e) => {
+                      setDraftModel3dUsdzUrl(e.target.value);
+                      setDraftModel3dUsdzAssetId('');
+                    }}
+                    placeholder="https://... /api/media/file/.../model.usdz"
+                    className="mt-1.5 h-8 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-white px-2.5 font-mono text-xs dark:bg-[#0d1017]"
+                  />
+                </div>
+
+                {/* VIEWER OPTIONS */}
+                <div className="mt-4 flex flex-wrap items-center gap-4 border-t border-[var(--tm-hairline)] pt-3 text-xs text-slate-700 dark:text-slate-300">
+                  <label className="inline-flex cursor-pointer items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={draftModel3dCameraControls}
+                      onChange={(e) => setDraftModel3dCameraControls(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded accent-indigo-600"
+                    />
+                    <span>{t('prod3dCameraControls')}</span>
+                  </label>
+                  <label className="inline-flex cursor-pointer items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={draftModel3dAutoRotate}
+                      onChange={(e) => setDraftModel3dAutoRotate(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded accent-indigo-600"
+                    />
+                    <span>{t('prod3dAutoRotate')}</span>
+                  </label>
+                  <label className="inline-flex cursor-pointer items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={draftModel3dAutoPlay}
+                      onChange={(e) => setDraftModel3dAutoPlay(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded accent-indigo-600"
+                    />
+                    <span>{t('prod3dAutoPlayAnimation')}</span>
+                  </label>
+                </div>
+
+                {/* ON-DEMAND LAZY 3D PREVIEW */}
+                {draftModel3dUrl && (
+                  <div className="mt-4 space-y-2 border-t border-[var(--tm-hairline)] pt-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-slate-800 dark:text-slate-200">
+                        {t('prod3dPreviewTitle')}
+                      </span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={show3dLivePreview ? 'default' : 'outline'}
+                        onClick={() => setShow3dLivePreview((v) => !v)}
+                        className="h-7 rounded-md font-normal"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        <span>
+                          {show3dLivePreview ? t('prod3dHidePreview') : t('prod3dOpenPreview')}
+                        </span>
+                      </Button>
+                    </div>
+                    {show3dLivePreview && (
+                      <LazyModel3DPreview
+                        url={draftModel3dUrl}
+                        posterUrl={draftModel3dPosterUrl || draftThumbnail}
+                        usdzUrl={draftModel3dUsdzUrl || undefined}
+                        autoRotate={draftModel3dAutoRotate}
+                        cameraControls={draftModel3dCameraControls}
+                        autoPlayAnimation={draftModel3dAutoPlay}
+                      />
+                    )}
                   </div>
                 )}
               </div>
@@ -1045,17 +1390,14 @@ export function ProductFormModal({
                                     }
                                     className="flex h-8 w-8 items-center justify-center overflow-hidden rounded border border-[var(--tm-hairline)] bg-slate-100 dark:bg-white/[0.04]"
                                   >
-                                    {v.thumbnail ? (
-                                      // eslint-disable-next-line @next/next/no-img-element
-                                      <img
-                                        src={v.thumbnail}
-                                        alt={v.label}
-                                        referrerPolicy="no-referrer"
-                                        className="h-full w-full object-cover"
-                                      />
-                                    ) : (
-                                      <ImageIcon className="h-3.5 w-3.5 text-slate-400" />
-                                    )}
+                                    <SmartImage
+                                      src={v.thumbnail}
+                                      alt={v.label}
+                                      preset="xs"
+                                      fit="cover"
+                                      containerClassName="h-full w-full"
+                                      fallbackIcon={<ImageIcon className="h-3.5 w-3.5 text-slate-400" />}
+                                    />
                                   </button>
                                 </td>
                                 <td className="px-2 py-1.5">
@@ -1326,6 +1668,16 @@ export function ProductFormModal({
         onClose={() => setMediaPickerTarget(null)}
         multiple={mediaPickerTarget?.mode === 'gallery'}
         defaultFolder="products"
+        resourceTypeFilter={
+          mediaPickerTarget?.mode === 'model3d' || mediaPickerTarget?.mode === 'model3dUsdz'
+            ? 'model3d'
+            : mediaPickerTarget?.mode === 'model3dPoster' ||
+                mediaPickerTarget?.mode === 'thumbnail' ||
+                mediaPickerTarget?.mode === 'gallery' ||
+                mediaPickerTarget?.mode === 'variant'
+              ? 'image'
+              : 'all'
+        }
         selectedUrls={
           mediaPickerTarget?.mode === 'thumbnail'
             ? draftThumbnail
@@ -1337,20 +1689,53 @@ export function ProductFormModal({
                 ? draftVariants[mediaPickerTarget.index]?.thumbnail
                   ? [draftVariants[mediaPickerTarget.index].thumbnail!]
                   : []
-                : []
+                : mediaPickerTarget?.mode === 'model3d'
+                  ? draftModel3dUrl
+                    ? [draftModel3dUrl]
+                    : []
+                  : mediaPickerTarget?.mode === 'model3dPoster'
+                    ? draftModel3dPosterUrl
+                      ? [draftModel3dPosterUrl]
+                      : []
+                    : mediaPickerTarget?.mode === 'model3dUsdz'
+                      ? draftModel3dUsdzUrl
+                        ? [draftModel3dUsdzUrl]
+                        : []
+                      : []
         }
         onSelect={(picked) => {
           if (!mediaPickerTarget || picked.length === 0) return;
+          const first = picked[0];
           if (mediaPickerTarget.mode === 'thumbnail') {
-            setDraftThumbnail(picked[0].url);
+            setDraftThumbnail(first.url);
           } else if (mediaPickerTarget.mode === 'gallery') {
             const urls = picked.map((p) => p.url);
             setDraftGallery((prev) => Array.from(new Set([...prev, ...urls])).slice(0, 20));
           } else if (mediaPickerTarget.mode === 'variant') {
             const idx = mediaPickerTarget.index;
             setDraftVariants((prev) =>
-              prev.map((v, i) => (i === idx ? { ...v, thumbnail: picked[0].url } : v))
+              prev.map((v, i) => (i === idx ? { ...v, thumbnail: first.url } : v))
             );
+          } else if (mediaPickerTarget.mode === 'model3d') {
+            const lowerUrl = first.url.toLowerCase().split('?')[0];
+            if (lowerUrl.endsWith('.usdz')) {
+              showToast(t('prod3dMustBeGlbOrGltf'));
+              return;
+            }
+            setDraftModel3dUrl(first.url);
+            setDraftModel3dFormat(lowerUrl.endsWith('.gltf') ? 'gltf' : 'glb');
+            setDraftModel3dAssetId(first.id);
+            setDraftModel3dFileSize(first.sizeBytes ?? first.sizeKb * 1024);
+            setDraftModel3dChecksum(first.checksum ?? '');
+            if (!draftModel3dPosterUrl && draftThumbnail) {
+              setDraftModel3dPosterUrl(draftThumbnail);
+            }
+          } else if (mediaPickerTarget.mode === 'model3dPoster') {
+            setDraftModel3dPosterUrl(first.url);
+            setDraftModel3dPosterAssetId(first.id);
+          } else if (mediaPickerTarget.mode === 'model3dUsdz') {
+            setDraftModel3dUsdzUrl(first.url);
+            setDraftModel3dUsdzAssetId(first.id);
           }
           setMediaPickerTarget(null);
         }}

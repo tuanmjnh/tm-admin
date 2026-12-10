@@ -9,6 +9,11 @@ import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { updateProductSchema } from '@/server/validation/schemas';
 import { validateExternalMediaUrl } from '@/server/media/storage';
+import {
+  collectProductMediaRefs,
+  validateAndPrepareProductModel3D,
+} from '@/server/products/productModel3dHelper';
+import { removeOwnerMediaUsages, syncOwnerMediaUsages } from '@/server/media/usageService';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -175,20 +180,61 @@ export async function PATCH(
     if (d.status !== undefined) updateDoc.status = d.status;
     if (d.editorPreference !== undefined) updateDoc.editorPreference = d.editorPreference;
 
-    const updated = await Product.findByIdAndUpdate(
-      id,
-      { $set: updateDoc },
-      { new: true, runValidators: true }
-    ).lean();
+    const unsetDoc: Record<string, 1> = {};
+    let model3dAuditNote = '';
+    if (d.model3d === null) {
+      unsetDoc.model3d = 1;
+      model3dAuditNote = 'gỡ mô hình 3D';
+    } else if (d.model3d !== undefined) {
+      const checked = await validateAndPrepareProductModel3D(conn, d.model3d);
+      if (!checked.ok) {
+        return NextResponse.json({ error: checked.error }, { status: 400, headers: baseHeaders });
+      }
+      updateDoc.model3d = checked.model3d;
+      model3dAuditNote = `gắn mô hình 3D (${checked.model3d.format.toUpperCase()})`;
+    }
+
+    const updateOps: Record<string, unknown> = {};
+    if (Object.keys(updateDoc).length > 0) updateOps.$set = updateDoc;
+    if (Object.keys(unsetDoc).length > 0) updateOps.$unset = unsetDoc;
+
+    const updated = await Product.findByIdAndUpdate(id, updateOps, {
+      new: true,
+      runValidators: true,
+    }).lean();
 
     if (!updated) {
       return NextResponse.json({ error: 'Product not found' }, { status: 404, headers: baseHeaders });
     }
 
+    const serialized = serializeProduct(
+      updated as unknown as Record<string, unknown> & { _id: { toString: () => string } }
+    );
+
+    // Keep media_asset_usages synchronized whenever media fields or model3d change
+    if (
+      d.thumbnail !== undefined ||
+      d.gallery !== undefined ||
+      d.variants !== undefined ||
+      d.model3d !== undefined
+    ) {
+      await syncOwnerMediaUsages(conn, {
+        ownerCollection: 'products',
+        ownerId: serialized.id,
+        ownerLabel: `${serialized.sku} · ${serialized.name.vi || serialized.name.en || serialized.sku}`,
+        refs: collectProductMediaRefs({
+          thumbnail: serialized.thumbnail,
+          gallery: serialized.gallery,
+          variants: serialized.variants,
+          model3d: serialized.model3d ?? null,
+        }),
+      });
+    }
+
     await recordAuditLog(conn, {
       user: auth.user,
       module: 'products',
-      action: 'Cập nhật sản phẩm',
+      action: model3dAuditNote ? `Cập nhật sản phẩm (${model3dAuditNote})` : 'Cập nhật sản phẩm',
       summary: `${updated.sku} (${id})`,
       targetCode: updated.sku,
       severity: 'info',
@@ -198,9 +244,7 @@ export async function PATCH(
     return NextResponse.json(
       {
         connected: true,
-        item: serializeProduct(
-          updated as unknown as Record<string, unknown> & { _id: { toString: () => string } }
-        ),
+        item: serialized,
       },
       { headers: baseHeaders }
     );
@@ -266,6 +310,9 @@ export async function DELETE(
         ).lean();
     if (!deleted) {
       return NextResponse.json({ error: 'Product not found' }, { status: 404, headers: baseHeaders });
+    }
+    if (permanent) {
+      await removeOwnerMediaUsages(conn, 'products', id);
     }
     await recordAuditLog(conn, {
       user: auth.user,

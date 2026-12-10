@@ -1036,3 +1036,26 @@ An account with `role: 'customer'`/`'supplier'` and an empty `linkedEntityCode`,
 - **No production DB migrations or writes run**; all schema/model parity and bootstrap/order interop tests run offline against fixtures/stubs.
 - **Open `D5` commerce checkout sub-decision**: before enabling `tm-site` direct production checkout writes to `orders`, owner must approve canonical order field convergence (`discount` vs `discountAmount`, `total` vs `grandTotal`, `items[].productName` vs `items[].name`) and `promotions` DB validation (replacing hardcoded `TMSITE10`/`TMSTUDIO10`), and prove atomic stock reservation + idempotency in integration tests.
 
+---
+
+## Entry 033 — 2026-12-09 — Website Load Optimization, Size-Aware Responsive Image Loader, and App-Wide Fullscreen Slideshow (`SmartImage`, `ImageGallery`, `ImageLightbox`)
+
+### Work done
+
+| File | Change |
+|---|---|
+| `next.config.ts`, `app/layout.tsx`, `app/globals.css`, `components/admin/AdminWorkspace.tsx` | Enabled HTTP compression (`compress: true`), `poweredByHeader: false`, `experimental.optimizePackageImports` (`lucide-react`, `motion`, `recharts`), and `images.formats: ['image/avif', 'image/webp']` with explicit `deviceSizes`/`imageSizes` and 30-day `minimumCacheTTL`; replaced render-blocking external Google Fonts CSS `@import` with self-hosted `next/font/google` (`Be_Vietnam_Pro` + `JetBrains_Mono`, `display: 'swap'`); removed the artificial 650ms `splashMinDone` delay in `AdminWorkspace` |
+| `app/api/media/file/[...path]/route.ts` | Added weak `ETag` (`W/"size-mtimeMs"`), `Last-Modified`, `If-None-Match` (`304 Not Modified`), and `HEAD` handler for zero-body revalidation on cached local media |
+| `lib/imageUrl.ts` | Created client-safe size-aware image loader (`IMAGE_PRESETS`: `xs`/`thumb`/`card`/`preview`/`hero`/`lightbox`/`original`), width snapping matching `next.config.ts`, native Cloudinary `f_auto,q_auto` / `q_auto:best` transforms, Unsplash/Pexels/Picsum query resizing, Next.js `/_next/image` local raster optimization, `buildImageSrcSet`, `getLightboxImageUrl`, `sanitizeImageSrc`, and `normalizeLightboxItems` |
+| `components/tm-ui/ImageLightbox.tsx`, `components/tm-ui/SmartImage.tsx`, `components/tm-ui/index.ts`, `lib/i18n/messages.ts` | Built shared app-wide Radix Portal fullscreen slideshow (`ImageLightbox`) supporting 1 or N images with dedicated high-resolution sizing (`1920px` HD + raw original toggle), blur-up preview, adjacent slide preloading, auto-play slideshow with progress bar, zoom/pan/rotate, browser Fullscreen API, keyboard shortcuts, touch swipe, copy/download, and thumbnail filmstrip; built `SmartImage` and `ImageGallery` (`hero-thumbs`, `grid`, `strip`) with lazy loading, shimmer placeholder, automatic raw-URL fallback, and full `vi`/`en` i18n |
+| `components/admin/views/MediaView.tsx`, `components/tm-ui/MediaPickerModal.tsx`, `components/admin/views/ProductsView.tsx`, `components/admin/views/products/ProductPreviewSlideover.tsx`, `components/admin/views/products/ProductFormModal.tsx`, `components/tm-ui/BrandIcon.tsx`, `components/tm-ui/RichTextEditor.tsx` | Adopted `SmartImage`, `ImageGallery`, and `ImageLightbox` across all media library, media picker, product list/grid, product preview slideover, and product form surfaces; added `loading="lazy" decoding="async"` on rich-text editor inserted images |
+| `scripts/test-unit.mjs` | Added Test 21 covering `lib/imageUrl.ts` width snapping, local `/_next/image` optimization, Cloudinary/CDN transforms, HD vs original lightbox resolution, `srcSet`, and XSS URL sanitization |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `npm run check:all` (`next typegen && tsc --noEmit && eslint . && check:boundary && node --test scripts/test-unit.mjs`) | 0 | Verified below (21/21 unit tests, 0 TS/ESLint/boundary errors) |
+| `compile_applet` (`next build`) + `lint_applet` | 0 | Production build and lint succeeded |
+
+

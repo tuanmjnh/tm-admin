@@ -33,6 +33,21 @@ export interface ProductSeoEntry {
   keywords: string[];
 }
 
+export interface ProductModel3DEntry {
+  url: string;
+  format: 'glb' | 'gltf';
+  posterUrl: string;
+  usdzUrl?: string;
+  assetId?: string;
+  posterAssetId?: string;
+  usdzAssetId?: string;
+  autoRotate: boolean;
+  cameraControls: boolean;
+  autoPlayAnimation: boolean;
+  fileSizeBytes?: number;
+  checksum?: string;
+}
+
 export interface ProductDoc {
   sku: string;
   barcode: string;
@@ -52,6 +67,7 @@ export interface ProductDoc {
   lowStockThreshold: number;
   thumbnail: string;
   gallery: string[];
+  model3d?: ProductModel3DEntry;
   tags: string[];
   attributes: ProductAttributeEntry[];
   options: ProductOptionEntry[];
@@ -127,6 +143,24 @@ const seoSchema = new Schema(
   { _id: false }
 );
 
+const productModel3DSchema = new Schema<ProductModel3DEntry>(
+  {
+    url: { type: String, required: true, trim: true },
+    format: { type: String, enum: ['glb', 'gltf'], required: true },
+    posterUrl: { type: String, required: true, trim: true },
+    usdzUrl: { type: String, default: undefined, trim: true },
+    assetId: { type: String, default: undefined, trim: true },
+    posterAssetId: { type: String, default: undefined, trim: true },
+    usdzAssetId: { type: String, default: undefined, trim: true },
+    autoRotate: { type: Boolean, default: false },
+    cameraControls: { type: Boolean, default: true },
+    autoPlayAnimation: { type: Boolean, default: false },
+    fileSizeBytes: { type: Number, min: 0, default: undefined },
+    checksum: { type: String, default: undefined, trim: true },
+  },
+  { _id: false }
+);
+
 const productSchema = new Schema<ProductDoc>(
   {
     sku: { type: String, required: true, unique: true, trim: true, uppercase: true },
@@ -150,6 +184,7 @@ const productSchema = new Schema<ProductDoc>(
     lowStockThreshold: { type: Number, min: 0, default: 10 },
     thumbnail: { type: String, default: '', trim: true },
     gallery: { type: [String], default: [] },
+    model3d: { type: productModel3DSchema, default: undefined },
     tags: { type: [String], default: [] },
     attributes: { type: [attributeSchema], default: [] },
     options: { type: [optionSchema], default: [] },
@@ -322,6 +357,43 @@ export function serializeProduct(
       ? doc.status
       : 'active';
 
+  const rawModel = doc.model3d;
+  const model3d: ProductModel3DEntry | undefined =
+    rawModel &&
+    typeof rawModel === 'object' &&
+    typeof rawModel.url === 'string' &&
+    rawModel.url.trim() &&
+    typeof rawModel.posterUrl === 'string' &&
+    rawModel.posterUrl.trim() &&
+    (rawModel.format === 'glb' || rawModel.format === 'gltf')
+      ? {
+          url: rawModel.url.trim(),
+          format: rawModel.format,
+          posterUrl: rawModel.posterUrl.trim(),
+          ...(typeof rawModel.usdzUrl === 'string' && rawModel.usdzUrl.trim()
+            ? { usdzUrl: rawModel.usdzUrl.trim() }
+            : {}),
+          ...(typeof rawModel.assetId === 'string' && rawModel.assetId.trim()
+            ? { assetId: rawModel.assetId.trim() }
+            : {}),
+          ...(typeof rawModel.posterAssetId === 'string' && rawModel.posterAssetId.trim()
+            ? { posterAssetId: rawModel.posterAssetId.trim() }
+            : {}),
+          ...(typeof rawModel.usdzAssetId === 'string' && rawModel.usdzAssetId.trim()
+            ? { usdzAssetId: rawModel.usdzAssetId.trim() }
+            : {}),
+          autoRotate: Boolean(rawModel.autoRotate),
+          cameraControls: rawModel.cameraControls !== false,
+          autoPlayAnimation: Boolean(rawModel.autoPlayAnimation),
+          ...(typeof rawModel.fileSizeBytes === 'number' && rawModel.fileSizeBytes >= 0
+            ? { fileSizeBytes: rawModel.fileSizeBytes }
+            : {}),
+          ...(typeof rawModel.checksum === 'string' && rawModel.checksum.trim()
+            ? { checksum: rawModel.checksum.trim() }
+            : {}),
+        }
+      : undefined;
+
   return {
     id: doc._id.toString(),
     sku: doc.sku ?? '',
@@ -340,6 +412,7 @@ export function serializeProduct(
     lowStockThreshold: doc.lowStockThreshold ?? 10,
     thumbnail,
     gallery,
+    ...(model3d ? { model3d } : {}),
     tags: Array.isArray(doc.tags) ? doc.tags.map((t) => String(t).trim()).filter(Boolean) : [],
     attributes,
     options,

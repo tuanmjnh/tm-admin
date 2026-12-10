@@ -23,6 +23,8 @@ import {
   uploadToS3,
   validateExternalMediaUrl,
 } from '@/server/media/storage';
+import { getUsageCountsByAssetIds } from '@/server/media/usageService';
+import { getMediaAssetUsageModel } from '@/server/models/MediaAssetUsage';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -80,6 +82,9 @@ export async function GET(req: NextRequest) {
     const providerParam = (searchParams.get('provider') || '').trim();
     const folderParam = (searchParams.get('folder') || '').trim();
     const resourceTypeParam = (searchParams.get('resourceType') || '').trim();
+    const statusParam = (searchParams.get('status') || '').trim();
+    const usageParam = (searchParams.get('usage') || '').trim();
+    const includeArchived = searchParams.get('includeArchived') === 'true';
     const favoriteParam = searchParams.get('favorite');
 
     const filter: Record<string, unknown> = {};
@@ -107,16 +112,41 @@ export async function GET(req: NextRequest) {
       resourceTypeParam === 'video' ||
       resourceTypeParam === 'audio' ||
       resourceTypeParam === 'document' ||
+      resourceTypeParam === 'model3d' ||
       resourceTypeParam === 'other'
     ) {
       filter.resourceType = resourceTypeParam;
     }
+    if (
+      statusParam === 'uploading' ||
+      statusParam === 'processing' ||
+      statusParam === 'ready' ||
+      statusParam === 'failed' ||
+      statusParam === 'archived'
+    ) {
+      filter.status = statusParam;
+    } else if (!includeArchived) {
+      filter.isDeleted = { $ne: true };
+      filter.status = { $ne: 'archived' };
+    }
     if (favoriteParam === 'true') {
       filter.isFavorite = true;
+    }
+    if (usageParam === 'used' || usageParam === 'orphan') {
+      const Usage = getMediaAssetUsageModel(conn);
+      const usedAssetIds = await Usage.distinct('assetId');
+      if (usageParam === 'used') {
+        filter._id = { $in: usedAssetIds };
+      } else {
+        filter._id = { $nin: usedAssetIds };
+      }
     }
     applySearchFilter(filter, query.q, ['name', 'url', 'originHost', 'sourceNote', 'tags']);
 
     const MediaAsset = getMediaAssetModel(conn);
+    const activeSummaryFilter = includeArchived
+      ? {}
+      : { isDeleted: { $ne: true }, status: { $ne: 'archived' } };
     const [docs, filteredTotal, allSummary] = await Promise.all([
       MediaAsset.find(filter)
         .sort(query.sort)
@@ -124,8 +154,19 @@ export async function GET(req: NextRequest) {
         .limit(query.limit)
         .lean(),
       MediaAsset.countDocuments(filter),
-      MediaAsset.find({}, { provider: 1, folder: 1, sizeKb: 1, url: 1 }).lean(),
+      MediaAsset.find(activeSummaryFilter, {
+        provider: 1,
+        folder: 1,
+        resourceType: 1,
+        mimeType: 1,
+        name: 1,
+        sizeKb: 1,
+        url: 1,
+      }).lean(),
     ]);
+
+    const docIds = docs.map((d) => d._id.toString());
+    const usageCountMap = await getUsageCountsByAssetIds(conn, docIds);
 
     const byProvider: Record<string, number> = {
       local: 0,
@@ -142,6 +183,14 @@ export async function GET(req: NextRequest) {
       documents: 0,
       general: 0,
     };
+    const byResourceType: Record<string, number> = {
+      image: 0,
+      model3d: 0,
+      video: 0,
+      audio: 0,
+      document: 0,
+      other: 0,
+    };
     let totalSizeKb = 0;
 
     for (const row of allSummary) {
@@ -150,6 +199,7 @@ export async function GET(req: NextRequest) {
       );
       byProvider[serialized.provider] = (byProvider[serialized.provider] || 0) + 1;
       byFolder[serialized.folder] = (byFolder[serialized.folder] || 0) + 1;
+      byResourceType[serialized.resourceType] = (byResourceType[serialized.resourceType] || 0) + 1;
       totalSizeKb += serialized.sizeKb;
     }
 
@@ -158,7 +208,10 @@ export async function GET(req: NextRequest) {
       {
         connected: true,
         items: docs.map((d) =>
-          serializeMediaAsset(d as unknown as MediaAssetDoc & { _id: { toString: () => string } })
+          serializeMediaAsset(
+            d as unknown as MediaAssetDoc & { _id: { toString: () => string } },
+            { usageRefCount: usageCountMap.get(d._id.toString()) ?? 0 }
+          )
         ),
         total: allSummary.length,
         filteredTotal: pagination.total,
@@ -171,6 +224,7 @@ export async function GET(req: NextRequest) {
           totalSizeKb,
           byProvider,
           byFolder,
+          byResourceType,
         },
         providers,
       },
@@ -282,14 +336,21 @@ export async function POST(req: NextRequest) {
             resourceType: stored.resourceType,
             mimeType: stored.mimeType,
             sizeKb: stored.sizeKb,
+            sizeBytes: stored.sizeBytes,
+            extension: stored.extension,
+            format: stored.format,
             width: stored.width,
             height: stored.height,
             checksum: stored.checksum,
             originHost: stored.originHost,
             sourceNote,
             isFavorite: false,
-            usageCount: 1,
+            usageCount: 0,
             lastUsedAt: new Date(),
+            status: 'ready',
+            version: 1,
+            parentAssetId: null,
+            isDeleted: false,
             providerMeta: stored.providerMeta,
             alt: altRecord,
             tags,

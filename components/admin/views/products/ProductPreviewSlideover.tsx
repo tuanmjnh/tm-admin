@@ -1,12 +1,24 @@
 'use client';
 
-import React from 'react';
-import { Barcode, Edit3, PackagePlus } from 'lucide-react';
+import React, { useState } from 'react';
+import dynamic from 'next/dynamic';
+import { Barcode, Box, Edit3, Image as ImageIcon, Loader2, PackagePlus } from 'lucide-react';
 import { resolveLocalized } from '@/lib/i18n/messages';
 import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
+import { ImageGallery } from '@/components/tm-ui/SmartImage';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
+import { Button } from '@/components/ui/button';
 import { formatVnd, type ProductItem } from '../../types';
+
+const LazyModel3DPreview = dynamic(() => import('@/components/tm-ui/Model3DPreview'), {
+  ssr: false,
+  loading: () => (
+    <div className="flex aspect-[16/10] w-full items-center justify-center rounded-lg border border-[var(--tm-hairline)] bg-slate-100 dark:bg-[#0e1118]">
+      <Loader2 className="h-5 w-5 animate-spin text-indigo-500" />
+    </div>
+  ),
+});
 
 interface ProductPreviewSlideoverProps {
   product: ProductItem | null;
@@ -26,11 +38,17 @@ export function ProductPreviewSlideover({
   onEdit,
 }: ProductPreviewSlideoverProps) {
   const { locale, t, defaultContentLocale } = useI18n();
+  const [viewMode, setViewMode] = useState<'gallery' | '3d'>('gallery');
+
+  const handleClose = () => {
+    setViewMode('gallery');
+    onClose();
+  };
 
   return (
     <ResponsiveSlideover
       open={Boolean(product)}
-      onClose={onClose}
+      onClose={handleClose}
       title={product ? resolveLocalized(product.name, locale, defaultContentLocale) : ''}
       description={product ? `${product.sku} · ${statusLabel}` : undefined}
       size="md"
@@ -67,36 +85,62 @@ export function ProductPreviewSlideover({
     >
       {product && (
         <div className="space-y-4">
-          {product.thumbnail && (
-            <div className="space-y-2">
-              <div className="relative aspect-[16/10] w-full overflow-hidden rounded-lg border border-[var(--tm-hairline)] bg-slate-100 dark:bg-white/[0.03]">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={product.thumbnail}
-                  alt={resolveLocalized(product.name, locale, defaultContentLocale)}
-                  referrerPolicy="no-referrer"
-                  className="h-full w-full object-cover"
-                />
+          {product.model3d && (
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 px-3 py-2">
+              <div className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200">
+                <Box className="h-4 w-4 text-indigo-500" />
+                <span className="font-medium">
+                  {t('prod3dBadgeLabel')} ({product.model3d.format.toUpperCase()})
+                </span>
               </div>
-              {product.gallery && product.gallery.length > 0 && (
-                <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                  {product.gallery.map((imgUrl, idx) => (
-                    <div
-                      key={`${imgUrl}-${idx}`}
-                      className="h-14 w-14 shrink-0 overflow-hidden rounded-md border border-[var(--tm-hairline)]"
-                    >
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={imgUrl}
-                        alt={`Gallery ${idx + 1}`}
-                        referrerPolicy="no-referrer"
-                        className="h-full w-full object-cover"
-                      />
-                    </div>
-                  ))}
-                </div>
-              )}
+              <div className="flex items-center gap-1">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={viewMode === 'gallery' ? 'default' : 'outline'}
+                  onClick={() => setViewMode('gallery')}
+                  className="h-7 rounded-md font-normal"
+                >
+                  <ImageIcon className="h-3 w-3" />
+                  <span>2D</span>
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={viewMode === '3d' ? 'default' : 'outline'}
+                  onClick={() => setViewMode('3d')}
+                  className="h-7 rounded-md font-normal"
+                >
+                  <Box className="h-3 w-3" />
+                  <span>3D</span>
+                </Button>
+              </div>
             </div>
+          )}
+
+          {product.model3d && viewMode === '3d' ? (
+            <LazyModel3DPreview
+              url={product.model3d.url}
+              posterUrl={product.model3d.posterUrl}
+              usdzUrl={product.model3d.usdzUrl}
+              autoRotate={product.model3d.autoRotate}
+              cameraControls={product.model3d.cameraControls}
+              autoPlayAnimation={product.model3d.autoPlayAnimation}
+            />
+          ) : (
+            (product.thumbnail || (product.gallery && product.gallery.length > 0)) && (
+              <ImageGallery
+                items={[
+                  ...(product.thumbnail ? [product.thumbnail] : []),
+                  ...(product.gallery ?? []).filter((g) => g !== product.thumbnail),
+                ]}
+                alt={resolveLocalized(product.name, locale, defaultContentLocale)}
+                layout="hero-thumbs"
+                preset="preview"
+                thumbPreset="thumb"
+                heroAspectClassName="aspect-[16/10]"
+              />
+            )
           )}
 
           <div className="grid grid-cols-1 gap-3 rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 p-3.5 sm:grid-cols-3">

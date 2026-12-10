@@ -1,6 +1,7 @@
 import 'server-only';
 import { z } from 'zod';
 import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
+import { extractGoogleMapsEmbedUrl } from '@/lib/mapsEmbed';
 
 export const localeCodeSchema = z
   .string()
@@ -69,6 +70,35 @@ export const createPostSchema = z.object({
 
 export const updatePostSchema = createPostSchema.partial();
 
+export const companyAddressMapEmbedSchema = z
+  .union([z.string().trim().max(4000), z.null()])
+  .optional()
+  .transform((val, ctx) => {
+    if (val === undefined || val === null || val === '') return null;
+    const extracted = extractGoogleMapsEmbedUrl(val);
+    if (!extracted.ok) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: extracted.reason || 'Invalid Google Maps embed URL',
+      });
+      return z.NEVER;
+    }
+    return extracted.url;
+  });
+
+export const companyAddressSchema = z.object({
+  id: z.string().trim().min(1).max(80),
+  label: localizedStringRecordSchema.optional().default({}),
+  address: localizedStringRecordSchema.optional().default({}),
+  fullAddress: localizedStringRecordSchema.optional().default({}),
+  phone: z.string().trim().max(40).optional().default(''),
+  email: z.string().trim().max(160).optional().default(''),
+  mapEmbed: companyAddressMapEmbedSchema,
+  isDefault: z.boolean().optional().default(false),
+  isActive: z.boolean().optional().default(true),
+  sortOrder: z.number().int().min(0).max(9999).optional().default(0),
+});
+
 export const updateCompanySchema = z.object({
   companyName: localizedStringRecordSchema,
   brandName: z.string().trim().min(1).max(180),
@@ -76,6 +106,7 @@ export const updateCompanySchema = z.object({
   email: z.string().trim().max(180).default(''),
   phone: z.string().trim().max(64).default(''),
   address: z.string().trim().max(400).default(''),
+  addresses: z.array(companyAddressSchema).max(50).optional(),
   about: localizedStringRecordSchema,
 });
 
@@ -242,6 +273,39 @@ export const productSeoSchema = z
   .optional()
   .default({ metaTitle: {}, metaDescription: {}, keywords: [] });
 
+const requiredSafeAssetUrlSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(2048)
+  .refine(
+    (val) =>
+      val.startsWith('https://') ||
+      val.startsWith('http://') ||
+      (val.startsWith('/') && !val.startsWith('//')),
+    'Invalid media URL'
+  );
+
+export const productModel3DFormatSchema = z.enum(['glb', 'gltf']);
+
+export const productModel3DSchema = z.object({
+  url: requiredSafeAssetUrlSchema,
+  format: productModel3DFormatSchema,
+  posterUrl: requiredSafeAssetUrlSchema,
+  usdzUrl: z
+    .union([requiredSafeAssetUrlSchema, z.literal(''), z.null()])
+    .optional()
+    .transform((v) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)),
+  assetId: z.string().trim().max(80).optional(),
+  posterAssetId: z.string().trim().max(80).optional(),
+  usdzAssetId: z.string().trim().max(80).optional(),
+  autoRotate: z.boolean().optional().default(false),
+  cameraControls: z.boolean().optional().default(true),
+  autoPlayAnimation: z.boolean().optional().default(false),
+  fileSizeBytes: z.number().int().min(0).max(500_000_000).optional(),
+  checksum: z.string().trim().max(128).optional(),
+});
+
 export const createProductSchema = z.object({
   sku: z
     .string()
@@ -264,6 +328,7 @@ export const createProductSchema = z.object({
   lowStockThreshold: z.number().int().min(0).max(999_999).optional().default(10),
   thumbnail: optionalSafeUrlSchema.optional().default(''),
   gallery: z.array(optionalSafeUrlSchema).max(20).optional().default([]),
+  model3d: productModel3DSchema.nullable().optional(),
   tags: z.array(z.string().trim().max(50)).max(25).optional().default([]),
   attributes: z.array(productAttributeSchema).max(40).optional().default([]),
   options: z.array(productOptionSchema).max(5).optional().default([]),
@@ -296,6 +361,7 @@ export const updateProductSchema = z.object({
   lowStockThreshold: z.number().int().min(0).max(999_999).optional(),
   thumbnail: optionalSafeUrlSchema.optional(),
   gallery: z.array(optionalSafeUrlSchema).max(20).optional(),
+  model3d: productModel3DSchema.nullable().optional(),
   tags: z.array(z.string().trim().max(50)).max(25).optional(),
   attributes: z.array(productAttributeSchema).max(40).optional(),
   options: z.array(productOptionSchema).max(5).optional(),
@@ -641,7 +707,16 @@ export const mediaResourceTypeSchema = z.enum([
   'video',
   'audio',
   'document',
+  'model3d',
   'other',
+]);
+
+export const mediaStatusSchema = z.enum([
+  'uploading',
+  'processing',
+  'ready',
+  'failed',
+  'archived',
 ]);
 
 const safeMediaUrlSchema = z
@@ -692,6 +767,8 @@ export const updateMediaSchema = z.object({
   width: z.number().int().min(0).max(20_000).optional(),
   height: z.number().int().min(0).max(20_000).optional(),
   sizeKb: z.number().int().min(0).max(500_000).optional(),
+  status: mediaStatusSchema.optional(),
+  isDeleted: z.boolean().optional(),
   trackUsage: z.boolean().optional(),
 });
 

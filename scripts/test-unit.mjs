@@ -57,6 +57,12 @@ import {
   StaticPageDocSchema,
 } from '@tuanmjnh/tm-data-contracts/content';
 import {
+  DATA_CONTRACT_SCHEMA_VERSION,
+  MEDIA_PRIVATE_FIELDS,
+  MediaAssetDocSchema,
+  MediaAssetUsageDocSchema,
+} from '@tuanmjnh/tm-data-contracts';
+import {
   InquiryDocSchema,
   OrderAdminDocSchema,
   OrderSiteCompatDocSchema,
@@ -2588,4 +2594,562 @@ test('Order interoperability: tm-admin serializeOrder reads both OrderSiteCompat
   assert.equal(serializedAdmin.items[0].productName, 'Camera Pro');
   assert.equal(serializedAdmin.items[0].lineTotal, 1500000);
 });
+
+test('Responsive image loader (lib/imageUrl.ts): presets, Cloudinary/CDN/Next.js sizing, lightbox HD vs raw, and XSS sanitization', () => {
+  const harness = createTsHarness({});
+  const imageUrl = harness.withStubs((load) => load('lib/imageUrl.ts'));
+
+  // 1. Width snapping matches next.config.ts allowed widths
+  assert.equal(imageUrl.snapImageWidth(40), 64);
+  assert.equal(imageUrl.snapImageWidth(128), 128);
+  assert.equal(imageUrl.snapImageWidth(350), 384);
+  assert.equal(imageUrl.snapImageWidth(1920), 1920);
+  assert.equal(imageUrl.snapImageWidth(5000), 2048);
+
+  // 2. Local media routes optimize through /_next/image with snapped widths
+  const localThumb = imageUrl.getOptimizedImageUrl('/api/media/file/products/camera.jpg', {
+    preset: 'thumb',
+  });
+  assert.equal(
+    localThumb,
+    '/_next/image?url=%2Fapi%2Fmedia%2Ffile%2Fproducts%2Fcamera.jpg&w=128&q=75'
+  );
+  const localLightbox = imageUrl.getLightboxImageUrl(
+    { src: '/api/media/file/products/camera.jpg' },
+    'hd'
+  );
+  assert.equal(
+    localLightbox,
+    '/_next/image?url=%2Fapi%2Fmedia%2Ffile%2Fproducts%2Fcamera.jpg&w=1920&q=90'
+  );
+  assert.equal(
+    imageUrl.getLightboxImageUrl({ src: '/api/media/file/products/camera.jpg' }, 'original'),
+    '/api/media/file/products/camera.jpg'
+  );
+
+  // 3. Cloudinary native transforms (avoids duplicate transform segments & uses q_auto:best for lightbox)
+  const cloudBase = 'https://res.cloudinary.com/demo/image/upload/v1700000/shop/hero.jpg';
+  assert.equal(
+    imageUrl.getOptimizedImageUrl(cloudBase, { preset: 'card' }),
+    'https://res.cloudinary.com/demo/image/upload/f_auto,q_78,c_limit,w_384/v1700000/shop/hero.jpg'
+  );
+  const cloudAlreadyTransformed =
+    'https://res.cloudinary.com/demo/image/upload/f_auto,q_80,w_200/v1700000/shop/hero.jpg';
+  assert.equal(
+    imageUrl.getLightboxImageUrl({ src: cloudAlreadyTransformed }, 'hd'),
+    'https://res.cloudinary.com/demo/image/upload/f_auto,q_auto:best,c_limit,w_1920/v1700000/shop/hero.jpg'
+  );
+
+  // 4. External CDN resizing (Unsplash & Picsum) and pass-through for SVG / unknown external hosts
+  const unsplash = imageUrl.getOptimizedImageUrl('https://images.unsplash.com/photo-123', {
+    preset: 'card',
+  });
+  assert.ok(unsplash.includes('w=384'));
+  assert.ok(unsplash.includes('auto=format'));
+  assert.equal(
+    imageUrl.getOptimizedImageUrl('/assets/brand/logo.svg', { preset: 'card' }),
+    '/assets/brand/logo.svg'
+  );
+  assert.equal(
+    imageUrl.getOptimizedImageUrl('https://cdn.unknown-host.test/img.jpg', { preset: 'card' }),
+    'https://cdn.unknown-host.test/img.jpg'
+  );
+
+  // 5. Responsive srcSet generated only for resizable URLs
+  const srcSet = imageUrl.buildImageSrcSet('/api/media/file/products/camera.jpg', {
+    preset: 'card',
+  });
+  assert.ok(typeof srcSet === 'string' && srcSet.includes('256w') && srcSet.includes('640w'));
+  assert.equal(imageUrl.buildImageSrcSet('/assets/brand/logo.svg', { preset: 'card' }), undefined);
+  assert.equal(
+    imageUrl.buildImageSrcSet('https://cdn.unknown-host.test/img.jpg', { preset: 'card' }),
+    undefined
+  );
+
+  // 6. XSS / unsafe scheme rejection & gallery normalization
+  assert.equal(imageUrl.sanitizeImageSrc('javascript:alert(1)'), '');
+  assert.equal(imageUrl.sanitizeImageSrc('data:text/html,<script>alert(1)</script>'), '');
+  assert.equal(imageUrl.sanitizeImageSrc('//evil.example.com/a.jpg'), '');
+  assert.equal(
+    imageUrl.sanitizeImageSrc('data:image/png;base64,iVBORw0KGgo='),
+    'data:image/png;base64,iVBORw0KGgo='
+  );
+
+  const normalized = imageUrl.normalizeLightboxItems(
+    [
+      '/api/media/file/a.jpg',
+      'javascript:alert(1)',
+      { src: '/api/media/file/b.jpg', fullSrc: '/api/media/file/b-full.jpg', title: 'Photo B' },
+      null,
+    ],
+    'Fallback'
+  );
+  assert.equal(normalized.length, 2);
+  assert.equal(normalized[0].alt, 'Fallback');
+  assert.equal(normalized[1].fullSrc, '/api/media/file/b-full.jpg');
+  assert.equal(normalized[1].title, 'Photo B');
+});
+
+/** Helper to construct a minimal valid GLB v2 buffer for unit testing */
+function buildMinimalValidGlbBuffer() {
+  const jsonText = JSON.stringify({ asset: { version: '2.0' } });
+  const rawJsonBytes = Buffer.from(jsonText, 'utf8');
+  const paddedLen = (rawJsonBytes.length + 3) & ~3;
+  const jsonChunk = Buffer.alloc(paddedLen, 0x20); // JSON chunk padded with spaces
+  rawJsonBytes.copy(jsonChunk);
+
+  const totalLen = 12 + 8 + paddedLen;
+  const buf = Buffer.alloc(totalLen);
+  buf.write('glTF', 0, 4, 'ascii');
+  buf.writeUInt32LE(2, 4); // version 2
+  buf.writeUInt32LE(totalLen, 8);
+  buf.writeUInt32LE(paddedLen, 12);
+  buf.writeUInt32LE(0x4e4f534a, 16); // JSON chunk type
+  jsonChunk.copy(buf, 20);
+  return buf;
+}
+
+/** Helper to construct a minimal valid uncompressed ZIP (USDZ) buffer with given filenames */
+function buildMinimalZipBuffer(fileNames) {
+  const localParts = [];
+  const centralParts = [];
+  let offset = 0;
+
+  for (const name of fileNames) {
+    const nameBuf = Buffer.from(name, 'utf8');
+    const dataBuf = Buffer.from('PXR-USDC-DUMMY', 'utf8');
+
+    const local = Buffer.alloc(30 + nameBuf.length + dataBuf.length);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0, 6);
+    local.writeUInt16LE(0, 8);
+    local.writeUInt32LE(dataBuf.length, 18);
+    local.writeUInt32LE(dataBuf.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    local.writeUInt16LE(0, 28);
+    nameBuf.copy(local, 30);
+    dataBuf.copy(local, 30 + nameBuf.length);
+    localParts.push(local);
+
+    const central = Buffer.alloc(46 + nameBuf.length);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt32LE(dataBuf.length, 20);
+    central.writeUInt32LE(dataBuf.length, 24);
+    central.writeUInt16LE(nameBuf.length, 28);
+    central.writeUInt32LE(offset, 42);
+    nameBuf.copy(central, 46);
+    centralParts.push(central);
+
+    offset += local.length;
+  }
+
+  const centralDirSize = centralParts.reduce((s, b) => s + b.length, 0);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(fileNames.length, 8);
+  eocd.writeUInt16LE(fileNames.length, 10);
+  eocd.writeUInt32LE(centralDirSize, 12);
+  eocd.writeUInt32LE(offset, 16);
+
+  return Buffer.concat([...localParts, ...centralParts, eocd]);
+}
+
+test('tm-data-contracts@0.2.0: schema version 1.1.0, Company addresses, Product model3d, and Media/Usage schemas', () => {
+  assert.equal(DATA_CONTRACT_SCHEMA_VERSION, '1.1.0');
+  assert.ok(MEDIA_PRIVATE_FIELDS.includes('providerMeta'));
+
+  const collectionNames = new Set(COLLECTION_REGISTRY.map((c) => c.collectionName));
+  assert.ok(collectionNames.has('media_assets'));
+  assert.ok(collectionNames.has('media_asset_usages'));
+
+  // Company with structured addresses[] + mapEmbed and legacy scalar address
+  const companyParsed = CompanyDocSchema.parse({
+    companyName: { vi: 'Sen Tuan', en: 'Sen Tuan' },
+    address: '123 Nguyen Hue, Q1, TP.HCM',
+    addresses: [
+      {
+        id: 'loc-hq',
+        label: { vi: 'Trụ sở chính', en: 'Headquarters' },
+        address: { vi: '123 Nguyễn Huệ, Q1', en: '123 Nguyen Hue, D1' },
+        mapEmbed: {
+          provider: 'google_maps_embed',
+          embedUrl: 'https://www.google.com/maps/embed?pb=!1m18!1m12!1m3',
+          zoom: 16,
+        },
+        isDefault: true,
+        isActive: true,
+        sortOrder: 0,
+      },
+    ],
+  });
+  assert.equal(companyParsed.addresses.length, 1);
+  assert.equal(companyParsed.addresses[0].mapEmbed?.provider, 'google_maps_embed');
+
+  // Product with model3d
+  const productParsed = ProductDocSchema.parse({
+    sku: 'DESK-3D-01',
+    name: { vi: 'Bàn làm việc 3D', en: '3D Desk' },
+    slug: { vi: 'ban-lam-viec-3d', en: '3d-desk' },
+    price: 4500000,
+    model3d: {
+      url: '/api/media/file/models/desk.glb',
+      format: 'glb',
+      posterUrl: '/api/media/file/images/desk-poster.webp',
+      autoRotate: true,
+      cameraControls: true,
+    },
+  });
+  assert.equal(productParsed.model3d?.format, 'glb');
+
+  // MediaAsset (model3d) & MediaAssetUsage schemas
+  const assetParsed = MediaAssetDocSchema.parse({
+    filename: 'desk.glb',
+    url: '/api/media/file/models/desk.glb',
+    mimeType: 'model/gltf-binary',
+    resourceType: 'model3d',
+    provider: 'local',
+    size: 102400,
+    sizeBytes: 102400,
+    extension: 'glb',
+    format: 'glb',
+    status: 'active',
+    version: 1,
+    isDeleted: false,
+  });
+  assert.equal(assetParsed.resourceType, 'model3d');
+
+  const usageParsed = MediaAssetUsageDocSchema.parse({
+    assetId: '507f1f77bcf86cd799439011',
+    ownerCollection: 'products',
+    ownerId: '507f1f77bcf86cd799439012',
+    fieldPath: 'model3d.url',
+    role: 'model3d',
+  });
+  assert.equal(usageParsed.role, 'model3d');
+});
+
+test('Company multi-addresses & Google Maps Embed validation: iframe extraction, SSRF/XSS rejection, default invariant', () => {
+  const harness = createTsHarness({});
+  const { mapsEmbed, schemas } = harness.withStubs((load) => ({
+    mapsEmbed: load('lib/mapsEmbed.ts'),
+    schemas: load('server/validation/schemas.ts'),
+  }));
+
+  const validEmbedUrl = 'https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3919.4!2d106.7!3d10.7';
+  const validIframe = `<iframe src="${validEmbedUrl}" width="600" height="450" style="border:0;" allowfullscreen="" loading="lazy"></iframe>`;
+
+  assert.equal(mapsEmbed.isTrustedGoogleMapsEmbedUrl(validEmbedUrl), true);
+  assert.equal(mapsEmbed.extractGoogleMapsEmbedUrl(validEmbedUrl), validEmbedUrl);
+  assert.equal(mapsEmbed.extractGoogleMapsEmbedUrl(validIframe), validEmbedUrl);
+
+  // Reject unsafe schemes, non-Google hosts, non-embed Google URLs, and raw HTML XSS
+  assert.equal(mapsEmbed.extractGoogleMapsEmbedUrl('javascript:alert(1)'), null);
+  assert.equal(mapsEmbed.extractGoogleMapsEmbedUrl('http://www.google.com/maps/embed?pb=1'), null);
+  assert.equal(mapsEmbed.extractGoogleMapsEmbedUrl('https://evil.example.com/maps/embed?pb=1'), null);
+  assert.equal(mapsEmbed.extractGoogleMapsEmbedUrl('https://www.google.com/maps/place/Hanoi'), null);
+  assert.equal(mapsEmbed.extractGoogleMapsEmbedUrl('<script>alert(1)</script>'), null);
+
+  // Normalization enforces at most 1 active default and synthesizes legacy scalar address
+  const normalized = mapsEmbed.normalizeCompanyAddresses(
+    [
+      { id: 'a', label: { vi: 'CN 1' }, address: { vi: '100 Lê Lợi' }, isDefault: true, isActive: false },
+      { id: 'b', label: { vi: 'CN 2' }, address: { vi: '200 Hai Bà Trưng' }, isDefault: true, isActive: true },
+      { id: 'c', label: { vi: 'CN 3' }, address: { vi: '300 Điện Biên Phủ' }, isDefault: true, isActive: true },
+    ],
+    'Legacy Address'
+  );
+  assert.equal(normalized.filter((x) => x.isDefault).length, 1);
+  assert.equal(normalized.find((x) => x.isDefault)?.id, 'b');
+  assert.equal(mapsEmbed.derivePrimaryAddressString(normalized, 'Legacy Address'), '200 Hai Bà Trưng');
+
+  // Legacy scalar address fallback when addresses[] is empty
+  const fromLegacy = mapsEmbed.normalizeCompanyAddresses([], '456 Trần Hưng Đạo, Q5');
+  assert.equal(fromLegacy.length, 1);
+  assert.equal(fromLegacy[0].address.vi, '456 Trần Hưng Đạo, Q5');
+  assert.equal(fromLegacy[0].isDefault, true);
+
+  // Zod schema accepts valid addresses[] and rejects invalid embedUrl
+  const okPayload = schemas.updateCompanySchema.safeParse({
+    addresses: [
+      {
+        id: 'hq',
+        label: { vi: 'Trụ sở', en: 'HQ' },
+        address: { vi: '123 Nguyễn Huệ', en: '123 Nguyen Hue' },
+        mapEmbed: { provider: 'google_maps_embed', embedUrl: validEmbedUrl },
+        isDefault: true,
+        isActive: true,
+        sortOrder: 0,
+      },
+    ],
+  });
+  assert.equal(okPayload.success, true);
+
+  const badPayload = schemas.updateCompanySchema.safeParse({
+    addresses: [
+      {
+        id: 'hq',
+        label: { vi: 'Trụ sở' },
+        address: { vi: '123 Nguyễn Huệ' },
+        mapEmbed: { provider: 'google_maps_embed', embedUrl: 'https://evil.example/embed' },
+      },
+    ],
+  });
+  assert.equal(badPayload.success, false);
+});
+
+test('3D binary container validation (GLB/glTF/USDZ) blocks spoofed files, traversal, and unsafe URIs', () => {
+  const harness = createTsHarness({});
+  const { m3d, storage } = harness.withStubs((load) => ({
+    m3d: load('server/media/model3dValidation.ts'),
+    storage: load('server/media/storage.ts'),
+  }));
+
+  // 1. GLB validation
+  const validGlb = buildMinimalValidGlbBuffer();
+  assert.equal(m3d.validateGlbBuffer(validGlb).ok, true);
+  assert.equal(m3d.validateGlbBuffer(Buffer.from('<html><script>alert(1)</script></html>')).ok, false);
+  assert.equal(m3d.validateGlbBuffer(Buffer.from('<svg onload=alert(1)></svg>')).ok, false);
+  assert.equal(m3d.validateGlbBuffer(validGlb.subarray(0, 10)).ok, false);
+
+  // 2. glTF JSON validation
+  const validGltf = Buffer.from(
+    JSON.stringify({
+      asset: { version: '2.0' },
+      buffers: [{ uri: 'data:application/octet-stream;base64,AAAA', byteLength: 3 }],
+      images: [{ uri: 'https://cdn.example.com/textures/wood.webp' }],
+    })
+  );
+  assert.equal(m3d.validateGltfJsonBuffer(validGltf).ok, true);
+
+  const badJsUriGltf = Buffer.from(
+    JSON.stringify({
+      asset: { version: '2.0' },
+      images: [{ uri: 'javascript:alert(1)' }],
+    })
+  );
+  assert.equal(m3d.validateGltfJsonBuffer(badJsUriGltf).ok, false);
+
+  const badPrivateIpGltf = Buffer.from(
+    JSON.stringify({
+      asset: { version: '2.0' },
+      images: [{ uri: 'https://127.0.0.1/secret.png' }],
+    })
+  );
+  assert.equal(m3d.validateGltfJsonBuffer(badPrivateIpGltf).ok, false);
+
+  const badTraversalGltf = Buffer.from(
+    JSON.stringify({
+      asset: { version: '2.0' },
+      buffers: [{ uri: '../../etc/passwd', byteLength: 10 }],
+    })
+  );
+  assert.equal(m3d.validateGltfJsonBuffer(badTraversalGltf).ok, false);
+
+  // 3. USDZ ZIP validation
+  const validUsdz = buildMinimalZipBuffer(['scene.usdc', 'textures/albedo.png']);
+  assert.equal(m3d.validateUsdzBuffer(validUsdz).ok, true);
+
+  const badHtmlUsdz = buildMinimalZipBuffer(['scene.usdc', 'payload.html']);
+  assert.equal(m3d.validateUsdzBuffer(badHtmlUsdz).ok, false);
+
+  const badTraversalUsdz = buildMinimalZipBuffer(['../evil.usdc']);
+  assert.equal(m3d.validateUsdzBuffer(badTraversalUsdz).ok, false);
+
+  // 4. Storage detectVerifiedMime recognizes valid .glb and rejects HTML masquerading as .glb
+  assert.equal(
+    storage.detectVerifiedMime(validGlb, 'application/octet-stream', 'chair.glb'),
+    'model/gltf-binary'
+  );
+  assert.equal(
+    storage.detectVerifiedMime(Buffer.from('<html>not a glb</html>'), 'model/gltf-binary', 'chair.glb'),
+    null
+  );
+});
+
+test('Product model3d validation, Media usage 409 delete guard, providerMeta privacy & AI capabilities', async () => {
+  const mediaId = '660000000000000000000777';
+  const mediaDocs = [
+    {
+      _id: mediaId,
+      filename: 'chair.glb',
+      url: '/api/media/file/models/chair.glb',
+      mimeType: 'model/gltf-binary',
+      resourceType: 'model3d',
+      provider: 'local',
+      size: 4096,
+      sizeBytes: 4096,
+      extension: 'glb',
+      format: 'glb',
+      status: 'active',
+      version: 1,
+      isDeleted: false,
+      providerMeta: { secretBucketToken: 'internal-only' },
+    },
+  ];
+  const usageRows = [
+    {
+      assetId: mediaId,
+      ownerCollection: 'products',
+      ownerId: '660000000000000000000888',
+      fieldPath: 'model3d.url',
+      role: 'model3d',
+      ownerLabel: 'Chair 3D',
+    },
+  ];
+
+  const harness = createTsHarness({
+    'next/server': makeFakeNextServer(),
+    '@/server/db/mongodb': {
+      getMongoConnection: async () => ({ mock: true }),
+    },
+    '@/server/auth/guard': {
+      requireWorkspacePermission: async () => ({
+        ok: true,
+        user: { id: 'u1', email: 'admin@test.local', displayName: 'Admin', role: 'admin', roleCodes: ['admin'] },
+      }),
+    },
+    '@/server/audit/recordAudit': { recordAuditLog: async () => {} },
+    '@/server/models/MediaAsset': {
+      getMediaAssetModel: () => ({
+        findById: (id) => ({
+          lean: async () => mediaDocs.find((d) => String(d._id) === String(id)) ?? null,
+        }),
+        findByIdAndUpdate: (id, { $set }) => ({
+          lean: async () => {
+            const doc = mediaDocs.find((d) => String(d._id) === String(id));
+            if (!doc) return null;
+            Object.assign(doc, $set);
+            return doc;
+          },
+        }),
+        findByIdAndDelete: (id) => ({
+          lean: async () => {
+            const idx = mediaDocs.findIndex((d) => String(d._id) === String(id));
+            if (idx < 0) return null;
+            const [removed] = mediaDocs.splice(idx, 1);
+            return removed;
+          },
+        }),
+      }),
+      serializeMediaAsset: (doc) => ({
+        id: String(doc._id),
+        filename: doc.filename,
+        url: doc.url,
+        status: doc.status ?? 'active',
+        isDeleted: Boolean(doc.isDeleted),
+      }),
+    },
+    '@/server/models/MediaAssetUsage': {
+      getMediaAssetUsageModel: () => ({
+        find: (q) => ({
+          sort: () => ({
+            lean: async () => usageRows.filter((u) => String(u.assetId) === String(q.assetId)),
+          }),
+          lean: async () => usageRows.filter((u) => String(u.assetId) === String(q.assetId)),
+        }),
+        deleteMany: async () => ({ deletedCount: 0 }),
+        insertMany: async () => [],
+      }),
+      serializeMediaAssetUsage: (doc) => ({
+        assetId: doc.assetId,
+        ownerCollection: doc.ownerCollection,
+        ownerId: doc.ownerId,
+        fieldPath: doc.fieldPath,
+        role: doc.role,
+        ownerLabel: doc.ownerLabel,
+      }),
+    },
+    '@/server/media/storage': {
+      deleteMediaFromStorage: async () => {},
+    },
+    '@/server/providers/runtime': {
+      listProviderConfigsForRuntime: async () => [
+        {
+          providerKey: 'google-ai',
+          category: 'ai',
+          displayName: 'Google AI',
+          enabled: true,
+          status: 'connected',
+          secrets: { apiKey: 'AIza-TOP-SECRET-NEVER-LEAK' },
+          config: { model: 'gemini-2.5-flash' },
+        },
+      ],
+    },
+  });
+
+  const { schemas, mediaModelReal, mediaIdRoute, aiCaps } = harness.withStubs((load) => ({
+    schemas: load('server/validation/schemas.ts'),
+    mediaModelReal: load('server/models/MediaAsset.ts'),
+    mediaIdRoute: load('app/api/media/[id]/route.ts'),
+    aiCaps: load('server/ai/mediaCapabilities.ts'),
+  }));
+
+  // 1. Product without model3d remains valid
+  assert.equal(
+    schemas.createProductSchema.safeParse({ name: { vi: 'Bàn gỗ' }, price: 1000000 }).success,
+    true
+  );
+  // Product with valid model3d passes
+  assert.equal(
+    schemas.createProductSchema.safeParse({
+      name: { vi: 'Ghế 3D' },
+      price: 2000000,
+      model3d: {
+        url: '/api/media/file/models/chair.glb',
+        format: 'glb',
+        posterUrl: '/api/media/file/images/chair.webp',
+      },
+    }).success,
+    true
+  );
+  // Product with model3d missing required posterUrl fails
+  assert.equal(
+    schemas.createProductSchema.safeParse({
+      name: { vi: 'Ghế 3D lỗi' },
+      price: 2000000,
+      model3d: {
+        url: '/api/media/file/models/chair.glb',
+        format: 'glb',
+        posterUrl: '',
+      },
+    }).success,
+    false
+  );
+
+  // 2. serializeMediaAsset omits private providerMeta
+  const serializedMedia = mediaModelReal.serializeMediaAsset(mediaDocs[0]);
+  assert.equal('providerMeta' in serializedMedia, false);
+
+  // 3. DELETE /api/media/[id] returns 409 Conflict when asset is referenced
+  const conflictRes = await mediaIdRoute.DELETE(
+    makeFakeRequest({ method: 'DELETE', headers: { 'x-forwarded-for': '127.0.0.1' } }),
+    { params: Promise.resolve({ id: mediaId }) }
+  );
+  assert.equal(conflictRes.status, 409);
+  assert.equal(conflictRes.body.inUse, true);
+  assert.equal(conflictRes.body.usageCount, 1);
+  assert.equal(conflictRes.body.usages[0].ownerCollection, 'products');
+
+  // 4. DELETE /api/media/[id]?archive=true soft-archives safely even when referenced
+  const archiveReq = makeFakeRequest({ method: 'DELETE', headers: { 'x-forwarded-for': '127.0.0.1' } });
+  archiveReq.url = `http://localhost:3000/api/media/${mediaId}?archive=true`;
+  const archiveRes = await mediaIdRoute.DELETE(archiveReq, {
+    params: Promise.resolve({ id: mediaId }),
+  });
+  assert.equal(archiveRes.status, 200);
+  assert.equal(archiveRes.body.archived, true);
+  assert.equal(mediaDocs[0].status, 'archived');
+  assert.equal(mediaDocs[0].isDeleted, true);
+
+  // 5. AI Media capability registry: model3d_generation is always false & no secret leaked
+  const caps = await aiCaps.getConfiguredMediaAiCapabilities({});
+  assert.equal(caps.capabilities.metadata_text, true);
+  assert.equal(caps.capabilities.model3d_generation, false);
+  assert.equal(JSON.stringify(caps).includes('AIza-TOP-SECRET-NEVER-LEAK'), false);
+});
+
+
 
