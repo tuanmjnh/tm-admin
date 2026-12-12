@@ -94,6 +94,8 @@ export interface OrderLineItem {
   lineTotal: number;
 }
 
+export type OrderType = 'retail' | 'wholesale' | 'project_tender';
+
 export interface OrderItem {
   id: string;
   orderCode: string;
@@ -101,6 +103,13 @@ export interface OrderItem {
   customerPhone: string;
   customerEmail: string;
   channel: 'pos' | 'website' | 'wholesale';
+  orderType?: OrderType;
+  packageCode?: string;
+  investorName?: string;
+  receivingUnit?: string;
+  dueDate?: string;
+  vatRate?: number;
+  linkedPurchaseOrderIds?: string[];
   items: OrderLineItem[];
   subtotal: number;
   discount: number;
@@ -226,6 +235,11 @@ export interface PurchaseOrderItem {
   supplierName: string;
   warehouseId?: string;
   warehouseName?: string;
+  linkedOrderId?: string;
+  linkedOrderCode?: string;
+  packageCode?: string;
+  orderedDate?: string;
+  expectedDeliveryDate?: string;
   items: PurchaseOrderLineItem[];
   total: number;
   status: 'draft' | 'ordered' | 'partial' | 'received' | 'cancelled';
@@ -670,6 +684,137 @@ export interface ShipmentItem {
   trackingLogs: ShipmentTrackingLogItem[];
   createdAt: string;
   updatedAt: string;
+}
+
+export type DeliveryTimeSlot = 'morning' | 'afternoon' | 'evening' | 'all_day';
+
+export type DeliveryTripStatus =
+  | 'planned'
+  | 'dispatched'
+  | 'in_progress'
+  | 'completed'
+  | 'cancelled';
+
+export type DeliveryDispatchStatus =
+  | 'unscheduled'
+  | 'scheduled'
+  | 'in_transit'
+  | 'delivered'
+  | 'rescheduled'
+  | 'accepted'
+  | 'cancelled';
+
+export interface DeliveryDispatchLineItem {
+  productId: string;
+  sku: string;
+  productName: string;
+  spec: string;
+  uom: string;
+  quantity: number;
+  deliveredQuantity: number;
+}
+
+export interface DeliveryDispatchActivityLogItem {
+  timestamp: string;
+  timeLabel: string;
+  status: DeliveryDispatchStatus;
+  actor: string;
+  location: string;
+  description: string;
+}
+
+export interface DeliveryDispatchItem {
+  id: string;
+  dispatchCode: string;
+  orderId: string;
+  orderCode: string;
+  packageCode: string;
+  investorName: string;
+  tripId: string;
+  tripCode: string;
+  stopOrder: number;
+  area: string;
+  destinationName: string;
+  deliveryAddress: string;
+  recipientName: string;
+  recipientPhone: string;
+  installationNote: string;
+  items: DeliveryDispatchLineItem[];
+  totalQuantity: number;
+  totalDelivered: number;
+  scheduledDate: string;
+  timeSlot: DeliveryTimeSlot;
+  deliveredAt: string | null;
+  deliveredAtLabel: string;
+  driverStaffId: string;
+  driverName: string;
+  driverPhone: string;
+  installerNames: string[];
+  vehicleLabel: string;
+  status: DeliveryDispatchStatus;
+  proofImages: string[];
+  note: string;
+  activityLogs: DeliveryDispatchActivityLogItem[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DeliveryTripItem {
+  id: string;
+  tripCode: string;
+  title: string;
+  scheduledDate: string;
+  timeSlot: DeliveryTimeSlot;
+  area: string;
+  driverStaffId: string;
+  driverName: string;
+  driverPhone: string;
+  installerStaffIds: string[];
+  installerNames: string[];
+  vehicleLabel: string;
+  status: DeliveryTripStatus;
+  note: string;
+  stopCount: number;
+  completedStopCount: number;
+  totalUnits: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OrderLineAllocationItem {
+  key: string;
+  productId: string;
+  sku: string;
+  productName: string;
+  orderedQty: number;
+  allocatedQty: number;
+  deliveredQty: number;
+  remainingQty: number;
+}
+
+export interface OrderFulfillmentTotals {
+  totalOrderedQty: number;
+  totalPurchasedQty: number;
+  totalReceivedQty: number;
+  totalAllocatedQty: number;
+  totalDeliveredQty: number;
+  procurementPct: number;
+  dispatchPct: number;
+  deliveryPct: number;
+  estimatedCost: number;
+  estimatedGrossMargin: number;
+  stopCount: number;
+  completedStopCount: number;
+  poCount: number;
+}
+
+export interface OrderFulfillmentReport {
+  connected: boolean;
+  order: OrderItem;
+  allocation: OrderLineAllocationItem[];
+  dispatches: DeliveryDispatchItem[];
+  purchaseOrders: PurchaseOrderItem[];
+  totals: OrderFulfillmentTotals;
 }
 
 export interface DashboardAnalyticsSeriesPoint {

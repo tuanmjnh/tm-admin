@@ -3,6 +3,7 @@
 import { apiFetch } from '@/lib/apiClient';
 import React, { useCallback, useMemo, useState } from 'react';
 import {
+  Briefcase,
   CheckCircle2,
   ChevronDown,
   CreditCard,
@@ -34,7 +35,14 @@ import { ConfirmModal, ResponsiveModal } from '@/components/tm-ui/ResponsiveModa
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import { useServerPaginatedResource } from '../useServerPaginatedResource';
-import { formatVnd, type OrderItem, type ProductItem } from '../types';
+import {
+  formatVnd,
+  type OrderItem,
+  type OrderType,
+  type ProductItem,
+  type SupplierItem,
+} from '../types';
+import { OrderFulfillmentPanel } from './OrderFulfillmentPanel';
 import { Button } from '@/components/ui/button';
 import { AppSelect } from '@/components/ui/select';
 import { AppInput } from '@/components/ui/input';
@@ -44,6 +52,8 @@ interface OrdersViewProps {
   setOrders: React.Dispatch<React.SetStateAction<OrderItem[]>>;
   products: ProductItem[];
   setProducts: React.Dispatch<React.SetStateAction<ProductItem[]>>;
+  suppliers?: SupplierItem[];
+  onOpenShipping?: () => void;
   dbConnected: boolean;
   showToast: (msg: string) => void;
 }
@@ -53,12 +63,15 @@ export function OrdersView({
   setOrders: setParentOrders,
   products,
   setProducts,
+  suppliers = [],
+  onOpenShipping,
   dbConnected,
   showToast,
 }: OrdersViewProps) {
   const { locale, t, defaultContentLocale } = useI18n();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | OrderItem['status']>('all');
+  const [orderTypeFilter, setOrderTypeFilter] = useState<'all' | OrderType>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [detailOrder, setDetailOrder] = useState<OrderItem | null>(null);
   const [printTarget, setPrintTarget] = useState<OrderItem | null>(null);
@@ -78,6 +91,12 @@ export function OrdersView({
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [channel, setChannel] = useState<OrderItem['channel']>('pos');
+  const [orderType, setOrderType] = useState<OrderType>('retail');
+  const [packageCode, setPackageCode] = useState('');
+  const [investorName, setInvestorName] = useState('');
+  const [receivingUnit, setReceivingUnit] = useState('');
+  const [dueDate, setDueDate] = useState('');
+  const [vatRate, setVatRate] = useState<number>(0);
   const [discount, setDiscount] = useState<number>(0);
   const [note, setNote] = useState('');
   const [draftLines, setDraftLines] = useState<
@@ -105,11 +124,23 @@ export function OrdersView({
     wholesale: t('orderChannelWholesale'),
   };
 
+  const orderTypeLabel: Record<OrderType, string> = {
+    retail: t('orderTypeRetail'),
+    wholesale: t('orderTypeWholesale'),
+    project_tender: t('orderTypeProjectTender'),
+  };
+
   const openCreateModal = () => {
     const firstAvailable = products.find((p) => p.stock > 0) ?? products[0];
     setCustomerName('');
     setCustomerPhone('');
     setChannel('pos');
+    setOrderType('retail');
+    setPackageCode('');
+    setInvestorName('');
+    setReceivingUnit('');
+    setDueDate('');
+    setVatRate(0);
     setDiscount(0);
     setNote('');
     setDraftLines(firstAvailable ? [{ productId: firstAvailable.id, quantity: 1 }] : []);
@@ -191,7 +222,11 @@ export function OrdersView({
   }, [draftLines, products, locale, defaultContentLocale]);
 
   const draftSubtotal = resolvedLines.reduce((s, l) => s + l.lineTotal, 0);
-  const draftTotal = Math.max(0, draftSubtotal - Math.min(discount, draftSubtotal));
+  const draftTaxableBase = Math.max(0, draftSubtotal - Math.min(discount, draftSubtotal));
+  const safeVatRate = Math.max(0, Math.min(100, Number(vatRate) || 0));
+  const draftVatAmount =
+    safeVatRate > 0 ? Math.round((draftTaxableBase * safeVatRate) / 100) : 0;
+  const draftTotal = draftTaxableBase + draftVatAmount;
 
   const handleCreateOrder = async () => {
     if (!customerName.trim() || resolvedLines.length === 0) return;
@@ -205,10 +240,17 @@ export function OrdersView({
       }
     }
 
+    const isProject = orderType === 'project_tender';
     const payload = {
       customerName: customerName.trim(),
       customerPhone: customerPhone.trim(),
-      channel,
+      channel: isProject && channel === 'pos' ? ('wholesale' as const) : channel,
+      orderType,
+      packageCode: packageCode.trim(),
+      investorName: investorName.trim(),
+      receivingUnit: receivingUnit.trim(),
+      dueDate: dueDate.trim(),
+      vatRate: safeVatRate,
       items: resolvedLines.map((l) => ({
         productId: l.productId,
         sku: l.sku,
@@ -217,8 +259,8 @@ export function OrdersView({
         unitPrice: l.unitPrice,
       })),
       discount: Math.max(0, Math.round(discount)),
-      paymentStatus: channel === 'pos' ? ('paid' as const) : ('unpaid' as const),
-      status: channel === 'pos' ? ('completed' as const) : ('pending' as const),
+      paymentStatus: !isProject && channel === 'pos' ? ('paid' as const) : ('unpaid' as const),
+      status: !isProject && channel === 'pos' ? ('completed' as const) : ('pending' as const),
       note: note.trim(),
     };
 
@@ -276,6 +318,13 @@ export function OrdersView({
       customerPhone: payload.customerPhone,
       customerEmail: '',
       channel: payload.channel,
+      orderType: payload.orderType,
+      packageCode: payload.packageCode,
+      investorName: payload.investorName,
+      receivingUnit: payload.receivingUnit,
+      dueDate: payload.dueDate,
+      vatRate: payload.vatRate,
+      linkedPurchaseOrderIds: [],
       items: resolvedLines,
       subtotal: draftSubtotal,
       discount: payload.discount,
@@ -304,7 +353,10 @@ export function OrdersView({
     setCreateOpen(false);
   };
 
-  const orderFilters = useMemo(() => ({ status: statusFilter }), [statusFilter]);
+  const orderFilters = useMemo(
+    () => ({ status: statusFilter, orderType: orderTypeFilter }),
+    [statusFilter, orderTypeFilter]
+  );
   const paginatedOrders = useServerPaginatedResource<OrderItem>({
     endpoint: '/api/orders',
     enabled: dbConnected,
@@ -328,14 +380,18 @@ export function OrdersView({
     const q = search.trim().toLowerCase();
     return orders.filter((o) => {
       if (statusFilter !== 'all' && o.status !== statusFilter) return false;
+      if (orderTypeFilter !== 'all' && (o.orderType ?? 'retail') !== orderTypeFilter) return false;
       if (!q) return true;
       return (
         o.orderCode.toLowerCase().includes(q) ||
         o.customerName.toLowerCase().includes(q) ||
-        o.customerPhone.toLowerCase().includes(q)
+        o.customerPhone.toLowerCase().includes(q) ||
+        (o.packageCode ?? '').toLowerCase().includes(q) ||
+        (o.investorName ?? '').toLowerCase().includes(q) ||
+        (o.receivingUnit ?? '').toLowerCase().includes(q)
       );
     });
-  }, [dbConnected, paginatedOrders.items, orders, search, statusFilter]);
+  }, [dbConnected, paginatedOrders.items, orders, search, statusFilter, orderTypeFilter]);
 
   const pageActions: PageAction[] = useMemo(
     () => [
@@ -391,6 +447,25 @@ export function OrdersView({
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [locale, products, filtered]
+  );
+
+  const orderTypeFilterActions: PageAction[] = useMemo(
+    () => [
+      { id: 'all', label: t('orderTypeFilterAll'), onSelect: () => setOrderTypeFilter('all') },
+      { id: 'retail', label: t('orderTypeRetail'), onSelect: () => setOrderTypeFilter('retail') },
+      {
+        id: 'wholesale',
+        label: t('orderTypeWholesale'),
+        onSelect: () => setOrderTypeFilter('wholesale'),
+      },
+      {
+        id: 'project_tender',
+        label: t('orderTypeProjectTender'),
+        onSelect: () => setOrderTypeFilter('project_tender'),
+      },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [locale]
   );
 
   const filterActions: PageAction[] = useMemo(
@@ -488,14 +563,23 @@ export function OrdersView({
     {
       key: 'orderCode',
       label: t('colOrderCode'),
-      widthClass: 'w-36',
+      widthClass: 'w-44',
       render: (item) => (
         <div>
-          <div className="font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">
-            {item.orderCode}
+          <div className="flex items-center gap-1.5">
+            <span className="font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">
+              {item.orderCode}
+            </span>
+            {item.orderType === 'project_tender' && (
+              <span className="inline-flex items-center gap-0.5 rounded bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-medium text-indigo-600 dark:text-indigo-300">
+                <Briefcase className="h-2.5 w-2.5" />
+                <span>{item.packageCode || t('orderTypeProjectTender')}</span>
+              </span>
+            )}
           </div>
           <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
             {item.createdAt}
+            {item.dueDate ? ` · ${t('orderFieldDueDate')}: ${item.dueDate}` : ''}
           </div>
         </div>
       ),
@@ -508,9 +592,11 @@ export function OrdersView({
           <div className="truncate font-medium text-slate-900 dark:text-slate-100">
             {item.customerName}
           </div>
-          {item.customerPhone && (
-            <div className="mt-0.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
-              {item.customerPhone}
+          {(item.investorName || item.customerPhone) && (
+            <div className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
+              {item.investorName ? item.investorName : null}
+              {item.investorName && item.customerPhone ? ' · ' : ''}
+              {item.customerPhone ? <span className="font-mono">{item.customerPhone}</span> : null}
             </div>
           )}
         </div>
@@ -561,6 +647,8 @@ export function OrdersView({
 
   const activeFilterLabel =
     statusFilter === 'all' ? t('filterAll') : statusMeta[statusFilter].text;
+  const activeTypeFilterLabel =
+    orderTypeFilter === 'all' ? t('orderTypeFilterAll') : orderTypeLabel[orderTypeFilter];
 
   const handleExecuteBulkOrders = async () => {
     if (selectedIds.length === 0 || !bulkOrderAction || bulkRunning) return;
@@ -697,25 +785,46 @@ export function OrdersView({
       onViewModeChange={setViewMode}
       allowKanban
       filters={
-        <DropdownMenu
-          actions={filterActions}
-          align="left"
-          sheetTitle={t('colStatus')}
-          widthClass="w-44"
-          trigger={({ toggle }) => (
-            <button
-              type="button"
-              onClick={toggle}
-              className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-200/90 bg-white/85 px-3 text-xs font-normal text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 sm:h-8 whitespace-nowrap shrink-0"
-            >
-              <Filter className="h-3.5 w-3.5 text-slate-400" />
-              <span>
-                {t('colStatus')}: {activeFilterLabel}
-              </span>
-              <ChevronDown className="h-3 w-3 opacity-60" />
-            </button>
-          )}
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <DropdownMenu
+            actions={orderTypeFilterActions}
+            align="left"
+            sheetTitle={t('orderTypeLabel')}
+            widthClass="w-48"
+            trigger={({ toggle }) => (
+              <button
+                type="button"
+                onClick={toggle}
+                className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-200/90 bg-white/85 px-3 text-xs font-normal text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 sm:h-8 whitespace-nowrap shrink-0"
+              >
+                <Briefcase className="h-3.5 w-3.5 text-slate-400" />
+                <span>
+                  {t('orderTypeLabel')}: {activeTypeFilterLabel}
+                </span>
+                <ChevronDown className="h-3 w-3 opacity-60" />
+              </button>
+            )}
+          />
+          <DropdownMenu
+            actions={filterActions}
+            align="left"
+            sheetTitle={t('colStatus')}
+            widthClass="w-44"
+            trigger={({ toggle }) => (
+              <button
+                type="button"
+                onClick={toggle}
+                className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-200/90 bg-white/85 px-3 text-xs font-normal text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 sm:h-8 whitespace-nowrap shrink-0"
+              >
+                <Filter className="h-3.5 w-3.5 text-slate-400" />
+                <span>
+                  {t('colStatus')}: {activeFilterLabel}
+                </span>
+                <ChevronDown className="h-3 w-3 opacity-60" />
+              </button>
+            )}
+          />
+        </div>
       }
       footerLeft={
         <span className="font-mono tabular-nums">
@@ -737,27 +846,38 @@ export function OrdersView({
     >
       <SavedViewsBar
         storageKey="orders"
-        currentState={{ search, statusFilter, viewMode }}
+        currentState={{ search, statusFilter, orderTypeFilter, viewMode }}
         builtinPresets={[
           {
             id: 'default',
             label: t('savedViewAllDefault'),
-            state: { search: '', statusFilter: 'all', viewMode: 'list' },
+            state: { search: '', statusFilter: 'all', orderTypeFilter: 'all', viewMode: 'list' },
+          },
+          {
+            id: 'project-tenders',
+            label: t('orderTenderSavedPreset'),
+            state: {
+              search: '',
+              statusFilter: 'all',
+              orderTypeFilter: 'project_tender',
+              viewMode: 'list',
+            },
           },
           {
             id: 'kanban-all',
             label: t('viewKanban'),
-            state: { search: '', statusFilter: 'all', viewMode: 'kanban' },
+            state: { search: '', statusFilter: 'all', orderTypeFilter: 'all', viewMode: 'kanban' },
           },
           {
             id: 'pending-only',
             label: t('orderStatusPending'),
-            state: { search: '', statusFilter: 'pending', viewMode: 'list' },
+            state: { search: '', statusFilter: 'pending', orderTypeFilter: 'all', viewMode: 'list' },
           },
         ]}
         onApplyView={(next) => {
           setSearch(next.search);
           setStatusFilter(next.statusFilter as 'all' | OrderItem['status']);
+          setOrderTypeFilter((next.orderTypeFilter ?? 'all') as 'all' | OrderType);
           setViewMode(next.viewMode);
         }}
         onToast={showToast}
@@ -859,14 +979,22 @@ export function OrdersView({
                   onClick={() => setDetailOrder(item)}
                   className="min-w-0 flex-1 text-left"
                 >
-                  <div className="font-mono text-xs font-semibold text-indigo-600 dark:text-indigo-400">
-                    {item.orderCode}
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono text-xs font-semibold text-indigo-600 dark:text-indigo-400">
+                      {item.orderCode}
+                    </span>
+                    {item.orderType === 'project_tender' && (
+                      <span className="rounded bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-medium text-indigo-600 dark:text-indigo-300">
+                        {item.packageCode || t('orderTypeProjectTender')}
+                      </span>
+                    )}
                   </div>
                   <h3 className="mt-0.5 truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
                     {item.customerName}
                   </h3>
-                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
                     {channelLabel[item.channel]} · {item.createdAt}
+                    {item.dueDate ? ` · ${item.dueDate}` : ''}
                   </p>
                 </button>
                 <div className="shrink-0">{actionsMenu}</div>
@@ -895,7 +1023,7 @@ export function OrdersView({
             ? `${detailOrder.customerName} · ${channelLabel[detailOrder.channel]} · ${detailOrder.createdAt}`
             : undefined
         }
-        size="md"
+        size="lg"
         footer={
           detailOrder && (
             <>
@@ -1028,6 +1156,23 @@ export function OrdersView({
                   </span>
                 </div>
               )}
+              {(detailOrder.vatRate ?? 0) > 0 && (
+                <div className="flex justify-between text-slate-500 dark:text-slate-400">
+                  <span>
+                    {t('orderVatAmountLabel')} ({detailOrder.vatRate}%)
+                  </span>
+                  <span className="font-mono tabular-nums">
+                    {formatVnd(
+                      Math.max(
+                        0,
+                        detailOrder.total -
+                          Math.max(0, detailOrder.subtotal - detailOrder.discount)
+                      ),
+                      locale
+                    )}
+                  </span>
+                </div>
+              )}
               <div className="flex justify-between border-t border-slate-200/70 pt-2 text-sm font-semibold text-slate-900 dark:border-white/[0.06] dark:text-white">
                 <span>{t('colTotal')}</span>
                 <span className="font-mono tabular-nums">
@@ -1044,6 +1189,25 @@ export function OrdersView({
                 {detailOrder.note}
               </p>
             )}
+
+            <OrderFulfillmentPanel
+              order={detailOrder}
+              dbConnected={dbConnected}
+              suppliers={suppliers}
+              onOrderUpdated={(updated) => {
+                setDetailOrder(updated);
+                setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
+              }}
+              onOpenShipping={
+                onOpenShipping
+                  ? () => {
+                      setDetailOrder(null);
+                      onOpenShipping();
+                    }
+                  : undefined
+              }
+              showToast={showToast}
+            />
           </div>
         )}
       </ResponsiveSlideover>
@@ -1076,7 +1240,7 @@ export function OrdersView({
         }
       >
         <div className="space-y-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <label className="block">
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldCustomerName')}
@@ -1101,6 +1265,26 @@ export function OrdersView({
             </label>
             <label className="block">
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {t('orderTypeLabel')}
+              </span>
+              <AppSelect
+                value={orderType}
+                onChange={(e) => {
+                  const nextType = e.target.value as OrderType;
+                  setOrderType(nextType);
+                  if (nextType === 'project_tender' && channel === 'pos') {
+                    setChannel('wholesale');
+                  }
+                }}
+                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+              >
+                <option value="retail">{t('orderTypeRetail')}</option>
+                <option value="wholesale">{t('orderTypeWholesale')}</option>
+                <option value="project_tender">{t('orderTypeProjectTender')}</option>
+              </AppSelect>
+            </label>
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldChannel')}
               </span>
               <AppSelect
@@ -1114,6 +1298,64 @@ export function OrdersView({
               </AppSelect>
             </label>
           </div>
+
+          {orderType === 'project_tender' && (
+            <div className="space-y-3 rounded-xl border border-indigo-500/25 bg-indigo-500/[0.04] p-3.5 dark:bg-indigo-500/[0.08]">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-indigo-700 dark:text-indigo-300">
+                <Briefcase className="h-3.5 w-3.5" />
+                <span>{t('orderTenderSectionTitle')}</span>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="block">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    {t('orderFieldPackageCode')}
+                  </span>
+                  <AppInput
+                    type="text"
+                    value={packageCode}
+                    onChange={(e) => setPackageCode(e.target.value)}
+                    placeholder={t('orderFieldPackageCodePlaceholder')}
+                    className="mt-1 h-9 font-mono text-xs"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    {t('orderFieldDueDate')}
+                  </span>
+                  <AppInput
+                    type="date"
+                    value={dueDate}
+                    onChange={(e) => setDueDate(e.target.value)}
+                    className="mt-1 h-9 font-mono text-xs"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    {t('orderFieldInvestor')}
+                  </span>
+                  <AppInput
+                    type="text"
+                    value={investorName}
+                    onChange={(e) => setInvestorName(e.target.value)}
+                    placeholder={t('orderFieldInvestorPlaceholder')}
+                    className="mt-1 h-9 text-xs"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    {t('orderFieldReceivingUnit')}
+                  </span>
+                  <AppInput
+                    type="text"
+                    value={receivingUnit}
+                    onChange={(e) => setReceivingUnit(e.target.value)}
+                    placeholder={t('orderFieldReceivingUnitPlaceholder')}
+                    className="mt-1 h-9 text-xs"
+                  />
+                </label>
+              </div>
+            </div>
+          )}
 
           <div className="space-y-2">
             <div className="flex items-center justify-between">
@@ -1178,7 +1420,7 @@ export function OrdersView({
             ))}
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <label className="block">
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('fieldDiscount')}
@@ -1188,6 +1430,20 @@ export function OrdersView({
                 min={0}
                 value={discount}
                 onChange={(e) => setDiscount(Number(e.target.value) || 0)}
+                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-sm tabular-nums text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+              />
+            </label>
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {t('orderFieldVatRate')}
+              </span>
+              <AppInput
+                type="number"
+                min={0}
+                max={100}
+                step="0.5"
+                value={vatRate}
+                onChange={(e) => setVatRate(Number(e.target.value) || 0)}
                 className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-sm tabular-nums text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
               />
             </label>
@@ -1204,13 +1460,23 @@ export function OrdersView({
             </label>
           </div>
 
-          <div className="flex items-center justify-between rounded-xl border border-slate-200/80 bg-slate-50/70 px-4 py-3 dark:border-white/10 dark:bg-white/[0.025]">
-            <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
-              {t('colTotal')}
-            </span>
-            <span className="font-mono text-base font-semibold tabular-nums text-slate-900 dark:text-white">
-              {formatVnd(draftTotal, locale)}
-            </span>
+          <div className="space-y-1 rounded-xl border border-slate-200/80 bg-slate-50/70 px-4 py-3 dark:border-white/10 dark:bg-white/[0.025]">
+            {draftVatAmount > 0 && (
+              <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                <span>
+                  {t('orderVatAmountLabel')} ({safeVatRate}%)
+                </span>
+                <span className="font-mono tabular-nums">{formatVnd(draftVatAmount, locale)}</span>
+              </div>
+            )}
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                {t('colTotal')}
+              </span>
+              <span className="font-mono text-base font-semibold tabular-nums text-slate-900 dark:text-white">
+                {formatVnd(draftTotal, locale)}
+              </span>
+            </div>
           </div>
         </div>
       </ResponsiveModal>

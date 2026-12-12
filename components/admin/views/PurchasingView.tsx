@@ -31,6 +31,7 @@ import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import {
   formatVnd,
+  type OrderItem,
   type ProductItem,
   type PurchaseOrderItem,
   type SupplierItem,
@@ -48,6 +49,7 @@ interface PurchasingViewProps {
   products: ProductItem[];
   setProducts: React.Dispatch<React.SetStateAction<ProductItem[]>>;
   warehouses?: WarehouseItem[];
+  orders?: OrderItem[];
   dbConnected: boolean;
   showToast: (msg: string) => void;
 }
@@ -60,6 +62,7 @@ export function PurchasingView({
   products,
   setProducts,
   warehouses = [],
+  orders = [],
   dbConnected,
   showToast,
 }: PurchasingViewProps) {
@@ -91,6 +94,10 @@ export function PurchasingView({
   const [createPOOpen, setCreatePOOpen] = useState(false);
   const [poSupplierId, setPoSupplierId] = useState('');
   const [poWarehouseId, setPoWarehouseId] = useState('');
+  const [poLinkedOrderId, setPoLinkedOrderId] = useState('');
+  const [poPackageCode, setPoPackageCode] = useState('');
+  const [poOrderedDate, setPoOrderedDate] = useState('');
+  const [poExpectedDeliveryDate, setPoExpectedDeliveryDate] = useState('');
   const [poNote, setPoNote] = useState('');
   const [poLines, setPoLines] = useState<
     Array<{ productId: string; quantity: number; unitCost: number }>
@@ -141,6 +148,10 @@ export function PurchasingView({
     const defaultWh = warehouses.find((w) => w.isDefault) ?? warehouses[0];
     setPoSupplierId(suppliers[0]?.id ?? '');
     setPoWarehouseId(defaultWh?.id ?? '');
+    setPoLinkedOrderId('');
+    setPoPackageCode('');
+    setPoOrderedDate(new Date().toISOString().slice(0, 10));
+    setPoExpectedDeliveryDate('');
     setPoNote('');
     setPoLines(
       firstProd
@@ -296,11 +307,17 @@ export function PurchasingView({
     if (!matchedSup || resolvedPoLines.length === 0) return;
 
     const selectedWh = warehouses.find((w) => w.id === poWarehouseId);
+    const linkedOrder = orders.find((o) => o.id === poLinkedOrderId);
     const payload = {
       supplierId: matchedSup.id,
       supplierName: matchedSup.name,
       warehouseId: selectedWh?.id ?? '',
       warehouseName: selectedWh?.name ?? '',
+      linkedOrderId: linkedOrder?.id ?? '',
+      linkedOrderCode: linkedOrder?.orderCode ?? '',
+      packageCode: poPackageCode.trim() || linkedOrder?.packageCode || '',
+      orderedDate: poOrderedDate.trim(),
+      expectedDeliveryDate: poExpectedDeliveryDate.trim(),
       items: resolvedPoLines.map((l) => ({
         productId: l.productId,
         sku: l.sku,
@@ -338,6 +355,11 @@ export function PurchasingView({
       poCode: `PN-2611-${String(Math.floor(1000 + Math.random() * 9000))}`,
       supplierId: matchedSup.id,
       supplierName: matchedSup.name,
+      linkedOrderId: payload.linkedOrderId,
+      linkedOrderCode: payload.linkedOrderCode,
+      packageCode: payload.packageCode,
+      orderedDate: payload.orderedDate,
+      expectedDeliveryDate: payload.expectedDeliveryDate,
       items: resolvedPoLines,
       total: draftPoTotal,
       status: 'ordered',
@@ -498,7 +520,10 @@ export function PurchasingView({
     if (!q) return purchaseOrders;
     return purchaseOrders.filter(
       (po) =>
-        po.poCode.toLowerCase().includes(q) || po.supplierName.toLowerCase().includes(q)
+        po.poCode.toLowerCase().includes(q) ||
+        po.supplierName.toLowerCase().includes(q) ||
+        (po.linkedOrderCode ?? '').toLowerCase().includes(q) ||
+        (po.packageCode ?? '').toLowerCase().includes(q)
     );
   }, [dbConnected, subTab, paginatedPOs.items, purchaseOrders, search]);
 
@@ -642,9 +667,32 @@ export function PurchasingView({
           </div>
           <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
             {item.items.length} {t('colProduct').toLowerCase()}
+            {item.expectedDeliveryDate ? ` · ETA ${item.expectedDeliveryDate}` : ''}
           </div>
         </div>
       ),
+    },
+    {
+      key: 'linkedOrder',
+      label: t('poColLinkedOrder'),
+      widthClass: 'w-40',
+      render: (item) =>
+        item.linkedOrderCode || item.packageCode ? (
+          <div className="min-w-0">
+            {item.linkedOrderCode && (
+              <div className="font-mono text-xs font-medium text-indigo-600 dark:text-indigo-400">
+                {item.linkedOrderCode}
+              </div>
+            )}
+            {item.packageCode && (
+              <div className="truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                {item.packageCode}
+              </div>
+            )}
+          </div>
+        ) : (
+          <span className="text-xs text-slate-400">—</span>
+        ),
     },
     {
       key: 'status',
@@ -854,14 +902,22 @@ export function PurchasingView({
                   onClick={() => setDetailPO(item)}
                   className="min-w-0 flex-1 text-left"
                 >
-                  <div className="font-mono text-xs font-semibold text-indigo-600 dark:text-indigo-400">
-                    {item.poCode}
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono text-xs font-semibold text-indigo-600 dark:text-indigo-400">
+                      {item.poCode}
+                    </span>
+                    {item.linkedOrderCode && (
+                      <span className="rounded bg-indigo-500/10 px-1.5 py-0.5 font-mono text-[10px] text-indigo-600 dark:text-indigo-300">
+                        {item.linkedOrderCode}
+                      </span>
+                    )}
                   </div>
                   <h3 className="mt-0.5 truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
                     {item.supplierName}
                   </h3>
-                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
                     {item.createdAt}
+                    {item.packageCode ? ` · ${item.packageCode}` : ''}
                   </p>
                 </button>
                 <div className="shrink-0">{actionsMenu}</div>
@@ -988,12 +1044,51 @@ export function PurchasingView({
       >
         {detailPO && (
           <div className="space-y-4">
-            {detailPO.warehouseName && (
-              <div className="flex items-center justify-between rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] px-3.5 py-2 text-xs">
-                <span className="text-slate-500 dark:text-slate-400">{t('poFieldWarehouse')}</span>
-                <span className="font-medium text-slate-900 dark:text-slate-100">
-                  {detailPO.warehouseName}
-                </span>
+            {(detailPO.warehouseName ||
+              detailPO.linkedOrderCode ||
+              detailPO.packageCode ||
+              detailPO.expectedDeliveryDate) && (
+              <div className="grid grid-cols-1 gap-2 rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] px-3.5 py-2.5 text-xs sm:grid-cols-2">
+                {detailPO.warehouseName && (
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400">
+                      {t('poFieldWarehouse')}:{' '}
+                    </span>
+                    <span className="font-medium text-slate-900 dark:text-slate-100">
+                      {detailPO.warehouseName}
+                    </span>
+                  </div>
+                )}
+                {detailPO.linkedOrderCode && (
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400">
+                      {t('poColLinkedOrder')}:{' '}
+                    </span>
+                    <span className="font-mono font-medium text-indigo-600 dark:text-indigo-400">
+                      {detailPO.linkedOrderCode}
+                    </span>
+                  </div>
+                )}
+                {detailPO.packageCode && (
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400">
+                      {t('poFieldPackageCode')}:{' '}
+                    </span>
+                    <span className="font-mono font-medium text-slate-900 dark:text-slate-100">
+                      {detailPO.packageCode}
+                    </span>
+                  </div>
+                )}
+                {detailPO.expectedDeliveryDate && (
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400">
+                      {t('poFieldExpectedDelivery')}:{' '}
+                    </span>
+                    <span className="font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                      {detailPO.expectedDeliveryDate}
+                    </span>
+                  </div>
+                )}
               </div>
             )}
 
@@ -1121,6 +1216,87 @@ export function PurchasingView({
                 value={poNote}
                 onChange={(e) => setPoNote(e.target.value)}
                 className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+              />
+            </label>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 rounded-xl border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] p-3 sm:grid-cols-2 lg:grid-cols-4">
+            <label className="block sm:col-span-2">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {t('poFieldLinkedOrder')}
+              </span>
+              <div className="mt-1 flex items-center gap-1.5">
+                <AppSelect
+                  value={poLinkedOrderId}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setPoLinkedOrderId(nextId);
+                    const found = orders.find((o) => o.id === nextId);
+                    if (found?.packageCode) setPoPackageCode(found.packageCode);
+                  }}
+                  className="h-9 flex-1 text-xs"
+                >
+                  <option value="">{t('poNoLinkedOrder')}</option>
+                  {orders
+                    .filter((o) => o.status !== 'cancelled')
+                    .map((o) => (
+                      <option key={o.id} value={o.id}>
+                        {o.orderCode}
+                        {o.packageCode ? ` [${o.packageCode}]` : ''} · {o.customerName}
+                      </option>
+                    ))}
+                </AppSelect>
+                {poLinkedOrderId && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      const found = orders.find((o) => o.id === poLinkedOrderId);
+                      if (!found || found.items.length === 0) return;
+                      const mapped = found.items
+                        .filter((l) => products.some((p) => p.id === l.productId))
+                        .map((l) => {
+                          const prod = products.find((p) => p.id === l.productId);
+                          return {
+                            productId: l.productId,
+                            quantity: Math.max(1, l.quantity),
+                            unitCost:
+                              prod?.costPrice && prod.costPrice > 0
+                                ? prod.costPrice
+                                : Math.round(l.unitPrice * 0.7),
+                          };
+                        });
+                      if (mapped.length > 0) setPoLines(mapped);
+                    }}
+                    className="h-9 shrink-0 rounded-md px-2.5 text-xs font-normal"
+                  >
+                    {t('poFillFromOrderBtn')}
+                  </Button>
+                )}
+              </div>
+            </label>
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {t('poFieldPackageCode')}
+              </span>
+              <AppInput
+                type="text"
+                value={poPackageCode}
+                onChange={(e) => setPoPackageCode(e.target.value)}
+                placeholder={t('orderFieldPackageCodePlaceholder')}
+                className="mt-1 h-9 font-mono text-xs"
+              />
+            </label>
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {t('poFieldExpectedDelivery')}
+              </span>
+              <AppInput
+                type="date"
+                value={poExpectedDeliveryDate}
+                onChange={(e) => setPoExpectedDeliveryDate(e.target.value)}
+                className="mt-1 h-9 font-mono text-xs"
               />
             </label>
           </div>

@@ -396,11 +396,27 @@ export const orderItemInputSchema = z.object({
   unitPrice: z.number().int().min(0).max(9_999_999_999),
 });
 
+export const orderTypeSchema = z.enum(['retail', 'wholesale', 'project_tender']);
+
+const optionalIsoDateSchema = z
+  .string()
+  .trim()
+  .refine((v) => v === '' || /^\d{4}-\d{2}-\d{2}$/.test(v), {
+    message: 'Invalid date format (expected YYYY-MM-DD)',
+  });
+
 export const createOrderSchema = z.object({
   customerName: z.string().trim().min(1).max(180),
   customerPhone: z.string().trim().max(40).optional().default(''),
   customerEmail: z.string().trim().max(180).optional().default(''),
   channel: orderChannelSchema.default('pos'),
+  orderType: orderTypeSchema.optional().default('retail'),
+  packageCode: z.string().trim().max(80).optional().default(''),
+  investorName: z.string().trim().max(180).optional().default(''),
+  receivingUnit: z.string().trim().max(200).optional().default(''),
+  dueDate: optionalIsoDateSchema.optional().default(''),
+  vatRate: z.number().min(0).max(100).optional().default(0),
+  linkedPurchaseOrderIds: z.array(z.string().trim().min(1).max(64)).max(50).optional().default([]),
   items: z.array(orderItemInputSchema).min(1).max(100),
   discount: z.number().int().min(0).max(9_999_999_999).optional().default(0),
   paymentStatus: orderPaymentStatusSchema.optional().default('unpaid'),
@@ -411,6 +427,13 @@ export const createOrderSchema = z.object({
 export const updateOrderSchema = z.object({
   status: orderStatusSchema.optional(),
   paymentStatus: orderPaymentStatusSchema.optional(),
+  orderType: orderTypeSchema.optional(),
+  packageCode: z.string().trim().max(80).optional(),
+  investorName: z.string().trim().max(180).optional(),
+  receivingUnit: z.string().trim().max(200).optional(),
+  dueDate: optionalIsoDateSchema.optional(),
+  vatRate: z.number().min(0).max(100).optional(),
+  linkedPurchaseOrderIds: z.array(z.string().trim().min(1).max(64)).max(50).optional(),
   note: z.string().trim().max(1000).optional(),
 });
 
@@ -592,6 +615,11 @@ export const createPurchaseOrderSchema = z.object({
   supplierName: z.string().trim().min(1).max(180),
   warehouseId: z.string().trim().max(64).optional().default(''),
   warehouseName: z.string().trim().max(160).optional().default(''),
+  linkedOrderId: z.string().trim().max(64).optional().default(''),
+  linkedOrderCode: z.string().trim().max(40).optional().default(''),
+  packageCode: z.string().trim().max(80).optional().default(''),
+  orderedDate: optionalIsoDateSchema.optional().default(''),
+  expectedDeliveryDate: optionalIsoDateSchema.optional().default(''),
   items: z.array(purchaseOrderItemInputSchema).min(1).max(100),
   status: z.enum(['draft', 'ordered', 'received', 'cancelled']).optional().default('ordered'),
   note: z.string().trim().max(1000).optional().default(''),
@@ -601,6 +629,11 @@ export const updatePurchaseOrderSchema = z.object({
   status: purchaseOrderStatusSchema.optional(),
   warehouseId: z.string().trim().max(64).optional(),
   warehouseName: z.string().trim().max(160).optional(),
+  linkedOrderId: z.string().trim().max(64).optional(),
+  linkedOrderCode: z.string().trim().max(40).optional(),
+  packageCode: z.string().trim().max(80).optional(),
+  orderedDate: optionalIsoDateSchema.optional(),
+  expectedDeliveryDate: optionalIsoDateSchema.optional(),
   note: z.string().trim().max(1000).optional(),
 });
 
@@ -1189,3 +1222,134 @@ export const triggerScheduledBackupSchema = z.object({
   force: z.boolean().optional().default(false),
   sync: z.boolean().optional().default(false),
 });
+
+// --- In-House Multi-Stop Delivery Dispatch & Scheduling ---
+
+export const deliveryTimeSlotSchema = z.enum(['morning', 'afternoon', 'evening', 'all_day']);
+
+export const deliveryDispatchStatusSchema = z.enum([
+  'unscheduled',
+  'scheduled',
+  'in_transit',
+  'delivered',
+  'rescheduled',
+  'accepted',
+  'cancelled',
+]);
+
+export const deliveryTripStatusSchema = z.enum([
+  'planned',
+  'dispatched',
+  'in_progress',
+  'completed',
+  'cancelled',
+]);
+
+const isoDateOptionalSchema = z
+  .string()
+  .trim()
+  .max(20)
+  .refine((v) => v === '' || /^\d{4}-\d{2}-\d{2}$/.test(v), 'Date must be YYYY-MM-DD');
+
+export const deliveryDispatchLineSchema = z.object({
+  productId: z.string().trim().max(64).optional().default(''),
+  sku: z.string().trim().max(64).optional().default(''),
+  productName: z.string().trim().min(1).max(240),
+  spec: z.string().trim().max(600).optional().default(''),
+  uom: z.string().trim().max(40).optional().default(''),
+  quantity: z.number().int().min(1).max(1_000_000),
+  deliveredQuantity: z.number().int().min(0).max(1_000_000).optional().default(0),
+});
+
+export const createDeliveryDispatchSchema = z.object({
+  orderId: z.string().trim().max(64).optional().default(''),
+  orderCode: z.string().trim().max(64).optional().default(''),
+  packageCode: z.string().trim().max(120).optional().default(''),
+  investorName: z.string().trim().max(200).optional().default(''),
+  tripId: z.string().trim().max(64).optional().default(''),
+  stopOrder: z.number().int().min(0).max(999).optional().default(0),
+  area: z.string().trim().max(160).optional().default(''),
+  destinationName: z.string().trim().min(1).max(200),
+  deliveryAddress: z.string().trim().max(400).optional().default(''),
+  recipientName: z.string().trim().max(160).optional().default(''),
+  recipientPhone: z.string().trim().max(40).optional().default(''),
+  installationNote: z.string().trim().max(500).optional().default(''),
+  items: z.array(deliveryDispatchLineSchema).min(1).max(100),
+  scheduledDate: isoDateOptionalSchema.optional().default(''),
+  timeSlot: deliveryTimeSlotSchema.optional().default('all_day'),
+  driverStaffId: z.string().trim().max(64).optional().default(''),
+  driverName: z.string().trim().max(160).optional().default(''),
+  driverPhone: z.string().trim().max(40).optional().default(''),
+  installerNames: z.array(z.string().trim().max(120)).max(15).optional().default([]),
+  vehicleLabel: z.string().trim().max(120).optional().default(''),
+  status: deliveryDispatchStatusSchema.optional(),
+  proofImages: z.array(optionalSafeUrlSchema).max(12).optional().default([]),
+  note: z.string().trim().max(1000).optional().default(''),
+});
+
+export const updateDeliveryDispatchSchema = z.object({
+  packageCode: z.string().trim().max(120).optional(),
+  investorName: z.string().trim().max(200).optional(),
+  tripId: z.string().trim().max(64).optional(),
+  stopOrder: z.number().int().min(0).max(999).optional(),
+  area: z.string().trim().max(160).optional(),
+  destinationName: z.string().trim().min(1).max(200).optional(),
+  deliveryAddress: z.string().trim().max(400).optional(),
+  recipientName: z.string().trim().max(160).optional(),
+  recipientPhone: z.string().trim().max(40).optional(),
+  installationNote: z.string().trim().max(500).optional(),
+  items: z.array(deliveryDispatchLineSchema).min(1).max(100).optional(),
+  scheduledDate: isoDateOptionalSchema.optional(),
+  timeSlot: deliveryTimeSlotSchema.optional(),
+  driverStaffId: z.string().trim().max(64).optional(),
+  driverName: z.string().trim().max(160).optional(),
+  driverPhone: z.string().trim().max(40).optional(),
+  installerNames: z.array(z.string().trim().max(120)).max(15).optional(),
+  vehicleLabel: z.string().trim().max(120).optional(),
+  status: deliveryDispatchStatusSchema.optional(),
+  proofImages: z.array(optionalSafeUrlSchema).max(12).optional(),
+  note: z.string().trim().max(1000).optional(),
+  logLocation: z.string().trim().max(200).optional(),
+  logDescription: z.string().trim().max(400).optional(),
+});
+
+export const createDeliveryTripSchema = z.object({
+  title: z.string().trim().min(1).max(200),
+  scheduledDate: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Scheduled date must be YYYY-MM-DD'),
+  timeSlot: deliveryTimeSlotSchema.optional().default('all_day'),
+  area: z.string().trim().max(160).optional().default(''),
+  driverStaffId: z.string().trim().max(64).optional().default(''),
+  driverName: z.string().trim().max(160).optional().default(''),
+  driverPhone: z.string().trim().max(40).optional().default(''),
+  installerStaffIds: z.array(z.string().trim().max(64)).max(15).optional().default([]),
+  installerNames: z.array(z.string().trim().max(120)).max(15).optional().default([]),
+  vehicleLabel: z.string().trim().max(120).optional().default(''),
+  status: deliveryTripStatusSchema.optional().default('planned'),
+  dispatchIds: z.array(z.string().trim().min(1).max(64)).max(100).optional().default([]),
+  note: z.string().trim().max(1000).optional().default(''),
+});
+
+export const updateDeliveryTripSchema = z.object({
+  title: z.string().trim().min(1).max(200).optional(),
+  scheduledDate: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Scheduled date must be YYYY-MM-DD')
+    .optional(),
+  timeSlot: deliveryTimeSlotSchema.optional(),
+  area: z.string().trim().max(160).optional(),
+  driverStaffId: z.string().trim().max(64).optional(),
+  driverName: z.string().trim().max(160).optional(),
+  driverPhone: z.string().trim().max(40).optional(),
+  installerStaffIds: z.array(z.string().trim().max(64)).max(15).optional(),
+  installerNames: z.array(z.string().trim().max(120)).max(15).optional(),
+  vehicleLabel: z.string().trim().max(120).optional(),
+  status: deliveryTripStatusSchema.optional(),
+  dispatchIds: z.array(z.string().trim().min(1).max(64)).max(100).optional(),
+  syncStopsToTrip: z.boolean().optional().default(true),
+  note: z.string().trim().max(1000).optional(),
+});
+

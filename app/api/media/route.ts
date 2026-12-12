@@ -146,7 +146,7 @@ export async function GET(req: NextRequest) {
     const MediaAsset = getMediaAssetModel(conn);
     const activeSummaryFilter = includeArchived
       ? {}
-      : { isDeleted: { $ne: true }, status: { $ne: 'archived' } };
+      : { isDeleted: { $ne: true }, status: { $ne: 'archived' as const } };
     const [docs, filteredTotal, allSummary] = await Promise.all([
       MediaAsset.find(filter)
         .sort(query.sort)

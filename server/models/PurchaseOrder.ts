@@ -20,6 +20,11 @@ export interface PurchaseOrderDoc {
   supplierName: string;
   warehouseId: string;
   warehouseName: string;
+  linkedOrderId?: string;
+  linkedOrderCode?: string;
+  packageCode?: string;
+  orderedDate?: string;
+  expectedDeliveryDate?: string;
   items: PurchaseOrderLine[];
   total: number;
   status: PurchaseOrderStatus;
@@ -52,6 +57,11 @@ const purchaseOrderSchema = new Schema<PurchaseOrderDoc>(
     supplierName: { type: String, required: true, trim: true },
     warehouseId: { type: String, default: '' },
     warehouseName: { type: String, default: '' },
+    linkedOrderId: { type: String, default: '', trim: true },
+    linkedOrderCode: { type: String, default: '', trim: true, uppercase: true },
+    packageCode: { type: String, default: '', trim: true },
+    orderedDate: { type: String, default: '', trim: true },
+    expectedDeliveryDate: { type: String, default: '', trim: true },
     items: { type: [poLineSchema], default: [] },
     total: { type: Number, required: true, min: 0 },
     status: {
@@ -72,6 +82,7 @@ purchaseOrderSchema.index({ status: 1, createdAt: -1 });
 purchaseOrderSchema.index({ isDeleted: 1, createdAt: -1 });
 purchaseOrderSchema.index({ isDeleted: 1, status: 1, createdAt: -1 });
 purchaseOrderSchema.index({ supplierId: 1, createdAt: -1 });
+purchaseOrderSchema.index({ linkedOrderId: 1, createdAt: -1 }, { sparse: true });
 
 export function getPurchaseOrderModel(conn: Connection): Model<PurchaseOrderDoc> {
   return (

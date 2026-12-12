@@ -320,8 +320,8 @@ export default function Model3DPreview({
                   : [];
               for (const mat of mats) {
                 for (const val of Object.values(mat)) {
-                  if (val && typeof val === 'object' && 'isTexture' in val) {
-                    (val as { dispose: () => void }).dispose();
+                  if (val && typeof val === 'object' && 'isTexture' in val && 'dispose' in val) {
+                    (val as unknown as { dispose: () => void }).dispose();
                   }
                 }
                 mat.dispose();

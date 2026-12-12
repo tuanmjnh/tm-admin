@@ -10,12 +10,21 @@ export interface OrderItemDoc {
   lineTotal: number;
 }
 
+export type OrderType = 'retail' | 'wholesale' | 'project_tender';
+
 export interface OrderDoc {
   orderCode: string;
   customerName: string;
   customerPhone: string;
   customerEmail: string;
   channel: 'pos' | 'website' | 'wholesale';
+  orderType?: OrderType;
+  packageCode?: string;
+  investorName?: string;
+  receivingUnit?: string;
+  dueDate?: string;
+  vatRate?: number;
+  linkedPurchaseOrderIds?: string[];
   items: OrderItemDoc[];
   subtotal: number;
   discount: number;
@@ -48,6 +57,18 @@ const orderSchema = new Schema<OrderDoc>(
     customerPhone: { type: String, default: '', trim: true },
     customerEmail: { type: String, default: '', trim: true },
     channel: { type: String, enum: ['pos', 'website', 'wholesale'], default: 'pos' },
+    orderType: {
+      type: String,
+      enum: ['retail', 'wholesale', 'project_tender'],
+      default: 'retail',
+      index: true,
+    },
+    packageCode: { type: String, default: '', trim: true },
+    investorName: { type: String, default: '', trim: true },
+    receivingUnit: { type: String, default: '', trim: true },
+    dueDate: { type: String, default: '', trim: true },
+    vatRate: { type: Number, min: 0, max: 100, default: 0 },
+    linkedPurchaseOrderIds: { type: [String], default: [] },
     items: { type: [orderItemSchema], default: [] },
     subtotal: { type: Number, required: true, min: 0, default: 0 },
     discount: { type: Number, min: 0, default: 0 },
@@ -77,6 +98,8 @@ const orderSchema = new Schema<OrderDoc>(
 orderSchema.index({ createdAt: -1 });
 orderSchema.index({ status: 1, createdAt: -1 });
 orderSchema.index({ channel: 1, createdAt: -1 });
+orderSchema.index({ orderType: 1, createdAt: -1 });
+orderSchema.index({ packageCode: 1 }, { sparse: true });
 orderSchema.index({ paymentStatus: 1, createdAt: -1 });
 orderSchema.index({ customerPhone: 1 }, { sparse: true });
 orderSchema.index({ total: -1 });

@@ -7,7 +7,7 @@
     "node": ">=20.9.0"
   },
   "scripts": {
-    "dev": "next dev",
+    "dev": "next dev -p 3000 -H 0.0.0.0",
     "dev:local": "next dev -p 5005",
     "build": "next build",
     "start": "next start",
@@ -47,7 +47,7 @@
     "@tuanmjnh/tm-auth": "^0.1.0",
     "@tuanmjnh/tm-chrome-ai": "0.3.0",
     "@tuanmjnh/tm-core": "0.6.1",
-    "@tuanmjnh/tm-data-contracts": "0.2.0",
+    "@tuanmjnh/tm-data-contracts": "0.3.0",
     "@tuanmjnh/tm-mongo": "0.1.2",
     "@tuanmjnh/tm-storage": "0.2.0",
     "@tuanmjnh/tm-types": "^0.2.0",

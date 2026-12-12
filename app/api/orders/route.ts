@@ -68,14 +68,29 @@ export async function GET(req: NextRequest) {
       'paymentStatus',
       new Set(['unpaid', 'partial', 'paid', 'refunded'])
     );
+    const orderType = pickAllowedParam(
+      searchParams,
+      'orderType',
+      new Set(['retail', 'wholesale', 'project_tender'])
+    );
     if (status) filter.status = status;
     if (channel) filter.channel = channel;
     if (paymentStatus) filter.paymentStatus = paymentStatus;
+    if (orderType) {
+      if (orderType === 'retail') {
+        filter.$or = [{ orderType: 'retail' }, { orderType: { $exists: false } }];
+      } else {
+        filter.orderType = orderType;
+      }
+    }
     applySearchFilter(filter, query.q, [
       'orderCode',
       'customerName',
       'customerPhone',
       'customerEmail',
+      'packageCode',
+      'investorName',
+      'receivingUnit',
       'note',
     ]);
 

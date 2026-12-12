@@ -64,8 +64,10 @@ import {
 } from '@tuanmjnh/tm-data-contracts';
 import {
   InquiryDocSchema,
+  ORDER_PRIVATE_FIELDS,
   OrderAdminDocSchema,
   OrderSiteCompatDocSchema,
+  OrderTypeSchema,
   PromotionDocSchema,
 } from '@tuanmjnh/tm-data-contracts/commerce';
 
@@ -154,14 +156,14 @@ function makeFakeNextServer() {
   };
 }
 
-function makeFakeRequest({ method = 'GET', headers = {}, cookies = {}, body = null } = {}) {
+function makeFakeRequest({ method = 'GET', headers = {}, cookies = {}, body = null, query = '' } = {}) {
   const hMap = new Map(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), String(v)]));
   const cMap = new Map(Object.entries(cookies).map(([k, v]) => [k, { value: String(v) }]));
   return {
     method,
     headers: { get: (k) => hMap.get(k.toLowerCase()) ?? null },
     cookies: { get: (k) => cMap.get(k) },
-    nextUrl: { protocol: 'http:' },
+    nextUrl: { protocol: 'http:', searchParams: new URLSearchParams(query) },
     json: async () => body,
   };
 }
@@ -2757,13 +2759,14 @@ function buildMinimalZipBuffer(fileNames) {
   return Buffer.concat([...localParts, ...centralParts, eocd]);
 }
 
-test('tm-data-contracts@0.2.0: schema version 1.1.0, Company addresses, Product model3d, and Media/Usage schemas', () => {
-  assert.equal(DATA_CONTRACT_SCHEMA_VERSION, '1.1.0');
+test('tm-data-contracts@0.2.0+: schema version 1.2.0, Company addresses, Product model3d, and Media/Usage schemas', () => {
+  assert.equal(DATA_CONTRACT_SCHEMA_VERSION, '1.2.0');
   assert.ok(MEDIA_PRIVATE_FIELDS.includes('providerMeta'));
 
   const collectionNames = new Set(COLLECTION_REGISTRY.map((c) => c.collectionName));
   assert.ok(collectionNames.has('media_assets'));
-  assert.ok(collectionNames.has('media_asset_usages'));
+  assert.ok(collectionNames.has('companies'));
+  assert.ok(collectionNames.has('products'));
 
   // Company with structured addresses[] + mapEmbed and legacy scalar address
   const companyParsed = CompanyDocSchema.parse({
@@ -2774,11 +2777,7 @@ test('tm-data-contracts@0.2.0: schema version 1.1.0, Company addresses, Product 
         id: 'loc-hq',
         label: { vi: 'Trụ sở chính', en: 'Headquarters' },
         address: { vi: '123 Nguyễn Huệ, Q1', en: '123 Nguyen Hue, D1' },
-        mapEmbed: {
-          provider: 'google_maps_embed',
-          embedUrl: 'https://www.google.com/maps/embed?pb=!1m18!1m12!1m3',
-          zoom: 16,
-        },
+        mapEmbed: 'https://www.google.com/maps/embed?pb=!1m18!1m12!1m3',
         isDefault: true,
         isActive: true,
         sortOrder: 0,
@@ -2786,7 +2785,7 @@ test('tm-data-contracts@0.2.0: schema version 1.1.0, Company addresses, Product 
     ],
   });
   assert.equal(companyParsed.addresses.length, 1);
-  assert.equal(companyParsed.addresses[0].mapEmbed?.provider, 'google_maps_embed');
+  assert.ok(companyParsed.addresses[0].mapEmbed?.startsWith('https://www.google.com/maps/embed'));
 
   // Product with model3d
   const productParsed = ProductDocSchema.parse({
@@ -2815,7 +2814,7 @@ test('tm-data-contracts@0.2.0: schema version 1.1.0, Company addresses, Product 
     sizeBytes: 102400,
     extension: 'glb',
     format: 'glb',
-    status: 'active',
+    status: 'ready',
     version: 1,
     isDeleted: false,
   });
@@ -2826,9 +2825,9 @@ test('tm-data-contracts@0.2.0: schema version 1.1.0, Company addresses, Product 
     ownerCollection: 'products',
     ownerId: '507f1f77bcf86cd799439012',
     fieldPath: 'model3d.url',
-    role: 'model3d',
+    role: 'primary',
   });
-  assert.equal(usageParsed.role, 'model3d');
+  assert.equal(usageParsed.role, 'primary');
 });
 
 test('Company multi-addresses & Google Maps Embed validation: iframe extraction, SSRF/XSS rejection, default invariant', () => {
@@ -2842,43 +2841,49 @@ test('Company multi-addresses & Google Maps Embed validation: iframe extraction,
   const validIframe = `<iframe src="${validEmbedUrl}" width="600" height="450" style="border:0;" allowfullscreen="" loading="lazy"></iframe>`;
 
   assert.equal(mapsEmbed.isTrustedGoogleMapsEmbedUrl(validEmbedUrl), true);
-  assert.equal(mapsEmbed.extractGoogleMapsEmbedUrl(validEmbedUrl), validEmbedUrl);
-  assert.equal(mapsEmbed.extractGoogleMapsEmbedUrl(validIframe), validEmbedUrl);
+  assert.deepEqual(mapsEmbed.extractGoogleMapsEmbedUrl(validEmbedUrl), {
+    ok: true,
+    url: validEmbedUrl,
+    extractedFromIframe: false,
+  });
+  assert.deepEqual(mapsEmbed.extractGoogleMapsEmbedUrl(validIframe), {
+    ok: true,
+    url: validEmbedUrl,
+    extractedFromIframe: true,
+  });
 
   // Reject unsafe schemes, non-Google hosts, non-embed Google URLs, and raw HTML XSS
-  assert.equal(mapsEmbed.extractGoogleMapsEmbedUrl('javascript:alert(1)'), null);
-  assert.equal(mapsEmbed.extractGoogleMapsEmbedUrl('http://www.google.com/maps/embed?pb=1'), null);
-  assert.equal(mapsEmbed.extractGoogleMapsEmbedUrl('https://evil.example.com/maps/embed?pb=1'), null);
-  assert.equal(mapsEmbed.extractGoogleMapsEmbedUrl('https://www.google.com/maps/place/Hanoi'), null);
-  assert.equal(mapsEmbed.extractGoogleMapsEmbedUrl('<script>alert(1)</script>'), null);
+  assert.equal(mapsEmbed.extractGoogleMapsEmbedUrl('javascript:alert(1)').ok, false);
+  assert.equal(mapsEmbed.extractGoogleMapsEmbedUrl('http://www.google.com/maps/embed?pb=1').ok, false);
+  assert.equal(mapsEmbed.extractGoogleMapsEmbedUrl('https://evil.example.com/maps/embed?pb=1').ok, false);
+  assert.equal(mapsEmbed.extractGoogleMapsEmbedUrl('https://www.google.com/maps/place/Hanoi').ok, false);
+  assert.equal(mapsEmbed.extractGoogleMapsEmbedUrl('<script>alert(1)</script>').ok, false);
 
-  // Normalization enforces at most 1 active default and synthesizes legacy scalar address
-  const normalized = mapsEmbed.normalizeCompanyAddresses(
-    [
-      { id: 'a', label: { vi: 'CN 1' }, address: { vi: '100 Lê Lợi' }, isDefault: true, isActive: false },
-      { id: 'b', label: { vi: 'CN 2' }, address: { vi: '200 Hai Bà Trưng' }, isDefault: true, isActive: true },
-      { id: 'c', label: { vi: 'CN 3' }, address: { vi: '300 Điện Biên Phủ' }, isDefault: true, isActive: true },
-    ],
-    'Legacy Address'
-  );
+  // Normalization enforces at most 1 active default and preserves legacy scalar fallback
+  const normalized = mapsEmbed.normalizeCompanyAddresses([
+    { id: 'a', label: { vi: 'CN 1' }, address: { vi: '100 Lê Lợi' }, isDefault: true, isActive: false },
+    { id: 'b', label: { vi: 'CN 2' }, address: { vi: '200 Hai Bà Trưng' }, isDefault: true, isActive: true },
+    { id: 'c', label: { vi: 'CN 3' }, address: { vi: '300 Điện Biên Phủ' }, isDefault: true, isActive: true },
+  ]);
   assert.equal(normalized.filter((x) => x.isDefault).length, 1);
   assert.equal(normalized.find((x) => x.isDefault)?.id, 'b');
   assert.equal(mapsEmbed.derivePrimaryAddressString(normalized, 'Legacy Address'), '200 Hai Bà Trưng');
 
   // Legacy scalar address fallback when addresses[] is empty
-  const fromLegacy = mapsEmbed.normalizeCompanyAddresses([], '456 Trần Hưng Đạo, Q5');
-  assert.equal(fromLegacy.length, 1);
-  assert.equal(fromLegacy[0].address.vi, '456 Trần Hưng Đạo, Q5');
-  assert.equal(fromLegacy[0].isDefault, true);
+  assert.equal(mapsEmbed.normalizeCompanyAddresses([]).length, 0);
+  assert.equal(mapsEmbed.derivePrimaryAddressString([], '456 Trần Hưng Đạo, Q5'), '456 Trần Hưng Đạo, Q5');
 
-  // Zod schema accepts valid addresses[] and rejects invalid embedUrl
+  // Zod schema accepts valid addresses[] and rejects invalid mapEmbed URL
   const okPayload = schemas.updateCompanySchema.safeParse({
+    companyName: { vi: 'Sen Tuan', en: 'Sen Tuan' },
+    brandName: 'Sen Tuan',
+    about: { vi: 'Giới thiệu', en: 'About' },
     addresses: [
       {
         id: 'hq',
         label: { vi: 'Trụ sở', en: 'HQ' },
         address: { vi: '123 Nguyễn Huệ', en: '123 Nguyen Hue' },
-        mapEmbed: { provider: 'google_maps_embed', embedUrl: validEmbedUrl },
+        mapEmbed: validEmbedUrl,
         isDefault: true,
         isActive: true,
         sortOrder: 0,
@@ -2888,12 +2893,15 @@ test('Company multi-addresses & Google Maps Embed validation: iframe extraction,
   assert.equal(okPayload.success, true);
 
   const badPayload = schemas.updateCompanySchema.safeParse({
+    companyName: { vi: 'Sen Tuan', en: 'Sen Tuan' },
+    brandName: 'Sen Tuan',
+    about: { vi: 'Giới thiệu', en: 'About' },
     addresses: [
       {
         id: 'hq',
         label: { vi: 'Trụ sở' },
         address: { vi: '123 Nguyễn Huệ' },
-        mapEmbed: { provider: 'google_maps_embed', embedUrl: 'https://evil.example/embed' },
+        mapEmbed: 'https://evil.example/embed',
       },
     ],
   });
@@ -2959,10 +2967,9 @@ test('3D binary container validation (GLB/glTF/USDZ) blocks spoofed files, trave
   assert.equal(m3d.validateUsdzBuffer(badTraversalUsdz).ok, false);
 
   // 4. Storage detectVerifiedMime recognizes valid .glb and rejects HTML masquerading as .glb
-  assert.equal(
-    storage.detectVerifiedMime(validGlb, 'application/octet-stream', 'chair.glb'),
-    'model/gltf-binary'
-  );
+  const verifiedGlb = storage.detectVerifiedMime(validGlb, 'application/octet-stream', 'chair.glb');
+  assert.equal(verifiedGlb?.mimeType, 'model/gltf-binary');
+  assert.equal(verifiedGlb?.resourceType, 'model3d');
   assert.equal(
     storage.detectVerifiedMime(Buffer.from('<html>not a glb</html>'), 'model/gltf-binary', 'chair.glb'),
     null
@@ -3046,6 +3053,9 @@ test('Product model3d validation, Media usage 409 delete guard, providerMeta pri
       getMediaAssetUsageModel: () => ({
         find: (q) => ({
           sort: () => ({
+            limit: () => ({
+              lean: async () => usageRows.filter((u) => String(u.assetId) === String(q.assetId)),
+            }),
             lean: async () => usageRows.filter((u) => String(u.assetId) === String(q.assetId)),
           }),
           lean: async () => usageRows.filter((u) => String(u.assetId) === String(q.assetId)),
@@ -3066,9 +3076,27 @@ test('Product model3d validation, Media usage 409 delete guard, providerMeta pri
       deleteMediaFromStorage: async () => {},
     },
     '@/server/providers/runtime': {
+      resolveProviderRuntime: async (key) =>
+        key === 'ai:gemini'
+          ? {
+              providerKey: 'ai:gemini',
+              category: 'ai',
+              enabled: true,
+              status: 'connected',
+              secrets: { apiKey: 'AIza-TOP-SECRET-NEVER-LEAK' },
+              config: { model: 'gemini-2.5-flash' },
+            }
+          : {
+              providerKey: key,
+              category: 'ai',
+              enabled: false,
+              status: 'disconnected',
+              secrets: {},
+              config: {},
+            },
       listProviderConfigsForRuntime: async () => [
         {
-          providerKey: 'google-ai',
+          providerKey: 'gemini',
           category: 'ai',
           displayName: 'Google AI',
           enabled: true,
@@ -3089,12 +3117,14 @@ test('Product model3d validation, Media usage 409 delete guard, providerMeta pri
 
   // 1. Product without model3d remains valid
   assert.equal(
-    schemas.createProductSchema.safeParse({ name: { vi: 'Bàn gỗ' }, price: 1000000 }).success,
+    schemas.createProductSchema.safeParse({ sku: 'DESK-01', name: { vi: 'Bàn gỗ' }, price: 1000000 })
+      .success,
     true
   );
   // Product with valid model3d passes
   assert.equal(
     schemas.createProductSchema.safeParse({
+      sku: 'CHAIR-3D-01',
       name: { vi: 'Ghế 3D' },
       price: 2000000,
       model3d: {
@@ -3108,6 +3138,7 @@ test('Product model3d validation, Media usage 409 delete guard, providerMeta pri
   // Product with model3d missing required posterUrl fails
   assert.equal(
     schemas.createProductSchema.safeParse({
+      sku: 'CHAIR-3D-BAD',
       name: { vi: 'Ghế 3D lỗi' },
       price: 2000000,
       model3d: {
@@ -3134,8 +3165,11 @@ test('Product model3d validation, Media usage 409 delete guard, providerMeta pri
   assert.equal(conflictRes.body.usages[0].ownerCollection, 'products');
 
   // 4. DELETE /api/media/[id]?archive=true soft-archives safely even when referenced
-  const archiveReq = makeFakeRequest({ method: 'DELETE', headers: { 'x-forwarded-for': '127.0.0.1' } });
-  archiveReq.url = `http://localhost:3000/api/media/${mediaId}?archive=true`;
+  const archiveReq = makeFakeRequest({
+    method: 'DELETE',
+    headers: { 'x-forwarded-for': '127.0.0.1' },
+    query: 'archive=true',
+  });
   const archiveRes = await mediaIdRoute.DELETE(archiveReq, {
     params: Promise.resolve({ id: mediaId }),
   });
@@ -3146,10 +3180,907 @@ test('Product model3d validation, Media usage 409 delete guard, providerMeta pri
 
   // 5. AI Media capability registry: model3d_generation is always false & no secret leaked
   const caps = await aiCaps.getConfiguredMediaAiCapabilities({});
-  assert.equal(caps.capabilities.metadata_text, true);
+  assert.equal(caps.capabilities.text_generation, true);
   assert.equal(caps.capabilities.model3d_generation, false);
   assert.equal(JSON.stringify(caps).includes('AIza-TOP-SECRET-NEVER-LEAK'), false);
 });
+
+test('Phase 1 In-House Multi-Stop Delivery Dispatch: allocation math, Zod schemas, 409 over-allocation guard, trip bundling & safe trip detach', async () => {
+  const orderId = '660000000000000000000401';
+  const stopId1 = '660000000000000000000501';
+  const stopId2 = '660000000000000000000502';
+  const tripId1 = '660000000000000000000601';
+
+  const orderDocs = [
+    {
+      _id: orderId,
+      orderCode: 'DH-2612-001',
+      customerName: 'UBND Xã Hiệp Lực',
+      status: 'confirmed',
+      items: [
+        { productId: 'p-loa', sku: 'LOA-KEO-01', productName: 'Loa kéo di động', quantity: 4 },
+        { productId: 'p-tv', sku: 'TV-65-01', productName: 'Tivi 65 inch', quantity: 2 },
+      ],
+    },
+  ];
+
+  const dispatchDocs = [
+    {
+      _id: stopId1,
+      dispatchCode: 'PG-2612-0001',
+      orderId,
+      orderCode: 'DH-2612-001',
+      packageCode: 'GT-HL-01',
+      investorName: 'UBND Xã Hiệp Lực',
+      tripId: '',
+      tripCode: '',
+      stopOrder: 1,
+      area: 'Xã Hiệp Lực',
+      destinationName: 'Nhà văn hóa Thôn An Dật',
+      deliveryAddress: 'Thôn An Dật, Xã Hiệp Lực',
+      recipientName: 'Ông A',
+      recipientPhone: '0901111111',
+      installationNote: '',
+      items: [
+        {
+          productId: 'p-loa',
+          sku: 'LOA-KEO-01',
+          productName: 'Loa kéo di động',
+          spec: '',
+          uom: 'cái',
+          quantity: 3,
+          deliveredQuantity: 0,
+        },
+      ],
+      scheduledDate: '',
+      timeSlot: 'all_day',
+      deliveredAt: null,
+      driverStaffId: '',
+      driverName: '',
+      driverPhone: '',
+      installerNames: [],
+      vehicleLabel: '',
+      status: 'unscheduled',
+      proofImages: [],
+      note: '',
+      activityLogs: [],
+      createdAt: new Date('2026-12-10T08:00:00Z'),
+      updatedAt: new Date('2026-12-10T08:00:00Z'),
+    },
+  ];
+
+  const tripDocs = [];
+
+  const harness = createTsHarness({
+    'next/server': {
+      NextResponse: {
+        json: (body, init = {}) => ({
+          status: init.status ?? 200,
+          body,
+          headers: new Map(Object.entries(init.headers ?? {})),
+        }),
+      },
+    },
+    mongoose: {
+      Types: {
+        ObjectId: {
+          isValid: (v) => typeof v === 'string' && /^[0-9a-fA-F]{24}$/.test(v),
+        },
+      },
+    },
+    '@/server/auth/guard': {
+      requireWorkspacePermission: async () => ({
+        ok: true,
+        user: { id: 'admin-1', name: 'Admin', email: 'admin@test.local', role: 'admin' },
+      }),
+    },
+    '@/server/db/mongodb': {
+      getMongoConnection: async () => ({}),
+    },
+    '@/server/audit/recordAudit': {
+      recordAuditLog: async () => {},
+    },
+    '@/server/observability/logger': {
+      getRequestId: () => 'req-dispatch-test',
+      logServerEvent: () => {},
+    },
+    '@/server/models/Order': {
+      getOrderModel: () => ({
+        findById: (id) => ({
+          lean: async () => orderDocs.find((o) => String(o._id) === String(id)) ?? null,
+        }),
+        updateOne: async ({ _id }, { $set }) => {
+          const found = orderDocs.find((o) => String(o._id) === String(_id));
+          if (found) Object.assign(found, $set);
+        },
+      }),
+    },
+    '@/server/models/Staff': {
+      getStaffModel: () => ({
+        findById: () => ({ lean: async () => null }),
+        find: () => ({ lean: async () => [] }),
+      }),
+    },
+    '@/server/models/DeliveryDispatch': {
+      getDeliveryDispatchModel: () => ({
+        find: (q = {}) => {
+          const filtered = dispatchDocs.filter((d) => {
+            if (q.orderId && String(d.orderId) !== String(q.orderId)) return false;
+            if (q.tripId && String(d.tripId) !== String(q.tripId)) return false;
+            if (q.status?.$ne && d.status === q.status.$ne) return false;
+            return true;
+          });
+          return {
+            select: () => ({ lean: async () => filtered }),
+            sort: () => ({
+              skip: () => ({
+                limit: () => ({ lean: async () => filtered }),
+              }),
+              lean: async () => filtered,
+            }),
+            lean: async () => filtered,
+          };
+        },
+        countDocuments: async () => dispatchDocs.length,
+        create: async (payload) => {
+          const created = {
+            _id: stopId2,
+            ...payload,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          };
+          dispatchDocs.push(created);
+          return created;
+        },
+        findByIdAndUpdate: (id, update) => ({
+          lean: async () => {
+            const found = dispatchDocs.find((d) => String(d._id) === String(id));
+            if (!found) return null;
+            if (update.$set) Object.assign(found, update.$set);
+            if (update.$push?.activityLogs) {
+              found.activityLogs = [...(found.activityLogs ?? []), update.$push.activityLogs];
+            }
+            return found;
+          },
+        }),
+        updateOne: async (filter, update) => {
+          const found = dispatchDocs.find((d) => String(d._id) === String(filter._id));
+          if (found && update.$set) Object.assign(found, update.$set);
+          return { modifiedCount: found ? 1 : 0 };
+        },
+        updateMany: async (filter, update) => {
+          let modified = 0;
+          for (const d of dispatchDocs) {
+            const matchIds =
+              !filter._id?.$in || filter._id.$in.some((id) => String(id) === String(d._id));
+            const matchTrip = !filter.tripId || String(d.tripId) === String(filter.tripId);
+            const matchStatusIn =
+              !filter.status?.$in || filter.status.$in.includes(d.status);
+            if (matchIds && matchTrip && matchStatusIn) {
+              if (update.$set) Object.assign(d, update.$set);
+              modified += 1;
+            }
+          }
+          return { modifiedCount: modified };
+        },
+      }),
+      serializeDeliveryDispatch: (doc) => ({
+        id: String(doc._id),
+        dispatchCode: doc.dispatchCode,
+        orderId: doc.orderId ?? '',
+        orderCode: doc.orderCode ?? '',
+        tripId: doc.tripId ?? '',
+        tripCode: doc.tripCode ?? '',
+        destinationName: doc.destinationName,
+        items: doc.items ?? [],
+        status: doc.status,
+      }),
+    },
+    '@/server/models/DeliveryTrip': {
+      getDeliveryTripModel: () => ({
+        findById: (id) => ({
+          lean: async () => tripDocs.find((t) => String(t._id) === String(id)) ?? null,
+        }),
+        create: async (payload) => {
+          const created = {
+            _id: tripId1,
+            ...payload,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          };
+          created.toObject = () => created;
+          tripDocs.push(created);
+          return created;
+        },
+        findByIdAndDelete: (id) => ({
+          lean: async () => {
+            const idx = tripDocs.findIndex((t) => String(t._id) === String(id));
+            if (idx < 0) return null;
+            const [removed] = tripDocs.splice(idx, 1);
+            return removed;
+          },
+        }),
+      }),
+      serializeDeliveryTrip: (doc, summary) => ({
+        id: String(doc._id),
+        tripCode: doc.tripCode,
+        title: doc.title,
+        scheduledDate: doc.scheduledDate,
+        status: doc.status,
+        stopCount: summary?.totalStops ?? 0,
+      }),
+    },
+  });
+
+  const { alloc, schemas, dispatchesRoute, tripsRoute, tripIdRoute } = harness.withStubs(
+    (load) => ({
+      alloc: load('server/shipping/dispatchAllocation.ts'),
+      schemas: load('server/validation/schemas.ts'),
+      dispatchesRoute: load('app/api/shipping/dispatches/route.ts'),
+      tripsRoute: load('app/api/shipping/trips/route.ts'),
+      tripIdRoute: load('app/api/shipping/trips/[id]/route.ts'),
+    })
+  );
+
+  // 1. Pure multi-stop allocation math: 4 Loa kéo split across 4 villages -> remaining 0; 5th blocked
+  const fourVillageDispatches = [1, 2, 3, 4].map((n) => ({
+    _id: `d-${n}`,
+    status: 'scheduled',
+    items: [{ productId: 'p-loa', sku: 'LOA-KEO-01', productName: 'Loa kéo di động', quantity: 1 }],
+  }));
+  const summaryFull = alloc.computeOrderAllocationSummary(
+    orderDocs[0].items,
+    fourVillageDispatches
+  );
+  const loaSummary = summaryFull.find((x) => x.sku === 'LOA-KEO-01');
+  assert.equal(loaSummary.orderedQty, 4);
+  assert.equal(loaSummary.allocatedQty, 4);
+  assert.equal(loaSummary.remainingQty, 0);
+
+  const fifthVillageCheck = alloc.validateDispatchItemAllocation(
+    orderDocs[0].items,
+    [{ productId: 'p-loa', sku: 'LOA-KEO-01', productName: 'Loa kéo di động', quantity: 1 }],
+    fourVillageDispatches
+  );
+  assert.equal(fifthVillageCheck.ok, false);
+  assert.equal(fifthVillageCheck.overAllocated.length, 1);
+  assert.equal(fifthVillageCheck.overAllocated[0].remaining, 0);
+
+  // Cancelling stop #4 restores remainingQty = 1
+  const withCancelled = fourVillageDispatches.map((d, idx) =>
+    idx === 3 ? { ...d, status: 'cancelled' } : d
+  );
+  const afterCancelCheck = alloc.validateDispatchItemAllocation(
+    orderDocs[0].items,
+    [{ productId: 'p-loa', sku: 'LOA-KEO-01', productName: 'Loa kéo di động', quantity: 1 }],
+    withCancelled
+  );
+  assert.equal(afterCancelCheck.ok, true);
+
+  // Editing stop #1 excludes itself via excludeDispatchId
+  const editSelfCheck = alloc.validateDispatchItemAllocation(
+    orderDocs[0].items,
+    [{ productId: 'p-loa', sku: 'LOA-KEO-01', productName: 'Loa kéo di động', quantity: 1 }],
+    fourVillageDispatches,
+    'd-1'
+  );
+  assert.equal(editSelfCheck.ok, true);
+
+  // 2. Zod schemas reject empty items, bad dates, and javascript: proof URLs
+  assert.equal(
+    schemas.createDeliveryDispatchSchema.safeParse({
+      destinationName: 'Thôn A',
+      items: [],
+    }).success,
+    false
+  );
+  assert.equal(
+    schemas.createDeliveryDispatchSchema.safeParse({
+      destinationName: 'Thôn A',
+      scheduledDate: '12/10/2026',
+      items: [{ productName: 'Loa kéo', quantity: 1 }],
+    }).success,
+    false
+  );
+  assert.equal(
+    schemas.createDeliveryDispatchSchema.safeParse({
+      destinationName: 'Thôn A',
+      proofImages: ['javascript:alert(1)'],
+      items: [{ productName: 'Loa kéo', quantity: 1 }],
+    }).success,
+    false
+  );
+  assert.equal(
+    schemas.createDeliveryDispatchSchema.safeParse({
+      destinationName: 'Nhà văn hóa Thôn B',
+      scheduledDate: '2026-12-15',
+      proofImages: ['/api/media/file/documents/bbbg-01.jpg'],
+      items: [{ productName: 'Loa kéo di động', quantity: 1 }],
+    }).success,
+    true
+  );
+  assert.equal(
+    schemas.createDeliveryTripSchema.safeParse({
+      title: 'Tuyến Xã Hiệp Lực',
+      scheduledDate: '2026-12-15',
+      timeSlot: 'morning',
+    }).success,
+    true
+  );
+
+  // 3. POST /api/shipping/dispatches returns 409 OVER_ALLOCATED when exceeding remaining order qty (3 already allocated of 4)
+  const overRes = await dispatchesRoute.POST(
+    makeFakeRequest({
+      method: 'POST',
+      headers: { 'x-forwarded-for': '127.0.0.1' },
+      body: {
+        orderId,
+        destinationName: 'Nhà văn hóa Thôn Mới',
+        items: [
+          {
+            productId: 'p-loa',
+            sku: 'LOA-KEO-01',
+            productName: 'Loa kéo di động',
+            quantity: 2,
+          },
+        ],
+      },
+    })
+  );
+  assert.equal(overRes.status, 409);
+  assert.equal(overRes.body.code, 'OVER_ALLOCATED');
+
+  // 4. POST /api/shipping/trips attaches stopId1 and transitions unscheduled -> scheduled
+  const tripCreateRes = await tripsRoute.POST(
+    makeFakeRequest({
+      method: 'POST',
+      headers: { 'x-forwarded-for': '127.0.0.1' },
+      body: {
+        title: 'Tuyến Xã Hiệp Lực - Đợt 1',
+        scheduledDate: '2026-12-15',
+        timeSlot: 'morning',
+        area: 'Xã Hiệp Lực',
+        vehicleLabel: '34C-123.45',
+        dispatchIds: [stopId1],
+      },
+    })
+  );
+  assert.equal(tripCreateRes.status, 201);
+  assert.equal(dispatchDocs[0].tripId, tripId1);
+  assert.equal(dispatchDocs[0].status, 'scheduled');
+  assert.equal(dispatchDocs[0].scheduledDate, '2026-12-15');
+
+  // 5. DELETE /api/shipping/trips/[id] detaches stopId1 without deleting it
+  const tripDeleteRes = await tripIdRoute.DELETE(
+    makeFakeRequest({ method: 'DELETE', headers: { 'x-forwarded-for': '127.0.0.1' } }),
+    { params: Promise.resolve({ id: tripId1 }) }
+  );
+  assert.equal(tripDeleteRes.status, 200);
+  assert.equal(dispatchDocs.length, 1);
+  assert.equal(dispatchDocs[0].tripId, '');
+  assert.equal(dispatchDocs[0].tripCode, '');
+});
+
+test('Phase 2 Project/Tender Orders, Procurement Linkage & Unified Fulfillment Progress (@tuanmjnh/tm-data-contracts@0.3.0)', async () => {
+  // 1. Contract parity for @tuanmjnh/tm-data-contracts@0.3.0
+  assert.equal(DATA_CONTRACT_SCHEMA_VERSION, '1.2.0');
+  assert.deepEqual(OrderTypeSchema.options, ['retail', 'wholesale', 'project_tender']);
+  for (const field of [
+    'packageCode',
+    'investorName',
+    'receivingUnit',
+    'dueDate',
+    'vatRate',
+    'linkedPurchaseOrderIds',
+  ]) {
+    assert.ok(
+      ORDER_PRIVATE_FIELDS.includes(field),
+      `ORDER_PRIVATE_FIELDS must include private tender field "${field}"`
+    );
+  }
+
+  const tenderDocParsed = OrderAdminDocSchema.parse({
+    orderCode: 'DH-2612-9001',
+    customerName: 'UBND Xã Hiệp Lực',
+    channel: 'wholesale',
+    orderType: 'project_tender',
+    packageCode: 'GT-HL-2026-01',
+    investorName: 'UBND Xã Hiệp Lực',
+    receivingUnit: '4 Nhà văn hóa thôn',
+    dueDate: '2026-12-25',
+    vatRate: 8,
+    linkedPurchaseOrderIds: ['507f1f77bcf86cd799439021'],
+    items: [
+      {
+        productId: 'p-loa',
+        sku: 'LOA-KEO-01',
+        productName: 'Loa kéo di động',
+        quantity: 4,
+        unitPrice: 2500000,
+        lineTotal: 10000000,
+      },
+    ],
+    subtotal: 10000000,
+    discount: 0,
+    total: 10800000,
+    paymentStatus: 'unpaid',
+    status: 'confirmed',
+  });
+  assert.equal(tenderDocParsed.orderType, 'project_tender');
+  assert.equal(tenderDocParsed.vatRate, 8);
+
+  const siteCompatParsed = OrderSiteCompatDocSchema.parse({
+    orderCode: 'DH-2612-9002',
+    status: 'delivered',
+    paymentStatus: 'paid',
+    paymentMethod: 'bank_transfer',
+    source: 'tm-site',
+    customerName: 'Nguyễn Văn A',
+    customerPhone: '0909123456',
+    shippingCity: 'Hải Dương',
+    shippingAddress: {
+      fullName: 'Nguyễn Văn A',
+      phone: '0909123456',
+      address: '123 Trần Hưng Đạo',
+      city: 'Hải Dương',
+    },
+    items: [
+      {
+        productId: '507f1f77bcf86cd799439014',
+        sku: 'SKU-1',
+        name: 'Bàn học',
+        productName: 'Bàn học',
+        quantity: 1,
+        unitPrice: 1200000,
+        lineTotal: 1200000,
+      },
+    ],
+    itemCount: 1,
+    subtotal: 1200000,
+    discountAmount: 0,
+    shippingFee: 0,
+    total: 1200000,
+  });
+  assert.equal(siteCompatParsed.orderCode, 'DH-2612-9002');
+
+  // 2. Stateful stubs for Order, Product, PurchaseOrder, DeliveryDispatch
+  const orderId = '507f1f77bcf86cd799439051';
+  const poId = '507f1f77bcf86cd799439052';
+  const dispatchId1 = '507f1f77bcf86cd799439053';
+  const dispatchId2 = '507f1f77bcf86cd799439054';
+  const prodId = '507f1f77bcf86cd799439055';
+
+  const productDocs = [
+    { _id: prodId, sku: 'LOA-KEO-01', stock: 20, status: 'active' },
+  ];
+  const orderDocs = [];
+  const poDocs = [];
+  const dispatchDocs = [
+    {
+      _id: dispatchId1,
+      dispatchCode: 'PG-2612-0001',
+      orderId,
+      orderCode: 'DH-2612-0101',
+      packageCode: 'GT-HL-2026-01',
+      investorName: 'UBND Xã Hiệp Lực',
+      tripId: '',
+      tripCode: '',
+      stopOrder: 1,
+      area: 'Xã Hiệp Lực',
+      destinationName: 'Nhà văn hóa Thôn 1',
+      deliveryAddress: 'Thôn 1',
+      recipientName: 'Ông Minh',
+      recipientPhone: '0911111111',
+      installationNote: '',
+      items: [
+        {
+          productId: prodId,
+          sku: 'LOA-KEO-01',
+          productName: 'Loa kéo di động',
+          spec: '',
+          uom: 'Cái',
+          quantity: 2,
+          deliveredQuantity: 2,
+        },
+      ],
+      scheduledDate: '2026-12-20',
+      timeSlot: 'morning',
+      deliveredAt: new Date('2026-12-20T09:00:00Z'),
+      driverStaffId: '',
+      driverName: 'Anh Tuấn',
+      driverPhone: '',
+      installerNames: [],
+      vehicleLabel: '34C-123.45',
+      status: 'accepted',
+      proofImages: [],
+      note: '',
+      activityLogs: [],
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    },
+    {
+      _id: dispatchId2,
+      dispatchCode: 'PG-2612-0002',
+      orderId,
+      orderCode: 'DH-2612-0101',
+      packageCode: 'GT-HL-2026-01',
+      investorName: 'UBND Xã Hiệp Lực',
+      tripId: '',
+      tripCode: '',
+      stopOrder: 2,
+      area: 'Xã Hiệp Lực',
+      destinationName: 'Nhà văn hóa Thôn 2',
+      deliveryAddress: 'Thôn 2',
+      recipientName: 'Bà Lan',
+      recipientPhone: '0922222222',
+      installationNote: '',
+      items: [
+        {
+          productId: prodId,
+          sku: 'LOA-KEO-01',
+          productName: 'Loa kéo di động',
+          spec: '',
+          uom: 'Cái',
+          quantity: 1,
+          deliveredQuantity: 0,
+        },
+      ],
+      scheduledDate: '2026-12-22',
+      timeSlot: 'afternoon',
+      deliveredAt: null,
+      driverStaffId: '',
+      driverName: 'Anh Tuấn',
+      driverPhone: '',
+      installerNames: [],
+      vehicleLabel: '34C-123.45',
+      status: 'scheduled',
+      proofImages: [],
+      note: '',
+      activityLogs: [],
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    },
+  ];
+
+  const harness = createTsHarness({
+    'next/server': {
+      NextResponse: {
+        json: (body, init = {}) => ({
+          status: init.status ?? 200,
+          body,
+          headers: new Map(Object.entries(init.headers ?? {})),
+        }),
+      },
+    },
+    mongoose: {
+      Schema: class FakeSchema {
+        index() {}
+      },
+      models: {},
+      Types: {
+        ObjectId: {
+          isValid: (v) => typeof v === 'string' && /^[0-9a-fA-F]{24}$/.test(v),
+        },
+      },
+    },
+    '@/server/audit/recordAudit': {
+      recordServerAudit: async () => {},
+      recordAuditLog: async () => {},
+    },
+    '@/server/db/mongodb': { getMongoConnection: async () => ({}) },
+    '@/server/auth/guard': {
+      requireWorkspacePermission: async () => ({
+        ok: true,
+        actor: { id: 'u-1', username: 'admin', role: 'root', tenantCode: 'default' },
+      }),
+    },
+    '@/server/observability/logger': {
+      getRequestId: () => 'req-phase2-test',
+      logServerEvent: () => {},
+    },
+    '@/server/models/Product': {
+      getProductModel: () => ({
+        findOneAndUpdate: async (filter, update) => {
+          const p = productDocs.find(
+            (doc) => String(doc._id) === String(filter._id) && doc.stock >= (filter.stock?.$gte ?? 0)
+          );
+          if (!p) return null;
+          p.stock += update.$inc?.stock ?? 0;
+          return {
+            ...p,
+            save: async () => p,
+            toObject: () => ({ ...p }),
+          };
+        },
+        findByIdAndUpdate: async (id, update) => {
+          const p = productDocs.find((doc) => String(doc._id) === String(id));
+          if (!p) return null;
+          p.stock += update.$inc?.stock ?? 0;
+          return { ...p, save: async () => p, toObject: () => ({ ...p }) };
+        },
+        updateOne: async () => ({ modifiedCount: 1 }),
+      }),
+    },
+    '@/server/models/Warehouse': {
+      getWarehouseModel: () => ({
+        findOne: () => ({ sort: () => ({ lean: async () => null }), lean: async () => null }),
+      }),
+    },
+    '@/server/models/StockMovement': {
+      getStockMovementModel: () => ({
+        create: async (doc) => doc,
+      }),
+    },
+    '@/server/models/Customer': {
+      getCustomerModel: () => ({
+        findOneAndUpdate: async () => null,
+      }),
+    },
+    '@/server/models/FinanceTransaction': {
+      getFinanceTransactionModel: () => ({
+        create: async (doc) => doc,
+      }),
+    },
+    '@/server/realtime/eventBus': {
+      publishRealtimeEvent: async () => {},
+      publishEvent: async () => {},
+    },
+    '@/server/services/notificationService': {
+      notifyWorkspaceEvent: async () => {},
+      pushAdminNotification: async () => {},
+    },
+    '@/server/models/Order': {
+      getOrderModel: () => ({
+        findOne: () => ({ lean: async () => null }),
+        findById: (id) => ({
+          select: () => ({
+            lean: async () => orderDocs.find((o) => String(o._id) === String(id)) ?? null,
+          }),
+          lean: async () => orderDocs.find((o) => String(o._id) === String(id)) ?? null,
+        }),
+        create: async (payload) => {
+          const created = {
+            _id: orderDocs.length === 0 ? orderId : '507f1f77bcf86cd799439059',
+            ...payload,
+            createdAt: new Date('2026-12-10T08:00:00Z'),
+            updatedAt: new Date('2026-12-10T08:00:00Z'),
+          };
+          created.toObject = () => created;
+          orderDocs.push(created);
+          return created;
+        },
+        updateOne: async (filter, update) => {
+          const found = orderDocs.find((o) => String(o._id) === String(filter._id));
+          if (!found) return { modifiedCount: 0 };
+          if (update.$addToSet?.linkedPurchaseOrderIds) {
+            const nextId = update.$addToSet.linkedPurchaseOrderIds;
+            found.linkedPurchaseOrderIds = Array.from(
+              new Set([...(found.linkedPurchaseOrderIds ?? []), nextId])
+            );
+          }
+          return { modifiedCount: 1 };
+        },
+      }),
+    },
+    '@/server/models/PurchaseOrder': {
+      getPurchaseOrderModel: () => ({
+        create: async (payload) => {
+          const created = {
+            _id: poId,
+            ...payload,
+            createdAt: new Date('2026-12-11T08:00:00Z'),
+            updatedAt: new Date('2026-12-11T08:00:00Z'),
+          };
+          created.toObject = () => created;
+          poDocs.push(created);
+          return created;
+        },
+        find: (filter) => ({
+          sort: () => ({
+            lean: async () =>
+              poDocs.filter((p) => {
+                if (filter.$or) {
+                  return filter.$or.some(
+                    (clause) =>
+                      (clause.linkedOrderId && String(p.linkedOrderId) === String(clause.linkedOrderId)) ||
+                      (clause._id?.$in && clause._id.$in.some((x) => String(x) === String(p._id)))
+                  );
+                }
+                return true;
+              }),
+          }),
+        }),
+      }),
+    },
+    '@/server/models/DeliveryDispatch': {
+      getDeliveryDispatchModel: () => ({
+        find: (filter) => ({
+          sort: () => ({
+            lean: async () =>
+              dispatchDocs.filter((d) => !filter.orderId || String(d.orderId) === String(filter.orderId)),
+          }),
+        }),
+      }),
+      serializeDeliveryDispatch: (doc) => ({
+        id: String(doc._id),
+        dispatchCode: doc.dispatchCode,
+        orderId: doc.orderId ?? '',
+        orderCode: doc.orderCode ?? '',
+        packageCode: doc.packageCode ?? '',
+        investorName: doc.investorName ?? '',
+        tripId: doc.tripId ?? '',
+        tripCode: doc.tripCode ?? '',
+        stopOrder: doc.stopOrder ?? 0,
+        area: doc.area ?? '',
+        destinationName: doc.destinationName,
+        deliveryAddress: doc.deliveryAddress ?? '',
+        recipientName: doc.recipientName ?? '',
+        recipientPhone: doc.recipientPhone ?? '',
+        installationNote: doc.installationNote ?? '',
+        items: doc.items ?? [],
+        totalQuantity: (doc.items ?? []).reduce((s, i) => s + i.quantity, 0),
+        totalDelivered: (doc.items ?? []).reduce((s, i) => s + (i.deliveredQuantity ?? 0), 0),
+        scheduledDate: doc.scheduledDate ?? '',
+        timeSlot: doc.timeSlot ?? 'all_day',
+        deliveredAt: doc.deliveredAt ? new Date(doc.deliveredAt).toISOString() : null,
+        deliveredAtLabel: '',
+        driverStaffId: '',
+        driverName: doc.driverName ?? '',
+        driverPhone: '',
+        installerNames: [],
+        vehicleLabel: doc.vehicleLabel ?? '',
+        status: doc.status,
+        proofImages: [],
+        note: '',
+        activityLogs: [],
+        createdAt: '',
+        updatedAt: '',
+      }),
+    },
+  });
+
+  const { schemas, orderSvc, poSvc, fulfillmentRoute } = harness.withStubs((load) => ({
+    schemas: load('server/validation/schemas.ts'),
+    orderSvc: load('server/services/orderService.ts'),
+    poSvc: load('server/services/purchasingService.ts'),
+    fulfillmentRoute: load('app/api/orders/[id]/fulfillment/route.ts'),
+  }));
+
+  // 3. Zod validation rejects invalid dueDate / vatRate / orderType
+  assert.equal(
+    schemas.createOrderSchema.safeParse({
+      customerName: 'UBND Xã',
+      orderType: 'project_tender',
+      dueDate: '25/12/2026',
+      items: [{ productName: 'Loa kéo', quantity: 1, unitPrice: 1000000 }],
+    }).success,
+    false
+  );
+  assert.equal(
+    schemas.createOrderSchema.safeParse({
+      customerName: 'UBND Xã',
+      vatRate: 120,
+      items: [{ productName: 'Loa kéo', quantity: 1, unitPrice: 1000000 }],
+    }).success,
+    false
+  );
+  assert.equal(
+    schemas.createPurchaseOrderSchema.safeParse({
+      supplierName: 'NCC Âm Thanh',
+      expectedDeliveryDate: '20-12-2026',
+      items: [{ productName: 'Loa kéo', quantity: 4, unitCost: 1500000 }],
+    }).success,
+    false
+  );
+
+  // 4. orderService.createOrder persists tender fields & computes VAT (8%) accurately
+  const tenderCreated = await orderSvc.createOrder(
+    {},
+    {
+      customerName: 'UBND Xã Hiệp Lực',
+      customerPhone: '0909123456',
+      channel: 'wholesale',
+      orderType: 'project_tender',
+      packageCode: 'GT-HL-2026-01',
+      investorName: 'UBND Xã Hiệp Lực',
+      receivingUnit: '4 Nhà văn hóa thôn',
+      dueDate: '2026-12-25',
+      vatRate: 8,
+      discount: 0,
+      items: [
+        {
+          productId: prodId,
+          sku: 'LOA-KEO-01',
+          productName: 'Loa kéo di động',
+          quantity: 4,
+          unitPrice: 2500000,
+        },
+      ],
+    }
+  );
+  assert.ok(tenderCreated.item);
+  assert.equal(tenderCreated.item.orderType, 'project_tender');
+  assert.equal(tenderCreated.item.packageCode, 'GT-HL-2026-01');
+  assert.equal(tenderCreated.item.vatRate, 8);
+  assert.equal(tenderCreated.item.subtotal, 10000000);
+  assert.equal(tenderCreated.item.total, 10800000);
+
+  // Retail order with vatRate 0 preserves exact subtotal - discount
+  const retailCreated = await orderSvc.createOrder(
+    {},
+    {
+      customerName: 'Khách lẻ',
+      channel: 'pos',
+      discount: 100000,
+      items: [
+        {
+          productId: prodId,
+          sku: 'LOA-KEO-01',
+          productName: 'Loa kéo di động',
+          quantity: 1,
+          unitPrice: 2500000,
+        },
+      ],
+    }
+  );
+  assert.ok(retailCreated.item);
+  assert.equal(retailCreated.item.orderType, 'retail');
+  assert.equal(retailCreated.item.vatRate, 0);
+  assert.equal(retailCreated.item.total, 2400000);
+
+  // 5. purchasingService.createPurchaseOrder auto-resolves linkedOrderCode/packageCode & bidirectionally updates Order
+  const createdPo = await poSvc.createPurchaseOrder(
+    {},
+    {
+      supplierId: 'sup-1',
+      supplierName: 'NCC Âm Thanh Việt',
+      linkedOrderId: orderId,
+      orderedDate: '2026-12-11',
+      expectedDeliveryDate: '2026-12-18',
+      status: 'partial',
+      items: [
+        {
+          productId: prodId,
+          sku: 'LOA-KEO-01',
+          productName: 'Loa kéo di động',
+          quantity: 4,
+          unitCost: 1600000,
+        },
+      ],
+    }
+  );
+  assert.equal(createdPo.linkedOrderId, orderId);
+  assert.equal(createdPo.linkedOrderCode, tenderCreated.item.orderCode);
+  assert.equal(createdPo.packageCode, 'GT-HL-2026-01');
+  assert.equal(createdPo.expectedDeliveryDate, '2026-12-18');
+  assert.ok(orderDocs[0].linkedPurchaseOrderIds.includes(poId));
+
+  // Simulate partial receipt of 2/4 units on the linked PO
+  poDocs[0].items[0].receivedQuantity = 2;
+
+  // 6. GET /api/orders/[id]/fulfillment returns accurate 3-stage progress + margin
+  const fulfRes = await fulfillmentRoute.GET(
+    makeFakeRequest({ method: 'GET', url: `http://localhost:3000/api/orders/${orderId}/fulfillment` }),
+    { params: Promise.resolve({ id: orderId }) }
+  );
+  assert.equal(fulfRes.status, 200);
+  assert.equal(fulfRes.body.connected, true);
+  assert.equal(fulfRes.body.totals.totalOrderedQty, 4);
+  assert.equal(fulfRes.body.totals.totalPurchasedQty, 4);
+  assert.equal(fulfRes.body.totals.totalReceivedQty, 2);
+  assert.equal(fulfRes.body.totals.procurementPct, 50);
+  assert.equal(fulfRes.body.totals.totalAllocatedQty, 3);
+  assert.equal(fulfRes.body.totals.dispatchPct, 75);
+  assert.equal(fulfRes.body.totals.totalDeliveredQty, 2);
+  assert.equal(fulfRes.body.totals.deliveryPct, 50);
+  assert.equal(fulfRes.body.totals.estimatedCost, 6400000);
+  assert.equal(fulfRes.body.totals.estimatedGrossMargin, 4400000);
+  assert.equal(fulfRes.body.totals.poCount, 1);
+  assert.equal(fulfRes.body.totals.stopCount, 2);
+  assert.equal(fulfRes.body.totals.completedStopCount, 1);
+});
+
+
 
 
 

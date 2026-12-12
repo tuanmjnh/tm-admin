@@ -1888,6 +1888,8 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
             setOrders={setOrders}
             products={products}
             setProducts={setProducts}
+            suppliers={suppliers}
+            onOpenShipping={() => setActiveTab('shipping')}
             dbConnected={dbConnected}
             showToast={showToast}
           />
@@ -1895,7 +1897,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
 
         {/* TAB: SHIPPING */}
         {activeTab === 'shipping' && (
-          <ShippingView orders={orders} showToast={showToast} />
+          <ShippingView orders={orders} staff={staff} showToast={showToast} />
         )}
 
         {/* TAB: QUOTATIONS */}
@@ -1993,6 +1995,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
             products={products}
             setProducts={setProducts}
             warehouses={warehouses}
+            orders={orders}
             dbConnected={dbConnected}
             showToast={showToast}
           />

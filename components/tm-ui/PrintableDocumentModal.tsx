@@ -15,7 +15,7 @@ import { ResponsiveModal } from './ResponsiveModal';
 import { Button } from '@/components/ui/button';
 
 export interface PrintableDocumentData {
-  kind: 'quotation' | 'order' | 'purchase_order' | 'stock_voucher';
+  kind: 'quotation' | 'order' | 'purchase_order' | 'stock_voucher' | 'delivery_handover';
   code: string;
   title?: string;
   issuedAt: string;
@@ -67,7 +67,9 @@ export function PrintableDocumentModal({
               ? t('docPurchaseOrderHeading')
               : documentData.kind === 'stock_voucher'
                 ? t('docStockVoucherHeading')
-                : t('docOrderHeading'),
+                : documentData.kind === 'delivery_handover'
+                  ? t('docDeliveryHandoverHeading')
+                  : t('docOrderHeading'),
         dateLabel: t('docDateLabel'),
         validUntilLabel: documentData.validUntil ? t('docValidUntilLabel') : undefined,
         customerLabel:
@@ -75,11 +77,15 @@ export function PrintableDocumentModal({
             ? t('docSupplierLabel')
             : documentData.kind === 'stock_voucher'
               ? t('docWarehouseLabel')
-              : t('docCustomerLabel'),
+              : documentData.kind === 'delivery_handover'
+                ? t('docRecipientLabel')
+                : t('docCustomerLabel'),
         statusLabel: t('colStatus'),
         paymentLabel: documentData.paymentText ? t('colPayment') : undefined,
         channelLabel: documentData.channelText
-          ? documentData.kind === 'purchase_order' || documentData.kind === 'stock_voucher'
+          ? documentData.kind === 'purchase_order' ||
+            documentData.kind === 'stock_voucher' ||
+            documentData.kind === 'delivery_handover'
             ? t('invFieldRef')
             : t('colChannel')
           : undefined,
@@ -93,13 +99,18 @@ export function PrintableDocumentModal({
         shippingLabel: t('quotationFieldShippingFee'),
         totalLabel: t('colTotal'),
         noteLabel: t('fieldOrderNote'),
-        signPreparedBy: t('docSignPreparedBy'),
+        signPreparedBy:
+          documentData.kind === 'delivery_handover'
+            ? t('docSignDeliverer')
+            : t('docSignPreparedBy'),
         signCustomer:
           documentData.kind === 'purchase_order'
             ? t('docSignSupplier')
             : documentData.kind === 'stock_voucher'
               ? t('docSignWarehouseKeeper')
-              : t('docSignCustomer'),
+              : documentData.kind === 'delivery_handover'
+                ? t('docSignRecipient')
+                : t('docSignCustomer'),
         signHint: t('docSignHint'),
       },
     };

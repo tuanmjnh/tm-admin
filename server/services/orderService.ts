@@ -133,6 +133,20 @@ export function serializeOrder(doc: OrderDoc & { _id: { toString: () => string }
         ? raw.code.trim()
         : '';
 
+  const orderType: OrderDoc['orderType'] =
+    raw.orderType === 'wholesale' || raw.orderType === 'project_tender'
+      ? raw.orderType
+      : 'retail';
+  const linkedPurchaseOrderIds = Array.isArray(raw.linkedPurchaseOrderIds)
+    ? raw.linkedPurchaseOrderIds
+        .map((id) => (typeof id === 'string' ? id.trim() : ''))
+        .filter(Boolean)
+    : [];
+  const vatRate =
+    typeof raw.vatRate === 'number' && Number.isFinite(raw.vatRate)
+      ? Math.min(100, Math.max(0, raw.vatRate))
+      : 0;
+
   return {
     id: doc._id.toString(),
     orderCode,
@@ -145,6 +159,13 @@ export function serializeOrder(doc: OrderDoc & { _id: { toString: () => string }
     customerPhone,
     customerEmail: typeof raw.customerEmail === 'string' ? raw.customerEmail : '',
     channel: normalizeCompatOrderChannel(raw.channel, raw.source),
+    orderType,
+    packageCode: typeof raw.packageCode === 'string' ? raw.packageCode.trim() : '',
+    investorName: typeof raw.investorName === 'string' ? raw.investorName.trim() : '',
+    receivingUnit: typeof raw.receivingUnit === 'string' ? raw.receivingUnit.trim() : '',
+    dueDate: typeof raw.dueDate === 'string' ? raw.dueDate.trim() : '',
+    vatRate,
+    linkedPurchaseOrderIds,
     items,
     subtotal,
     discount,
@@ -168,6 +189,13 @@ export interface CreateOrderInput {
   customerPhone?: string;
   customerEmail?: string;
   channel: 'pos' | 'website' | 'wholesale';
+  orderType?: 'retail' | 'wholesale' | 'project_tender';
+  packageCode?: string;
+  investorName?: string;
+  receivingUnit?: string;
+  dueDate?: string;
+  vatRate?: number;
+  linkedPurchaseOrderIds?: string[];
   items: Array<{
     productId?: string;
     sku?: string;
@@ -221,7 +249,10 @@ export async function createOrder(conn: Connection, input: CreateOrderInput) {
     const subtotal = computedItems.reduce((sum, line) => sum + line.lineTotal, 0);
     const discount = Math.min(input.discount, subtotal);
     const shippingFee = Math.max(0, input.shippingFee ?? 0);
-    const total = Math.max(0, subtotal - discount + shippingFee);
+    const vatRate = Math.min(100, Math.max(0, Number(input.vatRate ?? 0) || 0));
+    const taxableBase = Math.max(0, subtotal - discount);
+    const vatAmount = vatRate > 0 ? Math.round((taxableBase * vatRate) / 100) : 0;
+    const total = Math.max(0, taxableBase + vatAmount + shippingFee);
 
     const batchDeducted = await deductStockBatch(
       conn,
@@ -244,6 +275,13 @@ export async function createOrder(conn: Connection, input: CreateOrderInput) {
       customerPhone: input.customerPhone ?? '',
       customerEmail: input.customerEmail ?? '',
       channel: input.channel,
+      orderType: input.orderType ?? 'retail',
+      packageCode: input.packageCode ?? '',
+      investorName: input.investorName ?? '',
+      receivingUnit: input.receivingUnit ?? '',
+      dueDate: input.dueDate ?? '',
+      vatRate,
+      linkedPurchaseOrderIds: input.linkedPurchaseOrderIds ?? [],
       items: computedItems,
       subtotal,
       discount,
@@ -427,6 +465,13 @@ export async function updateOrder(
     patch: {
       status?: 'pending' | 'confirmed' | 'shipping' | 'completed' | 'cancelled';
       paymentStatus?: 'unpaid' | 'partial' | 'paid' | 'refunded';
+      orderType?: 'retail' | 'wholesale' | 'project_tender';
+      packageCode?: string;
+      investorName?: string;
+      receivingUnit?: string;
+      dueDate?: string;
+      vatRate?: number;
+      linkedPurchaseOrderIds?: string[];
       note?: string;
     };
     user: ServiceActor;
@@ -469,6 +514,17 @@ export async function updateOrder(
     ) {
       updateDoc.paidAmount = 0;
     }
+  }
+  if (params.patch.orderType !== undefined) updateDoc.orderType = params.patch.orderType;
+  if (params.patch.packageCode !== undefined) updateDoc.packageCode = params.patch.packageCode;
+  if (params.patch.investorName !== undefined) updateDoc.investorName = params.patch.investorName;
+  if (params.patch.receivingUnit !== undefined) updateDoc.receivingUnit = params.patch.receivingUnit;
+  if (params.patch.dueDate !== undefined) updateDoc.dueDate = params.patch.dueDate;
+  if (params.patch.vatRate !== undefined) {
+    updateDoc.vatRate = Math.min(100, Math.max(0, params.patch.vatRate));
+  }
+  if (params.patch.linkedPurchaseOrderIds !== undefined) {
+    updateDoc.linkedPurchaseOrderIds = params.patch.linkedPurchaseOrderIds;
   }
   if (params.patch.note !== undefined) updateDoc.note = params.patch.note;
 

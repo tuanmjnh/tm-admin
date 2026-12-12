@@ -14,10 +14,12 @@ import {
   Package,
   Plus,
   RefreshCw,
+  Route,
   ShieldCheck,
   Trash2,
   Truck,
 } from 'lucide-react';
+import { InHouseDispatchPanel } from './InHouseDispatchPanel';
 import { cn } from '@/lib/utils';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
@@ -38,21 +40,23 @@ import {
   type ShipmentStatus,
   type ShippingCarrierItem,
   type ShippingFeeQuoteItem,
+  type StaffItem,
 } from '../types';
 
 interface ShippingViewProps {
   orders: OrderItem[];
+  staff?: StaffItem[];
   showToast: (msg: string) => void;
 }
 
-type ShippingSubTab = 'shipments' | 'calculator' | 'carriers';
+type ShippingSubTab = 'inhouse' | 'shipments' | 'calculator' | 'carriers';
 
 const INPUT_CLASS =
   'mt-1.5 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100';
 
-export function ShippingView({ orders, showToast }: ShippingViewProps) {
+export function ShippingView({ orders, staff = [], showToast }: ShippingViewProps) {
   const { locale, t } = useI18n();
-  const [subTab, setSubTab] = useState<ShippingSubTab>('shipments');
+  const [subTab, setSubTab] = useState<ShippingSubTab>('inhouse');
   const [loading, setLoading] = useState(true);
   const [carriers, setCarriers] = useState<ShippingCarrierItem[]>([]);
   const [shipments, setShipments] = useState<ShipmentItem[]>([]);
@@ -433,29 +437,32 @@ export function ShippingView({ orders, showToast }: ShippingViewProps) {
     }
   };
 
-  const pageActions: PageAction[] = [
-    subTab === 'carriers'
-      ? {
-          id: 'create-carrier',
-          label: t('shippingCreateCarrier'),
-          icon: Plus,
-          primary: true,
-          onSelect: openCreateCarrier,
-        }
-      : {
-          id: 'create-shipment',
-          label: t('shippingCreateShipment'),
-          icon: Plus,
-          primary: true,
-          onSelect: openCreateShipment,
-        },
-    {
-      id: 'refresh-shipping',
-      label: t('actionRefresh'),
-      icon: RefreshCw,
-      onSelect: () => void loadData(),
-    },
-  ];
+  const pageActions: PageAction[] =
+    subTab === 'inhouse'
+      ? []
+      : [
+          subTab === 'carriers'
+            ? {
+                id: 'create-carrier',
+                label: t('shippingCreateCarrier'),
+                icon: Plus,
+                primary: true,
+                onSelect: openCreateCarrier,
+              }
+            : {
+                id: 'create-shipment',
+                label: t('shippingCreateShipment'),
+                icon: Plus,
+                primary: true,
+                onSelect: openCreateShipment,
+              },
+          {
+            id: 'refresh-shipping',
+            label: t('actionRefresh'),
+            icon: RefreshCw,
+            onSelect: () => void loadData(),
+          },
+        ];
 
   const shipmentColumns: GridColumn<ShipmentItem>[] = [
     {
@@ -612,48 +619,10 @@ export function ShippingView({ orders, showToast }: ShippingViewProps) {
       }
     >
       <div className="space-y-4">
-        <BentoGrid>
-          <BentoCard span={3} spanSm={3} blur>
-            <div className="pt-2">
-              <p className="text-xs text-slate-500 dark:text-slate-400">{t('shippingKpiTotal')}</p>
-              <p className="mt-1 font-mono text-xl font-medium tabular-nums text-slate-900 dark:text-white">
-                {kpis.total}
-              </p>
-            </div>
-          </BentoCard>
-          <BentoCard span={3} spanSm={3} blur>
-            <div className="pt-2">
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                {t('shippingKpiInTransit')}
-              </p>
-              <p className="mt-1 font-mono text-xl font-medium tabular-nums text-sky-600 dark:text-sky-400">
-                {kpis.inTransit}
-              </p>
-            </div>
-          </BentoCard>
-          <BentoCard span={3} spanSm={3} blur>
-            <div className="pt-2">
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                {t('shippingKpiDelivered')}
-              </p>
-              <p className="mt-1 font-mono text-xl font-medium tabular-nums text-emerald-600 dark:text-emerald-400">
-                {kpis.delivered}
-              </p>
-            </div>
-          </BentoCard>
-          <BentoCard span={3} spanSm={3} blur>
-            <div className="pt-2">
-              <p className="text-xs text-slate-500 dark:text-slate-400">{t('shippingKpiCod')}</p>
-              <p className="mt-1 font-mono text-xl font-medium tabular-nums text-slate-900 dark:text-white">
-                {formatVnd(kpis.codTotal, locale)}
-              </p>
-            </div>
-          </BentoCard>
-        </BentoGrid>
-
         <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--tm-hairline)] pb-2">
           {(
             [
+              { key: 'inhouse', label: t('shippingTabInHouse'), icon: Route },
               { key: 'shipments', label: t('shippingTabShipments'), icon: Truck },
               { key: 'calculator', label: t('shippingTabCalculator'), icon: Calculator },
               { key: 'carriers', label: t('shippingTabCarriers'), icon: ShieldCheck },
@@ -676,6 +645,51 @@ export function ShippingView({ orders, showToast }: ShippingViewProps) {
             );
           })}
         </div>
+
+        {subTab === 'inhouse' && (
+          <InHouseDispatchPanel orders={orders} staff={staff} showToast={showToast} />
+        )}
+
+        {subTab !== 'inhouse' && (
+          <BentoGrid>
+            <BentoCard span={3} spanSm={3} blur>
+              <div className="pt-2">
+                <p className="text-xs text-slate-500 dark:text-slate-400">{t('shippingKpiTotal')}</p>
+                <p className="mt-1 font-mono text-xl font-medium tabular-nums text-slate-900 dark:text-white">
+                  {kpis.total}
+                </p>
+              </div>
+            </BentoCard>
+            <BentoCard span={3} spanSm={3} blur>
+              <div className="pt-2">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {t('shippingKpiInTransit')}
+                </p>
+                <p className="mt-1 font-mono text-xl font-medium tabular-nums text-sky-600 dark:text-sky-400">
+                  {kpis.inTransit}
+                </p>
+              </div>
+            </BentoCard>
+            <BentoCard span={3} spanSm={3} blur>
+              <div className="pt-2">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {t('shippingKpiDelivered')}
+                </p>
+                <p className="mt-1 font-mono text-xl font-medium tabular-nums text-emerald-600 dark:text-emerald-400">
+                  {kpis.delivered}
+                </p>
+              </div>
+            </BentoCard>
+            <BentoCard span={3} spanSm={3} blur>
+              <div className="pt-2">
+                <p className="text-xs text-slate-500 dark:text-slate-400">{t('shippingKpiCod')}</p>
+                <p className="mt-1 font-mono text-xl font-medium tabular-nums text-slate-900 dark:text-white">
+                  {formatVnd(kpis.codTotal, locale)}
+                </p>
+              </div>
+            </BentoCard>
+          </BentoGrid>
+        )}
 
         {subTab === 'shipments' && (
           <GridList

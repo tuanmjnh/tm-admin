@@ -83,6 +83,7 @@ const nextConfig: NextConfig = {
       "media-src 'self' blob: https:",
       "connect-src 'self' https: wss:",
       "worker-src 'self' blob:",
+      "frame-src 'self' https://www.google.com https://maps.google.com",
       `frame-ancestors ${frameAncestors}`,
     ].join("; ");
 

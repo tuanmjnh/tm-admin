@@ -1058,4 +1058,69 @@ An account with `role: 'customer'`/`'supplier'` and an empty `linkedEntityCode`,
 | `npm run check:all` (`next typegen && tsc --noEmit && eslint . && check:boundary && node --test scripts/test-unit.mjs`) | 0 | Verified below (21/21 unit tests, 0 TS/ESLint/boundary errors) |
 | `compile_applet` (`next build`) + `lint_applet` | 0 | Production build and lint succeeded |
 
+---
+
+## Entry 034 — 2026-12-10 — `@tuanmjnh/tm-data-contracts@0.2.0`, Company Multi-Addresses & Maps Embed, Media Center 3D + Usage Tracking, Product `model3d` & AI Metadata Assistant
+
+### Work done
+
+| File | Change |
+|---|---|
+| `package.json` | Upgraded `@tuanmjnh/tm-data-contracts` to `0.2.0` (`DATA_CONTRACT_SCHEMA_VERSION = "1.1.0"`) and installed `three@^0.187.0` + `@types/three@^0.187.0` |
+| `lib/mapsEmbed.ts`, `server/models/Company.ts`, `server/db/legacyCompat.ts`, `server/validation/schemas.ts`, `app/api/v1/public/bootstrap/route.ts`, `scripts/migrate-company-addresses.mjs`, `components/admin/views/CompanyLocationsCard.tsx`, `components/admin/views/SettingsView.tsx`, `components/admin/AdminWorkspace.tsx` | Implemented multi-location company addresses with strict HTTPS Google Maps Embed validation (`extractGoogleMapsEmbedUrl` extracting `src` from pasted `<iframe>` while blocking raw HTML / untrusted hosts), preserved backward-compatible legacy scalar `Company.address`, exposed active sanitized `company.addresses[]` in `/api/v1/public/bootstrap`, added dry-run-by-default `scripts/migrate-company-addresses.mjs`, and built `CompanyLocationsCard` CRUD/preview UI |
+| `server/models/MediaAsset.ts`, `server/models/MediaAssetUsage.ts`, `server/media/model3dValidation.ts`, `server/media/usageService.ts`, `server/media/storage.ts`, `app/api/media/route.ts`, `app/api/media/[id]/route.ts`, `app/api/media/orphans/route.ts`, `app/api/media/file/[...path]/route.ts` | Extended Media Center with `model3d` (`.glb`, `.gltf`, `.usdz`) real binary/container validation, lifecycle fields (`status`, `version`, `parentAssetId`, soft-archive `isDeleted`/`deletedAt`/`deletedBy`, `aiMeta`), omitted private `providerMeta` from API serializer, added `media_asset_usages` reference tracking, enforced `409 Conflict` delete protection when in use (with `?archive=true` soft-archive fallback), and added dry-run `/api/media/orphans` report |
+| `server/models/Product.ts`, `server/products/productModel3dHelper.ts`, `app/api/products/route.ts`, `app/api/products/[id]/route.ts`, `app/api/v1/public/products/route.ts`, `components/tm-ui/Model3DPreview.tsx`, `components/tm-ui/MediaPickerModal.tsx`, `components/admin/views/products/ProductFormModal.tsx`, `components/admin/views/products/ProductPreviewSlideover.tsx` | Added optional `model3d` (GLB/glTF + required poster fallback + optional USDZ) to products, usage syncing on save/delete, public storefront serialization (without internal `assetId` fields), lazy Three.js + `GLTFLoader` + `OrbitControls` + `RoomEnvironment` viewer with software-WebGL guard & full GPU disposal, and 3D tab/preview in Product editor & Quick View |
+| `server/ai/mediaCapabilities.ts`, `app/api/media/ai/metadata/route.ts`, `components/admin/views/MediaView.tsx`, `components/admin/types.ts`, `lib/i18n/messages.ts` | Built explicit provider AI capability matrix (`model3d_generation: false`, no secrets exposed), review-first bilingual AI Metadata Assistant (`GET/POST /api/media/ai/metadata`), upgraded `MediaView` with 3D thumbnails/preview, usage panel, `409` in-use archive prompt, and full `vi`/`en` i18n |
+| `scripts/test-unit.mjs` | Added Tests 22–25 covering `tm-data-contracts@0.2.0` parity, Maps embed & multi-address invariants, GLB/glTF/USDZ binary container validation, product `model3d`, media usage `409` delete guard, `providerMeta` omission, and AI capability registry |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `npm run check:all` (`next typegen && tsc --noEmit && eslint . && check:boundary && node --test scripts/test-unit.mjs`) | 0 | `tsc` 0 errors, `eslint` 0 errors / 0 warnings, `check:boundary` 0 violations, `test-unit` **25/25 passed** |
+| `compile_applet` (`next build`) + `lint_applet` | 0 | Production build and lint succeeded |
+
+---
+
+## Entry 035 — 2026-12-10 — Phase 1: In-House Multi-Stop Delivery Dispatch & Scheduling (No 3PL Required)
+
+### Work done
+
+| File | Change |
+|---|---|
+| `server/models/DeliveryTrip.ts`, `server/models/DeliveryDispatch.ts`, `server/shipping/dispatchAllocation.ts`, `server/validation/schemas.ts` | Added `tm-admin`-only `delivery_trips` & `delivery_dispatches` MongoDB models (multi-stop splitting from 1 order/tender across multiple receiving points/villages, installation notes, driver & installer crew, vehicle, schedule slot, proof photos, and activity timeline), pure over-allocation guard helper (`computeOrderAllocationSummary`, `validateDispatchItemAllocation`), and strict Zod schemas (including safe URL validation for handover proof images) |
+| `app/api/shipping/dispatches/route.ts`, `app/api/shipping/dispatches/[id]/route.ts`, `app/api/shipping/trips/route.ts`, `app/api/shipping/trips/[id]/route.ts` | Built authenticated RBAC (`shipping:*`) CRUD APIs with `409 OVER_ALLOCATED` protection against over-splitting order quantities, live `orderAllocation` summaries, staff resolution for drivers/installers, trip bundling (`unscheduled` → `scheduled`, `in_progress` → `in_transit` cascade), safe trip deletion (detaches stops without deleting), and `AuditLog` tracking |
+| `components/admin/types.ts`, `lib/printDocument.ts`, `components/tm-ui/PrintableDocumentModal.tsx`, `lib/i18n/messages.ts` | Added TypeScript DTOs, `'delivery_handover'` printable handover/acceptance slip (`PHIẾU GIAO HÀNG & BIÊN BẢN BÀN GIAO`, hiding monetary columns), and full `vi`/`en` i18n keys |
+| `components/admin/views/InHouseDispatchPanel.tsx`, `components/admin/views/ShippingView.tsx`, `components/admin/AdminWorkspace.tsx` | Built in-house dispatch workspace (default `'inhouse'` tab in Shipping) with 4 KPI cards, Stops `GridList` (List/Grid + filters + mobile `BottomActionSheet`), Trips bundling & progress tracking, Schedule-by-Date board, live remaining-order allocation helper, handover proof photo gallery (`SmartImage` + `ImageLightbox` + `MediaPickerModal`), and printable handover slip; wired `staff` directory prop from `AdminWorkspace` |
+| `scripts/test-unit.mjs` | Added Test 26 verifying multi-stop allocation math, Zod validation, `409 OVER_ALLOCATED` route guard, trip stop bundling, and safe trip deletion detaching stops |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `tsc --noEmit && eslint <touched files> && check:boundary && node --test scripts/test-unit.mjs` | 0 | `tsc` 0 errors, `eslint` 0 errors / 0 warnings, `check:boundary` 0 violations, `test-unit` **26/26 passed**; live server `/api/health` (`database: "connected"`), `/`, and `/shipping` verified `200 OK` |
+
+---
+
+## Entry 036 — 2026-12-11 — `@tuanmjnh/tm-data-contracts@0.3.0` & Phase 2: Project/Tender Orders, Procurement Linkage & Unified Fulfillment Progress
+
+### Work done
+
+| File | Change |
+|---|---|
+| `package.json` | Upgraded `@tuanmjnh/tm-data-contracts` to `0.3.0` (`DATA_CONTRACT_SCHEMA_VERSION = "1.2.0"`, adding `OrderTypeSchema`, optional tender metadata on `OrderAdminDocSchema`, and private fields on `ORDER_PRIVATE_FIELDS`; `OrderSiteCompatDocSchema` remains unchanged for full `tm-site` backward compatibility) |
+| `server/models/Order.ts`, `server/models/PurchaseOrder.ts`, `server/validation/schemas.ts`, `server/services/orderService.ts`, `server/services/purchasingService.ts` | Added optional tender fields (`orderType`, `packageCode`, `investorName`, `receivingUnit`, `dueDate`, `vatRate`, `linkedPurchaseOrderIds`) to `Order` with integer VAT calculation when `vatRate > 0`, and order-linkage fields (`linkedOrderId`, `linkedOrderCode`, `packageCode`, `orderedDate`, `expectedDeliveryDate`) to `PurchaseOrder` with automatic order resolution and bidirectional `$addToSet` into `Order.linkedPurchaseOrderIds` |
+| `app/api/orders/route.ts`, `app/api/purchasing/route.ts`, `app/api/orders/[id]/fulfillment/route.ts` | Added `?orderType=` filtering + tender search on `/api/orders`, `?linkedOrderId=` filtering + tender search on `/api/purchasing`, and created RBAC-guarded `GET /api/orders/[id]/fulfillment` aggregating real-time 3-stage procurement, dispatch, delivery progress, per-item allocations, and estimated gross margin; verified `/api/v1/public/orders/lookup` keeps all `ORDER_PRIVATE_FIELDS` excluded |
+| `components/admin/types.ts`, `lib/i18n/messages.ts`, `components/admin/views/OrderFulfillmentPanel.tsx`, `components/admin/views/OrdersView.tsx`, `components/admin/views/PurchasingView.tsx`, `components/admin/AdminWorkspace.tsx` | Built `OrderFulfillmentPanel` (inline tender metadata editor, 3-stage progress bars, cost/margin breakdown, per-item allocation list, linked POs + 1-click PO creation, and in-house delivery stops + 1-click stop creation), added `orderType` filter + `"Project / Tender"` saved view + VAT preview in `OrdersView`, added order linkage + `"Load Items from Order"` in `PurchasingView`, and wired `suppliers`/`orders`/`onOpenShipping` in `AdminWorkspace` |
+| `scripts/test-unit.mjs` | Updated Test 22 for `DATA_CONTRACT_SCHEMA_VERSION === '1.2.0'` and added Test 27 verifying `@tuanmjnh/tm-data-contracts@0.3.0` parity, Zod input guards, tender VAT math, bidirectional PO-to-Order linking, and `/api/orders/[id]/fulfillment` aggregation |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `tsc --noEmit && eslint <touched files> && check:boundary && node --test scripts/test-unit.mjs` | 0 | Verified in Step 6 (0 TS errors, 0 ESLint errors/warnings, 0 boundary violations, **27/27** unit tests passed; live `/api/health`, `/`, `/orders`, `/purchasing`, `/shipping` verified `200 OK`) |
+
+
+
+
 

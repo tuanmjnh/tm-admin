@@ -67,10 +67,19 @@ export async function GET(req: NextRequest) {
     );
     const supplierId = pickTrimmedParam(searchParams, 'supplierId', 64);
     const warehouseId = pickTrimmedParam(searchParams, 'warehouseId', 64);
+    const linkedOrderId = pickTrimmedParam(searchParams, 'linkedOrderId', 64);
     if (status) filter.status = status;
     if (supplierId) filter.supplierId = supplierId;
     if (warehouseId) filter.warehouseId = warehouseId;
-    applySearchFilter(filter, query.q, ['poCode', 'supplierName', 'warehouseName', 'note']);
+    if (linkedOrderId) filter.linkedOrderId = linkedOrderId;
+    applySearchFilter(filter, query.q, [
+      'poCode',
+      'supplierName',
+      'warehouseName',
+      'linkedOrderCode',
+      'packageCode',
+      'note',
+    ]);
 
     const PurchaseOrder = getPurchaseOrderModel(conn);
     const Supplier = getSupplierModel(conn);

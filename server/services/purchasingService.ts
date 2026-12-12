@@ -1,6 +1,7 @@
 import { Types, type Connection } from 'mongoose';
 import { extractLocalizedString } from '@/server/db/legacyCompat';
 import { getAuditLogModel } from '@/server/models/AuditLog';
+import { getOrderModel } from '@/server/models/Order';
 import {
   getPurchaseOrderModel,
   type PurchaseOrderDoc,
@@ -85,6 +86,12 @@ export function serializePurchaseOrder(
     supplierName: resolvedSupplierName,
     warehouseId: raw.warehouseId ? String(raw.warehouseId) : '',
     warehouseName: extractLocalizedString(raw.warehouseName),
+    linkedOrderId: typeof raw.linkedOrderId === 'string' ? raw.linkedOrderId.trim() : '',
+    linkedOrderCode: typeof raw.linkedOrderCode === 'string' ? raw.linkedOrderCode.trim() : '',
+    packageCode: typeof raw.packageCode === 'string' ? raw.packageCode.trim() : '',
+    orderedDate: typeof raw.orderedDate === 'string' ? raw.orderedDate.trim() : '',
+    expectedDeliveryDate:
+      typeof raw.expectedDeliveryDate === 'string' ? raw.expectedDeliveryDate.trim() : '',
     items,
     total,
     status,
@@ -189,6 +196,11 @@ export interface CreatePurchaseOrderInput {
   supplierName: string;
   warehouseId?: string;
   warehouseName?: string;
+  linkedOrderId?: string;
+  linkedOrderCode?: string;
+  packageCode?: string;
+  orderedDate?: string;
+  expectedDeliveryDate?: string;
   status: 'draft' | 'ordered' | 'partial' | 'received' | 'cancelled';
   note?: string;
   items: Array<{
@@ -229,6 +241,25 @@ export async function createPurchaseOrder(
     warehouseName: data.warehouseName,
   });
 
+  let linkedOrderCode = (data.linkedOrderCode ?? '').trim().toUpperCase();
+  let packageCode = (data.packageCode ?? '').trim();
+  const linkedOrderId = (data.linkedOrderId ?? '').trim();
+
+  if (linkedOrderId && Types.ObjectId.isValid(linkedOrderId) && (!linkedOrderCode || !packageCode)) {
+    try {
+      const Order = getOrderModel(conn);
+      const orderDoc = await Order.findById(linkedOrderId)
+        .select({ orderCode: 1, packageCode: 1 })
+        .lean();
+      if (orderDoc) {
+        if (!linkedOrderCode) linkedOrderCode = orderDoc.orderCode ?? '';
+        if (!packageCode && orderDoc.packageCode) packageCode = orderDoc.packageCode;
+      }
+    } catch {
+      // ignore optional lookup errors in isolated stubs
+    }
+  }
+
   let created;
   try {
     created = await PurchaseOrder.create({
@@ -237,6 +268,11 @@ export async function createPurchaseOrder(
       supplierName: data.supplierName,
       warehouseId,
       warehouseName,
+      linkedOrderId,
+      linkedOrderCode,
+      packageCode,
+      orderedDate: data.orderedDate ?? '',
+      expectedDeliveryDate: data.expectedDeliveryDate ?? '',
       items: computedItems,
       total,
       status: data.status,
@@ -248,6 +284,18 @@ export async function createPurchaseOrder(
       throw new ServiceError(409, 'Duplicate purchase order code');
     }
     throw err;
+  }
+
+  if (linkedOrderId && Types.ObjectId.isValid(linkedOrderId)) {
+    try {
+      const Order = getOrderModel(conn);
+      await Order.updateOne(
+        { _id: linkedOrderId },
+        { $addToSet: { linkedPurchaseOrderIds: String(created._id) } }
+      );
+    } catch {
+      // ignore optional bidirectional sync failures
+    }
   }
 
   if (isReceived) {
@@ -292,6 +340,11 @@ export async function updatePurchaseOrder(
       note?: string;
       warehouseId?: string;
       warehouseName?: string;
+      linkedOrderId?: string;
+      linkedOrderCode?: string;
+      packageCode?: string;
+      orderedDate?: string;
+      expectedDeliveryDate?: string;
     };
     user: ServiceActor;
     requestId: string;

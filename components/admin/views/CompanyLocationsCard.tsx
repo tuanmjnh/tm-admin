@@ -364,7 +364,7 @@ export function CompanyLocationsCard({
                       size="sm"
                       variant="outline"
                       onClick={() => setDeleteTargetId(loc.id)}
-                      title={t('delete')}
+                      title={t('companyLocDeleteTitle')}
                       className="h-7 w-7 rounded-md p-0 font-normal text-rose-600 hover:text-rose-700"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -596,8 +596,8 @@ export function CompanyLocationsCard({
         onClose={() => setDeleteTargetId(null)}
         onConfirm={confirmDelete}
         title={t('companyLocDeleteTitle')}
-        description={t('companyLocDeleteDesc')}
-        confirmLabel={t('delete')}
+        message={t('companyLocDeleteDesc')}
+        confirmLabel={t('deleteConfirmBtn')}
         cancelLabel={t('cancel')}
         danger
       />
