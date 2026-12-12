@@ -20,6 +20,7 @@ import {
   validateAndPrepareProductModel3D,
 } from '@/server/products/productModel3dHelper';
 import { syncOwnerMediaUsages } from '@/server/media/usageService';
+import { hydrateLegacyProductMedia } from '@/server/products/legacyMediaFallback';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -108,12 +109,16 @@ export async function GET(req: NextRequest) {
         .lean(),
       Product.countDocuments(filter),
     ]);
+    const hydrated = await hydrateLegacyProductMedia(
+      conn,
+      docs as unknown as Array<
+        Record<string, unknown> & { _id: { toString: () => string } }
+      >
+    );
     return NextResponse.json(
       {
         connected: true,
-        items: docs.map((d) =>
-          serializeProduct(d as unknown as Record<string, unknown> & { _id: { toString: () => string } })
-        ),
+        items: hydrated.map((d) => serializeProduct(d)),
         ...buildPaginationMeta(total, query.page, query.limit),
       },
       { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }

@@ -2,8 +2,6 @@
 
 import React, { useMemo, useState } from 'react';
 import {
-  ArrowDown,
-  ArrowUp,
   Check,
   Copy,
   Edit3,
@@ -17,6 +15,7 @@ import {
   buildGoogleMapsSearchUrl,
   derivePrimaryAddressString,
   extractGoogleMapsEmbedUrl,
+  joinLocalizedAddressValues,
   normalizeCompanyAddresses,
   pickFirstLocalizedValue,
   type CompanyAddressItem,
@@ -26,6 +25,7 @@ import { BentoCard } from '@/components/tm-ui/BentoGrid';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
+import { SortableHandle, SortableList } from '@/components/tm-ui/SortableList';
 import { StatusBadge } from '@/components/tm-ui/StatusBadge';
 import { Button } from '@/components/ui/button';
 import { AppInput } from '@/components/ui/input';
@@ -132,15 +132,6 @@ export function CompanyLocationsCard({
     commitList(next);
   };
 
-  const handleMove = (index: number, delta: -1 | 1) => {
-    const targetIdx = index + delta;
-    if (targetIdx < 0 || targetIdx >= addresses.length) return;
-    const cloned = [...addresses];
-    const [moved] = cloned.splice(index, 1);
-    cloned.splice(targetIdx, 0, moved);
-    commitList(cloned.map((item, idx) => ({ ...item, sortOrder: idx })));
-  };
-
   const handleSaveLocation = () => {
     if (!mapValidation.ok) {
       showToast(mapValidation.reason || t('companyLocMapInvalid'));
@@ -198,8 +189,8 @@ export function CompanyLocationsCard({
     'mt-1.5 h-9 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:bg-[#0d1017] dark:text-slate-100';
 
   const previewAddressText =
-    pickFirstLocalizedValue(draftFullAddress, draftLocale) ||
-    pickFirstLocalizedValue(draftAddress, draftLocale) ||
+    joinLocalizedAddressValues(draftFullAddress, draftLocale) ||
+    joinLocalizedAddressValues(draftAddress, draftLocale) ||
     pickFirstLocalizedValue(draftLabel, draftLocale);
 
   return (
@@ -239,26 +230,31 @@ export function CompanyLocationsCard({
             </Button>
           </div>
         ) : (
-          <div className="space-y-2.5">
-            {addresses.map((loc, idx) => {
+          <SortableList
+            className="space-y-2.5"
+            items={addresses}
+            onReorder={(next) =>
+              commitList(next.map((item, idx) => ({ ...item, sortOrder: idx })))
+            }
+            renderItem={(loc, handle, idx) => {
               const titleText =
                 pickFirstLocalizedValue(loc.label, companyLocale) ||
                 `${t('companyLocBranchFallback')} #${idx + 1}`;
               const addrText =
-                pickFirstLocalizedValue(loc.fullAddress, companyLocale) ||
-                pickFirstLocalizedValue(loc.address, companyLocale);
+                joinLocalizedAddressValues(loc.fullAddress, companyLocale) ||
+                joinLocalizedAddressValues(loc.address, companyLocale);
               const mapsSearchHref = buildGoogleMapsSearchUrl(addrText || titleText);
 
               return (
                 <div
-                  key={loc.id}
                   className={cn(
-                    'flex flex-col gap-3 rounded-lg border border-[var(--tm-hairline)] p-3.5 sm:flex-row sm:items-start sm:justify-between',
+                    'flex flex-col gap-3 rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface)] p-3.5 sm:flex-row sm:items-start sm:justify-between',
                     !loc.isActive && 'opacity-65'
                   )}
                 >
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-1.5">
+                      <SortableHandle handle={handle} label={t('dragToReorder')} className="-ml-1.5" />
                       <MapPin className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
                       <span className="text-xs font-medium text-slate-900 dark:text-slate-100">
                         {titleText}
@@ -296,28 +292,6 @@ export function CompanyLocationsCard({
                   </div>
 
                   <div className="flex shrink-0 flex-wrap items-center gap-1">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={idx === 0}
-                      onClick={() => handleMove(idx, -1)}
-                      title={t('companyLocMoveUp')}
-                      className="h-7 w-7 rounded-md p-0 font-normal"
-                    >
-                      <ArrowUp className="h-3.5 w-3.5" />
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={idx === addresses.length - 1}
-                      onClick={() => handleMove(idx, 1)}
-                      title={t('companyLocMoveDown')}
-                      className="h-7 w-7 rounded-md p-0 font-normal"
-                    >
-                      <ArrowDown className="h-3.5 w-3.5" />
-                    </Button>
                     {!loc.isDefault && (
                       <Button
                         type="button"
@@ -372,8 +346,8 @@ export function CompanyLocationsCard({
                   </div>
                 </div>
               );
-            })}
-          </div>
+            }}
+          />
         )}
       </BentoCard>
 

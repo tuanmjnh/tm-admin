@@ -22,7 +22,6 @@ import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
 import { ConfirmModal, ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
-import { ServerPaginationBar } from '@/components/tm-ui/ServerPaginationBar';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import { useServerPaginatedResource } from '../useServerPaginatedResource';
 import {
@@ -403,6 +402,7 @@ export function CustomersView({
     defaultLimit: 50,
     query: search,
     filters: customerFilters,
+    accumulate: true,
   });
 
   const { setItems: setPaginatedCustomerItems } = paginatedCustomers;
@@ -749,26 +749,15 @@ export function CustomersView({
           {t('recordsCount')}
         </span>
       }
-      footerRight={
-        subTab === 'customers' ? (
-          <ServerPaginationBar
-            page={paginatedCustomers.page}
-            limit={paginatedCustomers.limit}
-            total={paginatedCustomers.total}
-            totalPages={paginatedCustomers.totalPages}
-            loading={paginatedCustomers.loading}
-            onPageChange={paginatedCustomers.setPage}
-            onLimitChange={paginatedCustomers.setLimit}
-          />
-        ) : undefined
-      }
       loading={subTab === 'customers' ? paginatedCustomers.loading : false}
+      fill
     >
       {subTab === 'segments' ? (
         <GridList
           items={filteredSegments}
           columns={segmentColumns}
           viewMode={viewMode}
+          scrollable
           emptyTitle={t('segmentEmpty')}
           onRowClick={openEditSegment}
           rowActions={(item) => [
@@ -826,6 +815,10 @@ export function CustomersView({
         columns={columns}
         viewMode={viewMode}
         loading={paginatedCustomers.loading && filtered.length === 0}
+        scrollable
+        hasMore={dbConnected && paginatedCustomers.hasMore}
+        loadingMore={paginatedCustomers.loadingMore}
+        onLoadMore={paginatedCustomers.loadMore}
         onRowClick={(item) => setDetailCustomer(item)}
         rowActions={(item) => [
           {

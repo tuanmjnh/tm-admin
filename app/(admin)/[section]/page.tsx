@@ -9,7 +9,7 @@ export const dynamicParams = false;
 
 export function generateStaticParams() {
   return Object.values(ADMIN_TAB_TO_PATH)
-    .filter((path) => path !== '/')
+    .filter((path) => path !== '/' && !path.slice(1).includes('/'))
     .map((path) => ({ section: path.slice(1) }));
 }
 

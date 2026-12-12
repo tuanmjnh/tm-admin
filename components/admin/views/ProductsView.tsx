@@ -27,7 +27,6 @@ import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
 import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
-import { ServerPaginationBar } from '@/components/tm-ui/ServerPaginationBar';
 import { SmartImage } from '@/components/tm-ui/SmartImage';
 import { StatusBadge } from '@/components/tm-ui/StatusBadge';
 import type { EditorEngine, GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
@@ -193,6 +192,7 @@ export function ProductsView({
     filters: productFilters,
     sortKey,
     sortDir,
+    accumulate: true,
   });
 
   const { setItems: setPaginatedProductItems } = paginatedProducts;
@@ -561,18 +561,8 @@ export function ProductsView({
           {paginatedProducts.total} {t('recordsCount')}
         </span>
       }
-      footerRight={
-        <ServerPaginationBar
-          page={paginatedProducts.page}
-          limit={paginatedProducts.limit}
-          total={paginatedProducts.total}
-          totalPages={paginatedProducts.totalPages}
-          loading={paginatedProducts.loading}
-          onPageChange={paginatedProducts.setPage}
-          onLimitChange={paginatedProducts.setLimit}
-        />
-      }
       loading={paginatedProducts.loading}
+      fill
     >
       {selectedIds.length > 0 && (
         <div className="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-indigo-500/30 bg-indigo-500/[0.06] px-3 py-2 text-xs dark:bg-indigo-500/[0.1]">
@@ -665,6 +655,10 @@ export function ProductsView({
         columns={columns}
         viewMode={viewMode}
         loading={paginatedProducts.loading && filtered.length === 0}
+        scrollable
+        hasMore={dbConnected && paginatedProducts.hasMore}
+        loadingMore={paginatedProducts.loadingMore}
+        onLoadMore={paginatedProducts.loadMore}
         selectable
         selectedIds={selectedIds}
         onSelectionChange={setSelectedIds}
@@ -707,6 +701,10 @@ export function ProductsView({
         ]}
         renderCard={(item, actionsMenu) => {
           const isLow = item.stock > 0 && item.stock <= item.lowStockThreshold;
+          const plainDescription = resolveLocalized(item.description, locale, defaultContentLocale)
+            .replace(/<[^>]*>/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
           return (
             <article className="glass-panel flex h-full flex-col justify-between overflow-hidden">
               <button
@@ -744,14 +742,39 @@ export function ProductsView({
                     <p className="mt-1 font-mono text-[11px] text-slate-500 dark:text-slate-400">
                       {item.sku} · {item.categoryName}
                     </p>
+                    {plainDescription && (
+                      <p className="mt-1 line-clamp-2 text-[11px] text-slate-400 dark:text-slate-500">
+                        {plainDescription}
+                      </p>
+                    )}
                   </button>
                   <div className="shrink-0">{actionsMenu}</div>
                 </div>
 
+                {(item.tags ?? []).filter(Boolean).length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    {(item.tags ?? []).filter(Boolean).slice(0, 3).map((tag) => (
+                      <span
+                        key={tag}
+                        className="rounded-full border border-slate-200/80 px-2 py-0.5 text-[10px] text-slate-500 dark:border-white/10 dark:text-slate-400"
+                      >
+                        #{tag}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
                 <div className="mt-3 flex items-center justify-between border-t border-[var(--tm-hairline)] pt-2.5 text-xs">
-                  <span className="font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
-                    {formatVnd(item.price, locale)}
-                  </span>
+                  <div>
+                    <span className="font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
+                      {formatVnd(item.price, locale)}
+                    </span>
+                    {item.compareAtPrice > item.price && (
+                      <span className="ml-1.5 font-mono text-[10px] text-slate-400 line-through">
+                        {formatVnd(item.compareAtPrice, locale)}
+                      </span>
+                    )}
+                  </div>
                   <span
                     className={cn(
                       'font-mono tabular-nums',

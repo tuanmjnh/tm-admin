@@ -1,61 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { Types } from 'mongoose';
 import { getMongoConnection } from '@/server/db/mongodb';
-import { normalizeLocalizedRecord } from '@/server/db/legacyCompat';
-import { getCategoryModel, type CategoryDoc } from '@/server/models/Category';
+import { getCategoryModel } from '@/server/models/Category';
 import { buildSlugIndex } from '@/server/models/Post';
 import { requireWorkspacePermission } from '@/server/auth/guard';
 import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
+import {
+  hydrateCategoryItemCounts,
+  serializeCategory,
+} from '@/server/services/categorySerialization';
 import { createCategorySchema } from '@/server/validation/schemas';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-
-function serializeCategory(doc: CategoryDoc & { _id: { toString: () => string } }) {
-  const raw = doc as unknown as Record<string, unknown>;
-  let name = normalizeLocalizedRecord(raw.name ?? raw.title);
-  let slug = normalizeLocalizedRecord(raw.slug);
-
-  if (Object.keys(name).length === 0 && raw.locales && typeof raw.locales === 'object') {
-    const locs = raw.locales as Record<string, Record<string, unknown>>;
-    const nextName: Record<string, string> = {};
-    const nextSlug: Record<string, string> = {};
-    for (const [lang, val] of Object.entries(locs)) {
-      if (val && typeof val === 'object') {
-        if (typeof val.title === 'string') nextName[lang] = val.title;
-        else if (typeof val.name === 'string') nextName[lang] = val.name;
-        if (typeof val.slug === 'string') nextSlug[lang] = val.slug;
-      }
-    }
-    name = normalizeLocalizedRecord(nextName);
-    slug = normalizeLocalizedRecord(nextSlug);
-  }
-
-  if (Object.keys(name).length === 0 && typeof raw.key === 'string') {
-    name = { vi: raw.key, en: raw.key };
-  }
-  if (Object.keys(slug).length === 0 && typeof raw.key === 'string') {
-    slug = { vi: raw.key, en: raw.key };
-  }
-
-  const catType = raw.type === 'product' ? 'product' : 'post';
-
-  return {
-    id: doc._id.toString(),
-    name,
-    slug,
-    type: catType,
-    parentId: raw.parentId ? String(raw.parentId) : raw.parent ? String(raw.parent) : null,
-    sortOrder: Number(raw.sortOrder ?? raw.order ?? raw.sort ?? 0) || 0,
-    active:
-      typeof raw.active === 'boolean'
-        ? raw.active
-        : typeof raw.isActive === 'boolean'
-          ? raw.isActive
-          : true,
-  };
-}
 
 export async function GET(req: NextRequest) {
   const requestId = getRequestId(req);
@@ -77,15 +35,11 @@ export async function GET(req: NextRequest) {
   try {
     const Category = getCategoryModel(conn);
     const docs = await Category.find(filter).sort({ sortOrder: 1, createdAt: 1 }).limit(300).lean();
-    return NextResponse.json(
-      {
-        connected: true,
-        items: docs.map((d) =>
-          serializeCategory(d as unknown as CategoryDoc & { _id: { toString: () => string } })
-        ),
-      },
-      { headers: baseHeaders }
+    const serialized = docs.map((d) =>
+      serializeCategory(d as Parameters<typeof serializeCategory>[0])
     );
+    const items = await hydrateCategoryItemCounts(conn, serialized);
+    return NextResponse.json({ connected: true, items }, { headers: baseHeaders });
   } catch (err) {
     logServerEvent('error', 'categories.get_failed', requestId, {
       error: err instanceof Error ? err.message : 'unknown',
@@ -139,6 +93,8 @@ export async function POST(req: NextRequest) {
       name: parsed.data.name,
       slug: parsed.data.slug,
       slugIndex: buildSlugIndex(parsed.data.slug),
+      description: parsed.data.description,
+      thumbnail: parsed.data.thumbnail,
       type: parsed.data.type,
       parentId: parsed.data.parentId ?? null,
       sortOrder: parsed.data.sortOrder,
@@ -159,7 +115,7 @@ export async function POST(req: NextRequest) {
       {
         connected: true,
         item: serializeCategory(
-          created.toObject() as unknown as CategoryDoc & { _id: { toString: () => string } }
+          created.toObject() as Parameters<typeof serializeCategory>[0]
         ),
       },
       { status: 201, headers: baseHeaders }

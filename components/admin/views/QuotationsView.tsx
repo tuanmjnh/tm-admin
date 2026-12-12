@@ -107,6 +107,7 @@ export function QuotationsView({
     query: search,
     filters: quotationFilters,
     defaultLimit: 50,
+    accumulate: true,
   });
 
   const setPaginatedQuotationItems = paginatedQuotations.setItems;
@@ -769,7 +770,7 @@ export function QuotationsView({
         </span>
       }
       footerRight={
-        dbConnected ? (
+        dbConnected && viewMode === 'kanban' ? (
           <ServerPaginationBar
             page={paginatedQuotations.page}
             limit={paginatedQuotations.limit}
@@ -781,9 +782,10 @@ export function QuotationsView({
           />
         ) : undefined
       }
+      fill={viewMode !== 'kanban'}
     >
-      <div className="space-y-4">
-        <BentoGrid>
+      <div className="flex min-h-0 flex-1 flex-col gap-4">
+        <BentoGrid className="shrink-0">
           <BentoCard span={3} spanSm={3}>
             <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
               {t('quotationKpiTotal')}
@@ -844,7 +846,7 @@ export function QuotationsView({
             },
           ]}
           onToast={showToast}
-          className="mb-0"
+          className="mb-0 shrink-0"
         />
 
         {viewMode === 'kanban' ? (
@@ -931,6 +933,10 @@ export function QuotationsView({
           columns={columns}
           viewMode={viewMode}
           loading={dbConnected ? paginatedQuotations.loading : false}
+          scrollable
+          hasMore={dbConnected && paginatedQuotations.hasMore}
+          loadingMore={paginatedQuotations.loadingMore}
+          onLoadMore={paginatedQuotations.loadMore}
           emptyTitle={t('quotationEmpty')}
           onRowClick={(item) => setDetailItem(item)}
           rowActions={buildRowActions}

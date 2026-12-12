@@ -9,6 +9,11 @@ export interface ProductAttributeEntry {
   g?: string;
 }
 
+export interface ProductPriceEntry {
+  k: string;
+  v: number;
+}
+
 export interface ProductOptionEntry {
   title: string;
   code: string;
@@ -67,6 +72,7 @@ export interface ProductDoc {
   lowStockThreshold: number;
   thumbnail: string;
   gallery: string[];
+  prices: ProductPriceEntry[];
   model3d?: ProductModel3DEntry;
   tags: string[];
   attributes: ProductAttributeEntry[];
@@ -95,6 +101,14 @@ const attributeSchema = new Schema<ProductAttributeEntry>(
     k: { type: String, required: true, trim: true },
     v: { type: String, required: true, trim: true },
     g: { type: String, default: '', trim: true },
+  },
+  { _id: false }
+);
+
+const priceSchema = new Schema<ProductPriceEntry>(
+  {
+    k: { type: String, required: true, trim: true },
+    v: { type: Number, min: 0, default: 0 },
   },
   { _id: false }
 );
@@ -184,6 +198,7 @@ const productSchema = new Schema<ProductDoc>(
     lowStockThreshold: { type: Number, min: 0, default: 10 },
     thumbnail: { type: String, default: '', trim: true },
     gallery: { type: [String], default: [] },
+    prices: { type: [priceSchema], default: [] },
     model3d: { type: productModel3DSchema, default: undefined },
     tags: { type: [String], default: [] },
     attributes: { type: [attributeSchema], default: [] },
@@ -412,6 +427,14 @@ export function serializeProduct(
     lowStockThreshold: doc.lowStockThreshold ?? 10,
     thumbnail,
     gallery,
+    prices: Array.isArray(doc.prices)
+      ? doc.prices
+          .map((p) => ({
+            k: String(p.k ?? '').trim(),
+            v: typeof p.v === 'number' && Number.isFinite(p.v) ? p.v : 0,
+          }))
+          .filter((p) => Boolean(p.k))
+      : [],
     ...(model3d ? { model3d } : {}),
     tags: Array.isArray(doc.tags) ? doc.tags.map((t) => String(t).trim()).filter(Boolean) : [],
     attributes,
@@ -420,6 +443,7 @@ export function serializeProduct(
     seo,
     status,
     editorPreference: doc.editorPreference ?? 'tiptap',
+    createdAt: formatDate(doc.createdAt),
     updatedAt: formatDate(doc.updatedAt),
   };
 }

@@ -58,6 +58,7 @@ export function SystemTrashCard({ showToast }: SystemTrashCardProps) {
   const [loading, setLoading] = useState(false);
   const [actingKey, setActingKey] = useState<string | null>(null);
   const [pendingPurge, setPendingPurge] = useState<TrashItem | null>(null);
+  const [pendingRestore, setPendingRestore] = useState<TrashItem | null>(null);
   const [error, setError] = useState('');
 
   const loadTrash = useCallback(async () => {
@@ -270,7 +271,7 @@ export function SystemTrashCard({ showToast }: SystemTrashCardProps) {
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => void runTrashAction('restore', item)}
+                    onClick={() => setPendingRestore(item)}
                     className="inline-flex h-8 items-center gap-1 rounded-md border border-emerald-300/70 bg-emerald-50/70 px-2.5 text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-100 disabled:opacity-50 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300 dark:hover:bg-emerald-500/20"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
@@ -293,6 +294,23 @@ export function SystemTrashCard({ showToast }: SystemTrashCardProps) {
           })}
         </div>
       )}
+
+      <ConfirmModal
+        open={Boolean(pendingRestore)}
+        onClose={() => setPendingRestore(null)}
+        onConfirm={() => {
+          if (pendingRestore) void runTrashAction('restore', pendingRestore);
+          setPendingRestore(null);
+        }}
+        variant="success"
+        icon={RotateCcw}
+        title={t('trashRestoreConfirmTitle')}
+        message={t('trashRestoreConfirmDesc').replace(
+          '{name}',
+          pendingRestore?.title || pendingRestore?.code || ''
+        )}
+        confirmLabel={t('trashRestore')}
+      />
 
       <ConfirmModal
         open={Boolean(pendingPurge)}

@@ -10,9 +10,9 @@ export const localeCodeSchema = z
   .regex(/^[a-z]{2,8}(?:-[a-z0-9]{2,8})?$/, 'Invalid locale code')
   .refine((v) => v !== '__proto__' && v !== 'constructor' && v !== 'prototype', 'Reserved key');
 
-export const localizedStringRecordSchema = z
-  .record(localeCodeSchema, z.string().max(4000))
-  .default({});
+const localizedStringRecordBaseSchema = z.record(localeCodeSchema, z.string().max(4000));
+
+export const localizedStringRecordSchema = localizedStringRecordBaseSchema.default({});
 
 export const localizedHtmlRecordSchema = z
   .record(localeCodeSchema, z.string().max(200_000))
@@ -202,13 +202,24 @@ export const categoryTypeSchema = z.enum(['post', 'product']);
 export const createCategorySchema = z.object({
   name: localizedStringRecordSchema,
   slug: localizedStringRecordSchema.optional().default({}),
+  description: localizedStringRecordSchema.optional().default({}),
+  thumbnail: z.string().trim().max(2048).optional().default(''),
   type: categoryTypeSchema.default('product'),
   parentId: z.string().trim().nullable().optional().default(null),
   sortOrder: z.number().int().min(0).max(9999).optional().default(0),
   active: z.boolean().optional().default(true),
 });
 
-export const updateCategorySchema = createCategorySchema.partial();
+export const updateCategorySchema = z.object({
+  name: localizedStringRecordBaseSchema.optional(),
+  slug: localizedStringRecordBaseSchema.optional(),
+  description: localizedStringRecordBaseSchema.optional(),
+  thumbnail: z.string().trim().max(2048).optional(),
+  type: categoryTypeSchema.optional(),
+  parentId: z.string().trim().nullable().optional(),
+  sortOrder: z.number().int().min(0).max(9999).optional(),
+  active: z.boolean().optional(),
+});
 
 export const productStatusSchema = z.enum(['active', 'draft', 'out_of_stock']);
 export const productTypeSchema = z.enum(['simple', 'variable']);
@@ -512,6 +523,64 @@ export const updateCustomerSegmentSchema = z.object({
   minOrders: z.number().int().min(0).max(100_000).optional(),
   sort: z.number().int().min(0).max(9999).optional(),
   active: z.boolean().optional(),
+});
+
+export const attributeTypeSchema = z.enum(['item', 'content', 'category']);
+
+export const createAttributeSchema = z.object({
+  title: z.string().trim().min(1).max(120),
+  slug: z.string().trim().max(160).optional().default(''),
+  type: attributeTypeSchema.optional().default('item'),
+  values: z.array(z.string().trim().min(1).max(160)).max(200).optional().default([]),
+  sort: z.number().int().min(0).max(9999).optional().default(0),
+});
+
+export const updateAttributeSchema = createAttributeSchema.partial();
+
+export const optionUiTypeSchema = z.enum(['text', 'color', 'image', 'dropdown', 'radio', 'checkbox']);
+
+export const optionValueSchema = z.object({
+  label: z.string().trim().min(1).max(100),
+  value: z.string().trim().max(100).optional().default(''),
+  meta: z.string().trim().max(500).optional().default(''),
+});
+
+export const createOptionSchema = z.object({
+  title: z.string().trim().min(1).max(100),
+  code: z.string().trim().max(50).optional().default(''),
+  uiType: optionUiTypeSchema.optional().default('text'),
+  values: z.array(optionValueSchema).max(200).optional().default([]),
+});
+
+export const updateOptionSchema = createOptionSchema.partial().extend({
+  isDeleted: z.boolean().optional(),
+});
+
+export const dataFormatSchema = z.enum([
+  'csv',
+  'tsv',
+  'json',
+  'jsonl',
+  'xml',
+  'xlsx',
+  'zip',
+]);
+
+export const dataEntitySchema = z.object({
+  entity: z.string().trim().min(1).max(60),
+});
+
+export const dataExportSchema = dataEntitySchema.extend({
+  format: dataFormatSchema,
+});
+
+export const dataImportPreviewSchema = dataEntitySchema.extend({
+  format: dataFormatSchema,
+  text: z.string().min(1).max(12_000_000),
+});
+
+export const dataImportCommitSchema = dataImportPreviewSchema.extend({
+  mode: z.enum(['skip', 'update', 'fail']).default('skip'),
 });
 
 export const quotationStatusSchema = z.enum([
@@ -847,6 +916,7 @@ export const auditModuleSchema = z.enum([
   'menus',
   'staff',
   'settings',
+  'data',
 ]);
 export const auditSeveritySchema = z.enum(['info', 'warning', 'critical']);
 
@@ -1352,4 +1422,31 @@ export const updateDeliveryTripSchema = z.object({
   syncStopsToTrip: z.boolean().optional().default(true),
   note: z.string().trim().max(1000).optional(),
 });
+
+export const pricingColumnKeySchema = z.enum([
+  'barcode',
+  'basePrice',
+  'salePrice',
+  'lastImportPrice',
+  'stock',
+  'status',
+  'type',
+  'isActive',
+  'views',
+  'sales',
+  'createdAt',
+  'sku',
+]);
+
+export const pricingConfigSchema = z.object({
+  titleVi: z.string().trim().min(1).max(100),
+  titleEn: z.string().trim().max(100).optional().default(''),
+  group: z.enum(['default', 'prices']).default('default'),
+  columns: z.array(pricingColumnKeySchema).max(30).default([]),
+  priceColumns: z.array(z.string().trim().min(1).max(50)).max(20).default([]),
+  statuses: z.array(z.string().trim().min(1).max(40)).max(10).default([]),
+  sort: z.number().int().min(0).max(9999).optional(),
+});
+
+export const updatePricingConfigSchema = pricingConfigSchema.partial();
 

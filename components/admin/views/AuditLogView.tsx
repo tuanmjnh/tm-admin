@@ -9,7 +9,6 @@ import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
-import { ServerPaginationBar } from '@/components/tm-ui/ServerPaginationBar';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import { useServerPaginatedResource } from '../useServerPaginatedResource';
 import type { AuditLogItem } from '../types';
@@ -35,6 +34,7 @@ export function AuditLogView({ logs, dbConnected = false, showToast }: AuditLogV
     menus: t('auditModMenus'),
     staff: t('auditModStaff'),
     settings: t('auditModSettings'),
+    data: t('auditModData'),
   };
 
   const severityMeta: Record<AuditLogItem['severity'], { text: string; color: string }> = {
@@ -51,6 +51,7 @@ export function AuditLogView({ logs, dbConnected = false, showToast }: AuditLogV
     defaultLimit: 50,
     query: search,
     filters: auditFilters,
+    accumulate: true,
   });
 
   const filteredLogs = useMemo(() => {
@@ -234,24 +235,18 @@ export function AuditLogView({ logs, dbConnected = false, showToast }: AuditLogV
           {paginatedLogs.total} {t('recordsCount')}
         </span>
       }
-      footerRight={
-        <ServerPaginationBar
-          page={paginatedLogs.page}
-          limit={paginatedLogs.limit}
-          total={paginatedLogs.total}
-          totalPages={paginatedLogs.totalPages}
-          loading={paginatedLogs.loading}
-          onPageChange={paginatedLogs.setPage}
-          onLimitChange={paginatedLogs.setLimit}
-        />
-      }
       loading={paginatedLogs.loading}
+      fill
     >
       <GridList
         items={filteredLogs}
         columns={columns}
         viewMode={viewMode}
         loading={paginatedLogs.loading && filteredLogs.length === 0}
+        scrollable
+        hasMore={dbConnected && paginatedLogs.hasMore}
+        loadingMore={paginatedLogs.loadingMore}
+        onLoadMore={paginatedLogs.loadMore}
         onRowClick={(item) => setDetailLog(item)}
         rowActions={(item) => [
           {

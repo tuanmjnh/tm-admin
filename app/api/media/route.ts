@@ -47,15 +47,17 @@ export async function GET(req: NextRequest) {
   const query = parseListQuery(req.nextUrl.searchParams, {
     defaultLimit: 300,
     maxLimit: 500,
-    defaultSort: { isFavorite: -1, createdAt: -1 },
+    defaultSort: { isFavorite: -1, createdAt: -1, _id: -1 },
     sortMap: {
       createdAt: 'createdAt',
       updatedAt: 'updatedAt',
       sizeKb: 'sizeKb',
       name: 'name',
-      favorite: { isFavorite: -1, createdAt: -1 },
+      favorite: { isFavorite: -1, createdAt: -1, _id: -1 },
     },
   });
+  // Stable tie-breaker so page-based infinite scroll never repeats or skips rows.
+  if (query.sort._id === undefined) query.sort._id = -1;
 
   const providers = await getMediaProvidersStatus();
   const conn = await getMongoConnection();

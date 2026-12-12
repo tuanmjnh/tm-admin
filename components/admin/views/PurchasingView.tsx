@@ -21,7 +21,6 @@ import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { useServerPaginatedResource } from '@/components/admin/useServerPaginatedResource';
 import { Page } from '@/components/tm-ui/Page';
-import { ServerPaginationBar } from '@/components/tm-ui/ServerPaginationBar';
 import {
   PrintableDocumentModal,
   type PrintableDocumentData,
@@ -77,6 +76,7 @@ export function PurchasingView({
     fallbackItems: purchaseOrders,
     query: search,
     defaultLimit: 50,
+    accumulate: true,
   });
 
   const setPaginatedPOItems = paginatedPOs.setItems;
@@ -833,26 +833,18 @@ export function PurchasingView({
           {t('recordsCount')}
         </span>
       }
-      footerRight={
-        dbConnected && subTab === 'po' ? (
-          <ServerPaginationBar
-            page={paginatedPOs.page}
-            limit={paginatedPOs.limit}
-            total={paginatedPOs.total}
-            totalPages={paginatedPOs.totalPages}
-            loading={paginatedPOs.loading}
-            onPageChange={paginatedPOs.setPage}
-            onLimitChange={paginatedPOs.setLimit}
-          />
-        ) : undefined
-      }
+      fill
     >
       {subTab === 'po' ? (
         <GridList
           items={filteredPOs}
           columns={poColumns}
           viewMode={viewMode}
-          loading={dbConnected ? paginatedPOs.loading : false}
+          loading={paginatedPOs.loading && filteredPOs.length === 0}
+          scrollable
+          hasMore={dbConnected && paginatedPOs.hasMore}
+          loadingMore={paginatedPOs.loadingMore}
+          onLoadMore={paginatedPOs.loadMore}
           onRowClick={(item) => setDetailPO(item)}
           rowActions={(item) => {
             const acts: PageAction[] = [
@@ -938,6 +930,7 @@ export function PurchasingView({
           items={filteredSuppliers}
           columns={supplierColumns}
           viewMode={viewMode}
+          scrollable
           onRowClick={openEditSupplier}
           rowActions={(item) => [
             {

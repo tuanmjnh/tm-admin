@@ -529,10 +529,11 @@ export function InquiriesView({
           {filtered.length} / {inquiries.length} {t('recordsCount')}
         </span>
       }
+      fill
     >
-      <div className="space-y-4">
+      <div className="flex min-h-0 flex-1 flex-col gap-4">
         {/* Bento KPI strip */}
-        <BentoGrid>
+        <BentoGrid className="shrink-0">
           <BentoCard span={3} spanSm={3}>
             <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
               {t('inqKpiNew')}
@@ -572,6 +573,7 @@ export function InquiriesView({
           items={filtered}
           columns={columns}
           viewMode={viewMode}
+          scrollable
           onRowClick={openDetail}
           rowActions={(item) => [
             {

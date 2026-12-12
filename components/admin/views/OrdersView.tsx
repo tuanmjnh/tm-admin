@@ -364,6 +364,7 @@ export function OrdersView({
     defaultLimit: 50,
     query: search,
     filters: orderFilters,
+    accumulate: true,
   });
 
   const { setItems: setPaginatedOrderItems } = paginatedOrders;
@@ -832,17 +833,20 @@ export function OrdersView({
         </span>
       }
       footerRight={
-        <ServerPaginationBar
-          page={paginatedOrders.page}
-          limit={paginatedOrders.limit}
-          total={paginatedOrders.total}
-          totalPages={paginatedOrders.totalPages}
-          loading={paginatedOrders.loading}
-          onPageChange={paginatedOrders.setPage}
-          onLimitChange={paginatedOrders.setLimit}
-        />
+        viewMode === 'kanban' ? (
+          <ServerPaginationBar
+            page={paginatedOrders.page}
+            limit={paginatedOrders.limit}
+            total={paginatedOrders.total}
+            totalPages={paginatedOrders.totalPages}
+            loading={paginatedOrders.loading}
+            onPageChange={paginatedOrders.setPage}
+            onLimitChange={paginatedOrders.setLimit}
+          />
+        ) : undefined
       }
       loading={paginatedOrders.loading}
+      fill={viewMode !== 'kanban'}
     >
       <SavedViewsBar
         storageKey="orders"
@@ -966,6 +970,10 @@ export function OrdersView({
           columns={columns}
           viewMode={viewMode}
           loading={paginatedOrders.loading && filtered.length === 0}
+          scrollable
+          hasMore={dbConnected && paginatedOrders.hasMore}
+          loadingMore={paginatedOrders.loadingMore}
+          onLoadMore={paginatedOrders.loadMore}
           selectable
           selectedIds={selectedIds}
           onSelectionChange={setSelectedIds}

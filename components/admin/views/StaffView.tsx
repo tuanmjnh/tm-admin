@@ -28,7 +28,6 @@ import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
-import { ServerPaginationBar } from '@/components/tm-ui/ServerPaginationBar';
 import { ConfirmModal, ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
@@ -86,6 +85,7 @@ export function StaffView({
     query: search,
     filters: staffFilters,
     defaultLimit: 50,
+    accumulate: true,
   });
 
   const setPaginatedStaffItems = paginatedStaff.setItems;
@@ -624,22 +624,10 @@ export function StaffView({
           {t('recordsCount')}
         </span>
       }
-      footerRight={
-        dbConnected && subTab === 'profiles' ? (
-          <ServerPaginationBar
-            page={paginatedStaff.page}
-            limit={paginatedStaff.limit}
-            total={paginatedStaff.total}
-            totalPages={paginatedStaff.totalPages}
-            loading={paginatedStaff.loading}
-            onPageChange={paginatedStaff.setPage}
-            onLimitChange={paginatedStaff.setLimit}
-          />
-        ) : undefined
-      }
+      fill={subTab === 'profiles'}
     >
-      <div className="space-y-4">
-        <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--tm-hairline)] pb-2">
+      <div className="flex min-h-0 flex-1 flex-col gap-4">
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[var(--tm-hairline)] pb-2">
           <Button
             type="button"
             size="sm"
@@ -970,7 +958,7 @@ export function StaffView({
 
         {subTab === 'profiles' && (
         <>
-        <BentoGrid>
+        <BentoGrid className="shrink-0">
           <BentoCard span={4} spanSm={3} blur>
             <div className="pt-3.5">
               <p className="text-xs text-slate-500 dark:text-slate-400">{t('staffActiveCount')}</p>
@@ -1005,7 +993,11 @@ export function StaffView({
           items={filtered}
           columns={columns}
           viewMode={viewMode}
-          loading={dbConnected && subTab === 'profiles' ? paginatedStaff.loading : false}
+          loading={paginatedStaff.loading && filtered.length === 0}
+          scrollable
+          hasMore={dbConnected && paginatedStaff.hasMore}
+          loadingMore={paginatedStaff.loadingMore}
+          onLoadMore={paginatedStaff.loadMore}
           onRowClick={(item) => setDetailStaff(item)}
           rowActions={(item) => [
             {

@@ -33,7 +33,6 @@ import {
 import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import { RowActions } from '@/components/tm-ui/RowActions';
-import { ServerPaginationBar } from '@/components/tm-ui/ServerPaginationBar';
 import { StatusBadge } from '@/components/tm-ui/StatusBadge';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import { useServerPaginatedResource } from '../useServerPaginatedResource';
@@ -187,6 +186,7 @@ export function InventoryView({
     defaultLimit: 50,
     query: search,
     filters: movementFilters,
+    accumulate: true,
   });
 
   const { setItems: setPaginatedMovementItems } = paginatedMovements;
@@ -887,24 +887,12 @@ export function InventoryView({
               : `${warehouses.length} ${t('invTabWarehouses').toLowerCase()}`}
         </span>
       }
-      footerRight={
-        activeSubTab === 'ledger' ? (
-          <ServerPaginationBar
-            page={paginatedMovements.page}
-            limit={paginatedMovements.limit}
-            total={paginatedMovements.total}
-            totalPages={paginatedMovements.totalPages}
-            loading={paginatedMovements.loading}
-            onPageChange={paginatedMovements.setPage}
-            onLimitChange={paginatedMovements.setLimit}
-          />
-        ) : undefined
-      }
       loading={activeSubTab === 'ledger' ? paginatedMovements.loading : loadingBalances}
+      fill={activeSubTab === 'ledger'}
     >
-      <div className="space-y-4">
+      <div className="flex min-h-0 flex-1 flex-col gap-4">
         {/* Bento KPI Summary */}
-        <BentoGrid>
+        <BentoGrid className="shrink-0">
           <BentoCard span={3} spanSm={3}>
             <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
               {t('invKpiWarehouses')}
@@ -953,6 +941,10 @@ export function InventoryView({
             columns={columns}
             viewMode={viewMode}
             loading={paginatedMovements.loading && filteredMovements.length === 0}
+            scrollable
+            hasMore={dbConnected && paginatedMovements.hasMore}
+            loadingMore={paginatedMovements.loadingMore}
+            onLoadMore={paginatedMovements.loadMore}
             onRowClick={(item) => setDetailMovement(item)}
             rowActions={(item) => [
               {

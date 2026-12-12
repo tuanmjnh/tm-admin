@@ -87,6 +87,7 @@ export function RolesView({
     finance: t('rolesModFinance'),
     staff: t('rolesModStaff'),
     content: t('rolesModContent'),
+    data: t('rolesModData'),
     settings: t('rolesModSettings'),
   };
 

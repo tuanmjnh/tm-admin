@@ -22,7 +22,8 @@ export type RegistryModuleKey =
   | 'finance'
   | 'staff'
   | 'content'
-  | 'audit';
+  | 'audit'
+  | 'data';
 
 export interface ModuleRegistryDefinition {
   key: RegistryModuleKey;
@@ -54,6 +55,7 @@ export const LOCKED_MODULE_KEYS: ReadonlySet<string> = new Set([
   'dashboard',
   'settings',
   'workspace_settings',
+  'data',
 ]);
 
 export const MODULE_REGISTRY_CATALOG: readonly ModuleRegistryDefinition[] = [
@@ -81,6 +83,19 @@ export const MODULE_REGISTRY_CATALOG: readonly ModuleRegistryDefinition[] = [
     description: {
       vi: 'Cấu hình doanh nghiệp, vai trò RBAC, ngôn ngữ, nhà cung cấp và quản lý module.',
       en: 'Company settings, RBAC roles, locales, providers, and module toggles.',
+    },
+  },
+  {
+    key: 'data',
+    group: 'core',
+    locked: true,
+    defaultEnabled: true,
+    tabs: ['data-center'],
+    apiModules: ['data'],
+    title: { vi: 'Trung tâm dữ liệu', en: 'Data Center' },
+    description: {
+      vi: 'Nhập, xuất và chuyển đổi dữ liệu danh mục tập trung với nhiều định dạng tệp.',
+      en: 'Centralized catalog import, export, and format conversion workspace.',
     },
   },
   {
@@ -140,8 +155,8 @@ export const MODULE_REGISTRY_CATALOG: readonly ModuleRegistryDefinition[] = [
     group: 'supply',
     locked: false,
     defaultEnabled: true,
-    tabs: ['products'],
-    apiModules: ['products'],
+    tabs: ['products', 'product-categories', 'pricing', 'attributes', 'options'],
+    apiModules: ['products', 'pricing'],
     title: { vi: 'Sản phẩm & Danh mục hàng', en: 'Products & Catalog' },
     description: {
       vi: 'Quản lý SKU, biến thể, thuộc tính, giá bán và SEO sản phẩm.',
@@ -192,7 +207,7 @@ export const MODULE_REGISTRY_CATALOG: readonly ModuleRegistryDefinition[] = [
     group: 'content',
     locked: false,
     defaultEnabled: true,
-    tabs: ['content', 'pages', 'categories', 'menus', 'redirects', 'media'],
+    tabs: ['content', 'pages', 'content-categories', 'menus', 'redirects', 'media'],
     apiModules: ['content'],
     title: { vi: 'Nội dung CMS & Thư viện Media', en: 'CMS Content & Media Library' },
     description: {
@@ -265,12 +280,17 @@ export const TAB_TO_REGISTRY_MODULE: Record<NavTab, RegistryModuleKey> = {
   shipping: 'shipping',
   promotions: 'promotions',
   products: 'products',
+  pricing: 'products',
+  attributes: 'products',
+  options: 'products',
+  'data-center': 'data',
   inventory: 'inventory',
   purchasing: 'purchasing',
   finance: 'finance',
   content: 'content',
   pages: 'content',
-  categories: 'content',
+  'product-categories': 'products',
+  'content-categories': 'content',
   menus: 'content',
   redirects: 'content',
   media: 'content',

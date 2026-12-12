@@ -9,6 +9,7 @@ import {
   FileJson,
   Filter,
   Globe,
+  Image as ImageIcon,
   Loader2,
   Plus,
   RefreshCw,
@@ -32,6 +33,7 @@ import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import { RichTextEditor } from '@/components/tm-ui/RichTextEditor';
 import { SavedViewsBar } from '@/components/tm-ui/SavedViewsBar';
 import { ServerPaginationBar } from '@/components/tm-ui/ServerPaginationBar';
+import { SmartImage } from '@/components/tm-ui/SmartImage';
 import type { EditorEngine, GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import { useServerPaginatedResource } from '../useServerPaginatedResource';
 import { Button } from '@/components/ui/button';
@@ -222,6 +224,20 @@ export function PostsView({
       published: { text: t('statusPublished'), color: 'text-emerald-600 dark:text-emerald-400' },
       draft: { text: t('statusDraft'), color: 'text-slate-500 dark:text-slate-400' },
       scheduled: { text: t('statusScheduled'), color: 'text-amber-600 dark:text-amber-400' },
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [locale]
+  );
+
+  const formatLabel = useMemo<Record<PostFormatType, string>>(
+    () => ({
+      standard: t('postFormatStandard'),
+      gallery: t('postFormatGallery'),
+      video: t('postFormatVideo'),
+      audio: t('postFormatAudio'),
+      quote: t('postFormatQuote'),
+      link: t('postFormatLink'),
+      dynamic: t('postFormatDynamic'),
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [locale]
@@ -469,6 +485,7 @@ export function PostsView({
     filters: postFilters,
     sortKey: serverPostSort,
     sortDir,
+    accumulate: true,
   });
 
   const { setItems: setPaginatedPostItems } = paginatedPosts;
@@ -616,19 +633,51 @@ export function PostsView({
       render: (item) => {
         const displayTitle = resolveLocalized(item.title, locale, defaultContentLocale);
         const displaySlug = resolveLocalized(item.slug, locale, defaultContentLocale);
+        const excerpt = resolveLocalized(item.excerpt ?? {}, locale, defaultContentLocale)
+          .replace(/<[^>]*>/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
         return (
-          <div className="min-w-0">
-            <div className="truncate font-medium text-slate-900 dark:text-slate-100">
-              {displayTitle}
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="h-10 w-10 shrink-0 overflow-hidden rounded-md border border-[var(--tm-hairline)]">
+              <SmartImage
+                src={item.thumbnail}
+                alt={displayTitle}
+                preset="xs"
+                fit="cover"
+                showZoomHint={false}
+                containerClassName="h-full w-full"
+                fallbackIcon={<ImageIcon className="h-4 w-4 text-slate-400" />}
+              />
             </div>
-            {displaySlug && (
-              <div className="mt-0.5 truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                /{displaySlug}
+            <div className="min-w-0">
+              <div className="truncate font-medium text-slate-900 dark:text-slate-100">
+                {displayTitle}
               </div>
-            )}
+              {displaySlug && (
+                <div className="mt-0.5 truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                  /{displaySlug}
+                </div>
+              )}
+              {excerpt && (
+                <div className="mt-0.5 truncate text-[11px] text-slate-400 dark:text-slate-500">
+                  {excerpt}
+                </div>
+              )}
+            </div>
           </div>
         );
       },
+    },
+    {
+      key: 'format',
+      label: t('colFormat'),
+      widthClass: 'w-28',
+      render: (item) => (
+        <span className="text-xs text-slate-600 dark:text-slate-300">
+          {formatLabel[item.format ?? 'standard']}
+        </span>
+      ),
     },
     {
       key: 'category',
@@ -745,16 +794,19 @@ export function PostsView({
         </span>
       }
       footerRight={
-        <ServerPaginationBar
-          page={paginatedPosts.page}
-          limit={paginatedPosts.limit}
-          total={paginatedPosts.total}
-          totalPages={paginatedPosts.totalPages}
-          loading={paginatedPosts.loading}
-          onPageChange={paginatedPosts.setPage}
-          onLimitChange={paginatedPosts.setLimit}
-        />
+        viewMode === 'kanban' ? (
+          <ServerPaginationBar
+            page={paginatedPosts.page}
+            limit={paginatedPosts.limit}
+            total={paginatedPosts.total}
+            totalPages={paginatedPosts.totalPages}
+            loading={paginatedPosts.loading}
+            onPageChange={paginatedPosts.setPage}
+            onLimitChange={paginatedPosts.setLimit}
+          />
+        ) : undefined
       }
+      fill={viewMode !== 'kanban'}
     >
       <SavedViewsBar
         storageKey="posts"
@@ -859,6 +911,10 @@ export function PostsView({
         columns={columns}
         viewMode={viewMode}
         loading={(isLoadingList || paginatedPosts.loading) && filteredPosts.length === 0}
+        scrollable
+        hasMore={dbConnected && paginatedPosts.hasMore}
+        loadingMore={paginatedPosts.loadingMore}
+        onLoadMore={paginatedPosts.loadMore}
         selectable
         selectedIds={selectedIds}
         onSelectionChange={setSelectedIds}
@@ -922,7 +978,7 @@ export function PostsView({
           },
           {
             id: 'delete',
-            label: t('actionDelete'),
+            label: t('actionDeletePost'),
             icon: Trash2,
             tone: 'danger',
             onSelect: () => setDeleteTarget(item),
@@ -931,31 +987,69 @@ export function PostsView({
         renderCard={(item, actionsMenu) => {
           const displayTitle = resolveLocalized(item.title ?? {}, locale, defaultContentLocale);
           const displaySlug = resolveLocalized(item.slug ?? {}, locale, defaultContentLocale);
+          const excerpt = resolveLocalized(item.excerpt ?? {}, locale, defaultContentLocale)
+            .replace(/<[^>]*>/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
           const filled = enabledLanguages.filter((l) => item.title?.[l.code]?.trim());
           const meta = statusMeta[item.status] ?? statusMeta.draft;
+          const tags = (item.tags ?? []).filter(Boolean).slice(0, 3);
           return (
             <article className="glass-panel flex h-full flex-col justify-between p-4 transition-colors hover:border-indigo-500/35">
               <div className="flex items-start justify-between gap-2">
                 <button
                   type="button"
                   onClick={() => setPreviewPost(item)}
-                  className="min-w-0 flex-1 text-left"
+                  className="flex min-w-0 flex-1 items-start gap-3 text-left"
                 >
-                  <h3 className="font-display line-clamp-2 text-sm font-medium text-slate-900 dark:text-slate-100">
-                    {displayTitle}
-                  </h3>
-                  {displaySlug && (
-                    <p className="mt-1 truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                      /{displaySlug}
-                    </p>
-                  )}
+                  <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-[var(--tm-hairline)]">
+                    <SmartImage
+                      src={item.thumbnail}
+                      alt={displayTitle}
+                      preset="xs"
+                      fit="cover"
+                      showZoomHint={false}
+                      containerClassName="h-full w-full"
+                      fallbackIcon={<ImageIcon className="h-4 w-4 text-slate-400" />}
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="font-display line-clamp-2 text-sm font-medium text-slate-900 dark:text-slate-100">
+                      {displayTitle}
+                    </h3>
+                    {displaySlug && (
+                      <p className="mt-0.5 truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                        /{displaySlug}
+                      </p>
+                    )}
+                    {excerpt && (
+                      <p className="mt-1 line-clamp-2 text-xs text-slate-500 dark:text-slate-400">
+                        {excerpt}
+                      </p>
+                    )}
+                  </div>
                 </button>
                 <div className="shrink-0">{actionsMenu}</div>
               </div>
 
+              {tags.length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1">
+                  {tags.map((tag) => (
+                    <span
+                      key={tag}
+                      className="rounded-full border border-slate-200/80 px-2 py-0.5 text-[10px] text-slate-500 dark:border-white/10 dark:text-slate-400"
+                    >
+                      #{tag}
+                    </span>
+                  ))}
+                </div>
+              )}
+
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-2.5 text-xs text-slate-500 dark:border-white/[0.06] dark:text-slate-400">
                 <div className="flex items-center gap-1.5">
                   <span className={cn('font-medium', meta.color)}>{meta.text}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{formatLabel[item.format ?? 'standard']}</span>
                   <span aria-hidden="true">·</span>
                   <span className="font-mono text-[11px]">
                     {filled.map((l) => l.code.toUpperCase()).join('/')}
@@ -1404,7 +1498,7 @@ export function PostsView({
                   showToast(t('postDeleteServerError'));
                   return;
                 }
-                onRecordAudit('content', t('actionDelete'), deletedTitle, targetId, 'warning');
+                onRecordAudit('content', t('actionDeletePost'), deletedTitle, targetId, 'warning');
                 showToast(t('toastDeletedPost'));
               })
               .catch(() => {
@@ -1412,7 +1506,7 @@ export function PostsView({
                 showToast(t('postDeleteNetworkError'));
               });
           } else {
-            onRecordAudit('content', t('actionDelete'), deletedTitle, targetId, 'warning');
+            onRecordAudit('content', t('actionDeletePost'), deletedTitle, targetId, 'warning');
             showToast(t('toastDeletedPost'));
           }
         }}

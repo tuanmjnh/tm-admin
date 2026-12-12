@@ -1,15 +1,14 @@
 'use client';
 
 import { apiFetch } from '@/lib/apiClient';
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
-  ChevronDown,
   Download,
   Edit3,
   FileJson,
-  Filter,
   FolderTree,
   Globe,
+  Image as ImageIcon,
   Loader2,
   Plus,
   Sparkles,
@@ -20,12 +19,12 @@ import { downloadCsv, downloadJson } from '@/lib/csvExport';
 import { CHROME_AI_ERROR_KEY_MAP, translateCmsContentHybrid } from '@/lib/hybridAi';
 import { resolveLocalized, type LocalizedText } from '@/lib/i18n/messages';
 import { BentoCard } from '@/components/tm-ui/BentoGrid';
-import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
 import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
+import { SmartImage } from '@/components/tm-ui/SmartImage';
 import { StatusBadge } from '@/components/tm-ui/StatusBadge';
 import { TreeMenu } from '@/components/tm-ui/TreeMenu';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
@@ -33,10 +32,12 @@ import { slugifyText, type CategoryItem } from '../types';
 import { Button } from '@/components/ui/button';
 import { AppSelect } from '@/components/ui/select';
 import { AppInput } from '@/components/ui/input';
+import { AppTextarea } from '@/components/ui/textarea';
 
 interface CategoriesViewProps {
   categories: CategoryItem[];
   setCategories: React.Dispatch<React.SetStateAction<CategoryItem[]>>;
+  categoryType: 'product' | 'post';
   dbConnected: boolean;
   showToast: (msg: string) => void;
 }
@@ -44,12 +45,12 @@ interface CategoriesViewProps {
 export function CategoriesView({
   categories,
   setCategories,
+  categoryType,
   dbConnected,
   showToast,
 }: CategoriesViewProps) {
   const { locale, t, enabledLanguages, defaultContentLocale } = useI18n();
   const [search, setSearch] = useState('');
-  const [typeFilter, setTypeFilter] = useState<'all' | 'product' | 'post'>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [treeMode, setTreeMode] = useState(true);
 
@@ -59,7 +60,9 @@ export function CategoriesView({
   const [editLocale, setEditLocale] = useState<string>(defaultContentLocale);
   const [draftName, setDraftName] = useState<LocalizedText>({});
   const [draftSlug, setDraftSlug] = useState<LocalizedText>({});
-  const [draftType, setDraftType] = useState<'product' | 'post'>('product');
+  const [draftDescription, setDraftDescription] = useState<LocalizedText>({});
+  const [draftThumbnail, setDraftThumbnail] = useState('');
+  const [draftParentId, setDraftParentId] = useState<string | null>(null);
   const [draftSortOrder, setDraftSortOrder] = useState<number>(1);
   const [draftActive, setDraftActive] = useState<boolean>(true);
   const [deleteTarget, setDeleteTarget] = useState<CategoryItem | null>(null);
@@ -103,13 +106,18 @@ export function CategoriesView({
     }
   };
 
-  const openCreate = () => {
+  const openCreate = (parentId: string | null = null) => {
+    const siblings = categories.filter(
+      (c) => c.type === categoryType && (c.parentId ?? null) === parentId
+    );
     setEditing(null);
     setEditLocale(defaultContentLocale);
     setDraftName({ [defaultContentLocale]: '' });
     setDraftSlug({ [defaultContentLocale]: '' });
-    setDraftType(typeFilter === 'post' ? 'post' : 'product');
-    setDraftSortOrder(categories.length + 1);
+    setDraftDescription({});
+    setDraftThumbnail('');
+    setDraftParentId(parentId);
+    setDraftSortOrder(siblings.length + 1);
     setDraftActive(true);
     setSlideoverOpen(true);
   };
@@ -121,7 +129,9 @@ export function CategoriesView({
     );
     setDraftName({ ...item.name });
     setDraftSlug({ ...item.slug });
-    setDraftType(item.type);
+    setDraftDescription({ ...(item.description ?? {}) });
+    setDraftThumbnail(item.thumbnail ?? '');
+    setDraftParentId(item.parentId ?? null);
     setDraftSortOrder(item.sortOrder);
     setDraftActive(item.active);
     setSlideoverOpen(true);
@@ -143,9 +153,11 @@ export function CategoriesView({
     const payload = {
       name: nextName,
       slug: nextSlug,
-      type: draftType,
-      parentId: null,
-      sortOrder: draftSortOrder,
+      description: draftDescription,
+      thumbnail: draftThumbnail.trim(),
+      type: categoryType,
+      parentId: draftParentId,
+      sortOrder: editing?.sortOrder ?? draftSortOrder,
       active: draftActive,
     };
 
@@ -160,7 +172,13 @@ export function CategoriesView({
           if (res.ok) {
             const data = await res.json();
             if (data?.item) {
-              setCategories((prev) => prev.map((c) => (c.id === editing.id ? data.item : c)));
+              setCategories((prev) =>
+                prev.map((c) =>
+                  c.id === editing.id
+                    ? { ...c, ...data.item, itemsCount: data.item.itemsCount ?? c.itemsCount }
+                    : c
+                )
+              );
               showToast(t('toastSavedCategory'));
               setSlideoverOpen(false);
               return;
@@ -194,26 +212,95 @@ export function CategoriesView({
           // Fall back locally
         }
       }
-      setCategories((prev) => [...prev, { id: `cat-${Date.now()}`, ...payload }]);
+      setCategories((prev) => [
+        ...prev,
+        { id: `cat-${Date.now()}`, ...payload, itemsCount: 0 },
+      ]);
     }
 
     showToast(t('toastSavedCategory'));
     setSlideoverOpen(false);
   };
 
+  const scopedCategories = useMemo(
+    () => categories.filter((c) => c.type === categoryType),
+    [categories, categoryType]
+  );
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return categories
+    return scopedCategories
       .filter((c) => {
-        if (typeFilter !== 'all' && c.type !== typeFilter) return false;
         if (!q) return true;
         return (
           Object.values(c.name).some((v) => v.toLowerCase().includes(q)) ||
-          Object.values(c.slug).some((v) => v.toLowerCase().includes(q))
+          Object.values(c.slug).some((v) => v.toLowerCase().includes(q)) ||
+          Object.values(c.description ?? {}).some((v) => v.toLowerCase().includes(q))
         );
       })
       .sort((a, b) => a.sortOrder - b.sortOrder);
-  }, [categories, search, typeFilter]);
+  }, [scopedCategories, search]);
+
+  const categoryById = useMemo(
+    () => new Map(scopedCategories.map((c) => [c.id, c])),
+    [scopedCategories]
+  );
+
+  const localizedPath = useCallback(
+    (item: CategoryItem) => {
+      const slug = resolveLocalized(item.slug, locale, defaultContentLocale);
+      const seen = new Set<string>();
+      const parts: string[] = [];
+      let current: CategoryItem | undefined = item;
+      while (current && !seen.has(current.id)) {
+        seen.add(current.id);
+        const part = resolveLocalized(current.slug, locale, defaultContentLocale);
+        if (part) parts.unshift(part);
+        current = current.parentId ? categoryById.get(current.parentId) : undefined;
+      }
+      return parts.length > 0 ? parts.join('/') : slug;
+    },
+    [categoryById, locale, defaultContentLocale]
+  );
+
+  const descriptionText = useCallback(
+    (item: CategoryItem) =>
+      resolveLocalized(item.description ?? {}, locale, defaultContentLocale)
+        .replace(/<[^>]*>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim(),
+    [locale, defaultContentLocale]
+  );
+
+  const childrenCountById = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of scopedCategories) {
+      if (!item.parentId) continue;
+      map.set(item.parentId, (map.get(item.parentId) ?? 0) + 1);
+    }
+    return map;
+  }, [scopedCategories]);
+
+  const parentOptions = useMemo(() => {
+    const blocked = new Set<string>();
+    if (editing) {
+      blocked.add(editing.id);
+      let grew = true;
+      while (grew) {
+        grew = false;
+        for (const item of scopedCategories) {
+          if (item.parentId && blocked.has(item.parentId) && !blocked.has(item.id)) {
+            blocked.add(item.id);
+            grew = true;
+          }
+        }
+      }
+    }
+    return scopedCategories
+      .filter((c) => !blocked.has(c.id))
+      .map((c) => ({ id: c.id, label: localizedPath(c) }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }, [editing, scopedCategories, localizedPath]);
 
   const pageActions: PageAction[] = useMemo(
     () => [
@@ -222,7 +309,7 @@ export function CategoriesView({
         label: t('actionCreateCategory'),
         icon: Plus,
         primary: true,
-        onSelect: openCreate,
+        onSelect: () => openCreate(null),
       },
       {
         id: 'export-categories-csv',
@@ -231,11 +318,27 @@ export function CategoriesView({
         onSelect: () => {
           downloadCsv(
             'tm-admin-categories.csv',
-            [t('colCategoryName'), t('fieldSlug'), t('colCategoryType'), t('colSortOrder'), t('colStatus')],
+            [
+              t('colCategoryName'),
+              t('fieldSlug'),
+              t('colCategoryParent'),
+              t('categoryDescription'),
+              t('colCategoryItems'),
+              t('colSortOrder'),
+              t('colStatus'),
+            ],
             filtered.map((c) => [
               resolveLocalized(c.name, locale, defaultContentLocale),
-              resolveLocalized(c.slug, locale, defaultContentLocale),
-              c.type === 'product' ? t('categoryTypeProduct') : t('categoryTypePost'),
+              localizedPath(c),
+              c.parentId
+                ? resolveLocalized(
+                    categoryById.get(c.parentId)?.name ?? {},
+                    locale,
+                    defaultContentLocale
+                  )
+                : t('categoryNoParent'),
+              descriptionText(c),
+              c.itemsCount ?? 0,
               c.sortOrder,
               c.active ? t('langStateActive') : t('langStateDisabled'),
             ])
@@ -258,17 +361,7 @@ export function CategoriesView({
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [locale, typeFilter, categories.length, filtered, defaultContentLocale]
-  );
-
-  const filterActions: PageAction[] = useMemo(
-    () => [
-      { id: 'all', label: t('categoryTypeAll'), onSelect: () => setTypeFilter('all') },
-      { id: 'product', label: t('categoryTypeProduct'), onSelect: () => setTypeFilter('product') },
-      { id: 'post', label: t('categoryTypePost'), onSelect: () => setTypeFilter('post') },
-    ],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [locale]
+    [categoryType, locale, filtered, defaultContentLocale, localizedPath, categoryById]
   );
 
   const columns: GridColumn<CategoryItem>[] = [
@@ -276,30 +369,71 @@ export function CategoriesView({
       key: 'name',
       label: t('colCategoryName'),
       render: (item) => (
-        <div className="min-w-0">
-          <div className="truncate font-medium text-slate-900 dark:text-slate-100">
-            {resolveLocalized(item.name, locale, defaultContentLocale)}
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="h-10 w-10 shrink-0 overflow-hidden rounded-md border border-[var(--tm-hairline)]">
+            <SmartImage
+              src={item.thumbnail}
+              alt={resolveLocalized(item.name, locale, defaultContentLocale)}
+              preset="xs"
+              fit="cover"
+              zoomable={Boolean(item.thumbnail)}
+              showZoomHint={false}
+              containerClassName="h-full w-full"
+              fallbackIcon={<ImageIcon className="h-4 w-4 text-slate-400" />}
+            />
           </div>
-          <div className="mt-0.5 truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
-            /{resolveLocalized(item.slug, locale, defaultContentLocale)}
+          <div className="min-w-0">
+            <div className="truncate font-medium text-slate-900 dark:text-slate-100">
+              {resolveLocalized(item.name, locale, defaultContentLocale)}
+            </div>
+            <div className="mt-0.5 truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
+              /{localizedPath(item)}
+            </div>
+            {descriptionText(item) && (
+              <div className="mt-0.5 truncate text-[11px] text-slate-400 dark:text-slate-500">
+                {descriptionText(item)}
+              </div>
+            )}
           </div>
         </div>
       ),
     },
     {
-      key: 'type',
-      label: t('colCategoryType'),
+      key: 'parent',
+      label: t('colCategoryParent'),
+      widthClass: 'w-40',
+      render: (item) => (
+        <span className="truncate text-xs text-slate-600 dark:text-slate-300">
+          {item.parentId
+            ? resolveLocalized(
+                categoryById.get(item.parentId)?.name ?? {},
+                locale,
+                defaultContentLocale
+              ) || '—'
+            : t('categoryNoParent')}
+        </span>
+      ),
+    },
+    {
+      key: 'items',
+      label: t('colCategoryItems'),
       widthClass: 'w-32',
       render: (item) => (
-        <span className="text-xs text-slate-600 dark:text-slate-300">
-          {item.type === 'product' ? t('categoryTypeProduct') : t('categoryTypePost')}
-        </span>
+        <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+          <span className="font-mono tabular-nums text-slate-700 dark:text-slate-200">
+            {item.itemsCount ?? 0}
+          </span>
+          <span>{t('catItemsShort')}</span>
+          {(childrenCountById.get(item.id) ?? 0) > 0 && (
+            <span className="font-mono">· {childrenCountById.get(item.id)}</span>
+          )}
+        </div>
       ),
     },
     {
       key: 'languages',
       label: t('colLanguages'),
-      widthClass: 'w-32',
+      widthClass: 'w-28',
       render: (item) => (
         <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
           {enabledLanguages
@@ -307,15 +441,6 @@ export function CategoriesView({
             .map((l) => l.code.toUpperCase())
             .join(' · ')}
         </span>
-      ),
-    },
-    {
-      key: 'sortOrder',
-      label: t('colSortOrder'),
-      align: 'right',
-      widthClass: 'w-24',
-      render: (item) => (
-        <span className="text-xs text-slate-600 dark:text-slate-300">{item.sortOrder}</span>
       ),
     },
     {
@@ -331,13 +456,6 @@ export function CategoriesView({
       ),
     },
   ];
-
-  const activeTypeLabel =
-    typeFilter === 'all'
-      ? t('categoryTypeAll')
-      : typeFilter === 'product'
-        ? t('categoryTypeProduct')
-        : t('categoryTypePost');
 
   type CategoryTreeNode = CategoryItem & { children: CategoryTreeNode[] } & Record<string, unknown>;
 
@@ -397,8 +515,16 @@ export function CategoriesView({
 
   return (
     <Page
-      title={t('categoriesTitle')}
-      subtitle={t('categoriesSubtitle')}
+      title={
+        categoryType === 'product'
+          ? t('productCategoriesTitle')
+          : t('contentCategoriesTitle')
+      }
+      subtitle={
+        categoryType === 'product'
+          ? t('productCategoriesSubtitle')
+          : t('contentCategoriesSubtitle')
+      }
       actions={pageActions}
       search={search}
       onSearchChange={setSearch}
@@ -421,30 +547,12 @@ export function CategoriesView({
           <span className="hidden sm:inline">{t('catTreeShort')}</span>
         </button>
       }
-      filters={
-        <DropdownMenu
-          actions={filterActions}
-          align="left"
-          sheetTitle={t('colCategoryType')}
-          widthClass="w-44"
-          trigger={({ toggle }) => (
-            <button
-              type="button"
-              onClick={toggle}
-              className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-200/90 bg-white/85 px-3 text-xs font-normal text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 sm:h-8 whitespace-nowrap shrink-0"
-            >
-              <Filter className="h-3.5 w-3.5 text-slate-400" />
-              <span>{activeTypeLabel}</span>
-              <ChevronDown className="h-3 w-3 opacity-60" />
-            </button>
-          )}
-        />
-      }
       footerLeft={
         <span className="font-mono tabular-nums">
-          {filtered.length} / {categories.length} {t('recordsCount')}
+          {filtered.length} / {scopedCategories.length} {t('recordsCount')}
         </span>
       }
+      fill={!treeMode}
     >
       {treeMode ? (
         <BentoCard solid>
@@ -462,6 +570,12 @@ export function CategoriesView({
                 label: t('actionEdit'),
                 icon: Edit3,
                 onSelect: () => openEdit(node),
+              },
+              {
+                id: 'add-child',
+                label: t('categoryAddChild'),
+                icon: Plus,
+                onSelect: () => openCreate(node.id),
               },
               {
                 id: 'toggle',
@@ -492,20 +606,44 @@ export function CategoriesView({
             ]}
             renderLabel={(node) => {
               const title = resolveLocalized(node.name, locale, defaultContentLocale);
-              const slug = resolveLocalized(node.slug, locale, defaultContentLocale);
+              const description = descriptionText(node);
               return (
                 <div className="flex items-center justify-between gap-2 py-0.5">
-                  <div className="min-w-0">
-                    <span className="font-medium text-slate-900 dark:text-slate-100">{title}</span>
-                    {slug && (
-                      <span className="ml-2 font-mono text-[11px] text-slate-400">/{slug}</span>
-                    )}
+                  <div className="flex min-w-0 items-center gap-2">
+                    <div className="h-7 w-7 shrink-0 overflow-hidden rounded-md border border-[var(--tm-hairline)]">
+                      <SmartImage
+                        src={node.thumbnail}
+                        alt={title}
+                        preset="xs"
+                        fit="cover"
+                        showZoomHint={false}
+                        containerClassName="h-full w-full"
+                        fallbackIcon={<FolderTree className="h-3.5 w-3.5 text-slate-400" />}
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <span className="font-medium text-slate-900 dark:text-slate-100">
+                        {title}
+                      </span>
+                      <span className="ml-2 font-mono text-[11px] text-slate-400">
+                        /{localizedPath(node)}
+                      </span>
+                      {description && (
+                        <span className="ml-2 hidden truncate text-[11px] text-slate-400 md:inline">
+                          {description}
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
-                    <StatusBadge
-                      label={node.type === 'product' ? t('categoryTypeProduct') : t('categoryTypePost')}
-                      tone={node.type === 'product' ? 'accent' : 'info'}
-                    />
+                    {(childrenCountById.get(node.id) ?? 0) > 0 && (
+                      <span className="hidden font-mono text-[11px] text-slate-400 sm:inline">
+                        {childrenCountById.get(node.id)} {t('catChildrenShort')}
+                      </span>
+                    )}
+                    <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                      {node.itemsCount ?? 0} {t('catItemsShort')}
+                    </span>
                     <StatusBadge
                       label={node.active ? t('langStateActive') : t('langStateDisabled')}
                       tone={node.active ? 'success' : 'neutral'}
@@ -522,6 +660,7 @@ export function CategoriesView({
         items={filtered}
         columns={columns}
         viewMode={viewMode}
+        scrollable
         onRowClick={openEdit}
         rowActions={(item) => [
           {
@@ -529,6 +668,12 @@ export function CategoriesView({
             label: t('actionEdit'),
             icon: Edit3,
             onSelect: () => openEdit(item),
+          },
+          {
+            id: 'add-child',
+            label: t('categoryAddChild'),
+            icon: Plus,
+            onSelect: () => openCreate(item.id),
           },
           {
             id: 'toggle',
@@ -557,37 +702,73 @@ export function CategoriesView({
             onSelect: () => setDeleteTarget(item),
           },
         ]}
-        renderCard={(item, actionsMenu) => (
-          <article className="glass-panel flex h-full flex-col justify-between p-4">
-            <div className="flex items-start justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => openEdit(item)}
-                className="min-w-0 flex-1 text-left"
-              >
-                <h3 className="font-display truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  {resolveLocalized(item.name, locale, defaultContentLocale)}
-                </h3>
-                <p className="mt-1 truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                  /{resolveLocalized(item.slug, locale, defaultContentLocale)}
+        renderCard={(item, actionsMenu) => {
+          const title = resolveLocalized(item.name, locale, defaultContentLocale);
+          const description = descriptionText(item);
+          const parentName = item.parentId
+            ? resolveLocalized(
+                categoryById.get(item.parentId)?.name ?? {},
+                locale,
+                defaultContentLocale
+              )
+            : '';
+          return (
+            <article className="glass-panel flex h-full flex-col justify-between p-4">
+              <div className="flex items-start justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => openEdit(item)}
+                  className="flex min-w-0 flex-1 items-start gap-3 text-left"
+                >
+                  <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-[var(--tm-hairline)]">
+                    <SmartImage
+                      src={item.thumbnail}
+                      alt={title}
+                      preset="xs"
+                      fit="cover"
+                      showZoomHint={false}
+                      containerClassName="h-full w-full"
+                      fallbackIcon={<ImageIcon className="h-4 w-4 text-slate-400" />}
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="font-display line-clamp-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      {title}
+                    </h3>
+                    <p className="mt-0.5 truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                      /{localizedPath(item)}
+                    </p>
+                    {parentName && (
+                      <p className="mt-0.5 truncate text-[11px] text-slate-400">
+                        {t('colCategoryParent')}: {parentName}
+                      </p>
+                    )}
+                  </div>
+                </button>
+                <div className="shrink-0">{actionsMenu}</div>
+              </div>
+              {description && (
+                <p className="mt-2 line-clamp-2 text-xs text-slate-500 dark:text-slate-400">
+                  {description}
                 </p>
-              </button>
-              <div className="shrink-0">{actionsMenu}</div>
-            </div>
-            <div className="mt-3 flex items-center justify-between border-t border-slate-200/70 pt-2.5 text-xs text-slate-500 dark:border-white/[0.06] dark:text-slate-400">
-              <span>
-                {item.type === 'product' ? t('categoryTypeProduct') : t('categoryTypePost')}
-              </span>
-              <span
-                className={
-                  item.active ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'
-                }
-              >
-                {item.active ? t('langStateActive') : t('langStateDisabled')}
-              </span>
-            </div>
-          </article>
-        )}
+              )}
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-2.5 text-xs text-slate-500 dark:border-white/[0.06] dark:text-slate-400">
+                <span className="font-mono tabular-nums">
+                  {item.itemsCount ?? 0} {t('catItemsShort')}
+                  {(childrenCountById.get(item.id) ?? 0) > 0 &&
+                    ` · ${childrenCountById.get(item.id)} ${t('catChildrenShort')}`}
+                </span>
+                <span
+                  className={
+                    item.active ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'
+                  }
+                >
+                  {item.active ? t('langStateActive') : t('langStateDisabled')}
+                </span>
+              </div>
+            </article>
+          );
+        }}
       />
       )}
 
@@ -688,33 +869,65 @@ export function CategoriesView({
             />
           </label>
 
-          <div className="grid grid-cols-2 gap-3">
-            <label className="block">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('fieldCategoryType')}
-              </span>
-              <AppSelect
-                value={draftType}
-                onChange={(e) => setDraftType(e.target.value as 'product' | 'post')}
-                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-              >
-                <option value="product">{t('categoryTypeProduct')}</option>
-                <option value="post">{t('categoryTypePost')}</option>
-              </AppSelect>
-            </label>
-            <label className="block">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('fieldSortOrder')}
-              </span>
+          <label className="block">
+            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              {t('categoryDescription')} ({editLocale.toUpperCase()})
+            </span>
+            <AppTextarea
+              rows={3}
+              value={draftDescription[editLocale] ?? ''}
+              onChange={(e) =>
+                setDraftDescription((prev) => ({ ...prev, [editLocale]: e.target.value }))
+              }
+              placeholder={t('categoryDescriptionPlaceholder')}
+              className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+            />
+          </label>
+
+          <div>
+            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              {t('categoryThumbnail')}
+            </span>
+            <div className="mt-1.5 flex items-center gap-2">
+              <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-[var(--tm-hairline)]">
+                <SmartImage
+                  src={draftThumbnail}
+                  alt={t('categoryThumbnail')}
+                  preset="xs"
+                  fit="cover"
+                  showZoomHint={false}
+                  containerClassName="h-full w-full"
+                  fallbackIcon={<ImageIcon className="h-4 w-4 text-slate-400" />}
+                />
+              </div>
               <AppInput
-                type="number"
-                min={0}
-                value={draftSortOrder}
-                onChange={(e) => setDraftSortOrder(Number(e.target.value) || 0)}
-                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-sm tabular-nums text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+                type="url"
+                value={draftThumbnail}
+                onChange={(e) => setDraftThumbnail(e.target.value)}
+                placeholder="https://..."
+                className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
               />
-            </label>
+            </div>
+            <p className="mt-1 text-[11px] text-slate-400">{t('categoryThumbnailHint')}</p>
           </div>
+
+          <label className="block">
+            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              {t('colCategoryParent')}
+            </span>
+            <AppSelect
+              value={draftParentId ?? ''}
+              onChange={(e) => setDraftParentId(e.target.value || null)}
+              className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+            >
+              <option value="">{t('categoryNoParent')}</option>
+              {parentOptions.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.label}
+                </option>
+              ))}
+            </AppSelect>
+          </label>
 
           <div className="flex items-center justify-between border-t border-slate-200/70 pt-3.5 dark:border-white/[0.06]">
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">

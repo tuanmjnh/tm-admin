@@ -24,7 +24,6 @@ import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
 import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
-import { ServerPaginationBar } from '@/components/tm-ui/ServerPaginationBar';
 import { StatusBadge, type StatusTone } from '@/components/tm-ui/StatusBadge';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import { useServerPaginatedResource } from '../useServerPaginatedResource';
@@ -276,6 +275,7 @@ export function NotificationsView({
     defaultLimit: 50,
     query: search,
     filters: notificationFilters,
+    accumulate: true,
   });
 
   const { setItems: setPaginatedNotificationItems } = paginatedNotifications;
@@ -538,24 +538,18 @@ export function NotificationsView({
           {paginatedNotifications.total} {t('recordsCount')}
         </span>
       }
-      footerRight={
-        <ServerPaginationBar
-          page={paginatedNotifications.page}
-          limit={paginatedNotifications.limit}
-          total={paginatedNotifications.total}
-          totalPages={paginatedNotifications.totalPages}
-          loading={paginatedNotifications.loading}
-          onPageChange={paginatedNotifications.setPage}
-          onLimitChange={paginatedNotifications.setLimit}
-        />
-      }
       loading={paginatedNotifications.loading}
+      fill
     >
       <GridList
         items={filtered}
         columns={columns}
         viewMode={viewMode}
         loading={paginatedNotifications.loading && filtered.length === 0}
+        scrollable
+        hasMore={dbConnected && paginatedNotifications.hasMore}
+        loadingMore={paginatedNotifications.loadingMore}
+        onLoadMore={paginatedNotifications.loadMore}
         onRowClick={(item) => {
           if (!item.read) void handleToggleRead(item);
         }}

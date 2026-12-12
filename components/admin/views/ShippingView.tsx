@@ -617,9 +617,10 @@ export function ShippingView({ orders, staff = [], showToast }: ShippingViewProp
           </span>
         ) : undefined
       }
+      fill={subTab === 'shipments'}
     >
-      <div className="space-y-4">
-        <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--tm-hairline)] pb-2">
+      <div className="flex min-h-0 flex-1 flex-col gap-4">
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[var(--tm-hairline)] pb-2">
           {(
             [
               { key: 'inhouse', label: t('shippingTabInHouse'), icon: Route },
@@ -651,7 +652,7 @@ export function ShippingView({ orders, staff = [], showToast }: ShippingViewProp
         )}
 
         {subTab !== 'inhouse' && (
-          <BentoGrid>
+          <BentoGrid className="shrink-0">
             <BentoCard span={3} spanSm={3} blur>
               <div className="pt-2">
                 <p className="text-xs text-slate-500 dark:text-slate-400">{t('shippingKpiTotal')}</p>
@@ -697,6 +698,7 @@ export function ShippingView({ orders, staff = [], showToast }: ShippingViewProp
             columns={shipmentColumns}
             viewMode={viewMode}
             loading={loading}
+            scrollable
             emptyDescription={t('shippingEmptyShipments')}
             onRowClick={(item) => {
               setDetailShipment(item);

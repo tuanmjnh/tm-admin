@@ -3,8 +3,6 @@
 import { apiFetch } from '@/lib/apiClient';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ArrowDown,
-  ArrowUp,
   Check,
   ChevronDown,
   Edit3,
@@ -45,6 +43,8 @@ interface SourcePostLite {
 interface MenusViewProps {
   menus: MenuNavItem[];
   setMenus: React.Dispatch<React.SetStateAction<MenuNavItem[]>>;
+  menuGroups: MenuGroupItem[];
+  setMenuGroups: React.Dispatch<React.SetStateAction<MenuGroupItem[]>>;
   staticPages?: StaticPageItem[];
   posts?: SourcePostLite[];
   categories?: CategoryItem[];
@@ -58,6 +58,8 @@ type SourceTab = 'pages' | 'posts' | 'categories' | 'custom';
 export function MenusView({
   menus,
   setMenus,
+  menuGroups,
+  setMenuGroups,
   staticPages = [],
   posts = [],
   categories = [],
@@ -68,7 +70,6 @@ export function MenusView({
   const { locale, t, enabledLanguages, defaultContentLocale } = useI18n();
   const { isRoot } = useAuth();
 
-  const [menuGroups, setMenuGroups] = useState<MenuGroupItem[]>([]);
   const [selectedMenuId, setSelectedMenuId] = useState<string>('');
   const [locationTab, setLocationTab] = useState<MenuNavItem['location']>('header');
   const [search, setSearch] = useState('');
@@ -112,22 +113,10 @@ export function MenusView({
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
 
   useEffect(() => {
-    if (!dbConnected) return;
-    let cancelled = false;
-    apiFetch('/api/menus')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (cancelled || !data) return;
-        if (Array.isArray(data.menuGroups) && data.menuGroups.length > 0) {
-          setMenuGroups(data.menuGroups as MenuGroupItem[]);
-          setSelectedMenuId((prev) => prev || data.menuGroups[0].id);
-        }
-      })
-      .catch(() => null);
-    return () => {
-      cancelled = true;
-    };
-  }, [dbConnected]);
+    if (!selectedMenuId && menuGroups.length > 0) {
+      setSelectedMenuId(menuGroups[0].id);
+    }
+  }, [menuGroups, selectedMenuId]);
 
   const hasMenuGroups = menuGroups.length > 0;
   const activeGroup = useMemo(
@@ -471,37 +460,6 @@ export function MenusView({
       });
     }
     showToast(t('toastSavedMenu'));
-  };
-
-  const handleShiftOrder = async (item: MenuNavItem, direction: -1 | 1) => {
-    const idx = locationItems.findIndex((m) => m.id === item.id);
-    const swapIdx = idx + direction;
-    if (idx < 0 || swapIdx < 0 || swapIdx >= locationItems.length) return;
-    const other = locationItems[swapIdx];
-
-    const aOrder = other.sortOrder;
-    const bOrder = item.sortOrder;
-    setMenus((prev) =>
-      prev.map((m) => {
-        if (m.id === item.id) return { ...m, sortOrder: aOrder };
-        if (m.id === other.id) return { ...m, sortOrder: bOrder };
-        return m;
-      })
-    );
-    if (dbConnected) {
-      await Promise.all([
-        apiFetch(`/api/menus/${encodeURIComponent(item.id)}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ sortOrder: aOrder }),
-        }),
-        apiFetch(`/api/menus/${encodeURIComponent(other.id)}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ sortOrder: bOrder }),
-        }),
-      ]);
-    }
   };
 
   const handleBulkDelete = async () => {
@@ -878,7 +836,6 @@ export function MenusView({
             onNodeClick={(node) => openEdit(node)}
             onChange={(nextTree) => void handleTreeChange(nextTree)}
             actionOptions={(node) => {
-              const idx = locationItems.findIndex((x) => x.id === node.id);
               return [
                 {
                   id: 'add-child',
@@ -891,20 +848,6 @@ export function MenusView({
                   label: t('actionEdit'),
                   icon: Edit3,
                   onSelect: () => openEdit(node),
-                },
-                {
-                  id: 'up',
-                  label: t('menuMoveUp'),
-                  icon: ArrowUp,
-                  disabled: idx <= 0,
-                  onSelect: () => void handleShiftOrder(node, -1),
-                },
-                {
-                  id: 'down',
-                  label: t('menuMoveDown'),
-                  icon: ArrowDown,
-                  disabled: idx === -1 || idx >= locationItems.length - 1,
-                  onSelect: () => void handleShiftOrder(node, 1),
                 },
                 {
                   id: 'toggle',
@@ -1318,7 +1261,7 @@ export function MenusView({
       <ConfirmModal
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
-        title={t('actionDelete')}
+        title={t('menuDeleteItemTitle')}
         message={
           deleteTarget
             ? resolveLocalized(deleteTarget.label, locale, defaultContentLocale)

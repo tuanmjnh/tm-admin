@@ -13,6 +13,7 @@ import type { ViewMode } from './types';
 export interface SavedViewSnapshot {
   search: string;
   statusFilter: string;
+  orderTypeFilter?: string;
   viewMode: ViewMode;
 }
 

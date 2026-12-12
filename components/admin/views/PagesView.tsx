@@ -401,8 +401,23 @@ export function PagesView({
       label: t('pagesColTemplate'),
       widthClass: 'w-36',
       render: (item) => (
-        <span className="text-xs text-slate-600 dark:text-slate-300">
-          {templateLabel[item.template]}
+        <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
+          <span>{templateLabel[item.template]}</span>
+          {item.showInSitemap && (
+            <span className="rounded-full border border-emerald-200/80 bg-emerald-50/70 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">
+              {t('pagesSitemapBadge')}
+            </span>
+          )}
+        </div>
+      ),
+    },
+    {
+      key: 'author',
+      label: t('colAuthor'),
+      widthClass: 'w-32',
+      render: (item) => (
+        <span className="truncate text-xs text-slate-600 dark:text-slate-300">
+          {item.author || '—'}
         </span>
       ),
     },
@@ -493,9 +508,11 @@ export function PagesView({
           {filteredPages.length} / {pages.length} {t('recordsCount')}
         </span>
       }
+      fill
     >
       <GridList
         items={filteredPages}
+        scrollable
         columns={columns}
         viewMode={viewMode}
         onRowClick={(item) => setPreviewPage(item)}
@@ -551,8 +568,12 @@ export function PagesView({
               <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-200/70 pt-2.5 text-xs text-slate-500 dark:border-white/[0.06] dark:text-slate-400">
                 <span className={cn('font-medium', statusMeta[item.status].color)}>
                   {statusMeta[item.status].text} · {templateLabel[item.template]}
+                  {item.showInSitemap && ` · ${t('pagesSitemapBadge')}`}
                 </span>
                 <span className="font-mono tabular-nums">{item.updatedAt}</span>
+              </div>
+              <div className="mt-1.5 truncate text-[11px] text-slate-400 dark:text-slate-500">
+                {t('colAuthor')}: {item.author || '—'}
               </div>
             </article>
           );

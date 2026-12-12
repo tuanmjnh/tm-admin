@@ -5,10 +5,14 @@ export interface CategoryItem {
   id: string;
   name: LocalizedText;
   slug: LocalizedText;
+  description?: LocalizedText;
+  thumbnail?: string;
   type: 'post' | 'product';
   parentId: string | null;
   sortOrder: number;
   active: boolean;
+  itemsCount?: number;
+  updatedAt?: string;
 }
 
 export interface ProductAttributeItem {
@@ -74,6 +78,7 @@ export interface ProductItem {
   lowStockThreshold: number;
   thumbnail?: string;
   gallery?: string[];
+  prices?: Array<{ k: string; v: number }>;
   model3d?: ProductModel3DItem | null;
   tags?: string[];
   attributes?: ProductAttributeItem[];
@@ -82,6 +87,7 @@ export interface ProductItem {
   seo?: ProductSeoData;
   status: 'active' | 'draft' | 'out_of_stock';
   editorPreference: EditorEngine;
+  createdAt?: string;
   updatedAt: string;
 }
 
@@ -370,13 +376,14 @@ export interface MediaProviderStatusDTO {
   labelVi: string;
   configured: boolean;
   canUpload: boolean;
-  canSync: boolean;
   detail: string;
   providerSettingsKey?: string;
 }
 
 export interface MediaAssetItem {
   id: string;
+  /** Mongo id when the remote object also exists in the media library. */
+  libraryId?: string;
   name: string;
   url: string;
   provider?: MediaProviderKey;
@@ -441,7 +448,7 @@ export interface MenuNavItem {
 
 export interface AuditLogItem {
   id: string;
-  module: 'orders' | 'products' | 'finance' | 'content' | 'menus' | 'staff' | 'settings';
+  module: 'orders' | 'products' | 'finance' | 'content' | 'menus' | 'staff' | 'settings' | 'data';
   action: string;
   summary: string;
   actor: string;
@@ -556,6 +563,7 @@ export const PERMISSION_MODULES = [
   'finance',
   'staff',
   'content',
+  'data',
   'settings',
 ] as const;
 

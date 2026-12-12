@@ -24,7 +24,6 @@ import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
 import { ConfirmModal, ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
-import { ServerPaginationBar } from '@/components/tm-ui/ServerPaginationBar';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import { useServerPaginatedResource } from '../useServerPaginatedResource';
 import {
@@ -324,6 +323,7 @@ export function FinanceView({
     defaultLimit: 50,
     query: search,
     filters: financeFilters,
+    accumulate: true,
   });
 
   const { setItems: setPaginatedFinanceItems } = paginatedFinance;
@@ -552,23 +552,11 @@ export function FinanceView({
           {t('recordsCount')}
         </span>
       }
-      footerRight={
-        subTab === 'cashbook' ? (
-          <ServerPaginationBar
-            page={paginatedFinance.page}
-            limit={paginatedFinance.limit}
-            total={paginatedFinance.total}
-            totalPages={paginatedFinance.totalPages}
-            loading={paginatedFinance.loading}
-            onPageChange={paginatedFinance.setPage}
-            onLimitChange={paginatedFinance.setLimit}
-          />
-        ) : undefined
-      }
       loading={subTab === 'cashbook' ? paginatedFinance.loading : debtsLoading}
+      fill={subTab === 'cashbook'}
     >
-      <div className="space-y-4">
-        <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--tm-hairline)] pb-2">
+      <div className="flex min-h-0 flex-1 flex-col gap-4">
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[var(--tm-hairline)] pb-2">
           <Button
             type="button"
             size="sm"
@@ -715,7 +703,7 @@ export function FinanceView({
           </div>
         ) : (
         <>
-        <BentoGrid>
+        <BentoGrid className="shrink-0">
           <BentoCard span={3} spanSm={3} blur>
             <div className="pt-3.5">
               <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -771,6 +759,10 @@ export function FinanceView({
           columns={columns}
           viewMode={viewMode}
           loading={paginatedFinance.loading && filtered.length === 0}
+          scrollable
+          hasMore={dbConnected && paginatedFinance.hasMore}
+          loadingMore={paginatedFinance.loadingMore}
+          onLoadMore={paginatedFinance.loadMore}
           onRowClick={openEdit}
           rowActions={(item) => {
             const acts: PageAction[] = [

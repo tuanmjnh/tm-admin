@@ -15,9 +15,11 @@ import {
   BookOpen,
   Briefcase,
   Building2,
+  BadgeDollarSign,
   ClipboardList,
   Compass,
   Cpu,
+  Database,
   FileText,
   FolderTree,
   Globe,
@@ -99,6 +101,7 @@ import {
   type FinanceTxItem,
   type InquiryItem,
   type MediaAssetItem,
+  type MenuGroupItem,
   type MenuNavItem,
   type NotificationItem,
   type OrderItem,
@@ -216,6 +219,22 @@ const ProductsView = dynamic(() => import('./views/ProductsView').then((m) => m.
   ssr: false,
   loading: loadingView,
 });
+const PricingView = dynamic(() => import('./views/PricingView').then((m) => m.PricingView), {
+  ssr: false,
+  loading: loadingView,
+});
+const AttributesView = dynamic(
+  () => import('./views/AttributesView').then((m) => m.AttributesView),
+  { ssr: false, loading: loadingView }
+);
+const OptionsView = dynamic(
+  () => import('./views/OptionsView').then((m) => m.OptionsView),
+  { ssr: false, loading: loadingView }
+);
+const DataCenterView = dynamic(
+  () => import('./views/DataCenterView').then((m) => m.DataCenterView),
+  { ssr: false, loading: loadingView }
+);
 const PromotionsView = dynamic(
   () => import('./views/PromotionsView').then((m) => m.PromotionsView),
   { ssr: false, loading: loadingView }
@@ -274,6 +293,10 @@ const TAB_ENDPOINTS: Record<NavTab, readonly string[]> = {
   shipping: ['/api/orders'],
   quotations: ['/api/quotations', '/api/customers', '/api/products'],
   products: ['/api/products', '/api/categories'],
+  pricing: ['/api/pricing/configs', '/api/products'],
+  attributes: ['/api/attributes'],
+  options: ['/api/options'],
+  'data-center': ['/api/data/entities'],
   inventory: ['/api/warehouses', '/api/inventory/movements', '/api/products'],
   customers: ['/api/customers', '/api/customer-segments', '/api/orders'],
   inquiries: ['/api/inquiries', '/api/staff'],
@@ -292,7 +315,8 @@ const TAB_ENDPOINTS: Record<NavTab, readonly string[]> = {
   notifications: ['/api/notifications'],
   audit: ['/api/audit'],
   roles: ['/api/roles'],
-  categories: ['/api/categories'],
+  'product-categories': ['/api/categories'],
+  'content-categories': ['/api/categories'],
   menus: ['/api/menus', '/api/pages', '/api/posts', '/api/categories'],
   pages: ['/api/pages'],
   redirects: [],
@@ -502,6 +526,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [mediaAssets, setMediaAssets] = useState<MediaAssetItem[]>([]);
   const [menus, setMenus] = useState<MenuNavItem[]>([]);
+  const [menuGroups, setMenuGroups] = useState<MenuGroupItem[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [warehouses, setWarehouses] = useState<WarehouseItem[]>([]);
   const [stockMovements, setStockMovements] = useState<StockMovementItem[]>([]);
@@ -586,6 +611,10 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
       applyItems('/api/notifications', setNotifications);
       applyItems('/api/media', setMediaAssets);
       applyItems('/api/menus', setMenus);
+      const menusData = payloadByEndpoint['/api/menus'];
+      if (menusData && Array.isArray(menusData.menuGroups)) {
+        setMenuGroups(menusData.menuGroups as MenuGroupItem[]);
+      }
       applyItems('/api/audit', setAuditLogs);
       applyItems('/api/warehouses', setWarehouses, Boolean(options?.preserveNonEmptyDefaults));
       applyItems('/api/inventory/movements', setStockMovements);
@@ -933,6 +962,10 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
       icon: Package,
       items: [
         { id: 'products', label: t('navProducts'), icon: Package },
+        { id: 'product-categories', label: t('navProductCategories'), icon: FolderTree },
+        { id: 'pricing', label: t('navPricing'), icon: BadgeDollarSign },
+        { id: 'attributes', label: t('navAttributes'), icon: Tag },
+        { id: 'options', label: t('navOptions'), icon: SlidersHorizontal },
         { id: 'inventory', label: t('navInventory'), icon: Warehouse },
         { id: 'purchasing', label: t('navPurchasing'), icon: PackageCheck },
       ],
@@ -953,8 +986,8 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
       items: [
         { id: 'content', label: t('navContent'), icon: FileText },
         { id: 'pages', label: t('navPages'), icon: BookOpen },
+        { id: 'content-categories', label: t('navContentCategories'), icon: FolderTree },
         { id: 'media', label: t('navMedia'), icon: ImageIcon },
-        { id: 'categories', label: t('navCategories'), icon: FolderTree },
         { id: 'menus', label: t('navMenus'), icon: Compass },
         { id: 'redirects', label: t('navRedirects'), icon: Link2 },
       ],
@@ -964,6 +997,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
       label: t('navDomainSystem'),
       icon: Settings,
       items: [
+        { id: 'data-center', label: t('navDataCenter'), icon: Database },
         { id: 'roles', label: t('navRoles'), icon: ShieldCheck },
         { id: 'audit', label: t('navAudit'), icon: History },
         { id: 'company-config', label: t('navCompanyConfig'), icon: Building2 },
@@ -1109,6 +1143,10 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
     shipping: t('navSubShipping'),
     quotations: t('navSubQuotations'),
     products: t('navSubProducts'),
+    pricing: t('navSubPricing'),
+    attributes: t('navSubAttributes'),
+    options: t('navSubOptions'),
+    'data-center': t('navSubDataCenter'),
     inventory: t('navSubInventory'),
     customers: t('navSubCustomers'),
     inquiries: t('navSubContacts'),
@@ -1120,7 +1158,8 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
     content: t('navSubPosts'),
     pages: t('navSubPages'),
     redirects: t('redirectsSubtitle'),
-    categories: t('navSubCategories'),
+    'product-categories': t('navSubProductCategories'),
+    'content-categories': t('navSubContentCategories'),
     menus: t('menusSubtitle'),
     media: t('navSubMedia'),
     notifications: t('notificationsSubtitle'),
@@ -1927,6 +1966,18 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
           />
         )}
 
+        {/* TAB: PRICE LISTS */}
+        {activeTab === 'pricing' && <PricingView showToast={showToast} />}
+
+        {/* TAB: PRODUCT ATTRIBUTES */}
+        {activeTab === 'attributes' && <AttributesView showToast={showToast} />}
+
+        {/* TAB: PRODUCT OPTIONS */}
+        {activeTab === 'options' && <OptionsView showToast={showToast} />}
+
+        {/* TAB: DATA CENTER */}
+        {activeTab === 'data-center' && <DataCenterView showToast={showToast} />}
+
         {/* TAB: WAREHOUSES & STOCK LEDGER */}
         {activeTab === 'inventory' && (
           <InventoryView
@@ -2069,11 +2120,23 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
           />
         )}
 
-        {/* TAB: CATEGORIES */}
-        {activeTab === 'categories' && (
+        {/* TAB: PRODUCT CATEGORIES */}
+        {activeTab === 'product-categories' && (
           <CategoriesView
             categories={categories}
             setCategories={setCategories}
+            categoryType="product"
+            dbConnected={dbConnected}
+            showToast={showToast}
+          />
+        )}
+
+        {/* TAB: CONTENT CATEGORIES */}
+        {activeTab === 'content-categories' && (
+          <CategoriesView
+            categories={categories}
+            setCategories={setCategories}
+            categoryType="post"
             dbConnected={dbConnected}
             showToast={showToast}
           />
@@ -2084,6 +2147,8 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
           <MenusView
             menus={menus}
             setMenus={setMenus}
+            menuGroups={menuGroups}
+            setMenuGroups={setMenuGroups}
             staticPages={staticPages}
             posts={posts}
             categories={categories}

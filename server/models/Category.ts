@@ -6,6 +6,8 @@ export interface CategoryDoc {
   name: Map<string, string>;
   slug: Map<string, string>;
   slugIndex: SlugIndexEntry[];
+  description: Map<string, string>;
+  thumbnail: string;
   type: 'post' | 'product';
   parentId: string | null;
   sortOrder: number;
@@ -30,6 +32,8 @@ const categorySchema = new Schema<CategoryDoc>(
     name: { type: Map, of: String, default: {} },
     slug: { type: Map, of: String, default: {} },
     slugIndex: { type: [slugIndexSchema], default: [] },
+    description: { type: Map, of: String, default: {} },
+    thumbnail: { type: String, default: '', trim: true },
     type: { type: String, enum: ['post', 'product'], required: true, default: 'product', index: true },
     parentId: { type: String, default: null },
     sortOrder: { type: Number, default: 0 },

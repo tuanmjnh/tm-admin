@@ -8,9 +8,7 @@ import {
   Box,
   Check,
   ChevronDown,
-  Cloud,
   Copy,
-  Database,
   Edit3,
   Expand,
   ExternalLink,
@@ -19,11 +17,9 @@ import {
   FileText,
   Film,
   Filter,
-  HardDrive,
   Link2,
   Loader2,
   Music,
-  Plus,
   RefreshCw,
   Settings,
   Sparkles,
@@ -37,13 +33,12 @@ import { downloadJson } from '@/lib/csvExport';
 import { resolveLocalized, type LocalizedText } from '@/lib/i18n/messages';
 import type { ImagePreset, LightboxImageItem } from '@/lib/imageUrl';
 import { useServerPaginatedResource } from '@/components/admin/useServerPaginatedResource';
-import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { ImageLightbox } from '@/components/tm-ui/ImageLightbox';
+import { MediaAssetViewer } from '@/components/tm-ui/MediaAssetViewer';
 import { Page } from '@/components/tm-ui/Page';
-import { ServerPaginationBar } from '@/components/tm-ui/ServerPaginationBar';
 import { ConfirmModal, ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import { SmartImage } from '@/components/tm-ui/SmartImage';
@@ -90,6 +85,8 @@ interface MediaViewProps {
   showToast: (msg: string) => void;
   onOpenProviders?: () => void;
 }
+
+type MediaSource = 'library' | 'local' | 'cloudinary' | 's3';
 
 const PROVIDER_TONE: Record<MediaProviderKey, StatusTone> = {
   local: 'success',
@@ -172,16 +169,30 @@ export function MediaView({
   const { locale, t, enabledLanguages, defaultContentLocale } = useI18n();
 
   const [search, setSearch] = useState('');
-  const [providerFilter, setProviderFilter] = useState<'all' | MediaProviderKey | 'favorite'>('all');
+  const [source, setSource] = useState<MediaSource>('library');
   const [folderFilter, setFolderFilter] = useState<'all' | MediaFolderKey>('all');
   const [resourceTypeFilter, setResourceTypeFilter] = useState<'all' | MediaResourceTypeKey>('all');
   const [usageFilter, setUsageFilter] = useState<'all' | 'used' | 'orphan'>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
   const [providers, setProviders] = useState<MediaProviderStatusDTO[]>([]);
   const [loadingList, setLoadingList] = useState(false);
-  const [syncingProvider, setSyncingProvider] = useState<string | null>(null);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState(0);
+  const [viewerIndex, setViewerIndex] = useState(-1);
+
+  // Direct storage browsing (cursor pagination, no library sync)
+  const [browseItems, setBrowseItems] = useState<MediaAssetItem[]>([]);
+  const [browseHasMore, setBrowseHasMore] = useState(false);
+  const [browseLoading, setBrowseLoading] = useState(false);
+  const [browseLoadingMore, setBrowseLoadingMore] = useState(false);
+  const [browseError, setBrowseError] = useState('');
+  const [browseNonce, setBrowseNonce] = useState(0);
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [remoteDeleteTarget, setRemoteDeleteTarget] = useState<MediaAssetItem | null>(null);
+  const browseSeqRef = useRef(0);
+  const browseCursorRef = useRef<string | undefined>(undefined);
+  const browseHasMoreRef = useRef(false);
+  const browseBusyRef = useRef(false);
 
   // Verified AI capabilities for Media Center (never guessed on client)
   const [aiCanAssistMetadata, setAiCanAssistMetadata] = useState(false);
@@ -189,22 +200,20 @@ export function MediaView({
   const mediaFilters = useMemo(
     () => ({
       folder: folderFilter !== 'all' ? folderFilter : undefined,
-      provider:
-        providerFilter !== 'all' && providerFilter !== 'favorite' ? providerFilter : undefined,
-      favorite: providerFilter === 'favorite' ? 'true' : undefined,
       resourceType: resourceTypeFilter !== 'all' ? resourceTypeFilter : undefined,
       usage: usageFilter !== 'all' ? usageFilter : undefined,
     }),
-    [folderFilter, providerFilter, resourceTypeFilter, usageFilter]
+    [folderFilter, resourceTypeFilter, usageFilter]
   );
 
   const paginatedMedia = useServerPaginatedResource<MediaAssetItem>({
     endpoint: '/api/media',
-    enabled: dbConnected,
+    enabled: dbConnected && source === 'library',
     fallbackItems: assets,
     query: search,
     filters: mediaFilters,
-    defaultLimit: 50,
+    defaultLimit: 20,
+    accumulate: true,
   });
 
   const setPaginatedMediaItems = paginatedMedia.setItems;
@@ -214,6 +223,98 @@ export function MediaView({
       setPaginatedMediaItems(updater);
     },
     [setParentAssets, setPaginatedMediaItems]
+  );
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(search), 300);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  const fetchBrowsePage = useCallback(
+    async (mode: 'reset' | 'more') => {
+      if (source === 'library') return;
+      if (
+        mode === 'more' &&
+        (browseBusyRef.current || !browseHasMoreRef.current || !browseCursorRef.current)
+      ) {
+        return;
+      }
+      const seq = mode === 'reset' ? ++browseSeqRef.current : browseSeqRef.current;
+      browseBusyRef.current = true;
+      if (mode === 'reset') {
+        setBrowseLoading(true);
+        setBrowseError('');
+        setBrowseItems([]);
+        setBrowseHasMore(false);
+      } else {
+        setBrowseLoadingMore(true);
+      }
+
+      try {
+        const params = new URLSearchParams({ provider: source, limit: '20' });
+        if (mode === 'more' && browseCursorRef.current) {
+          params.set('cursor', browseCursorRef.current);
+        }
+        if (debouncedSearch.trim()) params.set('q', debouncedSearch.trim());
+        const res = await apiFetch(`/api/media/browse?${params.toString()}`, {
+          cache: 'no-store',
+        });
+        const data = await res.json().catch(() => ({}));
+        if (seq !== browseSeqRef.current) return;
+        if (!res.ok) {
+          setBrowseError(data.error || t('mediaBrowseError'));
+          return;
+        }
+        const incoming: MediaAssetItem[] = Array.isArray(data.items) ? data.items : [];
+        setBrowseItems((prev) => {
+          if (mode === 'reset') return incoming;
+          const seen = new Set(prev.map((item) => item.id));
+          return [...prev, ...incoming.filter((item) => !seen.has(item.id))];
+        });
+        const nextCursor =
+          typeof data.nextCursor === 'string' && data.nextCursor ? data.nextCursor : undefined;
+        browseCursorRef.current = nextCursor;
+        browseHasMoreRef.current = Boolean(data.hasMore && nextCursor);
+        setBrowseHasMore(browseHasMoreRef.current);
+      } catch {
+        if (seq === browseSeqRef.current) setBrowseError(t('mediaBrowseError'));
+      } finally {
+        if (seq === browseSeqRef.current) {
+          browseBusyRef.current = false;
+          setBrowseLoading(false);
+          setBrowseLoadingMore(false);
+        }
+      }
+    },
+    [source, debouncedSearch, t]
+  );
+
+  useEffect(() => {
+    if (source === 'library') return;
+    browseSeqRef.current += 1;
+    browseCursorRef.current = undefined;
+    browseHasMoreRef.current = false;
+    setBrowseHasMore(false);
+    setBrowseError('');
+    void fetchBrowsePage('reset');
+  }, [source, debouncedSearch, browseNonce, fetchBrowsePage]);
+
+  const loadMoreBrowse = useCallback(() => {
+    void fetchBrowsePage('more');
+  }, [fetchBrowsePage]);
+
+  const applyAssetUpdate = useCallback(
+    (updated: MediaAssetItem) => {
+      setAssets((prev) => prev.map((asset) => (asset.id === updated.id ? updated : asset)));
+      setBrowseItems((prev) =>
+        prev.map((asset) =>
+          asset.id === updated.id
+            ? { ...updated, libraryId: updated.libraryId ?? asset.libraryId ?? updated.id }
+            : asset
+        )
+      );
+    },
+    [setAssets]
   );
 
   // Create / Edit Slideover
@@ -250,6 +351,7 @@ export function MediaView({
 
   // Delete confirm & 409 In-Use conflict protection
   const [deleteTarget, setDeleteTarget] = useState<MediaAssetItem | null>(null);
+  const [archiveTarget, setArchiveTarget] = useState<MediaAssetItem | null>(null);
   const [deleteRemoteFile, setDeleteRemoteFile] = useState(false);
   const [deleteConflict, setDeleteConflict] = useState<{
     item: MediaAssetItem;
@@ -297,8 +399,10 @@ export function MediaView({
   const refreshPaginatedMedia = paginatedMedia.refresh;
 
   const refreshMedia = useCallback(async () => {
-    if (dbConnected) {
-      refreshPaginatedMedia();
+    if (source === 'library') {
+      if (dbConnected) refreshPaginatedMedia();
+    } else {
+      setBrowseNonce((nonce) => nonce + 1);
     }
     setLoadingList(true);
     try {
@@ -315,7 +419,7 @@ export function MediaView({
     } finally {
       setLoadingList(false);
     }
-  }, [dbConnected, refreshPaginatedMedia, setAssets]);
+  }, [dbConnected, refreshPaginatedMedia, setAssets, source]);
 
   useEffect(() => {
     let cancelled = false;
@@ -347,38 +451,13 @@ export function MediaView({
     [providers]
   );
 
-  const stats = useMemo(() => {
-    let localCount = 0;
-    let linkCount = 0;
-    let cloudinaryCount = 0;
-    let s3Count = 0;
-    let pinnedCount = 0;
-    let totalKb = 0;
-    let totalReuses = 0;
-    for (const a of assets) {
-      const p = a.provider || 'link';
-      if (p === 'local') localCount++;
-      else if (p === 'cloudinary') cloudinaryCount++;
-      else if (p === 's3') s3Count++;
-      else linkCount++;
-      if (a.isFavorite) pinnedCount++;
-      totalKb += a.sizeKb || 0;
-      totalReuses += a.usageCount || 1;
+  useEffect(() => {
+    if (providers.length === 0) return;
+    if (source === 'library' || source === 'local') return;
+    if (!providers.some((provider) => provider.key === source && provider.configured)) {
+      setSource('library');
     }
-    return {
-      localCount,
-      linkCount,
-      cloudinaryCount,
-      s3Count,
-      pinnedCount,
-      totalSizeMb: (totalKb / 1024).toFixed(2),
-      totalReuses,
-    };
-  }, [assets]);
-
-  // Show external providers ONLY if connected or already holding assets
-  const showCloudinary = Boolean(cloudinaryProvider?.configured) || stats.cloudinaryCount > 0;
-  const showS3 = Boolean(s3Provider?.configured) || stats.s3Count > 0;
+  }, [providers, source]);
 
   const readyUploadTargets = useMemo(() => {
     const targets: Array<{ key: 'local' | 'cloudinary' | 's3'; label: string }> = [
@@ -510,7 +589,7 @@ export function MediaView({
           : item.url;
       await navigator.clipboard.writeText(fullUrl);
       showToast(t('mediaCopiedUrl'));
-      if (dbConnected) {
+      if (dbConnected && item.libraryId) {
         const res = await apiFetch(`/api/media/${encodeURIComponent(item.id)}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
@@ -519,7 +598,7 @@ export function MediaView({
         if (res.ok) {
           const data = await res.json();
           if (data?.item) {
-            setAssets((prev) => prev.map((a) => (a.id === item.id ? data.item : a)));
+            applyAssetUpdate(data.item);
           }
         }
       }
@@ -529,6 +608,7 @@ export function MediaView({
   };
 
   const handleToggleFavorite = async (item: MediaAssetItem) => {
+    if (!item.libraryId) return;
     const next = !item.isFavorite;
     setAssets((prev) => prev.map((a) => (a.id === item.id ? { ...a, isFavorite: next } : a)));
     if (!dbConnected) return;
@@ -541,61 +621,11 @@ export function MediaView({
       if (res.ok) {
         const data = await res.json();
         if (data?.item) {
-          setAssets((prev) => prev.map((a) => (a.id === item.id ? data.item : a)));
+          applyAssetUpdate(data.item);
         }
       }
     } catch {
       // Revert silently on next refresh
-    }
-  };
-
-  const handleSyncCloudinary = async () => {
-    if (!cloudinaryProvider?.configured) {
-      showToast(t('mediaErrSyncNotReady'));
-      return;
-    }
-    setSyncingProvider('cloudinary');
-    try {
-      const res = await apiFetch('/api/media/sync', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider: 'cloudinary', maxResults: 100 }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        showToast(data.error || t('mediaErrSyncFailed'));
-        return;
-      }
-      await refreshMedia();
-      showToast(`${t('mediaToastSynced')} (+${data.created ?? 0})`);
-    } catch {
-      showToast(t('mediaErrSyncFailed'));
-    } finally {
-      setSyncingProvider(null);
-    }
-  };
-
-  const handleSyncCatalog = async () => {
-    setSyncingProvider('catalog');
-    try {
-      const res = await apiFetch('/api/media/sync', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider: 'catalog', maxResults: 500 }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        showToast(data.error || t('mediaErrCatalogSyncFailed'));
-        return;
-      }
-      await refreshMedia();
-      const created = typeof data.created === 'number' ? data.created : 0;
-      const discovered = typeof data.discovered === 'number' ? data.discovered : 0;
-      showToast(`${t('mediaToastCatalogSynced')} (+${created}/${discovered})`);
-    } catch {
-      showToast(t('mediaErrCatalogSyncFailed'));
-    } finally {
-      setSyncingProvider(null);
     }
   };
 
@@ -643,7 +673,7 @@ export function MediaView({
           setFormError(data.error || t('mediaErrUpdateFailed'));
           return;
         }
-        setAssets((prev) => prev.map((a) => (a.id === editing.id ? data.item : a)));
+        applyAssetUpdate(data.item);
         setFormOpen(false);
         showToast(t('toastSavedMedia'));
       } finally {
@@ -685,6 +715,7 @@ export function MediaView({
         if (createdList.length > 0) {
           setAssets((prev) => [...createdList, ...prev]);
         }
+        if (source !== 'library') setSource('library');
         setFormOpen(false);
         showToast(`${t('mediaToastUploaded')} (${createdList.length})`);
       } finally {
@@ -719,6 +750,7 @@ export function MediaView({
           setFormError(data.error || t('mediaErrSaveBulkFailed'));
           return;
         }
+        if (source !== 'library') setSource('library');
         await refreshMedia();
         setFormOpen(false);
         showToast(`${t('mediaToastBulkSaved')} (+${data.createdCount ?? 0})`);
@@ -755,6 +787,7 @@ export function MediaView({
       }
       const saved: MediaAssetItem = data.item;
       setAssets((prev) => [saved, ...prev.filter((a) => a.id !== saved.id)]);
+      if (source !== 'library') setSource('library');
       setFormOpen(false);
       showToast(data.deduplicated ? t('mediaToastLinkDeduped') : t('toastSavedMedia'));
     } finally {
@@ -774,6 +807,7 @@ export function MediaView({
         return;
       }
       setAssets((prev) => prev.filter((a) => a.id !== item.id));
+      setBrowseItems((prev) => prev.filter((a) => a.id !== item.id));
       setDeleteConflict(null);
       setDeleteTarget(null);
       setFormOpen(false);
@@ -821,19 +855,53 @@ export function MediaView({
       }
     }
     setAssets((prev) => prev.filter((a) => a.id !== id));
+    setBrowseItems((prev) => prev.filter((a) => a.id !== id));
     setDeleteTarget(null);
     setDeleteRemoteFile(false);
     showToast(t('toastDeletedMedia'));
   };
 
+  const handleDeleteRemote = async () => {
+    if (!remoteDeleteTarget) return;
+    const { id, provider, storageKey } = remoteDeleteTarget;
+    const key = storageKey || '';
+    if (provider !== 'local' && provider !== 'cloudinary' && provider !== 's3') {
+      showToast(t('errorGeneric'));
+      return;
+    }
+    if (!key) {
+      showToast(t('mediaBrowseDeleteFailed'));
+      return;
+    }
+    setRemoteDeleteTarget(null);
+    try {
+      const params = new URLSearchParams({ provider, key });
+      const res = await apiFetch(`/api/media/browse?${params.toString()}`, { method: 'DELETE' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || t('mediaBrowseDeleteFailed'));
+        return;
+      }
+      setBrowseItems((prev) => prev.filter((item) => item.id !== id));
+      showToast(t('mediaBrowseDeleteDone'));
+    } catch {
+      showToast(t('mediaBrowseDeleteFailed'));
+    }
+  };
+
   const filteredAssets = useMemo(() => {
+    if (source !== 'library') {
+      return browseItems.filter((a) => {
+        if (folderFilter !== 'all' && a.folder !== folderFilter) return false;
+        if (resourceTypeFilter !== 'all' && (a.resourceType || 'image') !== resourceTypeFilter) {
+          return false;
+        }
+        return true;
+      });
+    }
     if (dbConnected) return paginatedMedia.items;
     const q = search.trim().toLowerCase();
     return assets.filter((a) => {
-      if (providerFilter === 'favorite' && !a.isFavorite) return false;
-      if (providerFilter !== 'all' && providerFilter !== 'favorite') {
-        if ((a.provider || 'link') !== providerFilter) return false;
-      }
       if (folderFilter !== 'all' && a.folder !== folderFilter) return false;
       if (resourceTypeFilter !== 'all' && (a.resourceType || 'image') !== resourceTypeFilter) {
         return false;
@@ -853,11 +921,12 @@ export function MediaView({
       );
     });
   }, [
+    source,
+    browseItems,
     dbConnected,
     paginatedMedia.items,
     assets,
     search,
-    providerFilter,
     folderFilter,
     resourceTypeFilter,
     usageFilter,
@@ -892,6 +961,14 @@ export function MediaView({
     [lightboxImageItems]
   );
 
+  const openViewerFor = useCallback(
+    (item: MediaAssetItem) => {
+      const idx = filteredAssets.findIndex((x) => x.id === item.id);
+      if (idx >= 0) setViewerIndex(idx);
+    },
+    [filteredAssets]
+  );
+
   const folderFilterActions: PageAction[] = useMemo(
     () => [
       { id: 'all', label: t('mediaFolderAll'), onSelect: () => setFolderFilter('all') },
@@ -924,30 +1001,6 @@ export function MediaView({
         icon: Link2,
         onSelect: () => openCreate('link'),
       },
-      {
-        id: 'sync-catalog',
-        label:
-          syncingProvider === 'catalog'
-            ? t('mediaActionSyncing')
-            : t('mediaActionSyncCatalog'),
-        icon: Database,
-        disabled: syncingProvider === 'catalog',
-        onSelect: () => void handleSyncCatalog(),
-      },
-      ...(cloudinaryProvider?.configured
-        ? [
-            {
-              id: 'sync-cloudinary',
-              label:
-                syncingProvider === 'cloudinary'
-                  ? t('mediaActionSyncing')
-                  : t('mediaActionSyncCloudinary'),
-              icon: RefreshCw,
-              disabled: syncingProvider === 'cloudinary',
-              onSelect: () => void handleSyncCloudinary(),
-            },
-          ]
-        : []),
       ...(onOpenProviders
         ? [
             {
@@ -973,73 +1026,107 @@ export function MediaView({
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [locale, defaultContentLocale, filteredAssets, cloudinaryProvider, syncingProvider, onOpenProviders]
+    [locale, defaultContentLocale, filteredAssets, onOpenProviders]
   );
 
-  const rowMenuFor = (item: MediaAssetItem): PageAction[] => [
-    ...(!item.resourceType || item.resourceType === 'image'
-      ? [
-          {
-            id: 'view-fullscreen',
-            label: t('lightboxOpenSlideshow'),
-            icon: Expand,
-            onSelect: () => openSlideshowFor(item),
-          },
-        ]
-      : []),
-    {
-      id: 'edit',
-      label: t('actionEdit'),
-      icon: Edit3,
-      onSelect: () => openEdit(item),
-    },
-    {
-      id: 'copy',
-      label: t('mediaCopyUrl'),
-      icon: Copy,
-      onSelect: () => void handleCopyUrl(item),
-    },
-    {
-      id: 'favorite',
-      label: item.isFavorite ? t('mediaUnpinFavorite') : t('mediaPinFavorite'),
-      icon: Star,
-      onSelect: () => void handleToggleFavorite(item),
-    },
-    ...(dbConnected
-      ? [
-          {
-            id: 'archive',
-            label: t('mediaArchiveAction'),
-            icon: Archive,
-            onSelect: () => void handleArchiveAsset(item),
-          },
-        ]
-      : []),
-    {
-      id: 'delete',
-      label: t('actionDelete'),
-      icon: Trash2,
-      tone: 'danger',
-      onSelect: () => {
-        setDeleteRemoteFile(false);
-        setDeleteTarget(item);
-      },
-    },
-    ...(item.provider === 'cloudinary' || item.provider === 's3'
-      ? [
-          {
-            id: 'delete-remote',
-            label: `${t('mediaDeleteRemote')} ${providerLabel[item.provider]}`,
-            icon: Trash2,
-            tone: 'danger' as const,
-            onSelect: () => {
-              setDeleteRemoteFile(true);
-              setDeleteTarget(item);
+  const rowMenuFor = (item: MediaAssetItem): PageAction[] => {
+    const isImage = !item.resourceType || item.resourceType === 'image';
+    const linked = Boolean(item.libraryId);
+    const provider = item.provider || 'link';
+    return [
+      ...(isImage
+        ? [
+            {
+              id: 'view-fullscreen',
+              label: t('lightboxOpenSlideshow'),
+              icon: Expand,
+              onSelect: () => openSlideshowFor(item),
             },
-          },
-        ]
-      : []),
-  ];
+          ]
+        : []),
+      ...(linked
+        ? [
+            {
+              id: 'edit',
+              label: t('actionEdit'),
+              icon: Edit3,
+              onSelect: () => openEdit(item),
+            },
+          ]
+        : []),
+      {
+        id: 'copy',
+        label: t('mediaCopyUrl'),
+        icon: Copy,
+        onSelect: () => void handleCopyUrl(item),
+      },
+      {
+        id: 'open',
+        label: t('mediaActionOpen'),
+        icon: ExternalLink,
+        onSelect: () => window.open(item.url, '_blank', 'noopener,noreferrer'),
+      },
+      ...(linked
+        ? [
+            {
+              id: 'favorite',
+              label: item.isFavorite ? t('mediaUnpinFavorite') : t('mediaPinFavorite'),
+              icon: Star,
+              onSelect: () => void handleToggleFavorite(item),
+            },
+          ]
+        : []),
+      ...(linked && dbConnected
+        ? [
+            {
+              id: 'archive',
+              label: t('mediaArchiveAction'),
+              icon: Archive,
+              onSelect: () => setArchiveTarget(item),
+            },
+          ]
+        : []),
+      ...(linked
+        ? [
+            {
+              id: 'delete',
+              label: t('actionDelete'),
+              icon: Trash2,
+              tone: 'danger' as const,
+              onSelect: () => {
+                setDeleteRemoteFile(false);
+                setDeleteTarget(item);
+              },
+            },
+          ]
+        : []),
+      ...(linked && (provider === 'cloudinary' || provider === 's3')
+        ? [
+            {
+              id: 'delete-remote',
+              label: `${t('mediaDeleteRemote')} ${providerLabel[provider]}`,
+              icon: Trash2,
+              tone: 'danger' as const,
+              onSelect: () => {
+                setDeleteRemoteFile(true);
+                setDeleteTarget(item);
+              },
+            },
+          ]
+        : []),
+      ...(!linked && (provider === 'local' || provider === 'cloudinary' || provider === 's3')
+        ? [
+            {
+              id: 'delete-remote',
+              label: `${t('mediaBrowseDeleteAction')} ${providerLabel[provider]}`,
+              icon: Trash2,
+              tone: 'danger' as const,
+              onSelect: () => setRemoteDeleteTarget(item),
+            },
+          ]
+        : []),
+    ];
+  };
 
   const mediaColumns = useMemo<GridColumn<MediaAssetItem>[]>(
     () => [
@@ -1114,7 +1201,7 @@ export function MediaView({
         align: 'right',
         render: (item) => (
           <span className="font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-300">
-            ×{item.usageCount ?? 1}
+            ×{item.usageCount ?? 0}
           </span>
         ),
       },
@@ -1133,35 +1220,25 @@ export function MediaView({
     [locale, defaultContentLocale, folderLabel, providerLabel]
   );
 
-  // Dynamic balanced spans based on actual visible storage cards (2, 3, or 4)
-  const visibleCardCount = 2 + (showCloudinary ? 1 : 0) + (showS3 ? 1 : 0);
-  const cardSpanXl = visibleCardCount === 2 ? 6 : visibleCardCount === 3 ? 4 : 3;
-  const cardSpanSm = visibleCardCount === 3 ? 2 : 3;
-
-  const sourceTabs = useMemo(() => {
-    const list: Array<{ id: 'all' | MediaProviderKey | 'favorite'; label: string; count: number }> = [
-      { id: 'all', label: t('mediaFilterAll'), count: assets.length },
-      { id: 'local', label: t('mediaProviderLocal'), count: stats.localCount },
-      { id: 'link', label: t('mediaProviderLink'), count: stats.linkCount },
-    ];
-    if (showCloudinary) {
-      list.push({ id: 'cloudinary', label: t('mediaProviderCloudinary'), count: stats.cloudinaryCount });
-    }
-    if (showS3) {
-      list.push({ id: 's3', label: t('mediaProviderS3'), count: stats.s3Count });
-    }
-    if (stats.pinnedCount > 0 || providerFilter === 'favorite') {
-      list.push({ id: 'favorite', label: t('mediaFilterPinned'), count: stats.pinnedCount });
-    }
-    return list;
+  const sourceOptions = useMemo(
+    () => [
+      { value: 'library' as const, label: t('mediaSourceLibrary') },
+      { value: 'local' as const, label: t('mediaProviderLocal') },
+      ...(cloudinaryProvider?.configured
+        ? [{ value: 'cloudinary' as const, label: t('mediaProviderCloudinary') }]
+        : []),
+      ...(s3Provider?.configured
+        ? [{ value: 's3' as const, label: s3Provider.label || t('mediaProviderS3') }]
+        : []),
+    ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [assets.length, stats, showCloudinary, showS3, providerFilter, locale]);
+    [locale, cloudinaryProvider, s3Provider]
+  );
 
   const activeFilterCount =
     (folderFilter === 'all' ? 0 : 1) +
-    (providerFilter === 'all' ? 0 : 1) +
     (resourceTypeFilter === 'all' ? 0 : 1) +
-    (usageFilter === 'all' ? 0 : 1);
+    (source === 'library' && usageFilter !== 'all' ? 1 : 0);
 
   const resourceTypeActions: PageAction[] = [
     { id: 'all', label: t('mediaTypeAll'), onSelect: () => setResourceTypeFilter('all') },
@@ -1189,6 +1266,7 @@ export function MediaView({
       title={t('mediaTitle')}
       subtitle={t('mediaSubtitle')}
       actions={pageActions}
+      fill
       search={search}
       onSearchChange={setSearch}
       searchPlaceholder={t('mediaSearchPlaceholder')}
@@ -1197,7 +1275,6 @@ export function MediaView({
       activeFilterCount={activeFilterCount}
       onResetFilters={() => {
         setFolderFilter('all');
-        setProviderFilter('all');
         setResourceTypeFilter('all');
         setUsageFilter('all');
       }}
@@ -1241,239 +1318,104 @@ export function MediaView({
               </Button>
             )}
           />
-          <DropdownMenu
-            actions={usageFilterActions}
-            align="left"
-            sheetTitle={t('mediaUsageFilterLabel')}
-            widthClass="w-44"
-            trigger={({ toggle }) => (
-              <Button
-                type="button"
-                variant="outline"
-                size="md"
-                onClick={toggle}
-                className="shrink-0"
-              >
-                <span>{activeUsageLabel}</span>
-                <ChevronDown className="h-3 w-3 opacity-60" />
-              </Button>
-            )}
-          />
+          {source === 'library' && (
+            <DropdownMenu
+              actions={usageFilterActions}
+              align="left"
+              sheetTitle={t('mediaUsageFilterLabel')}
+              widthClass="w-44"
+              trigger={({ toggle }) => (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="md"
+                  onClick={toggle}
+                  className="shrink-0"
+                >
+                  <span>{activeUsageLabel}</span>
+                  <ChevronDown className="h-3 w-3 opacity-60" />
+                </Button>
+              )}
+            />
+          )}
         </div>
       }
       footerLeft={
         <span className="font-mono tabular-nums">
-          {filteredAssets.length} / {dbConnected ? paginatedMedia.total : assets.length}{' '}
+          {filteredAssets.length}
+          {source === 'library' && dbConnected ? ` / ${paginatedMedia.total}` : ''}{' '}
           {t('recordsCount')}
         </span>
       }
       footerRight={
         <div className="flex flex-wrap items-center gap-3">
-          <span className="font-mono tabular-nums">{stats.totalSizeMb} MB</span>
-          {dbConnected && (
-            <ServerPaginationBar
-              page={paginatedMedia.page}
-              limit={paginatedMedia.limit}
-              total={paginatedMedia.total}
-              totalPages={paginatedMedia.totalPages}
-              loading={paginatedMedia.loading}
-              onPageChange={paginatedMedia.setPage}
-              onLimitChange={paginatedMedia.setLimit}
-            />
+          <span className="font-mono tabular-nums">
+            {(
+              filteredAssets.reduce((sum, item) => sum + (item.sizeKb || 0), 0) / 1024
+            ).toFixed(1)}{' '}
+            MB
+          </span>
+          {(source === 'library' ? paginatedMedia.loadingMore : browseLoadingMore) && (
+            <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+              <span className="h-3 w-3 animate-spin rounded-full border-2 border-indigo-500 border-t-transparent" />
+              {t('loadMore')}
+            </span>
           )}
         </div>
       }
     >
-      <div className="space-y-4">
-        {/* CONNECTED / ACTIVE STORAGE OVERVIEW */}
-        <BentoGrid>
-          <BentoCard
-            span={cardSpanXl}
-            spanSm={cardSpanSm}
-            blur
-            bodyClassName="flex flex-col justify-between gap-3"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <button
-                type="button"
-                onClick={() =>
-                  setProviderFilter((cur) => (cur === 'local' ? 'all' : 'local'))
-                }
-                className="min-w-0 text-left"
-              >
-                <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-                  <HardDrive className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
-                  <span className="truncate">{t('mediaCardLocalTitle')}</span>
-                </div>
-                <p className="mt-1.5 font-mono text-2xl font-medium tabular-nums text-slate-900 dark:text-white">
-                  {stats.localCount}
-                </p>
-              </button>
-              <StatusBadge label={t('mediaStatusReady')} tone="success" />
-            </div>
-            <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-              <span className="font-mono tabular-nums">{stats.totalSizeMb} MB</span>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => openCreate('upload')}
-              >
-                <Upload className="h-3 w-3" />
-                <span>{t('mediaActionUpload')}</span>
-              </Button>
-            </div>
-          </BentoCard>
-
-          <BentoCard
-            span={cardSpanXl}
-            spanSm={cardSpanSm}
-            blur
-            bodyClassName="flex flex-col justify-between gap-3"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <button
-                type="button"
-                onClick={() =>
-                  setProviderFilter((cur) => (cur === 'link' ? 'all' : 'link'))
-                }
-                className="min-w-0 text-left"
-              >
-                <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-                  <Link2 className="h-3.5 w-3.5 shrink-0 text-sky-500" />
-                  <span className="truncate">{t('mediaCardLinkTitle')}</span>
-                </div>
-                <p className="mt-1.5 font-mono text-2xl font-medium tabular-nums text-slate-900 dark:text-white">
-                  {stats.linkCount}
-                </p>
-              </button>
-              <StatusBadge label={`×${stats.totalReuses}`} tone="info" />
-            </div>
-            <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-              <span className="truncate">{t('mediaCardLinkDesc')}</span>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => openCreate('link')}
-              >
-                <Plus className="h-3 w-3" />
-                <span>{t('mediaActionSaveLink')}</span>
-              </Button>
-            </div>
-          </BentoCard>
-
-          {showCloudinary && (
-            <BentoCard
-              span={cardSpanXl}
-              spanSm={cardSpanSm}
-              blur
-              bodyClassName="flex flex-col justify-between gap-3"
+      <div className="flex min-h-0 flex-1 flex-col gap-3">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <div
+              role="tablist"
+              aria-label={t('mediaSourceLabel')}
+              className="flex flex-wrap items-center gap-0.5 rounded-lg border border-[var(--tm-hairline)] p-0.5"
             >
-              <div className="flex items-start justify-between gap-3">
-                <button
+              {sourceOptions.map((opt) => (
+                <Button
+                  key={opt.value}
                   type="button"
-                  onClick={() =>
-                    setProviderFilter((cur) => (cur === 'cloudinary' ? 'all' : 'cloudinary'))
-                  }
-                  className="min-w-0 text-left"
+                  size="sm"
+                  variant={source === opt.value ? 'default' : 'ghost'}
+                  onClick={() => setSource(opt.value)}
+                  className="h-7 rounded-md px-2.5 text-xs font-normal"
                 >
-                  <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-                    <Cloud className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
-                    <span className="truncate">{t('mediaCardCloudinaryTitle')}</span>
-                  </div>
-                  <p className="mt-1.5 font-mono text-2xl font-medium tabular-nums text-slate-900 dark:text-white">
-                    {stats.cloudinaryCount}
-                  </p>
-                </button>
-                {cloudinaryProvider?.configured && (
-                  <StatusBadge label={t('mediaStatusConnected')} tone="accent" />
-                )}
-              </div>
-              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                <span className="truncate">{cloudinaryProvider?.detail || t('mediaProviderCloudinary')}</span>
-                {cloudinaryProvider?.configured && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={syncingProvider === 'cloudinary'}
-                    onClick={() => void handleSyncCloudinary()}
-                  >
-                    <RefreshCw
-                      className={cn(
-                        'h-3 w-3',
-                        syncingProvider === 'cloudinary' && 'animate-spin'
-                      )}
-                    />
-                    <span>{t('mediaActionSyncShort')}</span>
-                  </Button>
-                )}
-              </div>
-            </BentoCard>
-          )}
-
-          {showS3 && (
-            <BentoCard
-              span={cardSpanXl}
-              spanSm={cardSpanSm}
-              blur
-              bodyClassName="flex flex-col justify-between gap-3"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <button
-                  type="button"
-                  onClick={() => setProviderFilter((cur) => (cur === 's3' ? 'all' : 's3'))}
-                  className="min-w-0 text-left"
-                >
-                  <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-                    <Database className="h-3.5 w-3.5 shrink-0 text-amber-500" />
-                    <span className="truncate">{t('mediaCardS3Title')}</span>
-                  </div>
-                  <p className="mt-1.5 font-mono text-2xl font-medium tabular-nums text-slate-900 dark:text-white">
-                    {stats.s3Count}
-                  </p>
-                </button>
-                {s3Provider?.configured && (
-                  <StatusBadge label={t('mediaStatusConnected')} tone="warning" />
-                )}
-              </div>
-              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                <span className="truncate">{s3Provider?.detail || t('mediaProviderS3')}</span>
-              </div>
-            </BentoCard>
-          )}
-        </BentoGrid>
-
-        {/* SOURCE FILTER BAR */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {sourceTabs.map((tab) => (
-              <Button
-                key={tab.id}
-                type="button"
-                size="md"
-                variant={providerFilter === tab.id ? 'default' : 'outline'}
-                onClick={() => setProviderFilter(tab.id)}
-              >
-                <span>{tab.label}</span>
-                <span className="font-mono text-[10px] tabular-nums opacity-75">
-                  {tab.count}
-                </span>
-              </Button>
-            ))}
+                  {opt.label}
+                </Button>
+              ))}
+            </div>
+            {source !== 'library' && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                {t('mediaBrowseLiveHint')}
+              </span>
+            )}
           </div>
 
-          <Button
-            type="button"
-            variant="outline"
-            size="md"
-            onClick={() => void refreshMedia()}
-            disabled={loadingList}
-          >
-            <RefreshCw className={cn('h-3.5 w-3.5', loadingList && 'animate-spin')} />
-            <span>{t('mediaActionRefresh')}</span>
-          </Button>
+          <div className="flex min-w-0 items-center gap-1.5">
+            {source !== 'library' && browseError && (
+              <span
+                className="max-w-[220px] truncate text-[11px] text-rose-500"
+                title={browseError}
+              >
+                {t('mediaBrowseError')}
+              </span>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void refreshMedia()}
+              disabled={loadingList || browseLoading}
+              className="h-8 rounded-md"
+            >
+              <RefreshCw
+                className={cn('h-3.5 w-3.5', (loadingList || browseLoading) && 'animate-spin')}
+              />
+              <span>{t('mediaActionRefresh')}</span>
+            </Button>
+          </div>
         </div>
 
         {/* MEDIA GRID / LIST */}
@@ -1481,105 +1423,86 @@ export function MediaView({
           items={filteredAssets}
           columns={mediaColumns}
           viewMode={viewMode}
-          loading={loadingList || (dbConnected && paginatedMedia.loading)}
-          onRowClick={openEdit}
+          gridClassName="grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5"
+          loading={
+            source === 'library'
+              ? loadingList || (dbConnected && paginatedMedia.loading && paginatedMedia.page === 1)
+              : browseLoading
+          }
+          actionsMode="context"
+          scrollable
+          hasMore={source === 'library' ? dbConnected && paginatedMedia.hasMore : browseHasMore}
+          loadingMore={source === 'library' ? paginatedMedia.loadingMore : browseLoadingMore}
+          onLoadMore={source === 'library' ? paginatedMedia.loadMore : loadMoreBrowse}
+          onRowClick={openViewerFor}
           rowActions={rowMenuFor}
           emptyAction={
-            <div className="flex flex-wrap items-center justify-center gap-2">
-              <Button size="md" onClick={() => openCreate('upload')}>
-                <Upload className="h-3.5 w-3.5" />
-                <span>{t('mediaActionUpload')}</span>
+            source === 'library' ? (
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <Button size="md" onClick={() => openCreate('upload')}>
+                  <Upload className="h-3.5 w-3.5" />
+                  <span>{t('mediaActionUpload')}</span>
+                </Button>
+                <Button size="md" variant="outline" onClick={() => openCreate('link')}>
+                  <Link2 className="h-3.5 w-3.5" />
+                  <span>{t('mediaActionSaveLink')}</span>
+                </Button>
+              </div>
+            ) : (
+              <Button size="md" variant="outline" onClick={() => void refreshMedia()}>
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>{t('mediaActionRefresh')}</span>
               </Button>
-              <Button
-                size="md"
-                variant="outline"
-                onClick={() => openCreate('link')}
-              >
-                <Link2 className="h-3.5 w-3.5" />
-                <span>{t('mediaActionSaveLink')}</span>
-              </Button>
-            </div>
+            )
           }
-          renderCard={(item, actionsMenu) => {
+          renderCard={(item) => {
             const altText =
               resolveLocalized(item.alt, locale, defaultContentLocale) || item.name;
             const p = item.provider || 'link';
+            const isImage = !item.resourceType || item.resourceType === 'image';
             return (
-              <Card className="group hover:border-indigo-500/40">
-                <div className="relative aspect-[16/10] w-full overflow-hidden bg-slate-100 dark:bg-white/[0.04]">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      !item.resourceType || item.resourceType === 'image'
-                        ? openSlideshowFor(item)
-                        : openEdit(item)
-                    }
-                    aria-label={
-                      !item.resourceType || item.resourceType === 'image'
-                        ? t('lightboxViewFullscreen')
-                        : item.name
-                    }
-                    className={cn(
-                      'relative block h-full w-full',
-                      (!item.resourceType || item.resourceType === 'image') && 'cursor-zoom-in'
-                    )}
-                  >
-                    <MediaThumbnail
-                      src={item.url}
-                      alt={altText}
-                      resourceType={item.resourceType}
-                      format={item.format || item.extension}
-                      preset="card"
-                    />
-                  </button>
-                  <div className="pointer-events-none absolute top-2 left-2 flex items-center gap-1">
+              <Card className="group h-full overflow-hidden hover:border-indigo-500/40">
+                <button
+                  type="button"
+                  onClick={() => openViewerFor(item)}
+                  aria-label={isImage ? t('lightboxViewFullscreen') : item.name}
+                  className={cn(
+                    'relative block aspect-[4/3] w-full overflow-hidden bg-slate-100 dark:bg-white/[0.04]',
+                    isImage && 'cursor-zoom-in'
+                  )}
+                >
+                  <MediaThumbnail
+                    src={item.url}
+                    alt={altText}
+                    resourceType={item.resourceType}
+                    format={item.format || item.extension}
+                    preset="card"
+                  />
+                  <span className="pointer-events-none absolute top-1.5 left-1.5">
                     <StatusBadge label={providerLabel[p]} tone={PROVIDER_TONE[p]} />
-                  </div>
-                  <div className="absolute top-2 right-2 flex items-center gap-1">
-                    {(!item.resourceType || item.resourceType === 'image') && (
-                      <button
-                        type="button"
-                        aria-label={t('lightboxViewFullscreen')}
-                        onClick={() => openSlideshowFor(item)}
-                        className="flex h-7 w-7 items-center justify-center rounded-md border border-white/20 bg-slate-900/55 text-white/85 opacity-0 backdrop-blur-xs transition-all hover:bg-slate-900/80 hover:text-white group-hover:opacity-100"
-                      >
-                        <Expand className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      aria-label={t('mediaPinFavorite')}
-                      onClick={() => void handleToggleFavorite(item)}
-                      className={cn(
-                        'flex h-7 w-7 items-center justify-center rounded-md border backdrop-blur-xs transition-colors',
-                        item.isFavorite
-                          ? 'border-amber-400/60 bg-amber-500/90 text-white'
-                          : 'border-white/20 bg-slate-900/45 text-white/80 opacity-0 hover:bg-slate-900/70 group-hover:opacity-100'
-                      )}
-                    >
-                      <Star className={cn('h-3.5 w-3.5', item.isFavorite && 'fill-current')} />
-                    </button>
-                  </div>
-                </div>
-                <div className="flex items-start justify-between gap-2 p-3.5">
-                  <button
-                    type="button"
-                    onClick={() => openEdit(item)}
-                    className="min-w-0 flex-1 text-left"
-                  >
-                    <p className="truncate text-xs font-medium text-slate-900 dark:text-slate-100">
+                  </span>
+                  {item.isFavorite && (
+                    <span className="pointer-events-none absolute top-1.5 right-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-slate-900/55 text-amber-400 backdrop-blur-xs">
+                      <Star className="h-3 w-3 fill-current" />
+                    </span>
+                  )}
+                </button>
+                <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+                  <div className="min-w-0">
+                    <p className="truncate text-[11px] font-medium text-slate-900 dark:text-slate-100">
                       {item.name}
                     </p>
-                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                      <StatusBadge label={folderLabel[item.folder]} tone={folderTone[item.folder]} />
-                      <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
-                        {item.width > 0 && item.height > 0 ? `${item.width}×${item.height} · ` : ''}
-                        {item.sizeKb > 0 ? `${item.sizeKb} KB` : item.originHost || 'URL'}
-                        {item.usageCount ? ` · ×${item.usageCount}` : ''}
-                      </span>
-                    </div>
-                  </button>
-                  <div className="shrink-0">{actionsMenu}</div>
+                    <p className="truncate font-mono text-[10px] tabular-nums text-slate-500 dark:text-slate-400">
+                      {folderLabel[item.folder]}
+                      {item.sizeKb > 0 ? ` · ${item.sizeKb} KB` : ''}
+                      {item.usageCount ? ` · ×${item.usageCount}` : ''}
+                    </p>
+                  </div>
+                  {item.width > 0 && item.height > 0 && (
+                    <span className="shrink-0 font-mono text-[10px] tabular-nums text-slate-400">
+                      {item.width}×{item.height}
+                    </span>
+                  )}
                 </div>
               </Card>
             );
@@ -2144,6 +2067,25 @@ export function MediaView({
       </ResponsiveSlideover>
 
       <ConfirmModal
+        open={Boolean(archiveTarget)}
+        onClose={() => setArchiveTarget(null)}
+        onConfirm={() => {
+          if (archiveTarget) void handleArchiveAsset(archiveTarget);
+          setArchiveTarget(null);
+        }}
+        variant="warning"
+        icon={Archive}
+        title={t('mediaArchiveAction')}
+        message={
+          archiveTarget
+            ? `${archiveTarget.name} — ${t('mediaArchiveConfirmDesc')}`
+            : t('mediaArchiveConfirmDesc')
+        }
+        confirmLabel={t('mediaArchiveAction')}
+        cancelLabel={t('cancel')}
+      />
+
+      <ConfirmModal
         open={Boolean(deleteTarget)}
         onClose={() => {
           setDeleteTarget(null);
@@ -2164,7 +2106,19 @@ export function MediaView({
         danger
       />
 
-      {/* 409 IN-USE DELETE PROTECTION MODAL */}
+      <ConfirmModal
+        open={Boolean(remoteDeleteTarget)}
+        onClose={() => setRemoteDeleteTarget(null)}
+        onConfirm={() => handleDeleteRemote()}
+        title={t('mediaBrowseDeleteTitle')}
+        message={
+          remoteDeleteTarget
+            ? `${remoteDeleteTarget.name} — ${t('mediaBrowseDeleteConfirm')}`
+            : ''
+        }
+        confirmLabel={t('deleteConfirmBtn')}
+        danger
+      />
       <ResponsiveModal
         open={Boolean(deleteConflict)}
         onClose={() => setDeleteConflict(null)}
@@ -2225,6 +2179,14 @@ export function MediaView({
           </div>
         )}
       </ResponsiveModal>
+
+      <MediaAssetViewer
+        open={viewerIndex >= 0}
+        items={filteredAssets}
+        index={viewerIndex}
+        onClose={() => setViewerIndex(-1)}
+        onIndexChange={setViewerIndex}
+      />
 
       <ImageLightbox
         open={lightboxOpen}

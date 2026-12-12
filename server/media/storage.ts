@@ -601,6 +601,218 @@ export async function deleteLocalUpload(storageKey: string): Promise<boolean> {
   }
 }
 
+/* ------------------------------------------------------------------ */
+/* DIRECT STORAGE BROWSING (no library sync)                          */
+/* ------------------------------------------------------------------ */
+
+export interface RemoteStorageObject {
+  provider: 'local' | 'cloudinary' | 's3';
+  key: string;
+  url: string;
+  name: string;
+  folder: MediaFolder;
+  resourceType: MediaResourceType;
+  mimeType: string;
+  sizeKb: number;
+  width: number;
+  height: number;
+  originHost: string;
+  createdAt?: string;
+}
+
+export interface RemoteStoragePage {
+  objects: RemoteStorageObject[];
+  nextCursor?: string;
+  hasMore: boolean;
+}
+
+export function mapMediaFolderFromKey(rawKey: string): MediaFolder {
+  const lower = rawKey.toLowerCase();
+  if (lower.includes('product') || lower.includes('san-pham')) return 'products';
+  if (
+    lower.includes('post') ||
+    lower.includes('blog') ||
+    lower.includes('news') ||
+    lower.includes('content') ||
+    lower.includes('bai-viet')
+  ) {
+    return 'posts';
+  }
+  if (lower.includes('brand') || lower.includes('logo')) return 'branding';
+  if (lower.includes('banner')) return 'banners';
+  if (lower.includes('document') || lower.includes('pdf') || lower.includes('tai-lieu')) {
+    return 'documents';
+  }
+  return 'general';
+}
+
+function resourceTypeFromMime(mimeType: string): MediaResourceType {
+  if (mimeType.startsWith('image/')) return 'image';
+  if (mimeType.startsWith('video/')) return 'video';
+  if (mimeType.startsWith('audio/')) return 'audio';
+  if (mimeType === 'application/pdf') return 'document';
+  if (mimeType.includes('gltf') || mimeType.includes('usdz')) return 'model3d';
+  return 'other';
+}
+
+function encodeOffsetCursor(offset: number): string {
+  return Buffer.from(`o:${offset}`).toString('base64url');
+}
+
+function decodeOffsetCursor(cursor?: string): number {
+  if (!cursor) return 0;
+  try {
+    const raw = Buffer.from(cursor, 'base64url').toString('utf8');
+    const match = /^o:(\d+)$/.exec(raw);
+    return match ? Number(match[1]) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+interface LocalFileEntry {
+  key: string;
+  size: number;
+  mtime: Date;
+}
+
+async function collectLocalFiles(
+  dir: string,
+  rel: string,
+  depth: number,
+  out: LocalFileEntry[]
+): Promise<void> {
+  if (depth > 5 || out.length >= 2000) return;
+  let entries: Array<{ name: string; isDirectory(): boolean; isFile(): boolean }>;
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true, encoding: 'utf8' });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (out.length >= 2000) break;
+    if (entry.name.startsWith('.')) continue;
+    const relPath = rel ? `${rel}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) {
+      await collectLocalFiles(path.join(dir, entry.name), relPath, depth + 1, out);
+      continue;
+    }
+    if (!entry.isFile()) continue;
+    const ext = path.extname(entry.name).toLowerCase();
+    if (!getSafeMimeForExtension(ext)) continue;
+    try {
+      const stat = await fs.stat(path.join(dir, entry.name));
+      out.push({ key: relPath, size: stat.size, mtime: stat.mtime });
+    } catch {
+      // Unreadable file — skip it
+    }
+  }
+}
+
+export async function listLocalUploads(params?: {
+  cursor?: string;
+  limit?: number;
+  query?: string;
+}): Promise<RemoteStoragePage> {
+  const limit = Math.min(Math.max(params?.limit ?? 20, 1), 60);
+  const offset = decodeOffsetCursor(params?.cursor);
+  const all: LocalFileEntry[] = [];
+  await collectLocalFiles(LOCAL_UPLOADS_ROOT, '', 0, all);
+  all.sort((a, b) => b.mtime.getTime() - a.mtime.getTime() || a.key.localeCompare(b.key));
+
+  const q = (params?.query || '').trim().toLowerCase();
+  const filtered = q ? all.filter((entry) => entry.key.toLowerCase().includes(q)) : all;
+  const page = filtered.slice(offset, offset + limit);
+  const nextOffset = offset + page.length;
+  const hasMore = nextOffset < filtered.length;
+
+  const objects: RemoteStorageObject[] = page.map((entry) => {
+    const ext = path.extname(entry.key).toLowerCase();
+    const mimeType = getSafeMimeForExtension(ext) ?? 'application/octet-stream';
+    return {
+      provider: 'local',
+      key: entry.key,
+      url: `/api/media/file/${entry.key}`,
+      name: path.basename(entry.key),
+      folder: mapMediaFolderFromKey(entry.key),
+      resourceType: resourceTypeFromMime(mimeType),
+      mimeType,
+      sizeKb: Math.max(1, Math.round(entry.size / 1024)),
+      width: 0,
+      height: 0,
+      originHost: 'local',
+      createdAt: entry.mtime.toISOString(),
+    };
+  });
+
+  return {
+    objects,
+    nextCursor: hasMore ? encodeOffsetCursor(nextOffset) : undefined,
+    hasMore,
+  };
+}
+
+export async function listS3Objects(params?: {
+  cursor?: string;
+  limit?: number;
+  prefix?: string;
+}): Promise<RemoteStoragePage> {
+  const cfg = await resolveS3Credentials();
+  if (!cfg.configured) {
+    throw new Error('Cloudflare R2 / S3 chưa được cấu hình');
+  }
+  const limit = Math.min(Math.max(params?.limit ?? 20, 1), 60);
+  const adapter = await buildTmS3Adapter(cfg);
+  const listed = await adapter.list({
+    prefix: params?.prefix?.trim() || undefined,
+    cursor: params?.cursor || undefined,
+    limit,
+  });
+
+  const baseUrl = cfg.publicBaseUrl
+    ? cfg.publicBaseUrl
+    : `${cfg.endpoint}/${encodeURIComponent(cfg.bucket)}`;
+
+  const objects: RemoteStorageObject[] = listed.items
+    .filter((item) => item.key && !item.key.endsWith('/'))
+    .map((item) => {
+      const ext = path.extname(item.key).toLowerCase();
+      const guessed = getSafeMimeForExtension(ext);
+      const mimeType = item.contentType || guessed || 'application/octet-stream';
+      const encodedKey = item.key
+        .split('/')
+        .map((segment) => encodeURIComponent(segment))
+        .join('/');
+      const url = `${baseUrl}/${encodedKey}`;
+      let originHost = 's3';
+      try {
+        originHost = new URL(url).hostname;
+      } catch {
+        // Keep fallback host label
+      }
+      return {
+        provider: 's3' as const,
+        key: item.key,
+        url,
+        name: path.basename(item.key),
+        folder: mapMediaFolderFromKey(item.key),
+        resourceType: resourceTypeFromMime(mimeType),
+        mimeType,
+        sizeKb: Math.max(1, Math.round((item.size || 0) / 1024)),
+        width: 0,
+        height: 0,
+        originHost,
+        createdAt: item.lastModified || undefined,
+      };
+    });
+
+  return {
+    objects,
+    nextCursor: listed.hasMore ? listed.nextCursor : undefined,
+    hasMore: Boolean(listed.hasMore && listed.nextCursor),
+  };
+}
+
 /**
  * CLOUDINARY CREDENTIAL RESOLVER (app_providers -> .env -> legacy system_configs KV)
  */
@@ -810,13 +1022,18 @@ export interface RemoteCloudinaryResource {
 export async function listCloudinaryResources(params?: {
   folderPrefix?: string;
   maxResults?: number;
-}): Promise<{ resources: RemoteCloudinaryResource[]; cloudName: string }> {
+  cursor?: string;
+}): Promise<{
+  resources: RemoteCloudinaryResource[];
+  cloudName: string;
+  nextCursor?: string;
+}> {
   const creds = await resolveCloudinaryCredentials();
   if (!creds.configured) {
     throw new Error('Cloudinary chưa được cấu hình');
   }
 
-  const maxResults = Math.min(Math.max(params?.maxResults ?? 60, 1), 150);
+  const maxResults = Math.min(Math.max(params?.maxResults ?? 20, 1), 60);
   const prefix = (params?.folderPrefix ?? creds.defaultFolder ?? '').replace(/^\/+|\/+$/g, '');
   const basicAuth = Buffer.from(`${creds.apiKey}:${creds.apiSecret}`).toString('base64');
 
@@ -825,6 +1042,7 @@ export async function listCloudinaryResources(params?: {
     direction: 'desc',
   });
   if (prefix) query.set('prefix', prefix);
+  if (params?.cursor) query.set('next_cursor', params.cursor);
 
   const endpoint = `https://api.cloudinary.com/v1_1/${encodeURIComponent(creds.cloudName)}/resources/image/upload?${query.toString()}`;
   const res = await fetch(endpoint, {
@@ -833,6 +1051,7 @@ export async function listCloudinaryResources(params?: {
   });
   const data = (await res.json().catch(() => ({}))) as {
     resources?: Array<Record<string, unknown>>;
+    next_cursor?: string;
     error?: { message?: string };
   };
 
@@ -861,16 +1080,7 @@ export async function listCloudinaryResources(params?: {
           : publicId.includes('/')
             ? publicId.split('/').slice(0, -1).join('/')
             : '';
-    const lowerFolder = cloudFolder.toLowerCase();
-    const mappedFolder: MediaFolder = lowerFolder.includes('product')
-      ? 'products'
-      : lowerFolder.includes('post') || lowerFolder.includes('blog') || lowerFolder.includes('news')
-        ? 'posts'
-        : lowerFolder.includes('brand') || lowerFolder.includes('logo')
-          ? 'branding'
-          : lowerFolder.includes('banner')
-            ? 'banners'
-            : 'general';
+    const mappedFolder = mapMediaFolderFromKey(cloudFolder || publicId);
 
     resources.push({
       publicId,
@@ -894,7 +1104,12 @@ export async function listCloudinaryResources(params?: {
     });
   }
 
-  return { resources, cloudName: creds.cloudName };
+  const nextCursor =
+    typeof data.next_cursor === 'string' && data.next_cursor.trim()
+      ? data.next_cursor.trim()
+      : undefined;
+
+  return { resources, cloudName: creds.cloudName, nextCursor };
 }
 
 export async function deleteFromCloudinary(
@@ -1193,7 +1408,6 @@ export interface MediaProviderStatus {
   labelVi: string;
   configured: boolean;
   canUpload: boolean;
-  canSync: boolean;
   detail: string;
   providerSettingsKey?: string;
 }
@@ -1211,7 +1425,6 @@ export async function getMediaProvidersStatus(): Promise<MediaProviderStatus[]> 
       labelVi: 'Lưu trữ Local',
       configured: true,
       canUpload: true,
-      canSync: false,
       detail: '/api/media/file/*',
     },
     {
@@ -1220,7 +1433,6 @@ export async function getMediaProvidersStatus(): Promise<MediaProviderStatus[]> 
       labelVi: 'Lịch sử Link URL',
       configured: true,
       canUpload: false,
-      canSync: false,
       detail: 'URL ngoài & lịch sử tái sử dụng',
     },
     {
@@ -1229,7 +1441,6 @@ export async function getMediaProvidersStatus(): Promise<MediaProviderStatus[]> 
       labelVi: 'Cloudinary CDN',
       configured: cloudinary.configured,
       canUpload: cloudinary.configured,
-      canSync: cloudinary.configured,
       detail: cloudinary.configured
         ? `Cloud: ${cloudinary.cloudName}${cloudinary.defaultFolder ? ` · ${cloudinary.defaultFolder}` : ''}`
         : 'Chưa kết nối',
@@ -1241,7 +1452,6 @@ export async function getMediaProvidersStatus(): Promise<MediaProviderStatus[]> 
       labelVi: s3.configured ? s3.providerLabel : 'Cloudflare R2 / S3',
       configured: s3.configured,
       canUpload: s3.configured,
-      canSync: false,
       detail: s3.configured ? `${s3.providerLabel} · ${s3.bucket}` : 'Chưa kết nối',
       providerSettingsKey: s3.configured ? s3.providerKey : 'infra:cloudflare_r2',
     },

@@ -12,6 +12,8 @@ export interface ServerPaginatedOptions<T> {
   filters?: Record<string, string | number | boolean | undefined | null>;
   sortKey?: string;
   sortDir?: 'asc' | 'desc';
+  /** Append subsequent pages instead of replacing (infinite scroll). */
+  accumulate?: boolean;
 }
 
 export interface ServerPaginatedState<T> {
@@ -25,6 +27,8 @@ export interface ServerPaginatedState<T> {
   totalPages: number;
   hasMore: boolean;
   loading: boolean;
+  loadingMore: boolean;
+  loadMore: () => void;
   refresh: () => void;
 }
 
@@ -42,6 +46,7 @@ export function useServerPaginatedResource<T>({
   filters,
   sortKey,
   sortDir = 'desc',
+  accumulate = false,
 }: ServerPaginatedOptions<T>): ServerPaginatedState<T> {
   const [serverItems, setServerItems] = useState<T[] | null>(null);
   const [debouncedQuery, setDebouncedQuery] = useState(query);
@@ -98,8 +103,9 @@ export function useServerPaginatedResource<T>({
   );
 
   const refresh = useCallback(() => {
+    setPageState({ page: 1, sig: criteriaSig });
     setReloadNonce((n) => n + 1);
-  }, []);
+  }, [criteriaSig]);
 
   useEffect(() => {
     if (!enabled) {
@@ -140,10 +146,20 @@ export function useServerPaginatedResource<T>({
         const data = (await res.json()) as Record<string, unknown> | null;
         if (cancelled || !data) return;
         if (data.connected && Array.isArray(data.items)) {
-          setServerItems(data.items as T[]);
+          const pageItems = data.items as T[];
+          setServerItems((prev) => {
+            if (!accumulate || activePage <= 1 || !prev) return pageItems;
+            const seen = new Set(
+              prev.map((item) => String((item as { id?: unknown }).id ?? ''))
+            );
+            const appended = pageItems.filter(
+              (item) => !seen.has(String((item as { id?: unknown }).id ?? ''))
+            );
+            return [...prev, ...appended];
+          });
           const nextTotal = Number(data.total);
           const nextTotalPages = Number(data.totalPages);
-          setTotal(Number.isFinite(nextTotal) ? nextTotal : data.items.length);
+          setTotal(Number.isFinite(nextTotal) ? nextTotal : pageItems.length);
           setTotalPages(
             Number.isFinite(nextTotalPages) && nextTotalPages >= 1 ? nextTotalPages : 1
           );
@@ -171,6 +187,7 @@ export function useServerPaginatedResource<T>({
     sortKey,
     sortDir,
     reloadNonce,
+    accumulate,
   ]);
 
   const setItems: React.Dispatch<React.SetStateAction<T[]>> = useCallback(
@@ -192,6 +209,12 @@ export function useServerPaginatedResource<T>({
     ? totalPages
     : Math.max(1, Math.ceil(fallbackItems.length / limitState));
 
+  const effectiveHasMore = hasServerData ? hasMore : activePage < effectiveTotalPages;
+  const loadMore = useCallback(() => {
+    if (!effectiveHasMore || loading) return;
+    setPage(activePage + 1);
+  }, [activePage, effectiveHasMore, loading, setPage]);
+
   return {
     items,
     setItems,
@@ -201,8 +224,10 @@ export function useServerPaginatedResource<T>({
     setLimit,
     total: effectiveTotal,
     totalPages: effectiveTotalPages,
-    hasMore: hasServerData ? hasMore : activePage < effectiveTotalPages,
+    hasMore: effectiveHasMore,
     loading: enabled ? loading : false,
+    loadingMore: enabled && loading && activePage > 1,
+    loadMore,
     refresh,
   };
 }

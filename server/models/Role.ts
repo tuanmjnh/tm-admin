@@ -17,6 +17,7 @@ export const ALL_ROLE_MODULES = [
   'staff',
   'content',
   'audit',
+  'data',
   'workspace_settings',
   'settings',
 ] as const;

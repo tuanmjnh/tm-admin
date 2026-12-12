@@ -1055,9 +1055,10 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
       onViewModeChange={setViewMode}
       totalCount={filteredConnectedRows.length}
       loading={loading}
+      fill
     >
-      <div className="space-y-4">
-        <BentoGrid>
+      <div className="flex min-h-0 flex-1 flex-col gap-4">
+        <BentoGrid className="shrink-0">
           {/* KPI Strip */}
           <BentoCard span={3} spanSm={3}>
             <div className="flex items-center justify-between">
@@ -1151,6 +1152,7 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
             columns={providerColumns}
             viewMode={viewMode}
             loading={loading}
+            scrollable
             onRowClick={openEditSlideover}
             rowActions={buildProviderRowActions}
             emptyTitle={t('provNoMatchTitle')}

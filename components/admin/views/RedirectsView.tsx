@@ -228,6 +228,10 @@ export function RedirectsView({
 
   const visibleItems = useMemo(() => filtered.slice(0, pageSize), [filtered, pageSize]);
 
+  useEffect(() => {
+    setPageSize(60);
+  }, [search, statusFilter, activeFilter]);
+
   const stats = useMemo(() => {
     let activeCount = 0;
     let code301 = 0;
@@ -865,20 +869,9 @@ export function RedirectsView({
       }
       footerLeft={
         subTab === 'redirects' ? (
-          <div className="flex items-center gap-3">
-            <span className="font-mono tabular-nums">
-              {visibleItems.length} / {filtered.length} {t('recordsCount')}
-            </span>
-            {filtered.length > visibleItems.length && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setPageSize((prev) => prev + 100)}
-              >
-                {t('redirectsLoadMore')}
-              </Button>
-            )}
-          </div>
+          <span className="font-mono tabular-nums">
+            {visibleItems.length} / {filtered.length} {t('recordsCount')}
+          </span>
         ) : (
           <span className="font-mono tabular-nums">
             {filteredAuditIssues.length} / {auditReport?.summary.totalIssues ?? 0}{' '}
@@ -891,11 +884,12 @@ export function RedirectsView({
           {subTab === 'redirects' ? 'GET /api/v1/public/redirects' : 'GET /api/seo/audit'}
         </span>
       }
+      fill
     >
       {subTab === 'redirects' ? (
         <>
           {/* Compact KPI Summary Strip */}
-          <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="mb-4 grid shrink-0 grid-cols-2 gap-3 lg:grid-cols-4">
             <BentoCard solid>
               <p className="text-xs text-slate-500 dark:text-slate-400">{t('redirectsKpiTotal')}</p>
               <p className="mt-1 font-mono text-xl font-medium tabular-nums text-slate-900 dark:text-white">
@@ -929,6 +923,9 @@ export function RedirectsView({
             columns={columns}
             viewMode={viewMode}
             loading={loading}
+            scrollable
+            hasMore={visibleItems.length < filtered.length}
+            onLoadMore={() => setPageSize((prev) => prev + 100)}
             onRowClick={(item) => openEdit(item)}
             rowActions={rowActions}
             renderCard={(item, actionsMenu) => (
@@ -1015,7 +1012,7 @@ export function RedirectsView({
           )}
 
           {/* SEO Health Audit KPI Strip */}
-          <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="mb-4 grid shrink-0 grid-cols-2 gap-3 lg:grid-cols-4">
             <BentoCard solid>
               <p className="text-xs text-slate-500 dark:text-slate-400">{t('seoAuditScoreLabel')}</p>
               <p
@@ -1080,6 +1077,7 @@ export function RedirectsView({
             columns={auditColumns}
             viewMode={viewMode}
             loading={auditLoading}
+            scrollable
             onRowClick={(item) => {
               if (item.routeHref === '/redirects') setSubTab('redirects');
               else router.push(item.routeHref);

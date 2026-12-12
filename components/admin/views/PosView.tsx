@@ -773,7 +773,7 @@ export function PosView({
                   aria-label="Decrease"
                   className="flex h-10 w-10 items-center justify-center rounded-md border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/10"
                 >
-                  <Minus className="h-3.5 w-3.5" />
+                  <Minus className="h-3.5 w-3.5 shrink-0" />
                 </button>
                 <span className="w-7 text-center font-mono text-xs font-medium tabular-nums text-slate-900 dark:text-slate-100">
                   {line.quantity}
@@ -784,7 +784,7 @@ export function PosView({
                   aria-label="Increase"
                   className="flex h-10 w-10 items-center justify-center rounded-md border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/10"
                 >
-                  <Plus className="h-3.5 w-3.5" />
+                  <Plus className="h-3.5 w-3.5 shrink-0" />
                 </button>
                 <button
                   type="button"
@@ -792,7 +792,7 @@ export function PosView({
                   aria-label={t('actionDelete')}
                   className="ml-0.5 flex h-10 w-10 items-center justify-center rounded-md text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
                 >
-                  <Trash2 className="h-4 w-4" />
+                  <Trash2 className="h-4 w-4 shrink-0" />
                 </button>
               </div>
             </div>
@@ -1058,7 +1058,7 @@ export function PosView({
           onClick={handleHoldCurrentOrder}
           className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-45 dark:border-white/10 dark:text-slate-200 dark:hover:bg-white/10"
         >
-          <PauseCircle className="h-4 w-4" />
+          <PauseCircle className="h-4 w-4 shrink-0" />
           <span>{t('posHoldOrderBtn')}</span>
         </button>
         <button
@@ -1071,7 +1071,7 @@ export function PosView({
           onClick={() => void handleCompleteSale()}
           className="btn-glass-primary min-h-[44px] flex-1 gap-2 px-4 text-sm disabled:opacity-45"
         >
-          <Check className="h-4 w-4" />
+          <Check className="h-4 w-4 shrink-0" />
           <span>{t('posCheckoutBtn')}</span>
         </button>
       </div>
@@ -1087,35 +1087,19 @@ export function PosView({
       onSearchChange={setSearch}
       searchPlaceholder={t('posSearchPlaceholder')}
       filters={
-        <div className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-slate-200/80 bg-slate-100/70 p-0.5 dark:border-white/10 dark:bg-white/[0.04]">
-          <button
-            type="button"
-            onClick={() => setCategoryFilter('all')}
-            className={cn(
-              'h-7 shrink-0 rounded-md px-2.5 text-xs font-medium transition-colors whitespace-nowrap',
-              categoryFilter === 'all'
-                ? 'bg-white text-slate-900 shadow-xs dark:bg-white/12 dark:text-white'
-                : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
-            )}
-          >
-            {t('posAllCategories')}
-          </button>
+        <AppSelect
+          value={categoryFilter}
+          onChange={(e) => setCategoryFilter(e.target.value)}
+          aria-label={t('posCategoryFilter')}
+          className="h-8 w-[168px] rounded-md border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] px-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:text-slate-100"
+        >
+          <option value="all">{t('posAllCategories')}</option>
           {productCategories.map((cat) => (
-            <button
-              key={cat.id}
-              type="button"
-              onClick={() => setCategoryFilter(cat.id)}
-              className={cn(
-                'h-7 shrink-0 rounded-md px-2.5 text-xs font-medium transition-colors whitespace-nowrap',
-                categoryFilter === cat.id
-                  ? 'bg-white text-slate-900 shadow-xs dark:bg-white/12 dark:text-white'
-                  : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
-              )}
-            >
+            <option key={cat.id} value={cat.id}>
               {resolveLocalized(cat.name, locale, defaultContentLocale)}
-            </button>
+            </option>
           ))}
-        </div>
+        </AppSelect>
       }
     >
       <BentoGrid>
@@ -1145,7 +1129,7 @@ export function PosView({
                 disabled={!scanCode.trim()}
                 className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-45 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10"
               >
-                <ScanBarcode className="h-3.5 w-3.5" />
+                <ScanBarcode className="h-3.5 w-3.5 shrink-0" />
                 <span>{t('posScanBtn')}</span>
               </button>
               <button
@@ -1153,7 +1137,7 @@ export function PosView({
                 onClick={() => setCameraScanOpen(true)}
                 className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-indigo-500/35 bg-indigo-500/10 px-3 text-xs font-medium text-indigo-700 hover:bg-indigo-500/20 dark:text-indigo-300"
               >
-                <Camera className="h-3.5 w-3.5" />
+                <Camera className="h-3.5 w-3.5 shrink-0" />
                 <span>{t('posCameraScanBtn')}</span>
               </button>
             </form>
@@ -1188,7 +1172,7 @@ export function PosView({
                         aria-label={t('posDiscardHeldAria')}
                         className="flex min-h-[34px] items-center px-2 text-amber-700/80 hover:bg-amber-500/20 hover:text-rose-600 dark:text-amber-300 dark:hover:text-rose-400"
                       >
-                        <X className="h-3.5 w-3.5" />
+                        <X className="h-3.5 w-3.5 shrink-0" />
                       </button>
                     </div>
                   );
@@ -1298,7 +1282,7 @@ export function PosView({
             onClick={() => setMobileCartOpen(true)}
             className="btn-glass-primary min-h-[40px] shrink-0 gap-1.5 px-4 text-xs"
           >
-            <ShoppingCart className="h-3.5 w-3.5" />
+            <ShoppingCart className="h-3.5 w-3.5 shrink-0" />
             <span>
               {totalItemsCount > 0 ? `${t('posOpenCart')} (${totalItemsCount})` : t('posCartTitle')}
             </span>
@@ -1370,7 +1354,7 @@ export function PosView({
               onClick={handlePrintThermal80mm}
               className="inline-flex min-h-[40px] items-center gap-1.5 rounded-md border border-slate-200 px-4 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-200 dark:hover:bg-white/8"
             >
-              <Printer className="h-3.5 w-3.5" />
+              <Printer className="h-3.5 w-3.5 shrink-0" />
               <span>{t('posPrintThermal80mm')}</span>
             </button>
             <button
@@ -1378,7 +1362,7 @@ export function PosView({
               onClick={() => setReceipt(null)}
               className="btn-glass-primary min-h-[40px] gap-1.5 px-4"
             >
-              <Check className="h-3.5 w-3.5" />
+              <Check className="h-3.5 w-3.5 shrink-0" />
               <span>{t('posNewSale')}</span>
             </button>
           </>

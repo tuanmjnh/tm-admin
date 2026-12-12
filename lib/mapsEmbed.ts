@@ -159,6 +159,28 @@ export function pickFirstLocalizedValue(
 }
 
 /**
+ * Returns the saved address for the active locale, falling back to any other
+ * locale value when that variant is empty.
+ */
+export function joinLocalizedAddressValues(
+  rec: LocalizedText | undefined,
+  preferredLocale = 'vi'
+): string {
+  if (!rec) return '';
+  const preferred = rec[preferredLocale]?.trim();
+  if (preferred) return preferred;
+  const parts = Array.from(
+    new Set(
+      Object.values(rec)
+        .filter((value): value is string => typeof value === 'string')
+        .map((value) => value.trim())
+        .filter(Boolean)
+    )
+  );
+  return parts.join(', ');
+}
+
+/**
  * Normalizes company locations:
  * - Guarantees unique stable IDs
  * - Strips invalid/raw HTML mapEmbed (keeps only validated HTTPS Google Maps embed URLs or null)

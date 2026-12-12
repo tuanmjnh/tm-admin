@@ -1,12 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { Types } from 'mongoose';
 import { getMongoConnection } from '@/server/db/mongodb';
-import { normalizeLocalizedRecord } from '@/server/db/legacyCompat';
 import { getCategoryModel, type CategoryDoc } from '@/server/models/Category';
 import { buildSlugIndex } from '@/server/models/Post';
 import { requireWorkspacePermission } from '@/server/auth/guard';
 import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
+import {
+  hydrateCategoryItemCounts,
+  serializeCategory,
+} from '@/server/services/categorySerialization';
 import { updateCategorySchema } from '@/server/validation/schemas';
 
 export const runtime = 'nodejs';
@@ -69,6 +72,8 @@ export async function PATCH(
       updateDoc.slug = parsed.data.slug;
       updateDoc.slugIndex = buildSlugIndex(parsed.data.slug);
     }
+    if (parsed.data.description !== undefined) updateDoc.description = parsed.data.description;
+    if (parsed.data.thumbnail !== undefined) updateDoc.thumbnail = parsed.data.thumbnail;
     if (parsed.data.type !== undefined) updateDoc.type = parsed.data.type;
     if (parsed.data.parentId !== undefined) updateDoc.parentId = parsed.data.parentId;
     if (parsed.data.sortOrder !== undefined) updateDoc.sortOrder = parsed.data.sortOrder;
@@ -97,19 +102,9 @@ export async function PATCH(
       severity: 'info',
       requestId,
     });
+    const [item] = await hydrateCategoryItemCounts(conn, [serializeCategory(doc)]);
     return NextResponse.json(
-      {
-        connected: true,
-        item: {
-          id: doc._id.toString(),
-          name: normalizeLocalizedRecord(doc.name),
-          slug: normalizeLocalizedRecord(doc.slug),
-          type: doc.type,
-          parentId: doc.parentId ?? null,
-          sortOrder: doc.sortOrder ?? 0,
-          active: doc.active ?? true,
-        },
-      },
+      { connected: true, item },
       { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   } catch (err: unknown) {

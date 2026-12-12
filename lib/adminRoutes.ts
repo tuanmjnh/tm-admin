@@ -5,6 +5,10 @@ export type NavTab =
   | 'shipping'
   | 'quotations'
   | 'products'
+  | 'pricing'
+  | 'attributes'
+  | 'options'
+  | 'data-center'
   | 'inventory'
   | 'customers'
   | 'inquiries'
@@ -13,7 +17,8 @@ export type NavTab =
   | 'finance'
   | 'staff'
   | 'reports'
-  | 'categories'
+  | 'product-categories'
+  | 'content-categories'
   | 'content'
   | 'pages'
   | 'redirects'
@@ -34,6 +39,10 @@ export const ADMIN_TAB_TO_PATH: Record<NavTab, string> = {
   shipping: '/shipping',
   quotations: '/quotations',
   products: '/products',
+  pricing: '/products/pricing',
+  attributes: '/attributes',
+  options: '/options',
+  'data-center': '/data',
   inventory: '/inventory',
   customers: '/customers',
   inquiries: '/inquiries',
@@ -42,7 +51,8 @@ export const ADMIN_TAB_TO_PATH: Record<NavTab, string> = {
   finance: '/finance',
   staff: '/staff',
   reports: '/reports',
-  categories: '/categories',
+  'product-categories': '/product-categories',
+  'content-categories': '/content-categories',
   content: '/posts',
   pages: '/pages',
   redirects: '/redirects',
@@ -60,6 +70,7 @@ export const ADMIN_TAB_TO_PATH: Record<NavTab, string> = {
 export const PATH_ALIAS_REDIRECTS: Record<string, string> = {
   '/dashboard': '/',
   '/content': '/posts',
+  '/categories': '/product-categories',
   '/company-config': '/settings',
 };
 

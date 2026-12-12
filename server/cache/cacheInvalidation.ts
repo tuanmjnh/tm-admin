@@ -8,7 +8,7 @@ import {
 
 const CACHE_INVALIDATION_CHANNEL = 'tm:cache:invalidate';
 
-export type CacheScope = 'rbac' | 'modules';
+export type CacheScope = 'rbac' | 'modules' | 'catalog';
 
 interface CacheInvalidationMessage {
   scope: CacheScope;
@@ -44,6 +44,8 @@ export function ensureCacheInvalidationListener(): void {
           } else {
             modStore.clear();
           }
+        } else if (msg.scope === 'catalog') {
+          global.__tmCatalogCacheStore?.clear();
         }
       } catch {
         // Ignore malformed cache invalidation messages

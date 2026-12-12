@@ -2,6 +2,7 @@
 
 import React, { useEffect } from 'react';
 import { MoreHorizontal, Search } from 'lucide-react';
+import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu } from './DropdownMenu';
 import { FilterPopover } from './FilterPopover';
@@ -110,6 +111,8 @@ interface PageProps {
   footerRight?: React.ReactNode;
   totalCount?: number;
   loading?: boolean;
+  /** Fill the available viewport height and let children scroll internally. */
+  fill?: boolean;
   children: React.ReactNode;
 }
 
@@ -133,6 +136,7 @@ export function Page({
   footerRight,
   totalCount,
   loading = false,
+  fill = false,
   children,
 }: PageProps) {
   const { setActions } = useMobileBar();
@@ -157,7 +161,12 @@ export function Page({
   const hasFooter = Boolean(footerLeft || footerRight || totalCount !== undefined || loading);
 
   return (
-    <div className="flex min-h-full min-w-0 shrink-0 flex-col">
+    <div
+      className={cn(
+        'flex min-w-0 flex-col',
+        fill ? 'h-full min-h-0' : 'min-h-full shrink-0'
+      )}
+    >
       <div className="flex shrink-0 flex-col gap-3 px-3.5 pt-4 pb-3 sm:px-6 lg:flex-row lg:items-center lg:justify-between">
         <div className="min-w-0">
           <h1 className="font-display text-sm font-medium tracking-tight text-slate-900 dark:text-slate-50 sm:text-base">
@@ -219,7 +228,12 @@ export function Page({
         </div>
       )}
 
-      <div className="mx-auto w-full min-w-0 max-w-[var(--tm-page-max-w,1800px)] grow shrink-0 px-3.5 py-4 pb-20 sm:px-6 md:pb-6">
+      <div
+        className={cn(
+          'mx-auto w-full min-w-0 max-w-[var(--tm-page-max-w,1800px)] px-3.5 py-4 pb-20 sm:px-6 md:pb-6',
+          fill ? 'flex min-h-0 grow flex-col overflow-hidden md:pb-4' : 'grow shrink-0'
+        )}
+      >
         {children}
       </div>
 

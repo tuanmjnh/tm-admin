@@ -8,7 +8,8 @@ export type AuditModule =
   | 'content'
   | 'menus'
   | 'staff'
-  | 'settings';
+  | 'settings'
+  | 'data';
 
 export type AuditSeverity = 'info' | 'warning' | 'critical';
 
@@ -28,7 +29,7 @@ const auditLogSchema = new Schema<AuditLogDoc>(
   {
     module: {
       type: String,
-      enum: ['orders', 'products', 'finance', 'content', 'menus', 'staff', 'settings'],
+      enum: ['orders', 'products', 'finance', 'content', 'menus', 'staff', 'settings', 'data'],
       required: true,
       index: true,
     },
