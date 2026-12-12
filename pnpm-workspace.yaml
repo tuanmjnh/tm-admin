@@ -5,3 +5,4 @@ allowBuilds:
   re2: true
 minimumReleaseAgeExclude:
   - '@tuanmjnh/tm-chrome-ai@0.3.0'
+  - '@tuanmjnh/tm-data-contracts@0.3.0'
