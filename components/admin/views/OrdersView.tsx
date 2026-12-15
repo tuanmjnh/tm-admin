@@ -1,38 +1,39 @@
 'use client';
 
 import { apiFetch } from '@/lib/apiClient';
+import dynamic from 'next/dynamic';
 import React, { useCallback, useMemo, useState } from 'react';
 import {
   Briefcase,
   CheckCircle2,
-  ChevronDown,
   CreditCard,
   Download,
   Eye,
   FileJson,
-  Filter,
+  MapPin,
   Plus,
   Printer,
-  Trash2,
+  ShoppingBag,
   Truck,
+  Warehouse,
   XCircle,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { downloadCsv, downloadJson } from '@/lib/csvExport';
-import { resolveLocalized } from '@/lib/i18n/messages';
-import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
+import { CopyableText, CopyButton } from '@/components/tm-ui/CopyButton';
+import { FloatingBulkBar } from '@/components/tm-ui/FloatingBulkBar';
 import { GridList } from '@/components/tm-ui/GridList';
 import { KanbanBoard, type KanbanColumnDef } from '@/components/tm-ui/KanbanBoard';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
-import { Page } from '@/components/tm-ui/Page';
+import { Page, type PageActiveFilter } from '@/components/tm-ui/Page';
 import { SavedViewsBar } from '@/components/tm-ui/SavedViewsBar';
 import { ServerPaginationBar } from '@/components/tm-ui/ServerPaginationBar';
 import {
   PrintableDocumentModal,
   type PrintableDocumentData,
 } from '@/components/tm-ui/PrintableDocumentModal';
-import { ConfirmModal, ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
-import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
+import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
+import { ResponsiveSlideover, type SlideoverTab } from '@/components/tm-ui/ResponsiveSlideover';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import { useServerPaginatedResource } from '../useServerPaginatedResource';
 import {
@@ -43,9 +44,14 @@ import {
   type SupplierItem,
 } from '../types';
 import { OrderFulfillmentPanel } from './OrderFulfillmentPanel';
+import { OrderPaymentPanel } from './orders/OrderPaymentPanel';
 import { Button } from '@/components/ui/button';
 import { AppSelect } from '@/components/ui/select';
-import { AppInput } from '@/components/ui/input';
+
+const OrderFormWorkspace = dynamic(
+  () => import('./orders/OrderFormWorkspace').then((m) => m.OrderFormWorkspace),
+  { ssr: false }
+);
 
 interface OrdersViewProps {
   orders: OrderItem[];
@@ -68,12 +74,13 @@ export function OrdersView({
   dbConnected,
   showToast,
 }: OrdersViewProps) {
-  const { locale, t, defaultContentLocale } = useI18n();
+  const { locale, t } = useI18n();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | OrderItem['status']>('all');
   const [orderTypeFilter, setOrderTypeFilter] = useState<'all' | OrderType>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [detailOrder, setDetailOrder] = useState<OrderItem | null>(null);
+  const [detailTab, setDetailTab] = useState<'items' | 'payment' | 'fulfillment'>('items');
   const [printTarget, setPrintTarget] = useState<OrderItem | null>(null);
   const [cancelTarget, setCancelTarget] = useState<OrderItem | null>(null);
   const [kanbanMovingId, setKanbanMovingId] = useState<string | null>(null);
@@ -86,22 +93,8 @@ export function OrdersView({
   const [bulkRunning, setBulkRunning] = useState(false);
   const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false);
 
-  // Create Order Modal state
+  // Full-page Create Order Workspace
   const [createOpen, setCreateOpen] = useState(false);
-  const [customerName, setCustomerName] = useState('');
-  const [customerPhone, setCustomerPhone] = useState('');
-  const [channel, setChannel] = useState<OrderItem['channel']>('pos');
-  const [orderType, setOrderType] = useState<OrderType>('retail');
-  const [packageCode, setPackageCode] = useState('');
-  const [investorName, setInvestorName] = useState('');
-  const [receivingUnit, setReceivingUnit] = useState('');
-  const [dueDate, setDueDate] = useState('');
-  const [vatRate, setVatRate] = useState<number>(0);
-  const [discount, setDiscount] = useState<number>(0);
-  const [note, setNote] = useState('');
-  const [draftLines, setDraftLines] = useState<
-    Array<{ productId: string; quantity: number }>
-  >([]);
 
   const statusMeta: Record<OrderItem['status'], { text: string; color: string }> = {
     pending: { text: t('orderStatusPending'), color: 'text-amber-600 dark:text-amber-400' },
@@ -131,19 +124,6 @@ export function OrdersView({
   };
 
   const openCreateModal = () => {
-    const firstAvailable = products.find((p) => p.stock > 0) ?? products[0];
-    setCustomerName('');
-    setCustomerPhone('');
-    setChannel('pos');
-    setOrderType('retail');
-    setPackageCode('');
-    setInvestorName('');
-    setReceivingUnit('');
-    setDueDate('');
-    setVatRate(0);
-    setDiscount(0);
-    setNote('');
-    setDraftLines(firstAvailable ? [{ productId: firstAvailable.id, quantity: 1 }] : []);
     setCreateOpen(true);
   };
 
@@ -201,156 +181,6 @@ export function OrdersView({
     showToast(
       isCancelling ? t('orderCancelledRestored') : t('toastUpdatedOrder')
     );
-  };
-
-  const resolvedLines = useMemo(() => {
-    return draftLines
-      .map((l) => {
-        const prod = products.find((p) => p.id === l.productId);
-        if (!prod) return null;
-        const qty = Math.max(1, l.quantity);
-        return {
-          productId: prod.id,
-          sku: prod.sku,
-          productName: resolveLocalized(prod.name, locale, defaultContentLocale),
-          quantity: qty,
-          unitPrice: prod.price,
-          lineTotal: qty * prod.price,
-        };
-      })
-      .filter((x): x is NonNullable<typeof x> => Boolean(x));
-  }, [draftLines, products, locale, defaultContentLocale]);
-
-  const draftSubtotal = resolvedLines.reduce((s, l) => s + l.lineTotal, 0);
-  const draftTaxableBase = Math.max(0, draftSubtotal - Math.min(discount, draftSubtotal));
-  const safeVatRate = Math.max(0, Math.min(100, Number(vatRate) || 0));
-  const draftVatAmount =
-    safeVatRate > 0 ? Math.round((draftTaxableBase * safeVatRate) / 100) : 0;
-  const draftTotal = draftTaxableBase + draftVatAmount;
-
-  const handleCreateOrder = async () => {
-    if (!customerName.trim() || resolvedLines.length === 0) return;
-
-    // Client-side pre-check for local consistency
-    for (const line of resolvedLines) {
-      const p = products.find((x) => x.id === line.productId);
-      if (p && p.stock < line.quantity) {
-        showToast(t('toastInsufficientStock'));
-        return;
-      }
-    }
-
-    const isProject = orderType === 'project_tender';
-    const payload = {
-      customerName: customerName.trim(),
-      customerPhone: customerPhone.trim(),
-      channel: isProject && channel === 'pos' ? ('wholesale' as const) : channel,
-      orderType,
-      packageCode: packageCode.trim(),
-      investorName: investorName.trim(),
-      receivingUnit: receivingUnit.trim(),
-      dueDate: dueDate.trim(),
-      vatRate: safeVatRate,
-      items: resolvedLines.map((l) => ({
-        productId: l.productId,
-        sku: l.sku,
-        productName: l.productName,
-        quantity: l.quantity,
-        unitPrice: l.unitPrice,
-      })),
-      discount: Math.max(0, Math.round(discount)),
-      paymentStatus: !isProject && channel === 'pos' ? ('paid' as const) : ('unpaid' as const),
-      status: !isProject && channel === 'pos' ? ('completed' as const) : ('pending' as const),
-      note: note.trim(),
-    };
-
-    if (dbConnected) {
-      try {
-        const idempotencyKey =
-          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-            ? `ord-${crypto.randomUUID()}`
-            : `ord-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-        const res = await apiFetch('/api/orders', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Idempotency-Key': idempotencyKey,
-          },
-          body: JSON.stringify(payload),
-        });
-        if (res.status === 409) {
-          showToast(t('toastInsufficientStock'));
-          return;
-        }
-        if (res.ok) {
-          const data = await res.json();
-          if (data?.item) {
-            setOrders((prev) => [data.item, ...prev]);
-            // Sync local product stock view
-            setProducts((prev) =>
-              prev.map((p) => {
-                const orderedQty = resolvedLines
-                  .filter((l) => l.productId === p.id)
-                  .reduce((s, l) => s + l.quantity, 0);
-                if (!orderedQty) return p;
-                const nextStock = Math.max(0, p.stock - orderedQty);
-                return {
-                  ...p,
-                  stock: nextStock,
-                  status: nextStock === 0 && p.status === 'active' ? 'out_of_stock' : p.status,
-                };
-              })
-            );
-            showToast(t('toastCreatedOrder'));
-            setCreateOpen(false);
-            return;
-          }
-        }
-      } catch {
-        // Fall through locally
-      }
-    }
-
-    const created: OrderItem = {
-      id: `ord-${Date.now()}`,
-      orderCode: `DH-2611-${String(Math.floor(1000 + Math.random() * 9000))}`,
-      customerName: payload.customerName,
-      customerPhone: payload.customerPhone,
-      customerEmail: '',
-      channel: payload.channel,
-      orderType: payload.orderType,
-      packageCode: payload.packageCode,
-      investorName: payload.investorName,
-      receivingUnit: payload.receivingUnit,
-      dueDate: payload.dueDate,
-      vatRate: payload.vatRate,
-      linkedPurchaseOrderIds: [],
-      items: resolvedLines,
-      subtotal: draftSubtotal,
-      discount: payload.discount,
-      total: draftTotal,
-      paymentStatus: payload.paymentStatus,
-      status: payload.status,
-      note: payload.note,
-      createdAt: '25/11/2026',
-    };
-    setOrders((prev) => [created, ...prev]);
-    setProducts((prev) =>
-      prev.map((p) => {
-        const orderedQty = resolvedLines
-          .filter((l) => l.productId === p.id)
-          .reduce((s, l) => s + l.quantity, 0);
-        if (!orderedQty) return p;
-        const nextStock = Math.max(0, p.stock - orderedQty);
-        return {
-          ...p,
-          stock: nextStock,
-          status: nextStock === 0 && p.status === 'active' ? 'out_of_stock' : p.status,
-        };
-      })
-    );
-    showToast(t('toastCreatedOrder'));
-    setCreateOpen(false);
   };
 
   const orderFilters = useMemo(
@@ -450,52 +280,56 @@ export function OrdersView({
     [locale, products, filtered]
   );
 
-  const orderTypeFilterActions: PageAction[] = useMemo(
-    () => [
-      { id: 'all', label: t('orderTypeFilterAll'), onSelect: () => setOrderTypeFilter('all') },
-      { id: 'retail', label: t('orderTypeRetail'), onSelect: () => setOrderTypeFilter('retail') },
-      {
-        id: 'wholesale',
-        label: t('orderTypeWholesale'),
-        onSelect: () => setOrderTypeFilter('wholesale'),
-      },
-      {
-        id: 'project_tender',
-        label: t('orderTypeProjectTender'),
-        onSelect: () => setOrderTypeFilter('project_tender'),
-      },
-    ],
+  const activeFilterChips = useMemo<PageActiveFilter[]>(() => {
+    const chips: PageActiveFilter[] = [];
+    if (orderTypeFilter !== 'all') {
+      chips.push({
+        id: 'orderType',
+        label: `${t('orderTypeLabel')}: ${orderTypeLabel[orderTypeFilter]}`,
+        onRemove: () => setOrderTypeFilter('all'),
+      });
+    }
+    if (statusFilter !== 'all') {
+      chips.push({
+        id: 'status',
+        label: `${t('colStatus')}: ${statusMeta[statusFilter].text}`,
+        onRemove: () => setStatusFilter('all'),
+      });
+    }
+    return chips;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [locale]
+  }, [orderTypeFilter, statusFilter, locale]);
+
+  const resetAllFilters = () => {
+    setOrderTypeFilter('all');
+    setStatusFilter('all');
+  };
+
+  const detailOrderIndex = useMemo(
+    () => (detailOrder ? filtered.findIndex((o) => o.id === detailOrder.id) : -1),
+    [detailOrder, filtered]
   );
 
-  const filterActions: PageAction[] = useMemo(
+  const detailSlideoverTabs = useMemo<SlideoverTab[]>(
     () => [
-      { id: 'all', label: t('filterAll'), onSelect: () => setStatusFilter('all') },
-      { id: 'pending', label: t('orderStatusPending'), onSelect: () => setStatusFilter('pending') },
       {
-        id: 'confirmed',
-        label: t('orderStatusConfirmed'),
-        onSelect: () => setStatusFilter('confirmed'),
+        id: 'items',
+        label: t('slideoverTabOrderItems'),
+        icon: ShoppingBag,
+        badge: detailOrder ? detailOrder.items.length : undefined,
       },
       {
-        id: 'shipping',
-        label: t('orderStatusShipping'),
-        onSelect: () => setStatusFilter('shipping'),
+        id: 'payment',
+        label: t('colPayment'),
+        icon: CreditCard,
       },
       {
-        id: 'completed',
-        label: t('orderStatusCompleted'),
-        onSelect: () => setStatusFilter('completed'),
-      },
-      {
-        id: 'cancelled',
-        label: t('orderStatusCancelled'),
-        onSelect: () => setStatusFilter('cancelled'),
+        id: 'fulfillment',
+        label: t('slideoverTabFulfillment'),
+        icon: Truck,
       },
     ],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [locale]
+    [t, detailOrder]
   );
 
   const buildOrderActions = (item: OrderItem): PageAction[] => {
@@ -568,9 +402,12 @@ export function OrdersView({
       render: (item) => (
         <div>
           <div className="flex items-center gap-1.5">
-            <span className="font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">
-              {item.orderCode}
-            </span>
+            <CopyableText
+              value={item.orderCode}
+              label={t('colOrderCode')}
+              revealOnHover
+              textClassName="text-xs font-semibold text-slate-900 dark:text-slate-100"
+            />
             {item.orderType === 'project_tender' && (
               <span className="inline-flex items-center gap-0.5 rounded bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-medium text-indigo-600 dark:text-indigo-300">
                 <Briefcase className="h-2.5 w-2.5" />
@@ -594,10 +431,17 @@ export function OrdersView({
             {item.customerName}
           </div>
           {(item.investorName || item.customerPhone) && (
-            <div className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
-              {item.investorName ? item.investorName : null}
-              {item.investorName && item.customerPhone ? ' · ' : ''}
-              {item.customerPhone ? <span className="font-mono">{item.customerPhone}</span> : null}
+            <div className="mt-0.5 flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
+              {item.investorName ? <span className="truncate">{item.investorName}</span> : null}
+              {item.investorName && item.customerPhone ? <span aria-hidden="true">·</span> : null}
+              {item.customerPhone ? (
+                <CopyableText
+                  value={item.customerPhone}
+                  label={t('fieldPhone')}
+                  revealOnHover
+                  textClassName="text-[11px]"
+                />
+              ) : null}
             </div>
           )}
         </div>
@@ -645,11 +489,6 @@ export function OrdersView({
       ),
     },
   ];
-
-  const activeFilterLabel =
-    statusFilter === 'all' ? t('filterAll') : statusMeta[statusFilter].text;
-  const activeTypeFilterLabel =
-    orderTypeFilter === 'all' ? t('orderTypeFilterAll') : orderTypeLabel[orderTypeFilter];
 
   const handleExecuteBulkOrders = async () => {
     if (selectedIds.length === 0 || !bulkOrderAction || bulkRunning) return;
@@ -774,6 +613,34 @@ export function OrdersView({
     }
   };
 
+  if (createOpen) {
+    return (
+      <OrderFormWorkspace
+        products={products}
+        dbConnected={dbConnected}
+        onBack={() => setCreateOpen(false)}
+        onCreated={(created, deductedLines) => {
+          setOrders((prev) => [created, ...prev]);
+          setProducts((prev) =>
+            prev.map((p) => {
+              const orderedQty = deductedLines
+                .filter((l) => l.productId === p.id)
+                .reduce((s, l) => s + l.quantity, 0);
+              if (!orderedQty) return p;
+              const nextStock = Math.max(0, p.stock - orderedQty);
+              return {
+                ...p,
+                stock: nextStock,
+                status: nextStock === 0 && p.status === 'active' ? 'out_of_stock' : p.status,
+              };
+            })
+          );
+        }}
+        showToast={showToast}
+      />
+    );
+  }
+
   return (
     <Page
       title={t('ordersTitle')}
@@ -785,46 +652,41 @@ export function OrdersView({
       viewMode={viewMode}
       onViewModeChange={setViewMode}
       allowKanban
+      filterPopover
+      activeFilters={activeFilterChips}
+      onResetFilters={resetAllFilters}
       filters={
-        <div className="flex flex-wrap items-center gap-2">
-          <DropdownMenu
-            actions={orderTypeFilterActions}
-            align="left"
-            sheetTitle={t('orderTypeLabel')}
-            widthClass="w-48"
-            trigger={({ toggle }) => (
-              <button
-                type="button"
-                onClick={toggle}
-                className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-200/90 bg-white/85 px-3 text-xs font-normal text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 sm:h-8 whitespace-nowrap shrink-0"
-              >
-                <Briefcase className="h-3.5 w-3.5 text-slate-400" />
-                <span>
-                  {t('orderTypeLabel')}: {activeTypeFilterLabel}
-                </span>
-                <ChevronDown className="h-3 w-3 opacity-60" />
-              </button>
-            )}
-          />
-          <DropdownMenu
-            actions={filterActions}
-            align="left"
-            sheetTitle={t('colStatus')}
-            widthClass="w-44"
-            trigger={({ toggle }) => (
-              <button
-                type="button"
-                onClick={toggle}
-                className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-200/90 bg-white/85 px-3 text-xs font-normal text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 sm:h-8 whitespace-nowrap shrink-0"
-              >
-                <Filter className="h-3.5 w-3.5 text-slate-400" />
-                <span>
-                  {t('colStatus')}: {activeFilterLabel}
-                </span>
-                <ChevronDown className="h-3 w-3 opacity-60" />
-              </button>
-            )}
-          />
+        <div className="space-y-2.5">
+          <div>
+            <p className="mb-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              {t('orderTypeLabel')}
+            </p>
+            <AppSelect
+              value={orderTypeFilter}
+              onValueChange={(v) => setOrderTypeFilter(v as 'all' | OrderType)}
+            >
+              <option value="all">{t('orderTypeFilterAll')}</option>
+              <option value="retail">{t('orderTypeRetail')}</option>
+              <option value="wholesale">{t('orderTypeWholesale')}</option>
+              <option value="project_tender">{t('orderTypeProjectTender')}</option>
+            </AppSelect>
+          </div>
+          <div>
+            <p className="mb-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              {t('colStatus')}
+            </p>
+            <AppSelect
+              value={statusFilter}
+              onValueChange={(v) => setStatusFilter(v as 'all' | OrderItem['status'])}
+            >
+              <option value="all">{t('filterAll')}</option>
+              <option value="pending">{t('orderStatusPending')}</option>
+              <option value="confirmed">{t('orderStatusConfirmed')}</option>
+              <option value="shipping">{t('orderStatusShipping')}</option>
+              <option value="completed">{t('orderStatusCompleted')}</option>
+              <option value="cancelled">{t('orderStatusCancelled')}</option>
+            </AppSelect>
+          </div>
         </div>
       }
       footerLeft={
@@ -887,50 +749,40 @@ export function OrdersView({
         onToast={showToast}
       />
 
-      {selectedIds.length > 0 && (
-        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-indigo-500/30 bg-indigo-500/[0.06] px-3 py-2 text-xs dark:bg-indigo-500/[0.1]">
-          <span className="font-mono font-medium tabular-nums text-indigo-700 dark:text-indigo-300">
-            {t('bulkSelectedPrefix')}: {selectedIds.length}
-          </span>
-          <div className="w-56">
-            <AppSelect
-              value={bulkOrderAction}
-              onValueChange={(v) =>
-                setBulkOrderAction(
-                  v as '' | 'confirmed' | 'shipping' | 'completed' | 'paid' | 'unpaid'
-                )
-              }
-            >
-              <option value="">{t('bulkOrderActionPlaceholder')}</option>
-              <option value="confirmed">{t('bulkOrderSetConfirmed')}</option>
-              <option value="shipping">{t('bulkOrderSetShipping')}</option>
-              <option value="completed">{t('bulkOrderSetCompleted')}</option>
-              <option value="paid">{t('bulkOrderSetPaid')}</option>
-              <option value="unpaid">{t('bulkOrderSetUnpaid')}</option>
-            </AppSelect>
-          </div>
-          <div className="ml-auto flex items-center gap-1.5">
-            <Button
-              size="sm"
-              disabled={!bulkOrderAction || bulkRunning}
-              onClick={() => setBulkConfirmOpen(true)}
-            >
-              {bulkRunning ? t('bulkProcessing') : t('bulkApplyBtn')}
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={bulkRunning}
-              onClick={() => {
-                setSelectedIds([]);
-                setBulkOrderAction('');
-              }}
-            >
-              {t('bulkClearBtn')}
-            </Button>
-          </div>
+      <FloatingBulkBar
+        selectedCount={selectedIds.length}
+        disabled={bulkRunning}
+        onClear={() => {
+          setSelectedIds([]);
+          setBulkOrderAction('');
+        }}
+      >
+        <div className="w-56">
+          <AppSelect
+            value={bulkOrderAction}
+            onValueChange={(v) =>
+              setBulkOrderAction(
+                v as '' | 'confirmed' | 'shipping' | 'completed' | 'paid' | 'unpaid'
+              )
+            }
+          >
+            <option value="">{t('bulkOrderActionPlaceholder')}</option>
+            <option value="confirmed">{t('bulkOrderSetConfirmed')}</option>
+            <option value="shipping">{t('bulkOrderSetShipping')}</option>
+            <option value="completed">{t('bulkOrderSetCompleted')}</option>
+            <option value="paid">{t('bulkOrderSetPaid')}</option>
+            <option value="unpaid">{t('bulkOrderSetUnpaid')}</option>
+          </AppSelect>
         </div>
-      )}
+        <Button
+          size="sm"
+          disabled={!bulkOrderAction || bulkRunning}
+          onClick={() => setBulkConfirmOpen(true)}
+          className="ml-auto"
+        >
+          {bulkRunning ? t('bulkProcessing') : t('bulkApplyBtn')}
+        </Button>
+      </FloatingBulkBar>
 
       {viewMode === 'kanban' ? (
         <KanbanBoard<OrderItem, OrderItem['status']>
@@ -991,6 +843,7 @@ export function OrdersView({
                     <span className="font-mono text-xs font-semibold text-indigo-600 dark:text-indigo-400">
                       {item.orderCode}
                     </span>
+                    <CopyButton value={item.orderCode} label={t('colOrderCode')} />
                     {item.orderType === 'project_tender' && (
                       <span className="rounded bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-medium text-indigo-600 dark:text-indigo-300">
                         {item.packageCode || t('orderTypeProjectTender')}
@@ -1021,17 +874,40 @@ export function OrdersView({
         />
       )}
 
-      {/* Order Detail Slideover */}
+      {/* Order Detail Slideover (Tabbed + Prev/Next) */}
       <ResponsiveSlideover
         open={Boolean(detailOrder)}
-        onClose={() => setDetailOrder(null)}
+        onClose={() => {
+          setDetailOrder(null);
+          setDetailTab('items');
+        }}
         title={detailOrder ? `${t('orderDetailsTitle')} ${detailOrder.orderCode}` : ''}
         description={
           detailOrder
             ? `${detailOrder.customerName} · ${channelLabel[detailOrder.channel]} · ${detailOrder.createdAt}`
             : undefined
         }
+        icon={ShoppingBag}
         size="lg"
+        tabs={detailSlideoverTabs}
+        activeTab={detailTab}
+        onTabChange={(id) => setDetailTab(id as 'items' | 'payment' | 'fulfillment')}
+        navigation={
+          detailOrderIndex >= 0
+            ? {
+                currentIndex: detailOrderIndex,
+                total: filtered.length,
+                onPrev: () => {
+                  if (detailOrderIndex > 0) setDetailOrder(filtered[detailOrderIndex - 1]);
+                },
+                onNext: () => {
+                  if (detailOrderIndex < filtered.length - 1) {
+                    setDetailOrder(filtered[detailOrderIndex + 1]);
+                  }
+                },
+              }
+            : undefined
+        }
         footer={
           detailOrder && (
             <>
@@ -1040,68 +916,70 @@ export function OrdersView({
                 variant="outline"
                 size="sm"
                 onClick={() => setPrintTarget(detailOrder)}
-                className="h-9 rounded-md font-normal"
               >
                 <Printer className="h-3.5 w-3.5" />
                 <span>{t('docPrintAction')}</span>
               </Button>
               {(detailOrder.paymentStatus === 'unpaid' || detailOrder.paymentStatus === 'partial') &&
                 detailOrder.status !== 'cancelled' && (
-                  <button
+                  <Button
                     type="button"
+                    variant="outline"
+                    size="sm"
                     onClick={() => void updateOrderPatch(detailOrder, { paymentStatus: 'paid' })}
-                    className="min-h-[40px] rounded-md border border-slate-200 px-3.5 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-200 dark:hover:bg-white/8"
                   >
-                    {t('orderMarkPaid')}
-                  </button>
+                    <CreditCard className="h-3.5 w-3.5" />
+                    <span>{t('orderMarkPaid')}</span>
+                  </Button>
                 )}
               {detailOrder.status === 'pending' && (
-                <button
+                <Button
                   type="button"
+                  size="sm"
                   onClick={() => void updateOrderPatch(detailOrder, { status: 'confirmed' })}
-                  className="btn-glass-primary min-h-[40px] px-4"
                 >
                   {t('orderNextConfirm')}
-                </button>
+                </Button>
               )}
               {detailOrder.status === 'confirmed' && (
-                <button
+                <Button
                   type="button"
+                  size="sm"
                   onClick={() => void updateOrderPatch(detailOrder, { status: 'shipping' })}
-                  className="btn-glass-primary min-h-[40px] px-4"
                 >
                   {t('orderNextShip')}
-                </button>
+                </Button>
               )}
               {detailOrder.status === 'shipping' && (
-                <button
+                <Button
                   type="button"
+                  size="sm"
                   onClick={() =>
                     void updateOrderPatch(detailOrder, {
                       status: 'completed',
                       paymentStatus: 'paid',
                     })
                   }
-                  className="min-h-[40px] rounded-md bg-emerald-600 px-4 text-xs font-normal text-white hover:bg-emerald-500"
+                  className="bg-emerald-600 text-white hover:bg-emerald-500"
                 >
                   {t('orderNextComplete')}
-                </button>
+                </Button>
               )}
             </>
           )
         }
       >
-        {detailOrder && (
+        {detailOrder && detailTab === 'items' && (
           <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200/80 bg-slate-50/60 p-3.5 text-xs dark:border-white/10 dark:bg-white/[0.02]">
-              <div>
-                <p className="text-slate-500 dark:text-slate-400">{t('colStatus')}</p>
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+              <div className="rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 p-3 text-xs">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">{t('colStatus')}</p>
                 <p className={cn('mt-1 font-medium', statusMeta[detailOrder.status].color)}>
                   {statusMeta[detailOrder.status].text}
                 </p>
               </div>
-              <div>
-                <p className="text-slate-500 dark:text-slate-400">{t('colPayment')}</p>
+              <div className="rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 p-3 text-xs">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">{t('colPayment')}</p>
                 <p
                   className={cn(
                     'mt-1 font-medium',
@@ -1111,35 +989,103 @@ export function OrdersView({
                   {paymentMeta[detailOrder.paymentStatus].text}
                 </p>
               </div>
+              <div className="col-span-2 rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 p-3 text-xs sm:col-span-1">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">{t('colTotal')}</p>
+                <p className="mt-1 font-mono font-medium tabular-nums text-slate-900 dark:text-white">
+                  {formatVnd(detailOrder.total, locale)}
+                </p>
+              </div>
+            </div>
+
+            <div className="divide-y divide-[var(--tm-hairline)] rounded-lg border border-[var(--tm-hairline)] px-3.5 text-xs">
+              <div className="flex items-center justify-between gap-2 py-2">
+                <span className="text-slate-500 dark:text-slate-400">{t('colOrderCode')}</span>
+                <CopyableText
+                  value={detailOrder.orderCode}
+                  label={t('colOrderCode')}
+                  textClassName="font-medium text-indigo-600 dark:text-indigo-400"
+                />
+              </div>
               {detailOrder.customerPhone && (
-                <div className="col-span-2 border-t border-slate-200/70 pt-2.5 dark:border-white/[0.06]">
+                <div className="flex items-center justify-between gap-2 py-2">
                   <span className="text-slate-500 dark:text-slate-400">
-                    {t('fieldCustomerPhone')}:{' '}
+                    {t('fieldCustomerPhone')}
                   </span>
-                  <span className="font-mono text-slate-900 dark:text-slate-100">
-                    {detailOrder.customerPhone}
-                  </span>
+                  <CopyableText
+                    value={detailOrder.customerPhone}
+                    label={t('fieldCustomerPhone')}
+                    textClassName="text-slate-900 dark:text-slate-100"
+                  />
                 </div>
               )}
+              {(detailOrder.warehouseName || detailOrder.deliveryMode) && (
+                <div className="flex flex-wrap items-center justify-between gap-2 py-2">
+                  <span className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300">
+                    <Truck className="h-3.5 w-3.5 text-slate-400" />
+                    <span>
+                      {detailOrder.deliveryMode === 'at_counter'
+                        ? t('orderDeliveryAtCounter')
+                        : t('orderDeliveryShip')}
+                    </span>
+                  </span>
+                  {detailOrder.warehouseName && (
+                    <span className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300">
+                      <Warehouse className="h-3.5 w-3.5 text-slate-400" />
+                      <span>{detailOrder.warehouseName}</span>
+                    </span>
+                  )}
+                </div>
+              )}
+              {detailOrder.deliveryMode !== 'at_counter' &&
+                detailOrder.shippingAddress &&
+                (detailOrder.shippingAddress.street || detailOrder.shippingAddress.city) && (() => {
+                  const fullAddr = [
+                    detailOrder.shippingAddress.recipientName,
+                    detailOrder.shippingAddress.phone,
+                    detailOrder.shippingAddress.street,
+                    detailOrder.shippingAddress.ward,
+                    detailOrder.shippingAddress.district,
+                    detailOrder.shippingAddress.city,
+                  ]
+                    .filter(Boolean)
+                    .join(', ');
+                  return (
+                    <div className="flex items-start justify-between gap-2 py-2 text-slate-600 dark:text-slate-300">
+                      <div className="flex items-start gap-1.5 min-w-0">
+                        <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+                        <span>{fullAddr}</span>
+                      </div>
+                      <CopyButton value={fullAddr} label={t('fieldAddress')} />
+                    </div>
+                  );
+                })()}
             </div>
 
             <div>
               <h4 className="mb-2 text-xs font-medium text-slate-500 dark:text-slate-400">
-                {t('orderItemsList')}
+                {t('orderItemsList')} ({detailOrder.items.length})
               </h4>
-              <div className="divide-y divide-slate-200/70 rounded-xl border border-slate-200/80 dark:divide-white/[0.06] dark:border-white/10">
+              <div className="divide-y divide-slate-200/70 rounded-lg border border-slate-200/80 dark:divide-white/[0.06] dark:border-white/10">
                 {detailOrder.items.map((line, i) => (
                   <div
                     key={`${line.sku}-${i}`}
-                    className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
+                    className="flex items-center justify-between gap-3 px-3.5 py-2 text-xs"
                   >
                     <div className="min-w-0">
                       <p className="truncate font-medium text-slate-900 dark:text-slate-100">
                         {line.productName}
                       </p>
-                      <p className="mt-0.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                        {line.quantity} × {formatVnd(line.unitPrice, locale)}
-                      </p>
+                      <div className="mt-0.5 flex items-center gap-1 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                        <CopyableText
+                          value={line.sku}
+                          label={t('fieldSku')}
+                          revealOnHover
+                          textClassName="text-[11px]"
+                        />
+                        <span>
+                          · {line.quantity} × {formatVnd(line.unitPrice, locale)}
+                        </span>
+                      </div>
                     </div>
                     <span className="shrink-0 font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
                       {formatVnd(line.lineTotal, locale)}
@@ -1149,7 +1095,7 @@ export function OrdersView({
               </div>
             </div>
 
-            <div className="space-y-1.5 rounded-xl border border-slate-200/80 p-3.5 text-xs dark:border-white/10">
+            <div className="space-y-1.5 rounded-lg border border-slate-200/80 p-3.5 text-xs dark:border-white/10">
               <div className="flex justify-between text-slate-500 dark:text-slate-400">
                 <span>{t('orderSubtotal')}</span>
                 <span className="font-mono tabular-nums">
@@ -1174,6 +1120,7 @@ export function OrdersView({
                       Math.max(
                         0,
                         detailOrder.total -
+                          (detailOrder.shippingFee ?? 0) -
                           Math.max(0, detailOrder.subtotal - detailOrder.discount)
                       ),
                       locale
@@ -1181,7 +1128,15 @@ export function OrdersView({
                   </span>
                 </div>
               )}
-              <div className="flex justify-between border-t border-slate-200/70 pt-2 text-sm font-semibold text-slate-900 dark:border-white/[0.06] dark:text-white">
+              {(detailOrder.shippingFee ?? 0) > 0 && (
+                <div className="flex justify-between text-slate-500 dark:text-slate-400">
+                  <span>{t('orderFieldShippingFee')}</span>
+                  <span className="font-mono tabular-nums">
+                    {formatVnd(detailOrder.shippingFee ?? 0, locale)}
+                  </span>
+                </div>
+              )}
+              <div className="flex justify-between border-t border-slate-200/70 pt-2 text-sm font-medium text-slate-900 dark:border-white/[0.06] dark:text-white">
                 <span>{t('colTotal')}</span>
                 <span className="font-mono tabular-nums">
                   {formatVnd(detailOrder.total, locale)}
@@ -1190,304 +1145,49 @@ export function OrdersView({
             </div>
 
             {detailOrder.note && (
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/35 px-3 py-2 text-xs text-slate-600 dark:text-slate-300">
                 <strong className="font-medium text-slate-700 dark:text-slate-200">
                   {t('fieldOrderNote')}:{' '}
                 </strong>
                 {detailOrder.note}
               </p>
             )}
-
-            <OrderFulfillmentPanel
-              order={detailOrder}
-              dbConnected={dbConnected}
-              suppliers={suppliers}
-              onOrderUpdated={(updated) => {
-                setDetailOrder(updated);
-                setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
-              }}
-              onOpenShipping={
-                onOpenShipping
-                  ? () => {
-                      setDetailOrder(null);
-                      onOpenShipping();
-                    }
-                  : undefined
-              }
-              showToast={showToast}
-            />
           </div>
         )}
+
+        {detailOrder && detailTab === 'payment' && (
+          <OrderPaymentPanel
+            order={detailOrder}
+            dbConnected={dbConnected}
+            onOrderUpdated={(updated) => {
+              setDetailOrder(updated);
+              setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
+            }}
+            showToast={showToast}
+          />
+        )}
+
+        {detailOrder && detailTab === 'fulfillment' && (
+          <OrderFulfillmentPanel
+            order={detailOrder}
+            dbConnected={dbConnected}
+            suppliers={suppliers}
+            onOrderUpdated={(updated) => {
+              setDetailOrder(updated);
+              setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
+            }}
+            onOpenShipping={
+              onOpenShipping
+                ? () => {
+                    setDetailOrder(null);
+                    onOpenShipping();
+                  }
+                : undefined
+            }
+            showToast={showToast}
+          />
+        )}
       </ResponsiveSlideover>
-
-      {/* Create Order Modal */}
-      <ResponsiveModal
-        open={createOpen}
-        onClose={() => setCreateOpen(false)}
-        title={t('createOrderTitle')}
-        description={t('createOrderDesc')}
-        size="lg"
-        footer={
-          <>
-            <button
-              type="button"
-              onClick={() => setCreateOpen(false)}
-              className="min-h-[40px] rounded-md border border-slate-200 px-4 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
-            >
-              {t('cancel')}
-            </button>
-            <button
-              type="button"
-              disabled={!customerName.trim() || resolvedLines.length === 0}
-              onClick={() => void handleCreateOrder()}
-              className="btn-glass-primary min-h-[40px] px-4 disabled:opacity-45"
-            >
-              {t('actionCreateOrder')}
-            </button>
-          </>
-        }
-      >
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <label className="block">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('fieldCustomerName')}
-              </span>
-              <AppInput
-                type="text"
-                value={customerName}
-                onChange={(e) => setCustomerName(e.target.value)}
-                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-              />
-            </label>
-            <label className="block">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('fieldCustomerPhone')}
-              </span>
-              <AppInput
-                type="text"
-                value={customerPhone}
-                onChange={(e) => setCustomerPhone(e.target.value)}
-                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-              />
-            </label>
-            <label className="block">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('orderTypeLabel')}
-              </span>
-              <AppSelect
-                value={orderType}
-                onChange={(e) => {
-                  const nextType = e.target.value as OrderType;
-                  setOrderType(nextType);
-                  if (nextType === 'project_tender' && channel === 'pos') {
-                    setChannel('wholesale');
-                  }
-                }}
-                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-              >
-                <option value="retail">{t('orderTypeRetail')}</option>
-                <option value="wholesale">{t('orderTypeWholesale')}</option>
-                <option value="project_tender">{t('orderTypeProjectTender')}</option>
-              </AppSelect>
-            </label>
-            <label className="block">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('fieldChannel')}
-              </span>
-              <AppSelect
-                value={channel}
-                onChange={(e) => setChannel(e.target.value as OrderItem['channel'])}
-                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-              >
-                <option value="pos">{t('orderChannelPos')}</option>
-                <option value="website">{t('orderChannelWebsite')}</option>
-                <option value="wholesale">{t('orderChannelWholesale')}</option>
-              </AppSelect>
-            </label>
-          </div>
-
-          {orderType === 'project_tender' && (
-            <div className="space-y-3 rounded-xl border border-indigo-500/25 bg-indigo-500/[0.04] p-3.5 dark:bg-indigo-500/[0.08]">
-              <div className="flex items-center gap-1.5 text-xs font-medium text-indigo-700 dark:text-indigo-300">
-                <Briefcase className="h-3.5 w-3.5" />
-                <span>{t('orderTenderSectionTitle')}</span>
-              </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <label className="block">
-                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                    {t('orderFieldPackageCode')}
-                  </span>
-                  <AppInput
-                    type="text"
-                    value={packageCode}
-                    onChange={(e) => setPackageCode(e.target.value)}
-                    placeholder={t('orderFieldPackageCodePlaceholder')}
-                    className="mt-1 h-9 font-mono text-xs"
-                  />
-                </label>
-                <label className="block">
-                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                    {t('orderFieldDueDate')}
-                  </span>
-                  <AppInput
-                    type="date"
-                    value={dueDate}
-                    onChange={(e) => setDueDate(e.target.value)}
-                    className="mt-1 h-9 font-mono text-xs"
-                  />
-                </label>
-                <label className="block">
-                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                    {t('orderFieldInvestor')}
-                  </span>
-                  <AppInput
-                    type="text"
-                    value={investorName}
-                    onChange={(e) => setInvestorName(e.target.value)}
-                    placeholder={t('orderFieldInvestorPlaceholder')}
-                    className="mt-1 h-9 text-xs"
-                  />
-                </label>
-                <label className="block">
-                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                    {t('orderFieldReceivingUnit')}
-                  </span>
-                  <AppInput
-                    type="text"
-                    value={receivingUnit}
-                    onChange={(e) => setReceivingUnit(e.target.value)}
-                    placeholder={t('orderFieldReceivingUnitPlaceholder')}
-                    className="mt-1 h-9 text-xs"
-                  />
-                </label>
-              </div>
-            </div>
-          )}
-
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('orderItemsList')}
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  const p = products[0];
-                  if (p) setDraftLines((prev) => [...prev, { productId: p.id, quantity: 1 }]);
-                }}
-                className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-500 dark:text-indigo-400"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>{t('orderAddLine')}</span>
-              </button>
-            </div>
-
-            {draftLines.map((line, idx) => (
-              <div key={idx} className="flex items-center gap-2">
-                <AppSelect
-                  value={line.productId}
-                  onChange={(e) =>
-                    setDraftLines((prev) =>
-                      prev.map((x, i) => (i === idx ? { ...x, productId: e.target.value } : x))
-                    )
-                  }
-                  className="h-10 min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-                >
-                  {products.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {resolveLocalized(p.name, locale, defaultContentLocale)} ({t('colStock')}:{' '}
-                      {p.stock})
-                    </option>
-                  ))}
-                </AppSelect>
-                <AppInput
-                  type="number"
-                  min={1}
-                  value={line.quantity}
-                  onChange={(e) =>
-                    setDraftLines((prev) =>
-                      prev.map((x, i) =>
-                        i === idx ? { ...x, quantity: Math.max(1, Number(e.target.value) || 1) } : x
-                      )
-                    )
-                  }
-                  className="h-10 w-20 rounded-lg border border-slate-200 bg-white px-2.5 font-mono text-sm tabular-nums text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-                />
-                {draftLines.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => setDraftLines((prev) => prev.filter((_, i) => i !== idx))}
-                    aria-label="Remove line"
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/10"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <label className="block">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('fieldDiscount')}
-              </span>
-              <AppInput
-                type="number"
-                min={0}
-                value={discount}
-                onChange={(e) => setDiscount(Number(e.target.value) || 0)}
-                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-sm tabular-nums text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-              />
-            </label>
-            <label className="block">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('orderFieldVatRate')}
-              </span>
-              <AppInput
-                type="number"
-                min={0}
-                max={100}
-                step="0.5"
-                value={vatRate}
-                onChange={(e) => setVatRate(Number(e.target.value) || 0)}
-                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-sm tabular-nums text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-              />
-            </label>
-            <label className="block">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('fieldOrderNote')}
-              </span>
-              <AppInput
-                type="text"
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-              />
-            </label>
-          </div>
-
-          <div className="space-y-1 rounded-xl border border-slate-200/80 bg-slate-50/70 px-4 py-3 dark:border-white/10 dark:bg-white/[0.025]">
-            {draftVatAmount > 0 && (
-              <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-                <span>
-                  {t('orderVatAmountLabel')} ({safeVatRate}%)
-                </span>
-                <span className="font-mono tabular-nums">{formatVnd(draftVatAmount, locale)}</span>
-              </div>
-            )}
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                {t('colTotal')}
-              </span>
-              <span className="font-mono text-base font-semibold tabular-nums text-slate-900 dark:text-white">
-                {formatVnd(draftTotal, locale)}
-              </span>
-            </div>
-          </div>
-        </div>
-      </ResponsiveModal>
 
       <ConfirmModal
         open={Boolean(cancelTarget)}

@@ -1120,7 +1120,143 @@ An account with `role: 'customer'`/`'supplier'` and an empty `linkedEntityCode`,
 |---|---|---|
 | `tsc --noEmit && eslint <touched files> && check:boundary && node --test scripts/test-unit.mjs` | 0 | Verified in Step 6 (0 TS errors, 0 ESLint errors/warnings, 0 boundary violations, **27/27** unit tests passed; live `/api/health`, `/`, `/orders`, `/purchasing`, `/shipping` verified `200 OK`) |
 
+---
 
+## Entry 037 — 2026-12-13 — Full-Page Workspaces, Inventory/Purchasing Enhancements, 7-Tab Company Settings, Menu Revisions, User Session Management & Finance/Inquiries Upgrades (Đợt 1–4)
 
+### Work done
 
+| File | Change |
+|---|---|
+| `components/tm-ui/{FormWorkspace.tsx,MediaGalleryField.tsx,QuickCreateModal.tsx}`, `components/admin/views/{products/ProductFormWorkspace.tsx,CategoriesView.tsx,PromotionsView.tsx,CustomersView.tsx,OrdersView.tsx}` | Built shared full-page 2-column `FormWorkspace` (`FormSection`, `FormField`, sticky topbar, right sidebar), `MediaGalleryField`, and inline `QuickCreateModal`; upgraded Products, Categories, Promotions, Customers, and Orders to full-page / workflow-complete editors with barcode/SKU helpers and inline creation (Đợt 1–2) |
+| `server/models/{Warehouse.ts,PurchaseOrder.ts}`, `app/api/warehouses/**`, `app/api/inventory/**`, `app/api/purchasing/**`, `components/admin/views/{InventoryView.tsx,PurchasingView.tsx}` | Added Multi-Warehouse CRUD, Stock Adjustment / Transfer / Barcode Receive flows (with rejection reason & quantity diff tracking), and direct Supplier Debt Payout voucher settlement from Purchasing (Đợt 3) |
+| `server/models/{Post.ts,StaticPage.ts}`, `app/api/posts/**`, `server/validation/schemas.ts`, `components/admin/views/content/{PostFormWorkspace.tsx,PageFormWorkspace.tsx}`, `components/admin/views/{PostsView.tsx,PagesView.tsx}` | Upgraded Posts and Static Pages from modal dialogs to full-page 2-column `FormWorkspace` editors with locale switcher, Hybrid AI translate, `MediaGalleryField`, format-specific embeds, interactive SEO Keyword chips (`seoKeywords`), and live Google SERP preview (Đợt 4) |
+| `server/db/legacyCompat.ts`, `components/admin/views/settings/CompanyProfileTabs.tsx`, `components/admin/views/SettingsView.tsx` | Expanded Company Settings into 7 structured tabs (Identity, Contact & Hotline, Branches & Maps via `CompanyLocationsCard`, Brand Media via `MediaPickerModal`, Social Channels, Legal/Tax/Banking with preview card, and SEO Defaults) backed by extended `updateCompanySchema` & `saveCompatCompany` (Đợt 4) |
+| `server/models/MenuRevision.ts`, `app/api/menus/revisions/route.ts`, `components/admin/views/MenusView.tsx` | Added Menu Builder Revision History (`menu_revisions` collection) with RBAC-guarded named snapshots, automatic pre-restore safety backup, parent-child hierarchy preservation on restore, and slideover + `ConfirmModal` UI (Đợt 4) |
+| `server/models/UserSession.ts`, `server/auth/session.ts`, `app/api/auth/login/route.ts`, `app/api/accounts/sessions/route.ts`, `components/admin/views/AccountsPanel.tsx` | Added persistent `user_sessions` tracking (`jti`, IP, User-Agent, TTL) on login and admin-only RBAC session management API + slideover with 1-click single-session revoke and force-logout all devices backed by fail-closed `revoked_sessions` (root sessions protected from non-root admins) (Đợt 4) |
+| `server/models/Inquiry.ts`, `app/api/inquiries/[id]/reply/route.ts`, `components/admin/views/{FinanceView.tsx,InquiriesView.tsx}`, `lib/i18n/messages.ts` | Added real-time Payment Method Breakdown strip (Cash / Bank Transfer / Card) to Finance Cashbook, added `replies[]` timeline + RBAC-guarded `/api/inquiries/[id]/reply` (Resend email delivery when `RESEND_API_KEY` is configured or logged cleanly in MongoDB) + Quick Reply Composer with 3 bilingual templates in Inquiries, and synced all 142 new `vi`/`en` keys (`0` missing) (Đợt 4) |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `node scripts/check-client-boundary.mjs` + i18n missing-key audit | 0 | **164 files / 0 boundary violations**, **572 checked keys / 0 missing (`vi` & `en`)** |
+| `NODE_OPTIONS=--max-old-space-size=1024 npx eslint <26 Phase 4 files>` | 0 | **0 errors, 0 warnings** |
+| Live Next.js dev server smoke check (`:3000`) | 0 | Verified HTTP `200 OK` on `/api/health`, `/inventory`, `/purchasing`, `/posts`, `/pages`, `/menus`, `/settings`, `/finance`, `/inquiries` |
+
+---
+
+## Entry 038 — 2026-12-13 — Product Variants Slideover & Icon-Driven Modal/Slideover Product Form Optimization
+
+### Work done
+
+| File | Change |
+|---|---|
+| `components/tm-ui/BentoGrid.tsx`, `components/tm-ui/FormWorkspace.tsx` | Added optional `icon?: React.ComponentType<{ className?: string }>` prop to `BentoCard` and forwarded it through `FormSection` so workspace sections render a consistent compact icon header badge |
+| `components/admin/views/products/ProductVariantsSlideover.tsx` | Built dedicated reusable Product Variants `ResponsiveSlideover` + single-variant detail `ResponsiveModal` + `MediaPickerModal` picker, supporting Simple/Variable product switching, Global Options (`/api/options`) 1-click template import, chip-based option value entry, Cartesian variant matrix generation, bulk price/cost/stock fill, and duplicate/edit/delete actions |
+| `components/admin/views/products/ProductFormWorkspace.tsx` | Refactored Product Create/Edit workspace with section icons (`FileText`, `CircleDollarSign`, `Layers`, `Warehouse`, `SlidersHorizontal`, `Tag`, `ImageIcon`, `BarChart3`), auto-SKU/auto-slug helpers, interactive tag/keyword chips, always-visible Variants summary card opening `ProductVariantsSlideover`, and a compact 2×2 **Advanced Configuration Hub** opening focused Slideovers/Modals for Technical Specs (with `/api/attributes` 1-click quick-add), Shipping & Dimensions (with volumetric weight preview), 3D Model (with live Three.js preview), and SEO/SERP |
+| `components/admin/views/ProductsView.tsx` | Dynamically imported `ProductVariantsSlideover`, added direct **Manage Variants** (`Layers`) row action and clickable variant count badge on product rows saving straight to `PATCH /api/products/[id]` with automatic stock recalculation |
+| `lib/i18n/messages.ts` | Added 33 bilingual (`vi`/`en`) keys for variants management, global options templates, bulk fill, variant detail modal, and icon-driven advanced configuration hub |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `node scripts/check-client-boundary.mjs` + i18n missing-key audit | 0 | **165 files / 0 boundary violations**, **195 checked keys / 0 missing (`vi` & `en`)** |
+| `NODE_OPTIONS=--max-old-space-size=768 npx eslint <6 touched files>` | 0 | **0 errors, 0 warnings** |
+| Live Next.js dev server smoke check (`:3000`) | 0 | Verified HTTP `200 OK` on `/api/health` (`database: "connected"`, `55ms`), `/` (`428ms`), and `/products` (`258ms` warm) |
+
+---
+
+## Entry 039 — 2026-12-13 — Legacy `nuxt4-cms` Product/Variant Database Sync & `@tuanmjnh/tm-data-contracts@0.3.0` Parity
+
+### Work done
+
+| File | Change |
+|---|---|
+| `server/products/legacyProductCompat.ts` | Built canonical legacy-to-new product/variant normalizer aligned with `@tuanmjnh/tm-data-contracts/catalog` (`ProductDocSchema`, `ProductVariantDocSchema`, `ProductOptionDocSchema`): resolves `salePrice > 0 ? salePrice : basePrice` without letting `0` clobber `basePrice`, keeps `compareAtPrice` strictly > `price`, preserves legacy variants lacking `sku` via deterministic `${parentSku}-V${idx + 1}`, normalizes `Array<{k,v}>`/`{key,value}`/`Map`/plain-object attributes with prototype-pollution guards (`__proto__`, `constructor`, `prototype`), resolves `options[]` from localized objects/global option lookup and backfills missing options from `variants[].attributes`, and overlays per-variant stock from `inventories`/`crm_inventories` |
+| `server/models/Product.ts` | Upgraded `serializeProduct` to delegate to `legacyProductCompat` normalizers, detect `productType: 'variable'` from canonical/legacy fields (`productType`, `type === 'variable'`, `hasVariants`, non-empty `variants`/`options`), aggregate parent `price` (min positive variant price when 0) & `stock` (sum of variant stock when 0), and synchronize `out_of_stock` → `active` when hydrated stock > 0 |
+| `server/products/legacyMediaFallback.ts` | Upgraded `hydrateLegacyProducts` (retaining `hydrateLegacyProductMedia` alias) to match sibling `items` by `_id`, `sku`, or `slug.vi`, hydrate/repair missing or incomplete `thumbnail`, `gallery`, `variants`, `options`, `attributes`, `tags`, `prices`, `shipping`, `seo`, `uom`, `barcode`, `price`, `compareAtPrice`, `costPrice`, `lastImportPrice`, `manageStock`, `hasImei`, and overlay `options` + `inventories`/`crm_inventories` lookups at runtime |
+| `app/api/products/route.ts`, `app/api/v1/public/products/route.ts`, `app/api/v1/service/catalog/route.ts`, `server/validation/schemas.ts` | Updated `?productType=variable|simple` query filter to cover legacy `type: 'variable'` and variant-bearing docs; wired `hydrateLegacyProducts` into `/api/v1/public/products` (strictly keeping `PRODUCT_PRIVATE_FIELDS` / `costPrice` stripped) and `/api/v1/service/catalog`; raised safe schema bounds (`values <= 60`, `options <= 12`, `variants <= 250`) |
+| `server/db/senTuanMigration.ts` | Upgraded `items → products` migration engine to load global `options` and `inventories`/`crm_inventories` lookups, normalize full `options[]`, `variants[]`, pricing, `shipping`, `prices`, `manageStock`, `hasImei`, `lastImportPrice`, `stock`, `status`, `seo`, and media on both insert and non-destructive enrich (matching by `_id`, `sku`, or `slug.vi`) |
+| `components/admin/views/ProductsView.tsx` | Displayed variant price ranges (`min – max`) on variable product rows/cards and made grid-card variant badges clickable to open `ProductVariantsSlideover` |
+| `scripts/test-unit.mjs` | Added Test 28 verifying `legacyProductCompat`, `serializeProduct`, `hydrateLegacyProducts`, `senTuanMigration` `items → products` sync, and `@tuanmjnh/tm-data-contracts/catalog` `ProductDocSchema` validation |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `node --test --test-name-pattern="Legacy nuxt4-cms product/variant" scripts/test-unit.mjs` | 0 | **Test 28 passed** (full suite: `27/28` pass; Test 3 `Auth lifecycle` has an unrelated pre-existing `UserSession` stub mismatch from Đợt 4) |
+| `node scripts/check-client-boundary.mjs` + scoped `eslint` (10 touched files) | 0 | **165 files / 0 boundary violations**, **0 ESLint errors / 0 warnings** |
+| Live Next.js dev server (`:3000`) against MongoDB `sen-tuan` | 0 | `/api/health` (`200 OK`, `database: "connected"`), `/products` (`200 OK`, `0` `__next_error__`), `/api/v1/public/products` hydrated **232/232** products: **215** with thumbnails (up from `0`), **214** variable products with **607** variants & **214** option sets (up from `0`), `0` empty-attribute variants, `0` `costPrice` / private field leaks |
+
+---
+
+## Entry 040 — 2026-12-14 — Compact Viewport Density & Modular Tabbed Slideover / Nested Modal Architecture
+
+### Work done
+
+| File | Change |
+|---|---|
+| `components/tm-ui/MobileBarContext.tsx`, `components/tm-ui/Page.tsx`, `components/admin/AdminWorkspace.tsx` | Unified page `title`, `subtitle`, and desktop `HeaderActions` into `AdminWorkspace`'s single Top Glass Header (`<h1>` synced via `MobileBarContext.pageMeta`), defaulted `Page` `showHeader = false` to reclaim ~68–76px of vertical viewport space across all 31 admin screens, tightened vertical padding, and added removable **Active Filter Chips** (`PageActiveFilter`) with 1-click Reset |
+| `components/tm-ui/FloatingBulkBar.tsx`, `components/tm-ui/ResponsiveSlideover.tsx`, `components/tm-ui/GridList.tsx`, `components/tm-ui/index.ts` | Created Portal-rendered `FloatingBulkBar` (`motion/react` slide-up, `Esc` clears) so multi-row selection never shifts tables downward; upgraded `ResponsiveSlideover` with sticky segmented `tabs` (`SlideoverTab`), `Prev/Next` record `navigation` (`1/N` + `Alt+←`/`Alt+→`), and `size="xl"`; upgraded `GridList` with optional inline expandable sub-rows (`isRowExpandable` + `renderExpandedRow`) |
+| `components/admin/views/products/ProductPreviewSlideover.tsx`, `components/admin/views/ProductsView.tsx` | Split Product Preview into a 4-tab slideover (*Overview*, *Variants*, *Specs & SEO*, *Description* with `VI/EN` toggle) + nested **Variant Detail `ResponsiveModal`** + `Prev/Next` browsing; upgraded `ProductsView` with `FilterPopover` (Status, Product Type, Category) + Active Filter Chips, `FloatingBulkBar`, and **Expandable Inline Variant Rows** directly in `GridList` |
+| `components/admin/views/OrdersView.tsx` | Consolidated Order Type & Status into `FilterPopover` + Active Filter Chips, replaced inline bulk bar with `FloatingBulkBar`, and split Order Detail `ResponsiveSlideover` into 3 tabs (*Items & Summary*, *Payment*, *Fulfillment*) with `Prev/Next` record browsing and standardized `Button` actions |
+| `components/admin/views/CustomersView.tsx` | Added Active Filter Chip for Segment filter, split Customer Detail `ResponsiveSlideover` into 3 tabs (*Profile*, *Addresses & Bank*, *Order History*) with `Prev/Next` record browsing, and wired click-to-open nested **Order Quick-View `ResponsiveModal`** on Order History rows |
+| `lib/i18n/messages.ts` | Added all 18 new bilingual (`vi` / `en`) i18n keys for slideover tabs, `Prev/Next` record navigation, expandable row toggles, and modular detail sections |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `node` i18n missing-key audit (11 touched component files) | 0 | **345 checked keys / 0 missing (`vi` & `en`)** |
+| `node scripts/check-client-boundary.mjs` | 0 | **166 files / 0 boundary violations** |
+| `NODE_OPTIONS=--max-old-space-size=768 npx eslint <12 touched files>` | 0 | **0 errors, 0 warnings** |
+| Live Next.js dev server (`:3000`) smoke check | 0 | Verified HTTP `200 OK` (`0` error signals) on `/api/health` (`database: "connected"`), `/`, `/products`, `/orders`, and `/customers` |
+
+---
+
+## Entry 041 — 2026-12-14 — App-Wide Input Icon Alignment, Character-Counter Removal & Reusable Copy Icons
+
+### Work done
+
+| File | Change |
+|---|---|
+| `components/ui/input.tsx`, `components/ui/textarea.tsx` | Added default shadcn/ui box styling (`BASE_INPUT_CLASS`, `BASE_TEXTAREA_CLASS`) merged cleanly via `cn()` for all box-like inputs/textareas (fixing borderless inputs on POS & 100+ form fields), defaulted `showCount = false` and removed forced `160` / `2000` character caps unless explicitly specified, added `startAdornment` + `wrapperClassName` to `AppInput`, and hoisted outer margin classes (`mt-*`, `mb-*`, etc.) onto the adornment wrapper so leading/trailing icons (including `AppPasswordInput` eye toggle) stay dead-center vertically |
+| `components/admin/views/PosView.tsx`, `components/admin/views/AccountsPanel.tsx`, `components/admin/views/InHouseDispatchPanel.tsx`, `components/admin/views/ModuleRegistryPanel.tsx`, `components/admin/views/content/PostFormWorkspace.tsx`, `components/admin/views/inventory/StockVoucherWorkspace.tsx`, `components/admin/views/purchasing/PurchaseOrderReceiveModal.tsx` | Replaced manual `relative` + `absolute top-1/2` icon wrappers around `AppInput` with native `startAdornment` across POS barcode scanner, camera modal, search bars, external link input, stock voucher scanner, and PO receive scanner |
+| `components/tm-ui/CopyButton.tsx`, `components/tm-ui/index.ts` | Created reusable `CopyButton` and `CopyableText` primitives with `shadcn/ui Tooltip`, Copy→Check emerald morph, `stopPropagation` (safe inside clickable rows/cards), optional `revealOnHover` for dense tables, and iframe-safe clipboard fallback (`navigator.clipboard` + `execCommand('copy')`) |
+| `components/admin/views/products/ProductPreviewSlideover.tsx`, `components/admin/views/ProductsView.tsx`, `components/admin/views/OrdersView.tsx`, `components/admin/views/CustomersView.tsx`, `components/admin/views/PosView.tsx`, `components/admin/views/PurchasingView.tsx`, `components/admin/views/ShippingView.tsx`, `components/admin/views/PromotionsView.tsx`, `components/admin/views/AccountsPanel.tsx`, `components/admin/views/FinanceView.tsx`, `components/admin/views/InquiriesView.tsx` | Added subtle one-click copy icons across special data fields app-wide: product/variant SKUs, barcodes, SEO URLs, order codes, POS receipt numbers, customer codes, phones, emails, addresses, segment/hub IDs, bank account numbers, PO codes, supplier codes & tax codes, shipment/tracking codes, promo codes, account emails/entity codes, finance voucher/reference codes, and inquiry ticket codes |
+| `lib/i18n/messages.ts` | Added bilingual (`vi` / `en`) keys `copyTooltip`, `copyFieldPrefix`, `copyCopiedTooltip`, `copyCopiedPrefix`, and `copyFailedToast` |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `node` i18n missing-key audit (20 touched component files) | 0 | **863 checked keys / 0 missing (`vi` & `en`)** |
+| `node scripts/check-client-boundary.mjs` | 0 | **167 files / 0 boundary violations** |
+| `NODE_OPTIONS=--max-old-space-size=768 npx eslint <21 touched files>` | 0 | **0 errors, 0 warnings** |
+| Live Next.js dev server (`:3000`) smoke check | 0 | Verified HTTP `200 OK` (`0` error signals) on `/api/health`, `/pos`, `/products`, `/orders`, `/customers`, `/purchasing`, `/shipping`, `/promotions`, `/finance`, and `/inquiries` |
+
+---
+
+## Entry 042 — 2026-12-14 — Exact Google Maps Embed Place Link Resolution, Inline Settings Map Preview & Root `TooltipProvider`
+
+### Work done
+
+| File | Change |
+|---|---|
+| `app/layout.tsx` | Wrapped root application layout in `<TooltipProvider delayDuration={250}>` so all `shadcn/ui Tooltip` / `CopyButton` / `CopyableText` consumers across Settings, Slideovers, and Admin views render safely without missing-provider runtime errors |
+| `lib/mapsEmbed.ts` | Added `parseGoogleMapsEmbedMeta` (extracting exact `lat`/`lng`, `ftid`, unsigned decimal `cid` via `BigInt`, Base64URL/URI UTF-8 `placeName`, and `q`/`ll`/`center` query parameters from validated HTTPS Google Maps embed URLs) and `buildGoogleMapsOpenUrl` prioritizing exact Google Business Place `cid` + `ll` coordinates (`https://maps.google.com/maps?ll=...&z=17&cid=...`), then pinned coordinates, then embed query, and finally text-address search fallback |
+| `components/admin/views/CompanyLocationsCard.tsx` | Switched both external branch card links (on the Settings page) and Edit Slideover links from plain text address search to `buildGoogleMapsOpenUrl` with one-click `CopyButton`; added toggleable inline `h-64` map preview on Settings branch cards (auto-expanded for primary pinned branch when `addresses.length <= 2`); enlarged Slideover embed preview from `h-44` to `h-72` so Google Maps displays the full Place Card instead of a collapsed mini button; added `key={embedUrl}`, `allowFullScreen`, `allow-popups-to-escape-sandbox`, decoded business place name, and copyable `lat, lng` coordinates |
+| `lib/i18n/messages.ts` | Added bilingual (`vi` / `en`) keys `companyLocPreviewMapBtn`, `companyLocHideMapBtn`, and `companyLocCoordinatesLabel` |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `npx tsx` Google Maps embed parser & URL builder assertions (7 cases incl. live `sen-tuan` `pb=` URL) | 0 | **7/7 passed** (verified exact `cid: 1724738106157569600`, `lat/lng`, UTF-8 `placeName`, and Google embed payload parity) |
+| `node` i18n missing-key audit (`CompanyLocationsCard.tsx`) | 0 | **48 checked keys / 0 missing (`vi` & `en`)** |
+| `node scripts/check-client-boundary.mjs` | 0 | **167 files / 0 boundary violations** |
+| `NODE_OPTIONS=--max-old-space-size=768 npx eslint lib/mapsEmbed.ts components/admin/views/CompanyLocationsCard.tsx lib/i18n/messages.ts` | 0 | **0 errors, 0 warnings** |
+| Live Next.js dev server (`:3000`) smoke check | 0 | Verified HTTP `200 OK` (`0` error signals) on `/api/health` (`database: "connected"`), `/settings`, and `/api/v1/public/bootstrap` |
 

@@ -9,6 +9,7 @@ import {
 } from '@/server/auth/session';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { getAccountModel, type AccountDoc } from '@/server/models/Account';
+import { getUserSessionModel } from '@/server/models/UserSession';
 import { getRequestId, logServerEvent, recordAuthMetric } from '@/server/observability/logger';
 import { getHomeRouteForRole, resolveUserPermissions } from '@/server/policies/permissions';
 import { checkRateLimitAsync } from '@/server/security/rateLimit';
@@ -141,6 +142,21 @@ export async function POST(req: NextRequest) {
 
     const permissions = await resolveUserPermissions(user, conn);
     const session = signSessionToken(user);
+    const userAgent = (req.headers.get('user-agent') || '').slice(0, 300);
+    const forwardedFor = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || '';
+    const clientIp = (forwardedFor || req.headers.get('x-real-ip') || '').slice(0, 80);
+    const UserSession = getUserSessionModel(conn);
+    await UserSession.create({
+      jti: session.jti,
+      accountId: user.id,
+      email: user.email,
+      displayName: user.displayName,
+      role: user.role,
+      userAgent,
+      ip: clientIp,
+      expiresAt: new Date(session.expiresAt),
+    }).catch(() => undefined);
+
     const count = recordAuthMetric('login_success');
     logServerEvent('info', 'auth.login.succeeded', requestId, {
       accountId: user.id,

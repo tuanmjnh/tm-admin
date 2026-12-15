@@ -1,27 +1,34 @@
 'use client';
 
 import { apiFetch } from '@/lib/apiClient';
-import React, { useCallback, useMemo, useState } from 'react';
+import dynamic from 'next/dynamic';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ChevronDown,
+  CreditCard,
   Download,
   Edit3,
   Eye,
   FileJson,
   Filter,
+  MapPin,
   Plus,
+  ShoppingBag,
   Trash2,
   Upload,
+  User,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { downloadCsv, downloadJson } from '@/lib/csvExport';
 import { parseCustomerImportText, SAMPLE_CUSTOMERS_JSON } from '@/lib/csvImport';
+import { CopyableText, CopyButton } from '@/components/tm-ui/CopyButton';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
-import { Page } from '@/components/tm-ui/Page';
+import { Page, type PageActiveFilter } from '@/components/tm-ui/Page';
 import { ConfirmModal, ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
-import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
+import { ResponsiveSlideover, type SlideoverTab } from '@/components/tm-ui/ResponsiveSlideover';
+import { SmartImage } from '@/components/tm-ui/SmartImage';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import { useServerPaginatedResource } from '../useServerPaginatedResource';
 import {
@@ -30,11 +37,15 @@ import {
   type CustomerSegmentItem,
   type OrderItem,
 } from '../types';
-import { AppSelect } from '@/components/ui/select';
 import { AppInput } from '@/components/ui/input';
 import { AppTextarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
 import { StatusBadge } from '@/components/tm-ui/StatusBadge';
+
+const CustomerFormWorkspace = dynamic(
+  () => import('./customers/CustomerFormWorkspace').then((m) => m.CustomerFormWorkspace),
+  { ssr: false }
+);
 
 interface CustomersViewProps {
   customers: CustomerItem[];
@@ -61,19 +72,13 @@ export function CustomersView({
   const [segmentFilter, setSegmentFilter] = useState<'all' | CustomerItem['segment']>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [detailCustomer, setDetailCustomer] = useState<CustomerItem | null>(null);
+  const [detailTab, setDetailTab] = useState<'profile' | 'addresses' | 'orders'>('profile');
+  const [detailOrders, setDetailOrders] = useState<OrderItem[]>([]);
+  const [inspectedOrder, setInspectedOrder] = useState<OrderItem | null>(null);
 
-  // Create/Edit Customer Slideover
+  // Full-page Create/Edit Customer Workspace
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<CustomerItem | null>(null);
-  const [draftName, setDraftName] = useState('');
-  const [draftPhone, setDraftPhone] = useState('');
-  const [draftEmail, setDraftEmail] = useState('');
-  const [draftSegment, setDraftSegment] = useState<CustomerItem['segment']>('retail');
-  const [draftSegmentCode, setDraftSegmentCode] = useState('');
-  const [draftHubUserId, setDraftHubUserId] = useState('');
-  const [draftLoyaltyPoints, setDraftLoyaltyPoints] = useState(0);
-  const [draftAddress, setDraftAddress] = useState('');
-  const [draftNote, setDraftNote] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<CustomerItem | null>(null);
 
   // Segment CRUD state
@@ -217,32 +222,38 @@ export function CustomersView({
 
   const openCreate = () => {
     setEditing(null);
-    setDraftName('');
-    setDraftPhone('');
-    setDraftEmail('');
-    setDraftSegment('retail');
-    setDraftSegmentCode('');
-    setDraftHubUserId('');
-    setDraftLoyaltyPoints(0);
-    setDraftAddress('');
-    setDraftNote('');
     setFormOpen(true);
   };
 
   const openEdit = (item: CustomerItem) => {
     setDetailCustomer(null);
     setEditing(item);
-    setDraftName(item.name);
-    setDraftPhone(item.phone);
-    setDraftEmail(item.email);
-    setDraftSegment(item.segment);
-    setDraftSegmentCode(item.segmentCode || '');
-    setDraftHubUserId(item.hubUserId || '');
-    setDraftLoyaltyPoints(item.loyaltyPoints ?? 0);
-    setDraftAddress(item.address);
-    setDraftNote(item.note);
     setFormOpen(true);
   };
+
+  // Hydrate full detail + recent orders when opening the customer detail slideover
+  useEffect(() => {
+    if (!detailCustomer?.id || !dbConnected) {
+      setDetailOrders([]);
+      return;
+    }
+    let cancelled = false;
+    void apiFetch(`/api/customers/${encodeURIComponent(detailCustomer.id)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data) return;
+        if (data.item) {
+          setDetailCustomer((curr) => (curr?.id === data.item.id ? (data.item as CustomerItem) : curr));
+        }
+        if (Array.isArray(data.recentOrders)) {
+          setDetailOrders(data.recentOrders as OrderItem[]);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [detailCustomer?.id, dbConnected]);
 
   const openCreateSegment = () => {
     setEditingSeg(null);
@@ -320,80 +331,6 @@ export function CustomersView({
     }
   };
 
-  const handleSave = async () => {
-    if (!draftName.trim()) return;
-    const payload = {
-      name: draftName.trim(),
-      phone: draftPhone.trim(),
-      email: draftEmail.trim(),
-      segment: draftSegment,
-      segmentCode: draftSegmentCode.trim().toUpperCase(),
-      hubUserId: draftHubUserId.trim(),
-      loyaltyPoints: Math.max(0, Math.round(Number(draftLoyaltyPoints) || 0)),
-      address: draftAddress.trim(),
-      note: draftNote.trim(),
-      active: true,
-    };
-
-    if (editing) {
-      if (dbConnected) {
-        try {
-          const res = await apiFetch(`/api/customers/${encodeURIComponent(editing.id)}`, {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-          });
-          if (res.ok) {
-            const data = await res.json();
-            if (data?.item) {
-              setCustomers((prev) => prev.map((c) => (c.id === editing.id ? data.item : c)));
-              showToast(t('toastSavedCustomer'));
-              setFormOpen(false);
-              return;
-            }
-          }
-        } catch {
-          // Fall back locally
-        }
-      }
-      setCustomers((prev) =>
-        prev.map((c) => (c.id === editing.id ? { ...c, ...payload } : c))
-      );
-    } else {
-      if (dbConnected) {
-        try {
-          const res = await apiFetch('/api/customers', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-          });
-          if (res.ok) {
-            const data = await res.json();
-            if (data?.item) {
-              setCustomers((prev) => [data.item, ...prev]);
-              showToast(t('toastSavedCustomer'));
-              setFormOpen(false);
-              return;
-            }
-          }
-        } catch {
-          // Fall back locally
-        }
-      }
-      const created: CustomerItem = {
-        id: `cust-${Date.now()}`,
-        customerCode: `KH-${String(Math.floor(1000 + Math.random() * 9000))}`,
-        ...payload,
-        totalOrders: 0,
-        totalSpent: 0,
-        createdAt: '25/11/2026',
-      };
-      setCustomers((prev) => [created, ...prev]);
-    }
-    showToast(t('toastSavedCustomer'));
-    setFormOpen(false);
-  };
-
   const customerFilters = useMemo(() => ({ segment: segmentFilter }), [segmentFilter]);
   const paginatedCustomers = useServerPaginatedResource<CustomerItem>({
     endpoint: '/api/customers',
@@ -431,6 +368,7 @@ export function CustomersView({
 
   const matchedOrders = useMemo(() => {
     if (!detailCustomer) return [];
+    if (detailOrders.length > 0) return detailOrders;
     const nameKey = detailCustomer.name.trim().toLowerCase();
     const phoneKey = detailCustomer.phone.replace(/\s+/g, '');
     return orders.filter((o) => {
@@ -438,7 +376,7 @@ export function CustomersView({
       const sameName = o.customerName.trim().toLowerCase() === nameKey;
       return Boolean(samePhone || sameName);
     });
-  }, [detailCustomer, orders]);
+  }, [detailCustomer, detailOrders, orders]);
 
   const filteredSegments = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -543,18 +481,45 @@ export function CustomersView({
       key: 'name',
       label: t('colCustomer'),
       render: (item) => (
-        <div className="min-w-0">
-          <div className="truncate font-medium text-slate-900 dark:text-slate-100">
-            {item.name}
-          </div>
-          <div className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-            <span className="font-mono text-[11px]">{item.customerCode}</span>
-            {item.phone && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono text-[11px]">{item.phone}</span>
-              </>
-            )}
+        <div className="flex min-w-0 items-center gap-2.5">
+          {item.avatar ? (
+            <div className="h-8 w-8 shrink-0 overflow-hidden rounded-full border border-[var(--tm-hairline)] bg-slate-100 dark:bg-white/5">
+              <SmartImage
+                src={item.avatar}
+                alt={item.name}
+                width={32}
+                height={32}
+                className="h-full w-full object-cover"
+              />
+            </div>
+          ) : (
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--tm-hairline)] bg-indigo-500/10 text-xs font-medium text-indigo-600 dark:text-indigo-300">
+              {(item.name || '?').trim().charAt(0).toUpperCase()}
+            </div>
+          )}
+          <div className="min-w-0">
+            <div className="truncate font-medium text-slate-900 dark:text-slate-100">
+              {item.name}
+            </div>
+            <div className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+              <CopyableText
+                value={item.customerCode}
+                label={t('colCustomerCode')}
+                revealOnHover
+                textClassName="text-[11px]"
+              />
+              {item.phone && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <CopyableText
+                    value={item.phone}
+                    label={t('fieldPhone')}
+                    revealOnHover
+                    textClassName="text-[11px]"
+                  />
+                </>
+              )}
+            </div>
           </div>
         </div>
       ),
@@ -672,6 +637,30 @@ export function CustomersView({
   const activeSegmentLabel =
     segmentFilter === 'all' ? t('filterAll') : getSegmentMeta(segmentFilter).text;
 
+  if (formOpen) {
+    return (
+      <CustomerFormWorkspace
+        key={editing?.id ?? 'new'}
+        editing={editing}
+        customerSegments={customerSegments}
+        orders={orders}
+        dbConnected={dbConnected}
+        onBack={() => {
+          setFormOpen(false);
+          setEditing(null);
+        }}
+        onSaved={(saved, isEdit) => {
+          if (isEdit) {
+            setCustomers((prev) => prev.map((c) => (c.id === saved.id ? saved : c)));
+          } else {
+            setCustomers((prev) => [saved, ...prev]);
+          }
+        }}
+        showToast={showToast}
+      />
+    );
+  }
+
   return (
     <Page
       title={t('customersTitle')}
@@ -682,6 +671,18 @@ export function CustomersView({
       searchPlaceholder={t('customersSearchPlaceholder')}
       viewMode={viewMode}
       onViewModeChange={setViewMode}
+      activeFilters={
+        subTab === 'customers' && segmentFilter !== 'all'
+          ? ([
+              {
+                id: 'segment',
+                label: `${t('colSegment')}: ${getSegmentMeta(segmentFilter).text}`,
+                onRemove: () => setSegmentFilter('all'),
+              },
+            ] satisfies PageActiveFilter[])
+          : []
+      }
+      onResetFilters={() => setSegmentFilter('all')}
       filters={
         <div className="flex flex-wrap items-center gap-2">
           <div
@@ -879,50 +880,133 @@ export function CustomersView({
       />
       )}
 
-      {/* Customer Profile Detail Slideover */}
+      {/* Customer Profile Detail Slideover (Tabbed + Prev/Next) */}
       <ResponsiveSlideover
         open={Boolean(detailCustomer)}
-        onClose={() => setDetailCustomer(null)}
+        onClose={() => {
+          setDetailCustomer(null);
+          setDetailTab('profile');
+          setInspectedOrder(null);
+        }}
         title={detailCustomer?.name ?? ''}
         description={
           detailCustomer
             ? `${detailCustomer.customerCode} · ${getSegmentMeta(detailCustomer.segment).text}`
             : undefined
         }
-        size="md"
+        icon={User}
+        size="lg"
+        tabs={
+          [
+            { id: 'profile', label: t('slideoverTabProfile'), icon: User },
+            {
+              id: 'addresses',
+              label: t('slideoverTabAddressesBank'),
+              icon: MapPin,
+              badge:
+                (detailCustomer?.addresses?.length ?? 0) +
+                  (detailCustomer?.bankAccounts?.length ?? 0) || undefined,
+            },
+            {
+              id: 'orders',
+              label: t('customerOrderHistory'),
+              icon: ShoppingBag,
+              badge: matchedOrders.length || undefined,
+            },
+          ] satisfies SlideoverTab[]
+        }
+        activeTab={detailTab}
+        onTabChange={(id) => setDetailTab(id as 'profile' | 'addresses' | 'orders')}
+        navigation={(() => {
+          const idx = detailCustomer ? filtered.findIndex((c) => c.id === detailCustomer.id) : -1;
+          if (idx < 0) return undefined;
+          return {
+            currentIndex: idx,
+            total: filtered.length,
+            onPrev: () => {
+              if (idx > 0) setDetailCustomer(filtered[idx - 1]);
+            },
+            onNext: () => {
+              if (idx < filtered.length - 1) setDetailCustomer(filtered[idx + 1]);
+            },
+          };
+        })()}
         footer={
           detailCustomer && (
-            <button
+            <Button
               type="button"
+              size="sm"
               onClick={() => openEdit(detailCustomer)}
-              className="btn-glass-primary min-h-[40px] gap-1.5 px-4"
             >
               <Edit3 className="h-3.5 w-3.5" />
               <span>{t('actionEdit')}</span>
-            </button>
+            </Button>
           )
         }
       >
-        {detailCustomer && (
+        {detailCustomer && detailTab === 'profile' && (
           <div className="space-y-4">
-            <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200/80 bg-slate-50/60 p-3.5 sm:grid-cols-3 dark:border-white/10 dark:bg-white/[0.02]">
-              <div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">{t('colTotalOrders')}</p>
-                <p className="mt-1 font-mono text-base font-medium tabular-nums text-slate-900 dark:text-white">
+            <div className="flex items-center gap-3 rounded-lg border border-slate-200/80 bg-slate-50/60 p-3.5 dark:border-white/10 dark:bg-white/[0.02]">
+              {detailCustomer.avatar ? (
+                <div className="h-12 w-12 shrink-0 overflow-hidden rounded-full border border-[var(--tm-hairline)] bg-slate-100 dark:bg-white/5">
+                  <SmartImage
+                    src={detailCustomer.avatar}
+                    alt={detailCustomer.name}
+                    width={48}
+                    height={48}
+                    className="h-full w-full object-cover"
+                  />
+                </div>
+              ) : (
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-[var(--tm-hairline)] bg-indigo-500/10 text-base font-medium text-indigo-600 dark:text-indigo-300">
+                  {(detailCustomer.name || '?').trim().charAt(0).toUpperCase()}
+                </div>
+              )}
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <span className="truncate text-sm font-medium text-slate-900 dark:text-white">
+                    {detailCustomer.name}
+                  </span>
+                  <StatusBadge
+                    label={detailCustomer.active ? t('statusActive') : t('statusInactive')}
+                    tone={detailCustomer.active ? 'success' : 'neutral'}
+                  />
+                </div>
+                <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-xs text-slate-500 dark:text-slate-400">
+                  <CopyableText value={detailCustomer.customerCode} label={t('colCustomerCode')} />
+                  {detailCustomer.gender && (
+                    <span>
+                      ·{' '}
+                      {detailCustomer.gender === 'male'
+                        ? t('customerGenderMale')
+                        : detailCustomer.gender === 'female'
+                          ? t('customerGenderFemale')
+                          : t('customerGenderOther')}
+                    </span>
+                  )}
+                  {detailCustomer.birthday && <span>· {detailCustomer.birthday}</span>}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+              <div className="rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 p-3">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">{t('colTotalOrders')}</p>
+                <p className="mt-1 font-mono text-sm font-medium tabular-nums text-slate-900 dark:text-white">
                   {detailCustomer.totalOrders}
                 </p>
               </div>
-              <div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">{t('colTotalSpent')}</p>
-                <p className="mt-1 font-mono text-base font-medium tabular-nums text-slate-900 dark:text-white">
+              <div className="rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 p-3">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">{t('colTotalSpent')}</p>
+                <p className="mt-1 font-mono text-sm font-medium tabular-nums text-slate-900 dark:text-white">
                   {formatVnd(detailCustomer.totalSpent, locale)}
                 </p>
               </div>
-              <div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+              <div className="rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 p-3">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
                   {t('fieldLoyaltyPoints')}
                 </p>
-                <p className="mt-1 font-mono text-base font-medium tabular-nums text-amber-600 dark:text-amber-400">
+                <p className="mt-1 font-mono text-sm font-medium tabular-nums text-amber-600 dark:text-amber-400">
                   {(detailCustomer.loyaltyPoints ?? 0).toLocaleString(
                     locale === 'vi' ? 'vi-VN' : 'en-US'
                   )}
@@ -930,229 +1014,297 @@ export function CustomersView({
               </div>
             </div>
 
-            <div className="divide-y divide-slate-200/70 rounded-xl border border-slate-200/80 px-3.5 text-xs dark:divide-white/[0.06] dark:border-white/10">
-              <div className="flex justify-between py-2.5">
+            <div className="divide-y divide-slate-200/70 rounded-lg border border-slate-200/80 px-3.5 text-xs dark:divide-white/[0.06] dark:border-white/10">
+              <div className="flex items-center justify-between gap-2 py-2.5">
                 <span className="text-slate-500 dark:text-slate-400">{t('fieldPhone')}</span>
-                <span className="font-mono text-slate-900 dark:text-slate-100">
-                  {detailCustomer.phone || '—'}
-                </span>
+                <CopyableText
+                  value={detailCustomer.phone}
+                  label={t('fieldPhone')}
+                  textClassName="text-slate-900 dark:text-slate-100"
+                />
               </div>
-              <div className="flex justify-between py-2.5">
+              <div className="flex items-center justify-between gap-2 py-2.5">
                 <span className="text-slate-500 dark:text-slate-400">{t('fieldEmail')}</span>
-                <span className="text-slate-900 dark:text-slate-100">
-                  {detailCustomer.email || '—'}
-                </span>
+                <CopyableText
+                  value={detailCustomer.email}
+                  label={t('fieldEmail')}
+                  mono={false}
+                  textClassName="text-slate-900 dark:text-slate-100"
+                />
               </div>
               {detailCustomer.segmentCode && (
-                <div className="flex justify-between py-2.5">
+                <div className="flex items-center justify-between gap-2 py-2.5">
                   <span className="text-slate-500 dark:text-slate-400">
                     {t('fieldSegmentCode')}
                   </span>
-                  <span className="font-mono text-indigo-600 dark:text-indigo-400">
-                    {detailCustomer.segmentCode}
-                  </span>
+                  <CopyableText
+                    value={detailCustomer.segmentCode}
+                    label={t('fieldSegmentCode')}
+                    textClassName="text-indigo-600 dark:text-indigo-400"
+                  />
                 </div>
               )}
               {detailCustomer.hubUserId && (
-                <div className="flex justify-between py-2.5">
+                <div className="flex items-center justify-between gap-2 py-2.5">
                   <span className="text-slate-500 dark:text-slate-400">{t('fieldHubUserId')}</span>
-                  <span className="font-mono text-slate-900 dark:text-slate-100">
-                    {detailCustomer.hubUserId}
-                  </span>
+                  <CopyableText
+                    value={detailCustomer.hubUserId}
+                    label={t('fieldHubUserId')}
+                    textClassName="text-slate-900 dark:text-slate-100"
+                  />
                 </div>
               )}
-              <div className="flex justify-between gap-4 py-2.5">
-                <span className="shrink-0 text-slate-500 dark:text-slate-400">
-                  {t('fieldAddress')}
-                </span>
-                <span className="text-right text-slate-900 dark:text-slate-100">
-                  {detailCustomer.address || '—'}
-                </span>
-              </div>
+              {detailCustomer.address && (
+                <div className="flex items-start justify-between gap-4 py-2.5">
+                  <span className="shrink-0 text-slate-500 dark:text-slate-400">
+                    {t('fieldAddress')}
+                  </span>
+                  <div className="flex items-start gap-1 text-right text-slate-900 dark:text-slate-100">
+                    <span>{detailCustomer.address}</span>
+                    <CopyButton value={detailCustomer.address} label={t('fieldAddress')} />
+                  </div>
+                </div>
+              )}
             </div>
 
             {detailCustomer.note && (
-              <p className="text-xs text-slate-500 dark:text-slate-400">{detailCustomer.note}</p>
+              <p className="rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/35 px-3 py-2 text-xs text-slate-600 dark:text-slate-300">
+                {detailCustomer.note}
+              </p>
             )}
+          </div>
+        )}
 
+        {detailCustomer && detailTab === 'addresses' && (
+          <div className="space-y-4">
             <div>
-              <h4 className="mb-2 text-xs font-medium text-slate-500 dark:text-slate-400">
-                {t('customerOrderHistory')}
+              <h4 className="mb-2 flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300">
+                <MapPin className="h-3.5 w-3.5" />
+                <span>
+                  {t('customerSectionAddresses')} ({detailCustomer.addresses?.length ?? 0})
+                </span>
               </h4>
-              {matchedOrders.length === 0 ? (
-                <p className="rounded-xl border border-slate-200/80 p-3.5 text-xs text-slate-500 dark:border-white/10 dark:text-slate-400">
-                  {t('customerNoOrders')}
-                </p>
-              ) : (
-                <div className="divide-y divide-slate-200/70 rounded-xl border border-slate-200/80 dark:divide-white/[0.06] dark:border-white/10">
-                  {matchedOrders.map((ord) => (
-                    <div
-                      key={ord.id}
-                      className="flex items-center justify-between px-3.5 py-2.5 text-xs"
-                    >
-                      <div>
-                        <p className="font-mono font-semibold text-slate-900 dark:text-slate-100">
-                          {ord.orderCode}
-                        </p>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {ord.createdAt}
+              {detailCustomer.addresses && detailCustomer.addresses.length > 0 ? (
+                <div className="space-y-2">
+                  {detailCustomer.addresses.map((addr, idx) => {
+                    const addrLine = [addr.street, addr.ward, addr.district, addr.city]
+                      .filter(Boolean)
+                      .join(', ');
+                    return (
+                      <div
+                        key={addr.id || idx}
+                        className="rounded-lg border border-slate-200/80 p-3 text-xs dark:border-white/10"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-medium text-slate-900 dark:text-slate-100">
+                            {addr.label || addr.recipientName || `#${idx + 1}`}
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            {addr.isDefault && (
+                              <StatusBadge label={t('customerDefaultBadge')} tone="info" />
+                            )}
+                            {addrLine && <CopyButton value={addrLine} label={t('fieldAddress')} />}
+                          </div>
+                        </div>
+                        {(addr.recipientName || addr.phone) && (
+                          <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
+                            {addr.recipientName && <span>{addr.recipientName}</span>}
+                            {addr.recipientName && addr.phone && <span aria-hidden="true">·</span>}
+                            {addr.phone && (
+                              <CopyableText
+                                value={addr.phone}
+                                label={t('fieldPhone')}
+                                textClassName="text-[11px]"
+                              />
+                            )}
+                          </div>
+                        )}
+                        <p className="mt-1 text-slate-700 dark:text-slate-200">
+                          {addrLine || '—'}
                         </p>
                       </div>
-                      <span className="font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
-                        {formatVnd(ord.total, locale)}
-                      </span>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="rounded-lg border border-[var(--tm-hairline)] p-3 text-xs text-slate-500 dark:text-slate-400">
+                  {detailCustomer.address || t('emptyDesc')}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <h4 className="mb-2 flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300">
+                <CreditCard className="h-3.5 w-3.5" />
+                <span>
+                  {t('customerSectionBankAccounts')} ({detailCustomer.bankAccounts?.length ?? 0})
+                </span>
+              </h4>
+              {detailCustomer.bankAccounts && detailCustomer.bankAccounts.length > 0 ? (
+                <div className="space-y-2">
+                  {detailCustomer.bankAccounts.map((bank, idx) => (
+                    <div
+                      key={idx}
+                      className="rounded-lg border border-slate-200/80 p-3 text-xs dark:border-white/10"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium text-slate-900 dark:text-slate-100">
+                          {bank.bankName}
+                          {bank.branch ? ` · ${bank.branch}` : ''}
+                        </span>
+                        {bank.isDefault && (
+                          <StatusBadge label={t('customerDefaultBadge')} tone="info" />
+                        )}
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-slate-700 dark:text-slate-200">
+                        <CopyableText
+                          value={bank.accountNumber}
+                          label={t('customerSectionBankAccounts')}
+                        />
+                        {bank.accountHolder && (
+                          <span className="font-sans text-[11px] text-slate-500 dark:text-slate-400">
+                            · {bank.accountHolder}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>
+              ) : (
+                <p className="rounded-lg border border-[var(--tm-hairline)] p-3 text-xs text-slate-500 dark:text-slate-400">
+                  {t('emptyDesc')}
+                </p>
               )}
             </div>
           </div>
         )}
+
+        {detailCustomer && detailTab === 'orders' && (
+          <div>
+            {matchedOrders.length === 0 ? (
+              <p className="rounded-lg border border-slate-200/80 p-4 text-center text-xs text-slate-500 dark:border-white/10 dark:text-slate-400">
+                {t('customerNoOrders')}
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-200/70 rounded-lg border border-slate-200/80 dark:divide-white/[0.06] dark:border-white/10">
+                {matchedOrders.map((ord) => (
+                  <button
+                    key={ord.id}
+                    type="button"
+                    onClick={() => setInspectedOrder(ord)}
+                    className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left text-xs transition-colors hover:bg-slate-50 dark:hover:bg-white/[0.03]"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1">
+                        <span className="font-mono font-medium text-indigo-600 dark:text-indigo-400">
+                          {ord.orderCode}
+                        </span>
+                        <CopyButton value={ord.orderCode} label={t('colOrderCode')} />
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                        {ord.createdAt} · {ord.items.length} {t('orderItemsList').toLowerCase()}
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <p className="font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
+                        {formatVnd(ord.total, locale)}
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {ord.status}
+                      </p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </ResponsiveSlideover>
 
-      {/* Create / Edit Customer Slideover */}
-      <ResponsiveSlideover
-        open={formOpen}
-        onClose={() => setFormOpen(false)}
-        title={editing ? t('editCustomerTitle') : t('createCustomerTitle')}
-        size="sm"
-        footer={
-          <>
-            <button
-              type="button"
-              onClick={() => setFormOpen(false)}
-              className="min-h-[40px] rounded-md border border-slate-200 px-4 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
-            >
-              {t('cancel')}
-            </button>
-            <button
-              type="button"
-              disabled={!draftName.trim()}
-              onClick={() => void handleSave()}
-              className="btn-glass-primary min-h-[40px] px-4 disabled:opacity-45"
-            >
-              {t('save')}
-            </button>
-          </>
+      {/* Nested Quick-View Modal for an Order from Customer History */}
+      <ResponsiveModal
+        open={Boolean(inspectedOrder)}
+        onClose={() => setInspectedOrder(null)}
+        title={inspectedOrder ? `${t('orderDetailsTitle')} ${inspectedOrder.orderCode}` : ''}
+        description={
+          inspectedOrder
+            ? `${inspectedOrder.customerName} · ${inspectedOrder.createdAt}`
+            : undefined
         }
+        icon={ShoppingBag}
+        size="md"
       >
-        <div className="space-y-3.5">
-          <label className="block">
-            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-              {t('fieldCustomerName')}
-            </span>
-            <AppInput
-              type="text"
-              value={draftName}
-              onChange={(e) => setDraftName(e.target.value)}
-              className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-            />
-          </label>
-          <div className="grid grid-cols-2 gap-3">
-            <label className="block">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('fieldPhone')}
-              </span>
-              <AppInput
-                type="text"
-                value={draftPhone}
-                onChange={(e) => setDraftPhone(e.target.value)}
-                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-              />
-            </label>
-            <label className="block">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('colSegment')}
-              </span>
-              <AppSelect
-                value={draftSegment}
-                onChange={(e) => setDraftSegment(e.target.value as CustomerItem['segment'])}
-                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-              >
-                <option value="retail">{t('segmentRetail')}</option>
-                <option value="vip">{t('segmentVip')}</option>
-                <option value="wholesale">{t('segmentWholesale')}</option>
-              </AppSelect>
-            </label>
-          </div>
-          <label className="block">
-            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-              {t('fieldEmail')}
-            </span>
-            <AppInput
-              type="email"
-              value={draftEmail}
-              onChange={(e) => setDraftEmail(e.target.value)}
-              className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-            />
-          </label>
-          <label className="block">
-            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-              {t('fieldAddress')}
-            </span>
-            <AppInput
-              type="text"
-              value={draftAddress}
-              onChange={(e) => setDraftAddress(e.target.value)}
-              className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-            />
-          </label>
-          <div className="grid grid-cols-2 gap-3">
-            <label className="block">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('fieldSegmentCode')}
-              </span>
-              <AppSelect
-                value={draftSegmentCode}
-                onChange={(e) => setDraftSegmentCode(e.target.value)}
-                className="mt-1.5"
-              >
-                <option value="">{t('fieldSegmentCodeNone')}</option>
-                {customerSegments.map((s) => (
-                  <option key={s.id} value={s.code}>
-                    {s.code} · {s.title} (-{s.defaultDiscountPercent}%)
-                  </option>
+        {inspectedOrder && (
+          <div className="space-y-3.5 text-xs">
+            <div className="grid grid-cols-3 gap-2">
+              <div className="rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 p-2.5">
+                <p className="text-[11px] text-slate-500">{t('colStatus')}</p>
+                <p className="mt-0.5 font-medium text-slate-900 dark:text-white">
+                  {inspectedOrder.status}
+                </p>
+              </div>
+              <div className="rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 p-2.5">
+                <p className="text-[11px] text-slate-500">{t('colPayment')}</p>
+                <p className="mt-0.5 font-medium text-slate-900 dark:text-white">
+                  {inspectedOrder.paymentStatus}
+                </p>
+              </div>
+              <div className="rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 p-2.5">
+                <p className="text-[11px] text-slate-500">{t('colTotal')}</p>
+                <p className="mt-0.5 font-mono font-medium tabular-nums text-slate-900 dark:text-white">
+                  {formatVnd(inspectedOrder.total, locale)}
+                </p>
+              </div>
+            </div>
+
+            {inspectedOrder.items.length > 0 && (
+              <div className="divide-y divide-[var(--tm-hairline)] rounded-md border border-[var(--tm-hairline)]">
+                {inspectedOrder.items.map((line, i) => (
+                  <div
+                    key={`${line.sku}-${i}`}
+                    className="flex items-center justify-between gap-2 px-3 py-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-slate-900 dark:text-slate-100">
+                        {line.productName}
+                      </p>
+                      <p className="font-mono text-[11px] text-slate-500">
+                        {line.quantity} × {formatVnd(line.unitPrice, locale)}
+                      </p>
+                    </div>
+                    <span className="shrink-0 font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                      {formatVnd(line.lineTotal, locale)}
+                    </span>
+                  </div>
                 ))}
-              </AppSelect>
-            </label>
-            <label className="block">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('fieldLoyaltyPoints')}
-              </span>
-              <AppInput
-                type="number"
-                min={0}
-                value={draftLoyaltyPoints}
-                onChange={(e) => setDraftLoyaltyPoints(Math.max(0, Number(e.target.value) || 0))}
-                className="mt-1.5 font-mono tabular-nums"
-              />
-            </label>
+              </div>
+            )}
+
+            <div className="space-y-1 rounded-md border border-[var(--tm-hairline)] p-3">
+              <div className="flex justify-between text-slate-500">
+                <span>{t('orderSubtotal')}</span>
+                <span className="font-mono tabular-nums">
+                  {formatVnd(inspectedOrder.subtotal, locale)}
+                </span>
+              </div>
+              {inspectedOrder.discount > 0 && (
+                <div className="flex justify-between text-emerald-600 dark:text-emerald-400">
+                  <span>{t('fieldDiscount')}</span>
+                  <span className="font-mono tabular-nums">
+                    -{formatVnd(inspectedOrder.discount, locale)}
+                  </span>
+                </div>
+              )}
+              <div className="flex justify-between border-t border-[var(--tm-hairline)] pt-1.5 font-medium text-slate-900 dark:text-white">
+                <span>{t('colTotal')}</span>
+                <span className="font-mono tabular-nums">
+                  {formatVnd(inspectedOrder.total, locale)}
+                </span>
+              </div>
+            </div>
           </div>
-          <label className="block">
-            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-              {t('fieldHubUserId')}
-            </span>
-            <AppInput
-              type="text"
-              maxLength={120}
-              value={draftHubUserId}
-              onChange={(e) => setDraftHubUserId(e.target.value)}
-              className="mt-1.5 font-mono"
-            />
-          </label>
-          <label className="block">
-            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-              {t('fieldOrderNote')}
-            </span>
-            <AppTextarea
-              rows={3}
-              value={draftNote}
-              onChange={(e) => setDraftNote(e.target.value)}
-              className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white p-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-            />
-          </label>
-        </div>
-      </ResponsiveSlideover>
+        )}
+      </ResponsiveModal>
 
       {/* Create / Edit Customer Segment Slideover */}
       <ResponsiveSlideover

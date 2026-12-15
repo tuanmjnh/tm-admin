@@ -11,9 +11,22 @@ export interface OrderItemDoc {
 }
 
 export type OrderType = 'retail' | 'wholesale' | 'project_tender';
+export type OrderDeliveryMode = 'delivery' | 'at_counter';
+export type OrderPaymentMethod = 'cash' | 'bank_transfer' | 'card' | 'cod';
+
+export interface OrderShippingAddressDoc {
+  recipientName?: string;
+  phone?: string;
+  street?: string;
+  ward?: string;
+  district?: string;
+  city?: string;
+  country?: string;
+}
 
 export interface OrderDoc {
   orderCode: string;
+  customerId?: string;
   customerName: string;
   customerPhone: string;
   customerEmail: string;
@@ -25,6 +38,13 @@ export interface OrderDoc {
   dueDate?: string;
   vatRate?: number;
   linkedPurchaseOrderIds?: string[];
+  warehouseId?: string;
+  warehouseName?: string;
+  deliveryMode?: OrderDeliveryMode;
+  shippingFee?: number;
+  shippingAddress?: OrderShippingAddressDoc;
+  paymentMethod?: OrderPaymentMethod;
+  bankInfo?: string;
   items: OrderItemDoc[];
   subtotal: number;
   discount: number;
@@ -50,9 +70,23 @@ const orderItemSchema = new Schema<OrderItemDoc>(
   { _id: false }
 );
 
+const orderShippingAddressSchema = new Schema<OrderShippingAddressDoc>(
+  {
+    recipientName: { type: String, default: '', trim: true },
+    phone: { type: String, default: '', trim: true },
+    street: { type: String, default: '', trim: true },
+    ward: { type: String, default: '', trim: true },
+    district: { type: String, default: '', trim: true },
+    city: { type: String, default: '', trim: true },
+    country: { type: String, default: 'Vietnam', trim: true },
+  },
+  { _id: false }
+);
+
 const orderSchema = new Schema<OrderDoc>(
   {
     orderCode: { type: String, required: true, unique: true, trim: true, uppercase: true },
+    customerId: { type: String, default: '', trim: true, index: true },
     customerName: { type: String, required: true, trim: true },
     customerPhone: { type: String, default: '', trim: true },
     customerEmail: { type: String, default: '', trim: true },
@@ -69,6 +103,21 @@ const orderSchema = new Schema<OrderDoc>(
     dueDate: { type: String, default: '', trim: true },
     vatRate: { type: Number, min: 0, max: 100, default: 0 },
     linkedPurchaseOrderIds: { type: [String], default: [] },
+    warehouseId: { type: String, default: '', trim: true },
+    warehouseName: { type: String, default: '', trim: true },
+    deliveryMode: {
+      type: String,
+      enum: ['delivery', 'at_counter'],
+      default: 'delivery',
+    },
+    shippingFee: { type: Number, min: 0, default: 0 },
+    shippingAddress: { type: orderShippingAddressSchema, default: undefined },
+    paymentMethod: {
+      type: String,
+      enum: ['cash', 'bank_transfer', 'card', 'cod'],
+      default: 'cash',
+    },
+    bankInfo: { type: String, default: '', trim: true },
     items: { type: [orderItemSchema], default: [] },
     subtotal: { type: Number, required: true, min: 0, default: 0 },
     discount: { type: Number, min: 0, default: 0 },

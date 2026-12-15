@@ -3,11 +3,25 @@
 import React, { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowLeft, ArrowRight, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { useI18n } from './I18nProvider';
 import { useTheme } from './ThemeProvider';
+
+export interface SlideoverTab {
+  id: string;
+  label: string;
+  icon?: React.ComponentType<{ className?: string }>;
+  badge?: number | string;
+}
+
+export interface SlideoverRecordNav {
+  currentIndex: number;
+  total: number;
+  onPrev: () => void;
+  onNext: () => void;
+}
 
 interface ResponsiveSlideoverProps {
   open: boolean;
@@ -15,7 +29,11 @@ interface ResponsiveSlideoverProps {
   title: string;
   description?: string;
   icon?: React.ComponentType<{ className?: string }>;
-  size?: 'sm' | 'md' | 'lg';
+  size?: 'sm' | 'md' | 'lg' | 'xl';
+  tabs?: SlideoverTab[];
+  activeTab?: string;
+  onTabChange?: (tabId: string) => void;
+  navigation?: SlideoverRecordNav;
   footer?: React.ReactNode;
   headerRight?: React.ReactNode;
   mobileBackButton?: boolean;
@@ -27,6 +45,7 @@ const WIDTH_MAP = {
   sm: 'sm:max-w-md',
   md: 'sm:max-w-xl',
   lg: 'sm:max-w-2xl',
+  xl: 'sm:max-w-3xl',
 };
 
 export function ResponsiveSlideover({
@@ -36,6 +55,10 @@ export function ResponsiveSlideover({
   description,
   icon: Icon,
   size = 'md',
+  tabs,
+  activeTab,
+  onTabChange,
+  navigation,
   footer,
   headerRight,
   mobileBackButton = true,
@@ -46,14 +69,36 @@ export function ResponsiveSlideover({
   const { appearance } = useTheme();
   const isRightHand = appearance.mobileHandMode === 'right';
 
+  const hasPrev = Boolean(navigation && navigation.currentIndex > 0);
+  const hasNext = Boolean(navigation && navigation.currentIndex >= 0 && navigation.currentIndex < navigation.total - 1);
+
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !disableBackdropClose) onClose();
+      if (e.key === 'Escape' && !disableBackdropClose) {
+        onClose();
+        return;
+      }
+      if (!navigation) return;
+      const target = e.target as HTMLElement | null;
+      const isEditingField =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+      if (isEditingField) return;
+      if (e.altKey && e.key === 'ArrowLeft' && hasPrev) {
+        e.preventDefault();
+        navigation.onPrev();
+      } else if (e.altKey && e.key === 'ArrowRight' && hasNext) {
+        e.preventDefault();
+        navigation.onNext();
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose, disableBackdropClose]);
+  }, [open, onClose, disableBackdropClose, navigation, hasPrev, hasNext]);
 
   if (typeof document === 'undefined') return null;
 
@@ -112,6 +157,37 @@ export function ResponsiveSlideover({
               </div>
 
               <div className="flex shrink-0 items-center gap-1.5">
+                {navigation && navigation.total > 1 && navigation.currentIndex >= 0 && (
+                  <div className="flex items-center gap-1 rounded-md border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-subtle)]/70 p-0.5">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      disabled={!hasPrev}
+                      onClick={navigation.onPrev}
+                      title={`${t('slideoverPrevRecord')} (Alt+←)`}
+                      aria-label={t('slideoverPrevRecord')}
+                      className="h-6 w-6"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                    </Button>
+                    <span className="px-1 font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                      {navigation.currentIndex + 1}/{navigation.total}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      disabled={!hasNext}
+                      onClick={navigation.onNext}
+                      title={`${t('slideoverNextRecord')} (Alt+→)`}
+                      aria-label={t('slideoverNextRecord')}
+                      className="h-6 w-6"
+                    >
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                )}
                 {headerRight}
                 <Button
                   variant="ghost"
@@ -125,6 +201,49 @@ export function ResponsiveSlideover({
                 </Button>
               </div>
             </header>
+
+            {tabs && tabs.length > 0 && onTabChange && (
+              <div
+                role="tablist"
+                aria-label={title}
+                className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 px-4 py-1.5 sm:px-6"
+              >
+                {tabs.map((tab) => {
+                  const TabIcon = tab.icon;
+                  const isActive = tab.id === activeTab;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      onClick={() => onTabChange(tab.id)}
+                      className={cn(
+                        'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs font-normal whitespace-nowrap transition-colors',
+                        isActive
+                          ? 'bg-[var(--tm-surface-solid)] text-indigo-600 shadow-xs ring-1 ring-[var(--tm-hairline-strong)] dark:text-indigo-300'
+                          : 'text-slate-600 hover:bg-slate-200/60 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.06] dark:hover:text-slate-100'
+                      )}
+                    >
+                      {TabIcon && <TabIcon className="h-3.5 w-3.5 shrink-0 opacity-80" />}
+                      <span>{tab.label}</span>
+                      {tab.badge !== undefined && tab.badge !== '' && (
+                        <span
+                          className={cn(
+                            'font-mono text-[10px] tabular-nums',
+                            isActive
+                              ? 'text-indigo-500 dark:text-indigo-300'
+                              : 'text-slate-400 dark:text-slate-500'
+                          )}
+                        >
+                          ({tab.badge})
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
               {children}

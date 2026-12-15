@@ -53,6 +53,7 @@ interface BentoCardProps {
   spanSm?: number;
   title?: string;
   subtitle?: string;
+  icon?: React.ComponentType<{ className?: string }>;
   action?: React.ReactNode;
   /** Opaque surface for dense data grids/tables */
   solid?: boolean;
@@ -70,6 +71,7 @@ export function BentoCard({
   spanSm = 6,
   title,
   subtitle,
+  icon: Icon,
   action,
   solid = false,
   blur = false,
@@ -92,9 +94,16 @@ export function BentoCard({
     >
       {hasHeader && (
         <CardHeader>
-          <div className="min-w-0">
-            {title && <CardTitle>{title}</CardTitle>}
-            {subtitle && <CardDescription>{subtitle}</CardDescription>}
+          <div className="flex min-w-0 items-start gap-2.5">
+            {Icon && (
+              <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] text-indigo-600 dark:text-indigo-400">
+                <Icon className="h-3.5 w-3.5" />
+              </span>
+            )}
+            <div className="min-w-0">
+              {title && <CardTitle>{title}</CardTitle>}
+              {subtitle && <CardDescription>{subtitle}</CardDescription>}
+            </div>
           </div>
           {action && <CardAction>{action}</CardAction>}
         </CardHeader>

@@ -4080,6 +4080,286 @@ test('Phase 2 Project/Tender Orders, Procurement Linkage & Unified Fulfillment P
   assert.equal(fulfRes.body.totals.completedStopCount, 1);
 });
 
+// ---------------------------------------------------------------------------
+// 28. Legacy Product/Variant Sync & @tuanmjnh/tm-data-contracts/catalog Parity
+// ---------------------------------------------------------------------------
+test('Legacy nuxt4-cms product/variant normalization, runtime hydration & senTuanMigration contract parity', async () => {
+  const harness = createTsHarness({
+    'server-only': {},
+  });
+  const { compat, productModel, hydrator, migration } = harness.withStubs((load) => ({
+    compat: load('server/products/legacyProductCompat.ts'),
+    productModel: load('server/models/Product.ts'),
+    hydrator: load('server/products/legacyMediaFallback.ts'),
+    migration: load('server/db/senTuanMigration.ts'),
+  }));
+
+  // 1. Direct serializeProduct handles legacy nuxt4-cms shapes without dropping variants or clobbering basePrice with salePrice=0
+  const legacyRawDoc = {
+    _id: { toString: () => '6a1bf6a1ef95336e55e7e48d' },
+    sku: 'DEM-VIKO',
+    title: { vi: 'Đệm bông ép VIKOSAN', en: 'VIKOSAN Mattress' },
+    slug: { vi: 'dem-bong-ep-vikosan' },
+    type: 'variable',
+    basePrice: 1800000,
+    salePrice: 0,
+    lastImportPrice: 1100000,
+    stock: 0,
+    minStock: 3,
+    status: 'published',
+    image: { secure_url: 'https://res.cloudinary.com/demo/image/upload/dem.jpg' },
+    options: [
+      {
+        title: { vi: 'Kích thước', en: 'Size' },
+        code: 'size',
+        values: [
+          { label: '1m6 x 2m', value: '1m6' },
+          { label: '1m8 x 2m', value: '1m8' },
+        ],
+      },
+    ],
+    variants: [
+      {
+        _id: 'var-1',
+        sku: 'DEM-VIKO-1M6',
+        basePrice: 1800000,
+        salePrice: 0, // Must NOT clobber basePrice!
+        stock: 6,
+        attributes: [{ key: 'size', value: '1m6 x 2m' }, { k: 'color', v: 'Trắng' }],
+        image: { url: 'https://res.cloudinary.com/demo/image/upload/dem-1m6.jpg' },
+      },
+      {
+        _id: 'var-2',
+        sku: '', // Missing SKU must NOT drop variant!
+        basePrice: 2200000,
+        salePrice: 1950000,
+        stock: 4,
+        attributes: { size: '1m8 x 2m', color: 'Xanh' },
+      },
+    ],
+    shipping: { weight: 12000, length: 200, width: 160, height: 15 },
+    seo: { title: { vi: 'Đệm VIKOSAN chính hãng' }, keywords: ['đệm bông ép', 'vikosan'] },
+  };
+
+  const serialized = productModel.serializeProduct(legacyRawDoc);
+  assert.equal(serialized.productType, 'variable');
+  assert.equal(serialized.price, 1800000);
+  assert.equal(serialized.costPrice, 1100000);
+  assert.equal(serialized.stock, 10);
+  assert.equal(serialized.status, 'active');
+  assert.equal(serialized.thumbnail, 'https://res.cloudinary.com/demo/image/upload/dem.jpg');
+  assert.equal(serialized.variants.length, 2);
+  assert.equal(serialized.variants[0].sku, 'DEM-VIKO-1M6');
+  assert.equal(serialized.variants[0].price, 1800000);
+  assert.equal(serialized.variants[0].thumbnail, 'https://res.cloudinary.com/demo/image/upload/dem-1m6.jpg');
+  assert.equal(serialized.variants[1].sku, 'DEM-VIKO-V2');
+  assert.equal(serialized.variants[1].price, 1950000);
+  assert.equal(serialized.variants[1].compareAtPrice, 2200000);
+  assert.equal(serialized.variants[1].label, '1m8 x 2m / Xanh');
+  // Options should include both explicit `size` and auto-derived `color`
+  assert.equal(serialized.options.length, 2);
+  assert.deepEqual(serialized.options[0], {
+    title: 'Kích thước',
+    code: 'size',
+    values: ['1m6 x 2m', '1m8 x 2m'],
+  });
+  assert.deepEqual(serialized.options[1], {
+    title: 'color',
+    code: 'color',
+    values: ['Trắng', 'Xanh'],
+  });
+  assert.deepEqual(serialized.shipping, { weight: 12000, length: 200, width: 160, height: 15 });
+
+  // Validate against canonical @tuanmjnh/tm-data-contracts/catalog ProductDocSchema
+  const parsedContract = ProductDocSchema.parse({
+    _id: serialized.id,
+    sku: serialized.sku,
+    barcode: serialized.barcode,
+    uom: serialized.uom,
+    productType: serialized.productType,
+    name: serialized.name,
+    slug: serialized.slug,
+    description: serialized.description,
+    categoryId: serialized.categoryId,
+    categoryName: serialized.categoryName,
+    price: serialized.price,
+    compareAtPrice: serialized.compareAtPrice,
+    costPrice: serialized.costPrice,
+    stock: serialized.stock,
+    lowStockThreshold: serialized.lowStockThreshold,
+    thumbnail: serialized.thumbnail,
+    gallery: serialized.gallery,
+    tags: serialized.tags,
+    attributes: serialized.attributes,
+    options: serialized.options,
+    variants: serialized.variants,
+    seo: serialized.seo,
+    status: serialized.status,
+    editorPreference: serialized.editorPreference,
+  });
+  assert.equal(parsedContract.variants.length, 2);
+  assert.equal(parsedContract.options.length, 2);
+
+  // 2. Runtime hydrateLegacyProducts + runSenTuanMigration with in-memory Mongo stub
+  const legacyItemsStore = [
+    {
+      _id: 'item-1',
+      sku: 'SKU-STUB-01',
+      title: { vi: 'Chiếu mây điều hòa' },
+      slug: { vi: 'chieu-may-dieu-hoa' },
+      type: 'variable',
+      basePrice: 320000,
+      salePrice: 0,
+      thumbnail: { secure_url: 'https://res.cloudinary.com/demo/image/upload/chieu.jpg' },
+      gallery: [{ secure_url: 'https://res.cloudinary.com/demo/image/upload/chieu-2.jpg' }],
+      options: [{ code: 'color', values: [{ label: 'Vàng', value: 'vang' }] }],
+      variants: [
+        {
+          _id: 'v-vang',
+          sku: 'SKU-STUB-01-VANG',
+          basePrice: 350000,
+          salePrice: 0,
+          stock: 0, // Must resolve from inventories collection!
+          attributes: [{ k: 'color', v: 'Vàng' }, { k: 'size', v: '1m8' }],
+        },
+      ],
+      shipping: { weight: 1500, length: 60, width: 40, height: 10 },
+      seo: { title: { vi: 'Chiếu mây cao cấp' }, keywords: ['chiếu mây'] },
+      isDeleted: false,
+    },
+    {
+      _id: 'item-2',
+      sku: 'SKU-NEW-02',
+      title: { vi: 'Vỏ gối cotton' },
+      slug: { vi: 'vo-goi-cotton' },
+      type: 'variable',
+      basePrice: 90000,
+      salePrice: 75000,
+      variants: [
+        { sku: 'SKU-NEW-02-TRANG', basePrice: 90000, salePrice: 75000, stock: 12, attributes: [{ k: 'color', v: 'Trắng' }] },
+      ],
+      isDeleted: false,
+    },
+  ];
+  const productsStore = [
+    {
+      _id: 'item-1',
+      sku: 'SKU-STUB-01',
+      productType: 'simple',
+      name: { vi: 'Chiếu mây điều hòa' },
+      slug: { vi: 'chieu-may-dieu-hoa' },
+      price: 320000,
+      compareAtPrice: 0,
+      costPrice: 0,
+      stock: 0,
+      thumbnail: '',
+      gallery: [],
+      options: [],
+      variants: [],
+      attributes: [],
+      tags: [],
+      seo: { metaTitle: {}, metaDescription: {}, keywords: [] },
+      status: 'out_of_stock',
+    },
+  ];
+  const optionsStore = [
+    { _id: 'opt-color', title: 'Màu sắc', code: 'color', values: [{ label: 'Vàng', value: 'vang' }], isDeleted: false },
+    { _id: 'opt-size', title: 'Kích thước', code: 'size', values: [{ label: '1m8', value: '1m8' }], isDeleted: false },
+  ];
+  const inventoriesStore = [
+    { itemId: 'item-1', variantId: 'v-vang', warehouseId: 'wh-1', quantityOnHand: 9 },
+  ];
+
+  const makeCursor = (arr) => ({
+    project: () => makeCursor(arr),
+    limit: () => makeCursor(arr),
+    toArray: async () => arr.map((x) => ({ ...x })),
+  });
+  const colMap = {
+    items: {
+      countDocuments: async () => legacyItemsStore.length,
+      find: () => makeCursor(legacyItemsStore),
+    },
+    products: {
+      countDocuments: async () => productsStore.length,
+      find: () => makeCursor(productsStore),
+      insertOne: async (doc) => {
+        productsStore.push(doc);
+        return { insertedId: doc._id };
+      },
+      updateOne: async (filter, update) => {
+        const target = productsStore.find((p) => String(p._id) === String(filter._id));
+        if (target && update.$set) Object.assign(target, update.$set);
+        return { modifiedCount: target ? 1 : 0 };
+      },
+    },
+    options: {
+      find: () => makeCursor(optionsStore),
+    },
+    inventories: {
+      countDocuments: async () => inventoriesStore.length,
+      find: () => makeCursor(inventoriesStore),
+    },
+    categories: { find: () => makeCursor([]) },
+    accounts: { countDocuments: async () => 1 },
+    stock_movements: { countDocuments: async () => 0 },
+    warehouses: { countDocuments: async () => 1 },
+  };
+  const fakeConn = {
+    collection: (name) => colMap[name] ?? { find: () => makeCursor([]), countDocuments: async () => 0 },
+    db: {
+      listCollections: () => ({
+        toArray: async () => Object.keys(colMap).map((name) => ({ name })),
+      }),
+      collection: (name) => colMap[name] ?? { find: () => makeCursor([]), countDocuments: async () => 0 },
+    },
+  };
+
+  // Runtime hydration test (before migration runs!)
+  const hydrated = await hydrator.hydrateLegacyProducts(fakeConn, [{ ...productsStore[0] }]);
+  const hydratedSerialized = productModel.serializeProduct(hydrated[0]);
+  assert.equal(hydratedSerialized.productType, 'variable');
+  assert.equal(hydratedSerialized.thumbnail, 'https://res.cloudinary.com/demo/image/upload/chieu.jpg');
+  assert.equal(hydratedSerialized.variants.length, 1);
+  assert.equal(hydratedSerialized.variants[0].price, 350000);
+  assert.equal(hydratedSerialized.variants[0].stock, 9);
+  assert.equal(hydratedSerialized.stock, 9);
+  assert.equal(hydratedSerialized.status, 'active');
+  assert.equal(hydratedSerialized.options.length, 2);
+  assert.equal(hydratedSerialized.options[0].title, 'Màu sắc');
+  assert.equal(hydratedSerialized.options[1].title, 'Kích thước');
+
+  // Migration dry_run + apply test
+  const dryReport = await migration.runSenTuanMigration(fakeConn, {
+    mode: 'dry_run',
+    domains: ['products'],
+  });
+  assert.equal(dryReport.domains[0].missingToInsert, 1);
+  assert.equal(dryReport.domains[0].existingToEnrich, 1);
+
+  const applyReport = await migration.runSenTuanMigration(fakeConn, {
+    mode: 'apply',
+    domains: ['products'],
+  });
+  assert.equal(applyReport.domains[0].inserted, 1);
+  assert.equal(applyReport.domains[0].enriched, 1);
+  assert.equal(productsStore.length, 2);
+
+  // Verify both enriched & inserted docs strictly pass @tuanmjnh/tm-data-contracts ProductDocSchema
+  for (const prodDoc of productsStore) {
+    const check = compat.parseCanonicalProductContract(prodDoc);
+    assert.equal(check.ok, true, `Expected canonical product contract match: ${JSON.stringify(check.issues)}`);
+    assert.equal(prodDoc.productType, 'variable');
+    assert.ok(prodDoc.variants.length > 0);
+    assert.ok(prodDoc.options.length > 0);
+  }
+  assert.equal(productsStore[0].stock, 9);
+  assert.equal(productsStore[0].status, 'active');
+  assert.equal(productsStore[1].price, 75000);
+  assert.equal(productsStore[1].compareAtPrice, 90000);
+});
+
+
 
 
 

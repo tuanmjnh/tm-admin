@@ -101,6 +101,11 @@ export async function PATCH(
     if (parsed.data.quote !== undefined) updateDoc.quote = parsed.data.quote;
     if (parsed.data.linkUrl !== undefined) updateDoc.linkUrl = parsed.data.linkUrl;
     if (parsed.data.tags !== undefined) updateDoc.tags = parsed.data.tags;
+    if (parsed.data.seoTitle !== undefined) updateDoc.seoTitle = parsed.data.seoTitle;
+    if (parsed.data.seoDescription !== undefined) {
+      updateDoc.seoDescription = parsed.data.seoDescription;
+    }
+    if (parsed.data.seoKeywords !== undefined) updateDoc.seoKeywords = parsed.data.seoKeywords;
 
     const updated = await Post.findByIdAndUpdate(
       id,
@@ -146,6 +151,9 @@ export async function PATCH(
             : null,
           linkUrl: doc.linkUrl ?? '',
           tags: Array.isArray(doc.tags) ? doc.tags : [],
+          seoTitle: mapToRecord(doc.seoTitle),
+          seoDescription: mapToRecord(doc.seoDescription),
+          seoKeywords: Array.isArray(doc.seoKeywords) ? doc.seoKeywords : [],
           views: typeof doc.views === 'number' && Number.isFinite(doc.views) ? doc.views : 0,
           author: doc.author ?? 'Minh Tuấn',
           updatedAt: formatDate(doc.updatedAt),

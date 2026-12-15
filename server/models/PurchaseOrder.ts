@@ -9,6 +9,8 @@ export interface PurchaseOrderLine {
   productName: string;
   quantity: number;
   receivedQuantity: number;
+  rejectedQuantity?: number;
+  rejectNote?: string;
   unitCost: number;
   lineTotal: number;
 }
@@ -44,6 +46,8 @@ const poLineSchema = new Schema<PurchaseOrderLine>(
     productName: { type: String, required: true },
     quantity: { type: Number, required: true, min: 1 },
     receivedQuantity: { type: Number, default: 0, min: 0 },
+    rejectedQuantity: { type: Number, default: 0, min: 0 },
+    rejectNote: { type: String, default: '', trim: true },
     unitCost: { type: Number, required: true, min: 0 },
     lineTotal: { type: Number, required: true, min: 0 },
   },

@@ -22,6 +22,7 @@ import {
 import { InHouseDispatchPanel } from './InHouseDispatchPanel';
 import { cn } from '@/lib/utils';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
+import { CopyableText } from '@/components/tm-ui/CopyButton';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
@@ -470,11 +471,19 @@ export function ShippingView({ orders, staff = [], showToast }: ShippingViewProp
       label: t('shippingColCode'),
       render: (item) => (
         <div className="min-w-0">
-          <div className="font-mono text-xs font-medium text-slate-900 dark:text-slate-100">
-            {item.code}
-          </div>
-          <div className="truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
-            {item.trackingNumber || '—'}
+          <CopyableText
+            value={item.code}
+            label={t('shippingColCode')}
+            revealOnHover
+            textClassName="text-xs font-medium text-slate-900 dark:text-slate-100"
+          />
+          <div className="mt-0.5">
+            <CopyableText
+              value={item.trackingNumber}
+              label={t('shippingFieldTracking')}
+              revealOnHover
+              textClassName="text-[11px] text-slate-500 dark:text-slate-400"
+            />
           </div>
         </div>
       ),
@@ -483,9 +492,12 @@ export function ShippingView({ orders, staff = [], showToast }: ShippingViewProp
       key: 'orderCode',
       label: t('shippingColOrder'),
       render: (item) => (
-        <span className="font-mono text-xs text-indigo-600 dark:text-indigo-400">
-          {item.orderCode}
-        </span>
+        <CopyableText
+          value={item.orderCode}
+          label={t('shippingColOrder')}
+          revealOnHover
+          textClassName="text-xs text-indigo-600 dark:text-indigo-400"
+        />
       ),
     },
     {
@@ -1209,9 +1221,11 @@ export function ShippingView({ orders, staff = [], showToast }: ShippingViewProp
               </div>
               <div>
                 <div className="text-[11px] text-slate-500">{t('shippingFieldTracking')}</div>
-                <div className="font-mono text-slate-900 dark:text-slate-100">
-                  {detailShipment.trackingNumber || '—'}
-                </div>
+                <CopyableText
+                  value={detailShipment.trackingNumber}
+                  label={t('shippingFieldTracking')}
+                  textClassName="text-slate-900 dark:text-slate-100"
+                />
               </div>
               <div>
                 <div className="text-[11px] text-slate-500">{t('shippingFieldCod')}</div>

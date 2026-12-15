@@ -7,6 +7,7 @@ import { AuthProvider } from '@/components/tm-ui/AuthProvider';
 import { BrandProvider } from '@/components/tm-ui/BrandProvider';
 import { OfflineIndicator } from '@/components/tm-ui/PWAInstallButton';
 import { PwaServiceWorkerRegister } from '@/components/tm-ui/PwaServiceWorkerRegister';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { Toaster } from 'sonner';
 import { getTenantBranding } from '@/lib/tenantBranding.server';
 
@@ -93,7 +94,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <ThemeProvider>
             <I18nProvider>
               <AuthProvider>
-                <MobileBarProvider>{children}</MobileBarProvider>
+                <TooltipProvider delayDuration={250}>
+                  <MobileBarProvider>{children}</MobileBarProvider>
+                </TooltipProvider>
                 <Toaster position="bottom-right" richColors closeButton />
                 <OfflineIndicator />
                 <PwaServiceWorkerRegister />

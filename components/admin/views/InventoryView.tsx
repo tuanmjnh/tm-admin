@@ -16,11 +16,11 @@ import {
   RefreshCw,
   Star,
   Trash2,
+  Users,
   Warehouse,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { downloadCsv, downloadJson } from '@/lib/csvExport';
-import { resolveLocalized } from '@/lib/i18n/messages';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { GridList } from '@/components/tm-ui/GridList';
@@ -38,6 +38,7 @@ import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types'
 import { useServerPaginatedResource } from '../useServerPaginatedResource';
 import type {
   ProductItem,
+  StaffItem,
   StockMovementItem,
   WarehouseItem,
   WarehouseProductBalanceItem,
@@ -46,7 +47,7 @@ import type {
 import { Button } from '@/components/ui/button';
 import { AppSelect } from '@/components/ui/select';
 import { AppInput } from '@/components/ui/input';
-import { AppTextarea } from '@/components/ui/textarea';
+import { StockVoucherWorkspace } from './inventory/StockVoucherWorkspace';
 
 interface InventoryViewProps {
   warehouses: WarehouseItem[];
@@ -76,7 +77,7 @@ export function InventoryView({
   showToast,
   onRecordAudit,
 }: InventoryViewProps) {
-  const { locale, t, defaultContentLocale } = useI18n();
+  const { locale, t } = useI18n();
   const [activeSubTab, setActiveSubTab] = useState<'ledger' | 'balances' | 'warehouses'>('ledger');
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | StockMovementItem['type']>('all');
@@ -125,17 +126,16 @@ export function InventoryView({
     };
   }, [activeSubTab, dbConnected]);
 
-  // New Stock Movement Slideover
-  const [movementOpen, setMovementOpen] = useState(false);
-  const [mvType, setMvType] = useState<StockMovementItem['type']>('import');
-  const [mvProductId, setMvProductId] = useState<string>(products[0]?.id ?? '');
-  const [mvWarehouseId, setMvWarehouseId] = useState<string>(warehouses[0]?.id ?? '');
-  const [mvToWarehouseId, setMvToWarehouseId] = useState<string>(warehouses[1]?.id ?? '');
-  const [mvQuantity, setMvQuantity] = useState<number>(5);
-  const [mvDirection, setMvDirection] = useState<'in' | 'out'>('in');
-  const [mvRef, setMvRef] = useState('');
-  const [mvNote, setMvNote] = useState('');
-  const [mvError, setMvError] = useState<string | null>(null);
+  // Full-page Multi-Line Stock Voucher Workspace
+  const [voucherPrefill, setVoucherPrefill] = useState<{
+    type?: StockMovementItem['type'];
+    productId?: string;
+    warehouseId?: string;
+  } | null>(null);
+
+  // Staff directory for Warehouse Staff Assignment
+  const [staffDirectory, setStaffDirectory] = useState<StaffItem[]>([]);
+  const [staffLoaded, setStaffLoaded] = useState(false);
 
   // Warehouse Create/Edit Slideover
   const [whOpen, setWhOpen] = useState(false);
@@ -146,9 +146,33 @@ export function InventoryView({
   const [whManager, setWhManager] = useState('');
   const [whPhone, setWhPhone] = useState('');
   const [whAddress, setWhAddress] = useState('');
+  const [whStaffIds, setWhStaffIds] = useState<string[]>([]);
   const [whActive, setWhActive] = useState(true);
   const [whDefault, setWhDefault] = useState(false);
   const [deleteWhTarget, setDeleteWhTarget] = useState<WarehouseItem | null>(null);
+
+  useEffect(() => {
+    if (!dbConnected || staffLoaded || (activeSubTab !== 'warehouses' && !whOpen)) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await apiFetch('/api/staff?limit=100', { cache: 'no-store' });
+        if (!cancelled && res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data?.items)) {
+            setStaffDirectory(data.items as StaffItem[]);
+          }
+        }
+      } catch {
+        // Optional staff directory load
+      } finally {
+        if (!cancelled) setStaffLoaded(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [dbConnected, staffLoaded, activeSubTab, whOpen]);
 
   const typeMeta: Record<StockMovementItem['type'], { text: string; color: string }> = {
     import: { text: t('invTypeImport'), color: 'text-emerald-600 dark:text-emerald-400' },
@@ -214,192 +238,53 @@ export function InventoryView({
     });
   }, [dbConnected, paginatedMovements.items, movements, search, typeFilter]);
 
-  const selectedProduct = useMemo(
-    () => products.find((p) => p.id === mvProductId) ?? products[0],
-    [products, mvProductId]
-  );
-
   const openNewMovement = (prefill?: {
     type?: StockMovementItem['type'];
     productId?: string;
     warehouseId?: string;
   }) => {
-    setMvType(prefill?.type ?? 'import');
-    setMvProductId(prefill?.productId ?? products[0]?.id ?? '');
-    const defaultFrom =
-      prefill?.warehouseId ?? warehouses.find((w) => w.isDefault)?.id ?? warehouses[0]?.id ?? '';
-    setMvWarehouseId(defaultFrom);
-    const secondWh =
-      warehouses.find((w) => w.id !== defaultFrom) ?? warehouses[1] ?? warehouses[0];
-    setMvToWarehouseId(secondWh?.id ?? '');
-    setMvQuantity(5);
-    setMvDirection('in');
-    setMvRef('');
-    setMvNote('');
-    setMvError(null);
-    setMovementOpen(true);
+    setVoucherPrefill(prefill ?? {});
   };
 
-  const handleSaveMovement = async () => {
-    const product = products.find((p) => p.id === mvProductId);
-    const sourceWh = warehouses.find((w) => w.id === mvWarehouseId);
-    const destWh = warehouses.find((w) => w.id === mvToWarehouseId);
-    if (!product || !sourceWh || mvQuantity <= 0) return;
-
-    if (mvType === 'transfer' && (!destWh || destWh.id === sourceWh.id)) {
-      setMvError(t('invErrorSameWarehouse'));
-      return;
+  const handleVoucherSaved = (result: {
+    voucherCode: string;
+    type: StockMovementItem['type'];
+    items: StockMovementItem[];
+    productUpdates: Array<{ productId: string; stock: number }>;
+  }) => {
+    if (result.items.length > 0) {
+      setMovements((prev) => [...result.items, ...prev]);
     }
-
-    const delta =
-      mvType === 'import'
-        ? mvQuantity
-        : mvType === 'export'
-          ? -mvQuantity
-          : mvType === 'adjust'
-            ? mvDirection === 'out'
-              ? -mvQuantity
-              : mvQuantity
-            : mvQuantity;
-
-    const stockChange = mvType === 'transfer' ? 0 : delta;
-    if (product.stock + stockChange < 0) {
-      setMvError(t('invErrorNegativeStock'));
-      return;
-    }
-
-    setMvError(null);
-    const productName = resolveLocalized(product.name, locale, defaultContentLocale);
-    const nextBalance = product.stock + stockChange;
-    const prefix =
-      mvType === 'import'
-        ? 'NK'
-        : mvType === 'export'
-          ? 'XK'
-          : mvType === 'transfer'
-            ? 'CK'
-            : 'KK';
-
-    if (dbConnected) {
-      try {
-        const res = await apiFetch('/api/inventory/movements', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            type: mvType,
-            productId: product.id,
-            productSku: product.sku,
-            productName,
-            warehouseId: sourceWh.id,
-            warehouseName: sourceWh.name,
-            toWarehouseId: mvType === 'transfer' ? destWh?.id ?? '' : '',
-            toWarehouseName: mvType === 'transfer' ? destWh?.name ?? '' : '',
-            quantity: mvQuantity,
-            direction: mvDirection,
-            referenceCode: mvRef.trim(),
-            note: mvNote.trim(),
-            actor: 'Minh Tuấn',
-          }),
-        });
-        if (res.status === 409) {
-          setMvError(t('invErrorNegativeStock'));
-          return;
-        }
-        if (res.ok) {
-          const data = await res.json();
-          const createdEntries: StockMovementItem[] = Array.isArray(data?.pairedItems)
-            ? data.pairedItems
-            : data?.item
-              ? [data.item]
-              : [];
-          if (createdEntries.length > 0) {
-            setMovements((prev) => [...createdEntries, ...prev]);
-            if (stockChange !== 0) {
-              setProducts((prev) =>
-                prev.map((p) =>
-                  p.id === product.id
-                    ? {
-                        ...p,
-                        stock: nextBalance,
-                        status:
-                          nextBalance === 0
-                            ? 'out_of_stock'
-                            : p.status === 'out_of_stock'
-                              ? 'active'
-                              : p.status,
-                      }
-                    : p
-                )
-              );
-            }
-            onRecordAudit?.(
-              typeMeta[mvType].text,
-              `${productName} (${delta > 0 && mvType !== 'transfer' ? `+${delta}` : delta}) · ${sourceWh.name}`,
-              createdEntries[0].movementCode,
-              mvType === 'adjust' ? 'warning' : 'info'
-            );
-            showToast(t('toastSavedMovement'));
-            setMovementOpen(false);
-            if (activeSubTab === 'balances') {
-              void fetchBalances();
-            }
-            return;
-          }
-        }
-      } catch {
-        // Fall through to local update
-      }
-    }
-
-    const now = new Date();
-    const pad = (n: number) => String(n).padStart(2, '0');
-    const code = `${prefix}-2611-${String(Date.now()).slice(-4)}`;
-    const localItem: StockMovementItem = {
-      id: `mov-${Date.now()}`,
-      movementCode: code,
-      type: mvType,
-      productId: product.id,
-      productSku: product.sku,
-      productName,
-      warehouseId: sourceWh.id,
-      warehouseName: sourceWh.name,
-      toWarehouseId: mvType === 'transfer' ? destWh?.id ?? '' : '',
-      toWarehouseName: mvType === 'transfer' ? destWh?.name ?? '' : '',
-      quantityDelta: delta,
-      balanceAfter: nextBalance,
-      referenceCode: mvRef.trim(),
-      note: mvNote.trim(),
-      actor: 'Minh Tuấn',
-      createdAt: `${pad(now.getDate())}/${pad(now.getMonth() + 1)}/${now.getFullYear()} · ${pad(now.getHours())}:${pad(now.getMinutes())}`,
-    };
-
-    setMovements((prev) => [localItem, ...prev]);
-    if (stockChange !== 0) {
+    if (result.productUpdates.length > 0) {
+      const nextById = new Map(result.productUpdates.map((u) => [u.productId, u.stock]));
       setProducts((prev) =>
-        prev.map((p) =>
-          p.id === product.id
-            ? {
-                ...p,
-                stock: nextBalance,
-                status:
-                  nextBalance === 0
-                    ? 'out_of_stock'
-                    : p.status === 'out_of_stock'
-                      ? 'active'
-                      : p.status,
-              }
-            : p
-        )
+        prev.map((p) => {
+          const nextStock = nextById.get(p.id);
+          if (nextStock === undefined) return p;
+          return {
+            ...p,
+            stock: nextStock,
+            status:
+              nextStock === 0
+                ? 'out_of_stock'
+                : p.status === 'out_of_stock'
+                  ? 'active'
+                  : p.status,
+          };
+        })
       );
     }
     onRecordAudit?.(
-      typeMeta[mvType].text,
-      `${productName} (${delta > 0 && mvType !== 'transfer' ? `+${delta}` : delta}) · ${sourceWh.name}`,
-      code,
-      mvType === 'adjust' ? 'warning' : 'info'
+      typeMeta[result.type].text,
+      `${result.voucherCode} · ${result.items.length} ${t('recordsCount')}`,
+      result.voucherCode,
+      result.type === 'adjust' ? 'warning' : 'info'
     );
     showToast(t('toastSavedMovement'));
-    setMovementOpen(false);
+    setVoucherPrefill(null);
+    if (activeSubTab === 'balances') {
+      void fetchBalances();
+    }
   };
 
   const openCreateWh = () => {
@@ -410,6 +295,7 @@ export function InventoryView({
     setWhManager('');
     setWhPhone('');
     setWhAddress('');
+    setWhStaffIds([]);
     setWhActive(true);
     setWhDefault(false);
     setWhOpen(true);
@@ -423,6 +309,7 @@ export function InventoryView({
     setWhManager(wh.manager);
     setWhPhone(wh.phone);
     setWhAddress(wh.address);
+    setWhStaffIds(wh.staffIds ?? []);
     setWhActive(wh.active);
     setWhDefault(wh.isDefault);
     setWhOpen(true);
@@ -433,6 +320,14 @@ export function InventoryView({
     const name = whName.trim();
     if (!code || !name) return;
 
+    const staffNameMap = new Map(staffDirectory.map((s) => [s.id, s.fullName]));
+    const prevNameMap = new Map(
+      (editingWh?.staffIds ?? []).map((id, i) => [id, editingWh?.staffNames?.[i] ?? id])
+    );
+    const resolvedStaffNames = whStaffIds.map(
+      (id) => staffNameMap.get(id) ?? prevNameMap.get(id) ?? id
+    );
+
     const payload = {
       code,
       name,
@@ -440,6 +335,8 @@ export function InventoryView({
       manager: whManager.trim(),
       phone: whPhone.trim(),
       address: whAddress.trim(),
+      staffIds: whStaffIds,
+      staffNames: resolvedStaffNames,
       active: whActive,
       isDefault: whDefault,
     };
@@ -794,6 +691,22 @@ export function InventoryView({
 
   const activeTypeLabel =
     typeFilter === 'all' ? t('invTypeAll') : typeMeta[typeFilter].text;
+
+  if (voucherPrefill) {
+    return (
+      <StockVoucherWorkspace
+        products={products}
+        warehouses={warehouses}
+        dbConnected={dbConnected}
+        initialType={voucherPrefill.type}
+        initialProductId={voucherPrefill.productId}
+        initialWarehouseId={voucherPrefill.warehouseId}
+        onBack={() => setVoucherPrefill(null)}
+        onSaved={handleVoucherSaved}
+        showToast={showToast}
+      />
+    );
+  }
 
   return (
     <Page
@@ -1177,6 +1090,17 @@ export function InventoryView({
                       <span className="text-slate-400">{t('invFieldWhPhone')}</span>
                       <span className="font-mono tabular-nums">{wh.phone || '—'}</span>
                     </p>
+                    <p className="flex items-center justify-between gap-2">
+                      <span className="text-slate-400">{t('invFieldWhStaff')}</span>
+                      <span className="inline-flex items-center gap-1 truncate font-medium text-slate-700 dark:text-slate-200">
+                        <Users className="h-3 w-3 shrink-0 text-slate-400" />
+                        {(wh.staffNames?.length ?? 0) > 0
+                          ? wh.staffNames!.length <= 2
+                            ? wh.staffNames!.join(', ')
+                            : `${wh.staffNames!.slice(0, 2).join(', ')} +${wh.staffNames!.length - 2}`
+                          : '—'}
+                      </span>
+                    </p>
                     <p className="pt-1 text-slate-500 dark:text-slate-400">{wh.address || '—'}</p>
                   </div>
 
@@ -1295,197 +1219,6 @@ export function InventoryView({
         )}
       </ResponsiveSlideover>
 
-      {/* CREATE STOCK MOVEMENT SLIDEOVER */}
-      <ResponsiveSlideover
-        open={movementOpen}
-        onClose={() => setMovementOpen(false)}
-        title={t('invMovementSlideoverTitle')}
-        description={t('invMovementSlideoverDesc')}
-        size="md"
-        footer={
-          <>
-            <button
-              type="button"
-              onClick={() => setMovementOpen(false)}
-              className="min-h-[40px] rounded-md border border-slate-200 px-4 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
-            >
-              {t('cancel')}
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleSaveMovement()}
-              className="btn-glass-primary min-h-[40px] px-4"
-            >
-              {t('confirm')}
-            </button>
-          </>
-        }
-      >
-        <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {(['import', 'export', 'transfer', 'adjust'] as const).map((tp) => (
-              <button
-                key={tp}
-                type="button"
-                onClick={() => {
-                  setMvType(tp);
-                  setMvError(null);
-                }}
-                className={cn(
-                  'min-h-[38px] rounded-lg border px-2.5 text-xs font-medium transition-colors',
-                  mvType === tp
-                    ? 'border-indigo-500 bg-indigo-600 text-white'
-                    : 'border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] text-slate-700 hover:bg-[var(--tm-surface-subtle)] dark:bg-white/[0.03] dark:text-slate-300 dark:hover:bg-white/[0.07]'
-                )}
-              >
-                {typeMeta[tp].text}
-              </button>
-            ))}
-          </div>
-
-          <label className="block">
-            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-              {t('invFieldProduct')}
-            </span>
-            <AppSelect
-              value={mvProductId}
-              onChange={(e) => {
-                setMvProductId(e.target.value);
-                setMvError(null);
-              }}
-              className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-            >
-              {products.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.sku} · {resolveLocalized(p.name, locale, defaultContentLocale)} (Tồn: {p.stock})
-                </option>
-              ))}
-            </AppSelect>
-          </label>
-
-          {selectedProduct && (
-            <div className="flex items-center justify-between rounded-md border border-slate-200/80 bg-slate-50/70 px-3 py-2 text-xs dark:border-white/10 dark:bg-white/[0.025]">
-              <span className="text-slate-500 dark:text-slate-400">
-                {resolveLocalized(selectedProduct.name, locale, defaultContentLocale)}
-              </span>
-              <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
-                {selectedProduct.stock}
-              </span>
-            </div>
-          )}
-
-          <label className="block">
-            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-              {t('invFieldWarehouse')}
-            </span>
-            <AppSelect
-              value={mvWarehouseId}
-              onChange={(e) => {
-                setMvWarehouseId(e.target.value);
-                setMvError(null);
-              }}
-              className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-            >
-              {warehouses.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.code} · {w.name}
-                </option>
-              ))}
-            </AppSelect>
-          </label>
-
-          {mvType === 'transfer' && (
-            <label className="block">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('invFieldToWarehouse')}
-              </span>
-              <AppSelect
-                value={mvToWarehouseId}
-                onChange={(e) => {
-                  setMvToWarehouseId(e.target.value);
-                  setMvError(null);
-                }}
-                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-              >
-                {warehouses.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.code} · {w.name}
-                  </option>
-                ))}
-              </AppSelect>
-            </label>
-          )}
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <label className="block">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('invFieldQuantity')}
-              </span>
-              <AppInput
-                type="number"
-                min={1}
-                value={mvQuantity}
-                onChange={(e) => {
-                  setMvQuantity(Math.max(1, Number(e.target.value) || 1));
-                  setMvError(null);
-                }}
-                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-sm tabular-nums text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-              />
-            </label>
-
-            {mvType === 'adjust' ? (
-              <label className="block">
-                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  {t('invFieldAdjustDirection')}
-                </span>
-                <AppSelect
-                  value={mvDirection}
-                  onChange={(e) => {
-                    setMvDirection(e.target.value as 'in' | 'out');
-                    setMvError(null);
-                  }}
-                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-                >
-                  <option value="in">{t('invDirIncrease')}</option>
-                  <option value="out">{t('invDirDecrease')}</option>
-                </AppSelect>
-              </label>
-            ) : (
-              <label className="block">
-                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  {t('invFieldRef')}
-                </span>
-                <AppInput
-                  type="text"
-                  value={mvRef}
-                  onChange={(e) => setMvRef(e.target.value)}
-                  placeholder="PN-2611-001"
-                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-                />
-              </label>
-            )}
-          </div>
-
-          <label className="block">
-            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-              {t('invFieldNote')}
-            </span>
-            <AppTextarea
-              rows={3}
-              value={mvNote}
-              onChange={(e) => setMvNote(e.target.value)}
-              className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white p-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-            />
-          </label>
-
-          {mvError && (
-            <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-600 dark:text-rose-400">
-              {mvError}
-            </p>
-          )}
-        </div>
-      </ResponsiveSlideover>
-
       {/* CREATE / EDIT WAREHOUSE SLIDEOVER */}
       <ResponsiveSlideover
         open={whOpen}
@@ -1590,6 +1323,58 @@ export function InventoryView({
               className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
             />
           </label>
+
+          <div className="space-y-2 border-t border-slate-200/70 pt-3 dark:border-white/[0.06]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {t('invFieldWhStaff')}
+              </span>
+              <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                {whStaffIds.length} {t('invFieldWhStaffSelected')}
+              </span>
+            </div>
+            {staffDirectory.length === 0 ? (
+              <p className="rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] px-3 py-2 text-[11px] text-slate-500 dark:text-slate-400">
+                {t('invFieldWhStaffEmpty')}
+              </p>
+            ) : (
+              <div className="max-h-44 space-y-1 overflow-y-auto rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] p-2">
+                {staffDirectory.map((st) => {
+                  const checked = whStaffIds.includes(st.id);
+                  return (
+                    <label
+                      key={st.id}
+                      className="flex cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs transition-colors hover:bg-slate-200/60 dark:hover:bg-white/[0.06]"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate font-medium text-slate-800 dark:text-slate-200">
+                          {st.fullName}
+                        </div>
+                        <div className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                          {st.position}
+                          {st.department ? ` · ${st.department}` : ''}
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            setWhStaffIds((prev) =>
+                              prev.includes(st.id) ? prev : [...prev, st.id]
+                            );
+                          } else {
+                            setWhStaffIds((prev) => prev.filter((id) => id !== st.id));
+                          }
+                        }}
+                        className="h-4 w-4 shrink-0 rounded accent-indigo-600"
+                      />
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          </div>
 
           <div className="space-y-2 border-t border-slate-200/70 pt-3 dark:border-white/[0.06]">
             <label className="flex items-center justify-between gap-3 text-xs text-slate-700 dark:text-slate-300">

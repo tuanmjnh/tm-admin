@@ -280,16 +280,14 @@ export function ModuleRegistryPanel({
         </div>
 
         <div className="flex flex-col gap-2.5 border-t border-[var(--tm-hairline)] pt-3.5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="relative flex-1 sm:max-w-xs">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-            <AppInput
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={t('modRegSearchPlaceholder')}
-              className="h-8 pl-8 text-xs"
-              maxLength={80}
-            />
-          </div>
+          <AppInput
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder={t('modRegSearchPlaceholder')}
+            startAdornment={<Search className="h-3.5 w-3.5" />}
+            wrapperClassName="flex-1 sm:max-w-xs"
+            className="h-8 w-full text-xs"
+          />
 
           <div className="flex items-center gap-2">
             <AppSelect

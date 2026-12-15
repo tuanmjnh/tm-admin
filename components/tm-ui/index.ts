@@ -1,17 +1,37 @@
 export { AppBackdrop } from './AppBackdrop';
 export { AppLoadingScreen } from './AppLoadingScreen';
 export { BentoCard, BentoGrid } from './BentoGrid';
+export {
+  CopyableText,
+  CopyButton,
+  type CopyableTextProps,
+  type CopyButtonProps,
+} from './CopyButton';
 export { DropdownMenu } from './DropdownMenu';
 export { EmptyState, type EmptyStateProps } from './EmptyState';
 export { FilterPopover, type FilterPopoverProps } from './FilterPopover';
+export { FloatingBulkBar, type FloatingBulkBarProps } from './FloatingBulkBar';
+export {
+  FormField,
+  FormSection,
+  FormWorkspace,
+  type FormFieldProps,
+  type FormSectionProps,
+  type FormWorkspaceProps,
+} from './FormWorkspace';
 export { GridList } from './GridList';
 export { ImageLightbox, type ImageLightboxProps } from './ImageLightbox';
 export { KanbanBoard, type KanbanColumnDef, type KanbanColumnTone } from './KanbanBoard';
 export { ListFooter, type ListFooterProps } from './ListFooter';
-export { Page } from './Page';
+export { MediaGalleryField, type MediaGalleryFieldProps } from './MediaGalleryField';
+export { HeaderActions, Page, type PageActiveFilter } from './Page';
 export { ProviderBadge, type ProviderBadgeProps } from './ProviderBadge';
 export { BottomActionSheet, ConfirmModal, ResponsiveModal } from './ResponsiveModal';
-export { ResponsiveSlideover } from './ResponsiveSlideover';
+export {
+  ResponsiveSlideover,
+  type SlideoverRecordNav,
+  type SlideoverTab,
+} from './ResponsiveSlideover';
 export { RichTextEditor } from './RichTextEditor';
 export { RowActions, type RowActionsProps } from './RowActions';
 export { SavedViewsBar, type SavedViewPreset, type SavedViewSnapshot } from './SavedViewsBar';

@@ -471,3 +471,252 @@ export async function createStockMovement(
     throw err;
   }
 }
+
+export interface CreateStockMovementBatchLineInput {
+  productId: string;
+  productSku?: string;
+  productName: string;
+  quantity: number;
+  note?: string;
+}
+
+export interface CreateStockMovementBatchInput {
+  type: 'import' | 'export' | 'transfer' | 'adjust';
+  direction?: 'in' | 'out';
+  warehouseId: string;
+  warehouseName: string;
+  toWarehouseId?: string;
+  toWarehouseName?: string;
+  referenceCode?: string;
+  note?: string;
+  actor?: string;
+  items: CreateStockMovementBatchLineInput[];
+  user: ServiceActor;
+  requestId: string;
+}
+
+export async function createStockMovementBatch(
+  conn: Connection,
+  data: CreateStockMovementBatchInput
+) {
+  if (data.type === 'transfer' && (!data.toWarehouseId || data.toWarehouseId === data.warehouseId)) {
+    throw new ServiceError(400, 'Destination warehouse must differ from source', {
+      code: 'INVALID_TRANSFER_WAREHOUSE',
+    });
+  }
+
+  const Product = getProductModel(conn);
+  const StockMovement = getStockMovementModel(conn);
+  const actorLabel = data.actor?.trim() || resolveActorLabel(data.user);
+  const voucherCode = buildMovementCode(data.type);
+  const refCode = data.referenceCode?.trim() || voucherCode;
+
+  const appliedChanges: Array<{ productId: string; delta: number }> = [];
+  const productUpdates: Array<{ productId: string; stock: number }> = [];
+  const docsToInsert: Array<Record<string, unknown>> = [];
+  const realtimePayloadQueue: Array<{
+    productId: string;
+    sku: string;
+    productName: string;
+    quantityDelta: number;
+    balanceAfter: number;
+    depleted: boolean;
+  }> = [];
+
+  try {
+    for (let i = 0; i < data.items.length; i++) {
+      const line = data.items[i];
+      const quantityDelta =
+        data.type === 'import'
+          ? line.quantity
+          : data.type === 'export'
+            ? -line.quantity
+            : data.type === 'adjust'
+              ? data.direction === 'out'
+                ? -line.quantity
+                : line.quantity
+              : line.quantity;
+
+      const stockChange = data.type === 'transfer' ? 0 : quantityDelta;
+      let balanceAfter = Math.max(0, quantityDelta);
+
+      if (Types.ObjectId.isValid(line.productId)) {
+        if (stockChange === 0) {
+          const existingProduct = await Product.findById(line.productId).lean();
+          if (existingProduct) {
+            balanceAfter = Math.max(0, existingProduct.stock ?? 0);
+          }
+        } else {
+          const filter: Record<string, unknown> = { _id: line.productId };
+          if (stockChange < 0) {
+            filter.stock = { $gte: Math.abs(stockChange) };
+          }
+          const updatedProduct = await Product.findOneAndUpdate(
+            filter,
+            { $inc: { stock: stockChange } },
+            { new: true }
+          );
+          if (!updatedProduct) {
+            const exists = await Product.exists({ _id: line.productId });
+            if (exists) {
+              throw new ServiceError(
+                409,
+                `Không đủ tồn kho cho ${line.productSku || line.productName}`,
+                { code: 'INSUFFICIENT_STOCK' }
+              );
+            }
+          } else {
+            appliedChanges.push({ productId: line.productId, delta: stockChange });
+            balanceAfter = Math.max(0, updatedProduct.stock ?? 0);
+            productUpdates.push({ productId: line.productId, stock: balanceAfter });
+            if (balanceAfter === 0 && updatedProduct.status === 'active') {
+              updatedProduct.status = 'out_of_stock';
+              await updatedProduct.save();
+            } else if (balanceAfter > 0 && updatedProduct.status === 'out_of_stock') {
+              updatedProduct.status = 'active';
+              await updatedProduct.save();
+            }
+            realtimePayloadQueue.push({
+              productId: line.productId,
+              sku: line.productSku || updatedProduct.sku || '',
+              productName: line.productName,
+              quantityDelta,
+              balanceAfter,
+              depleted: balanceAfter === 0 && stockChange < 0,
+            });
+          }
+        }
+      }
+
+      const lineSuffix = data.items.length > 1 ? `-${i + 1}` : '';
+      const combinedNote = [line.note?.trim(), data.note?.trim()].filter(Boolean).join(' · ');
+
+      if (data.type === 'transfer') {
+        docsToInsert.push(
+          {
+            movementCode: `${voucherCode}${lineSuffix}-OUT`,
+            type: 'transfer',
+            productId: line.productId,
+            productSku: line.productSku ?? '',
+            productName: line.productName,
+            warehouseId: data.warehouseId,
+            warehouseName: data.warehouseName,
+            toWarehouseId: data.toWarehouseId ?? '',
+            toWarehouseName: data.toWarehouseName ?? '',
+            quantityDelta: -line.quantity,
+            balanceAfter,
+            referenceCode: refCode,
+            note:
+              combinedNote ||
+              `Xuất điều chuyển sang ${data.toWarehouseName || data.toWarehouseId}`,
+            actor: actorLabel,
+          },
+          {
+            movementCode: `${voucherCode}${lineSuffix}-IN`,
+            type: 'transfer',
+            productId: line.productId,
+            productSku: line.productSku ?? '',
+            productName: line.productName,
+            warehouseId: data.toWarehouseId ?? '',
+            warehouseName: data.toWarehouseName || data.toWarehouseId || '',
+            toWarehouseId: data.warehouseId,
+            toWarehouseName: data.warehouseName,
+            quantityDelta: line.quantity,
+            balanceAfter,
+            referenceCode: refCode,
+            note: combinedNote || `Nhận điều chuyển từ ${data.warehouseName}`,
+            actor: actorLabel,
+          }
+        );
+      } else {
+        docsToInsert.push({
+          movementCode: `${voucherCode}${lineSuffix}`,
+          type: data.type,
+          productId: line.productId,
+          productSku: line.productSku ?? '',
+          productName: line.productName,
+          warehouseId: data.warehouseId,
+          warehouseName: data.warehouseName,
+          toWarehouseId: '',
+          toWarehouseName: '',
+          quantityDelta,
+          balanceAfter,
+          referenceCode: refCode,
+          note: combinedNote,
+          actor: actorLabel,
+        });
+      }
+    }
+
+    const inserted = await StockMovement.insertMany(docsToInsert);
+
+    const totalUnits = data.items.reduce((sum, l) => sum + l.quantity, 0);
+    await recordAuditLog(conn, {
+      user: toAuditActor(data.user),
+      module: 'products',
+      action: data.type === 'transfer' ? 'Điều chuyển kho (nhiều dòng)' : 'Phiếu kho (nhiều dòng)',
+      summary: `${voucherCode} · ${data.type} · ${data.items.length} SKU (${totalUnits} SP) · ${data.warehouseName}${data.toWarehouseName ? ` → ${data.toWarehouseName}` : ''}`,
+      targetCode: voucherCode,
+      severity: data.type === 'adjust' ? 'warning' : 'info',
+      requestId: data.requestId,
+    });
+
+    for (const evt of realtimePayloadQueue) {
+      emitRealtimeEvent({
+        type: 'stock.updated',
+        payload: {
+          productId: evt.productId,
+          sku: evt.sku,
+          productName: evt.productName,
+          quantityDelta: evt.quantityDelta,
+          balanceAfter: evt.balanceAfter,
+          outOfStock: evt.depleted,
+          movementType: data.type,
+          referenceCode: refCode,
+        },
+      });
+      if (evt.depleted) {
+        emitRealtimeEvent({
+          type: 'stock.out_of_stock',
+          payload: {
+            productId: evt.productId,
+            sku: evt.sku,
+            productName: evt.productName,
+            balanceAfter: 0,
+            referenceCode: refCode,
+          },
+        });
+        await pushAdminNotification(conn, {
+          title: `Hết hàng tồn kho: ${evt.productName}`,
+          message: `SKU ${evt.sku || evt.productId} đã về 0 sau phiếu ${voucherCode}.`,
+          category: 'inventory',
+          severity: 'warning',
+          actor: actorLabel,
+        });
+      }
+    }
+
+    return {
+      voucherCode,
+      items: inserted.map((doc) =>
+        serializeStockMovement(
+          doc as unknown as StockMovementDoc & { _id: { toString: () => string } }
+        )
+      ),
+      productUpdates,
+    };
+  } catch (err) {
+    for (const applied of appliedChanges) {
+      const restored = await Product.findByIdAndUpdate(
+        applied.productId,
+        { $inc: { stock: -applied.delta } },
+        { new: true }
+      ).catch(() => null);
+      if (restored && restored.stock > 0 && restored.status === 'out_of_stock') {
+        restored.status = 'active';
+        await restored.save().catch(() => {});
+      }
+    }
+    throw err;
+  }
+}

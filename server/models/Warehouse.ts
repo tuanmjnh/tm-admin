@@ -10,6 +10,8 @@ export interface WarehouseDoc {
   address: string;
   manager: string;
   phone: string;
+  staffIds?: string[];
+  staffNames?: string[];
   active: boolean;
   isDefault: boolean;
   createdAt: Date;
@@ -28,6 +30,8 @@ const warehouseSchema = new Schema<WarehouseDoc>(
     address: { type: String, default: '', trim: true },
     manager: { type: String, default: '', trim: true },
     phone: { type: String, default: '', trim: true },
+    staffIds: { type: [String], default: [] },
+    staffNames: { type: [String], default: [] },
     active: { type: Boolean, default: true, index: true },
     isDefault: { type: Boolean, default: false },
   },
@@ -69,6 +73,12 @@ export function serializeWarehouse(
       : typeof raw.status === 'string'
         ? raw.status.toLowerCase() === 'active'
         : true;
+  const staffIds = Array.isArray(raw.staffIds)
+    ? raw.staffIds.map((v) => String(v).trim()).filter(Boolean)
+    : [];
+  const staffNames = Array.isArray(raw.staffNames)
+    ? raw.staffNames.map((v) => String(v).trim()).filter(Boolean)
+    : [];
 
   return {
     id: doc._id.toString(),
@@ -78,6 +88,8 @@ export function serializeWarehouse(
     address: String(raw.address ?? ''),
     manager: String(raw.manager ?? ''),
     phone: String(raw.phone ?? ''),
+    staffIds,
+    staffNames,
     active,
     isDefault: Boolean(raw.isDefault ?? code === 'WH001'),
   };

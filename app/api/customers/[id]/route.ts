@@ -2,69 +2,80 @@ import { NextRequest, NextResponse } from 'next/server';
 import { Types } from 'mongoose';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { getCustomerModel, type CustomerDoc } from '@/server/models/Customer';
+import { getOrderModel, type OrderDoc } from '@/server/models/Order';
 import { requireWorkspacePermission } from '@/server/auth/guard';
 import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
+import {
+  derivePrimaryAddressText,
+  serializeCustomer,
+} from '@/server/services/customerSerialization';
+import { serializeOrder } from '@/server/services/orderService';
 import { updateCustomerSchema } from '@/server/validation/schemas';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-function formatDate(d: Date | string | undefined): string {
-  const date = d ? new Date(d) : new Date();
-  const dd = String(date.getDate()).padStart(2, '0');
-  const mm = String(date.getMonth() + 1).padStart(2, '0');
-  const yyyy = date.getFullYear();
-  return `${dd}/${mm}/${yyyy}`;
-}
+export async function GET(
+  req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  const requestId = getRequestId(req);
+  const headers = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
+  const auth = await requireWorkspacePermission(req, 'customers', 'view', requestId);
+  if (!auth.ok) return auth.response;
 
-function serializeCustomer(doc: CustomerDoc & { _id: { toString: () => string } }) {
-  const raw = doc as unknown as Record<string, unknown>;
-  const addresses = Array.isArray(raw.addresses)
-    ? (raw.addresses as Array<Record<string, unknown>>)
-    : [];
-  const primaryAddr = addresses.find((a) => a && a.isDefault === true) ?? addresses[0];
-  const metrics =
-    raw.metrics && typeof raw.metrics === 'object'
-      ? (raw.metrics as Record<string, unknown>)
-      : {};
-  const customerCode = String(
-    raw.customerCode ?? raw.code ?? doc._id.toString().slice(-6).toUpperCase()
-  );
-  const name =
-    (typeof raw.name === 'string' && raw.name.trim()) ||
-    (typeof primaryAddr?.recipientName === 'string' && primaryAddr.recipientName.trim()) ||
-    (typeof primaryAddr?.fullName === 'string' && primaryAddr.fullName.trim()) ||
-    customerCode;
+  const { id } = await context.params;
+  if (!Types.ObjectId.isValid(id)) {
+    return NextResponse.json({ error: 'Invalid customer ID' }, { status: 400, headers });
+  }
 
-  return {
-    id: doc._id.toString(),
-    customerCode,
-    name,
-    phone: String(raw.phone ?? primaryAddr?.phone ?? ''),
-    email: String(raw.email ?? ''),
-    segment: doc.segment ?? 'retail',
-    segmentCode: typeof raw.segmentCode === 'string' ? raw.segmentCode.trim().toUpperCase() : '',
-    hubUserId: typeof raw.hubUserId === 'string' ? raw.hubUserId.trim() : '',
-    loyaltyPoints: Math.max(0, Number(raw.loyaltyPoints ?? metrics.loyaltyPoints ?? 0) || 0),
-    address:
-      (typeof raw.address === 'string' && raw.address.trim()) ||
-      (primaryAddr
-        ? [primaryAddr.street, primaryAddr.ward, primaryAddr.district, primaryAddr.city ?? primaryAddr.province]
-            .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
-            .join(', ')
-        : ''),
-    totalOrders: Number(raw.totalOrders ?? metrics.totalOrders ?? 0) || 0,
-    totalSpent: Number(raw.totalSpent ?? metrics.totalSpent ?? 0) || 0,
-    note: String(raw.note ?? ''),
-    active:
-      typeof raw.active === 'boolean'
-        ? raw.active
-        : typeof raw.isActive === 'boolean'
-          ? raw.isActive
-          : true,
-    createdAt: formatDate(doc.createdAt),
-  };
+  const conn = await getMongoConnection();
+  if (!conn) {
+    return NextResponse.json(
+      { connected: false, error: 'Database not configured' },
+      { status: 503, headers }
+    );
+  }
+
+  try {
+    const Customer = getCustomerModel(conn);
+    const doc = await Customer.findById(id).lean();
+    if (!doc) {
+      return NextResponse.json({ error: 'Customer not found' }, { status: 404, headers });
+    }
+
+    const serialized = serializeCustomer(
+      doc as unknown as CustomerDoc & { _id: { toString: () => string } }
+    );
+
+    const Order = getOrderModel(conn);
+    const matchConditions: Array<Record<string, unknown>> = [{ customerId: id }];
+    if (serialized.phone) matchConditions.push({ customerPhone: serialized.phone });
+    if (serialized.email) matchConditions.push({ customerEmail: serialized.email });
+
+    const orderDocs = await Order.find({ $or: matchConditions })
+      .sort({ createdAt: -1 })
+      .limit(20)
+      .lean();
+
+    return NextResponse.json(
+      {
+        connected: true,
+        item: serialized,
+        recentOrders: orderDocs.map((o) =>
+          serializeOrder(o as unknown as OrderDoc & { _id: { toString: () => string } })
+        ),
+      },
+      { headers }
+    );
+  } catch (err) {
+    logServerEvent('error', 'customers.get_one_failed', requestId, {
+      customerId: id,
+      reason: err instanceof Error ? err.message : 'unknown',
+    });
+    return NextResponse.json({ error: 'Unable to load customer' }, { status: 500, headers });
+  }
 }
 
 export async function PATCH(
@@ -72,22 +83,20 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   const requestId = getRequestId(req);
+  const headers = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
   const auth = await requireWorkspacePermission(req, 'customers', 'edit', requestId);
   if (!auth.ok) return auth.response;
 
   const { id } = await context.params;
   if (!Types.ObjectId.isValid(id)) {
-    return NextResponse.json(
-      { error: 'Invalid customer ID' },
-      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
-    );
+    return NextResponse.json({ error: 'Invalid customer ID' }, { status: 400, headers });
   }
 
   const conn = await getMongoConnection();
   if (!conn) {
     return NextResponse.json(
       { connected: false, error: 'Database not configured' },
-      { status: 503, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
+      { status: 503, headers }
     );
   }
 
@@ -95,32 +104,31 @@ export async function PATCH(
   try {
     body = await req.json();
   } catch {
-    return NextResponse.json(
-      { error: 'Invalid JSON payload' },
-      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
-    );
+    return NextResponse.json({ error: 'Invalid JSON payload' }, { status: 400, headers });
   }
 
   const parsed = updateCustomerSchema.safeParse(body);
   if (!parsed.success) {
-    return NextResponse.json(
-      { error: 'Invalid customer payload' },
-      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
-    );
+    return NextResponse.json({ error: 'Invalid customer payload' }, { status: 400, headers });
   }
 
   try {
     const Customer = getCustomerModel(conn);
+    const updatePayload: Record<string, unknown> = { ...parsed.data };
+    if (parsed.data.addresses !== undefined) {
+      updatePayload.address = derivePrimaryAddressText(
+        parsed.data.addresses,
+        parsed.data.address
+      );
+    }
+
     const updated = await Customer.findByIdAndUpdate(
       id,
-      { $set: parsed.data },
+      { $set: updatePayload },
       { new: true, runValidators: true }
     ).lean();
     if (!updated) {
-      return NextResponse.json(
-        { error: 'Customer not found' },
-        { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
-      );
+      return NextResponse.json({ error: 'Customer not found' }, { status: 404, headers });
     }
     await recordAuditLog(conn, {
       user: auth.user,
@@ -138,17 +146,14 @@ export async function PATCH(
           updated as unknown as CustomerDoc & { _id: { toString: () => string } }
         ),
       },
-      { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
+      { headers }
     );
   } catch (err) {
     logServerEvent('error', 'customers.update_failed', requestId, {
       customerId: id,
       reason: err instanceof Error ? err.message : 'unknown',
     });
-    return NextResponse.json(
-      { error: 'Unable to update customer' },
-      { status: 500, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
-    );
+    return NextResponse.json({ error: 'Unable to update customer' }, { status: 500, headers });
   }
 }
 
@@ -157,22 +162,20 @@ export async function DELETE(
   context: { params: Promise<{ id: string }> }
 ) {
   const requestId = getRequestId(req);
+  const headers = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
   const auth = await requireWorkspacePermission(req, 'customers', 'delete', requestId);
   if (!auth.ok) return auth.response;
 
   const { id } = await context.params;
   if (!Types.ObjectId.isValid(id)) {
-    return NextResponse.json(
-      { error: 'Invalid customer ID' },
-      { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
-    );
+    return NextResponse.json({ error: 'Invalid customer ID' }, { status: 400, headers });
   }
 
   const conn = await getMongoConnection();
   if (!conn) {
     return NextResponse.json(
       { connected: false, error: 'Database not configured' },
-      { status: 503, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
+      { status: 503, headers }
     );
   }
 
@@ -193,10 +196,7 @@ export async function DELETE(
           { new: true }
         ).lean();
     if (!deleted) {
-      return NextResponse.json(
-        { error: 'Customer not found' },
-        { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
-      );
+      return NextResponse.json({ error: 'Customer not found' }, { status: 404, headers });
     }
     await recordAuditLog(conn, {
       user: auth.user,
@@ -209,16 +209,13 @@ export async function DELETE(
     });
     return NextResponse.json(
       { connected: true, deleted: true, softDeleted: !permanent },
-      { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
+      { headers }
     );
   } catch (err) {
     logServerEvent('error', 'customers.delete_failed', requestId, {
       customerId: id,
       reason: err instanceof Error ? err.message : 'unknown',
     });
-    return NextResponse.json(
-      { error: 'Unable to delete customer' },
-      { status: 500, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
-    );
+    return NextResponse.json({ error: 'Unable to delete customer' }, { status: 500, headers });
   }
 }

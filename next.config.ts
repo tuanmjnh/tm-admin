@@ -18,6 +18,9 @@ const nextConfig: NextConfig = {
   typescript: {
     ignoreBuildErrors: false,
   },
+  experimental: {
+    optimizePackageImports: ["lucide-react", "@dnd-kit/core", "@dnd-kit/sortable"],
+  },
   outputFileTracingIncludes: {
     "/privacy": ["./content/legal/**/*"],
     "/privacy-policy": ["./content/legal/**/*"],

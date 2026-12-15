@@ -25,6 +25,7 @@ import { buildThermalReceipt80mmHtml, printHtmlDocument } from '@/lib/printDocum
 import { formatMoneyWithConfig, type SystemConfigData } from '@/lib/systemConfig';
 import { useLocalStorageJson } from '@/lib/useLocalStorageState';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
+import { CopyableText } from '@/components/tm-ui/CopyButton';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
 import { ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
@@ -1114,16 +1115,15 @@ export function PosView({
               }}
               className="flex flex-wrap items-center gap-2"
             >
-              <div className="relative min-w-[180px] flex-1">
-                <ScanBarcode className="pointer-events-none absolute top-1/2 left-2.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <AppInput
-                  value={scanCode}
-                  onChange={(e) => setScanCode(e.target.value)}
-                  placeholder={t('posScanPlaceholder')}
-                  className="h-10 w-full pl-8 font-mono text-xs"
-                  aria-label={t('posScanPlaceholder')}
-                />
-              </div>
+              <AppInput
+                value={scanCode}
+                onChange={(e) => setScanCode(e.target.value)}
+                placeholder={t('posScanPlaceholder')}
+                startAdornment={<ScanBarcode className="h-4 w-4" />}
+                wrapperClassName="min-w-[180px] flex-1"
+                className="h-10 w-full font-mono text-xs"
+                aria-label={t('posScanPlaceholder')}
+              />
               <button
                 type="submit"
                 disabled={!scanCode.trim()}
@@ -1331,7 +1331,9 @@ export function PosView({
               value={scanCode}
               onChange={(e) => setScanCode(e.target.value)}
               placeholder={t('posScanPlaceholder')}
-              className="h-10 flex-1 font-mono text-xs"
+              startAdornment={<ScanBarcode className="h-4 w-4" />}
+              wrapperClassName="flex-1"
+              className="h-10 w-full font-mono text-xs"
             />
             <button type="submit" className="btn-glass-primary min-h-[40px] px-4 text-xs">
               {t('posScanBtn')}
@@ -1383,9 +1385,12 @@ export function PosView({
             </div>
 
             <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300">
-              <span className="font-semibold text-slate-900 dark:text-white">
-                #{receipt.orderCode}
-              </span>
+              <CopyableText
+                value={receipt.orderCode}
+                displayValue={`#${receipt.orderCode}`}
+                label={t('colOrderCode')}
+                textClassName="font-semibold text-slate-900 dark:text-white"
+              />
               <span className="tabular-nums">{receipt.createdAt}</span>
             </div>
             <div className="space-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">

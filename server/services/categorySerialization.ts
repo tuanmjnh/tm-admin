@@ -1,5 +1,6 @@
 import 'server-only';
 import type { Connection } from 'mongoose';
+import { extractMediaUrl } from '@/lib/mediaUrlExtract';
 import { normalizeLocalizedRecord } from '@/server/db/legacyCompat';
 import type { CategoryDoc } from '@/server/models/Category';
 import { getProductModel } from '@/server/models/Product';
@@ -55,12 +56,18 @@ export function serializeCategory(doc: CategoryDocWithId): SerializedCategory {
         ? raw.updatedAt
         : null;
 
+  const thumbnail = (
+    extractMediaUrl(raw.thumbnail) ||
+    extractMediaUrl(raw.image) ||
+    extractMediaUrl(raw.cover)
+  ).slice(0, 2048);
+
   return {
     id: doc._id.toString(),
     name,
     slug,
     description: normalizeLocalizedRecord(raw.description),
-    thumbnail: typeof raw.thumbnail === 'string' ? raw.thumbnail.trim().slice(0, 2048) : '',
+    thumbnail,
     type: raw.type === 'product' ? 'product' : 'post',
     parentId: raw.parentId ? String(raw.parentId) : raw.parent ? String(raw.parent) : null,
     sortOrder: Number(raw.sortOrder ?? raw.order ?? raw.sort ?? 0) || 0,

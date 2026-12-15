@@ -4,6 +4,22 @@ import {
   normalizeRedirectFromPath,
   normalizeRedirectToPath,
 } from '@/server/models/ContentRedirect';
+import { extractLocalizedString } from '@/server/db/legacyCompat';
+import {
+  normalizeProductAttributes,
+  normalizeProductOptions,
+  normalizeProductPrices,
+  normalizeProductSeo,
+  normalizeProductShipping,
+  normalizeProductTags,
+  normalizeProductVariants,
+  resolveLegacyCostPrice,
+  resolveLegacyPricePair,
+  resolveLegacyProductStatus,
+  slugifyOptionKey,
+  type GlobalOptionLookupEntry,
+  type LegacyVariantStockLookup,
+} from '@/server/products/legacyProductCompat';
 
 export type MigrationDomainKey =
   | 'products'
@@ -178,7 +194,7 @@ export async function runSenTuanMigration(
 
   const domains: DomainAuditSummary[] = [];
 
-  // 1. Products (items -> products): insert missing non-deleted items + enrich empty media/SEO/variants
+  // 1. Products (items -> products): insert missing non-deleted items + enrich empty/incomplete media/SEO/options/variants/shipping
   if (selectedSet.has('products')) {
     const summary: DomainAuditSummary = {
       domain: 'products',
@@ -211,6 +227,7 @@ export async function runSenTuanMigration(
       const existingProds = await prodCol.find({}).toArray();
       const prodById = new Map<string, Record<string, unknown>>();
       const prodBySku = new Map<string, Record<string, unknown>>();
+      const prodBySlugVi = new Map<string, Record<string, unknown>>();
       const seenSlugs = new Set<string>();
       const seenSkus = new Set<string>();
 
@@ -223,6 +240,9 @@ export async function runSenTuanMigration(
           seenSkus.add(upper);
         }
         const sMap = toLocMap(rec.slug);
+        if (sMap.vi) {
+          prodBySlugVi.set(sMap.vi.toLowerCase(), rec);
+        }
         for (const [loc, val] of Object.entries(sMap)) {
           seenSlugs.add(`${loc}:${val}`);
         }
@@ -230,16 +250,112 @@ export async function runSenTuanMigration(
 
       const catTitleById = new Map<string, string>();
       if (hasCol('categories')) {
-        const cats = await db.collection('categories').find({}).project({ name: 1 }).toArray();
+        const cats = await db.collection('categories').find({}).project({ name: 1, title: 1 }).toArray();
         for (const c of cats) {
-          const nm = toLocMap((c as unknown as Record<string, unknown>).name);
+          const rec = c as unknown as Record<string, unknown>;
+          const nm = toLocMap(rec.name ?? rec.title);
           catTitleById.set(String(c._id), nm.vi || nm.en || 'Sản phẩm');
+        }
+      }
+
+      // Load global options lookup so legacy option IDs/codes resolve their canonical titles & values
+      const globalOptById = new Map<string, GlobalOptionLookupEntry>();
+      const globalOptByCode = new Map<string, GlobalOptionLookupEntry>();
+      if (hasCol('options')) {
+        const rawOpts = await db
+          .collection('options')
+          .find({ isDeleted: { $ne: true } })
+          .project({ title: 1, name: 1, code: 1, values: 1 })
+          .toArray();
+        for (const rawOpt of rawOpts) {
+          const o = rawOpt as unknown as Record<string, unknown>;
+          const title = extractLocalizedString(o.title ?? o.name);
+          const code = (extractLocalizedString(o.code) || slugifyOptionKey(title)).toLowerCase();
+          if (!title && !code) continue;
+          const values: string[] = Array.isArray(o.values)
+            ? o.values
+                .map((v) =>
+                  typeof v === 'string'
+                    ? v.trim()
+                    : v && typeof v === 'object'
+                      ? extractLocalizedString(
+                          (v as Record<string, unknown>).label ??
+                            (v as Record<string, unknown>).value
+                        )
+                      : ''
+                )
+                .filter(Boolean)
+            : [];
+          const entry: GlobalOptionLookupEntry = {
+            id: String(rawOpt._id),
+            code: code || slugifyOptionKey(title),
+            title: title || code,
+            values,
+          };
+          globalOptById.set(entry.id!, entry);
+          globalOptByCode.set(entry.code, entry);
+        }
+      }
+
+      // Load legacy per-item/per-variant inventory balances when present
+      let stockLookup: LegacyVariantStockLookup | undefined;
+      const invColName = hasCol('inventories')
+        ? 'inventories'
+        : hasCol('crm_inventories')
+          ? 'crm_inventories'
+          : null;
+      if (invColName) {
+        const byItemAndVariantId = new Map<string, number>();
+        const byItemAndSku = new Map<string, number>();
+        const byItemId = new Map<string, number>();
+        const invRows = await db
+          .collection(invColName)
+          .find({})
+          .project({
+            itemId: 1,
+            item: 1,
+            productId: 1,
+            variantId: 1,
+            variant: 1,
+            sku: 1,
+            variantSku: 1,
+            quantityOnHand: 1,
+            quantity: 1,
+            stock: 1,
+          })
+          .toArray();
+        for (const rawInv of invRows) {
+          const row = rawInv as unknown as Record<string, unknown>;
+          const parentRef = row.itemId ?? row.item ?? row.productId;
+          if (!parentRef) continue;
+          const itemKey = String(parentRef).trim();
+          const qty = Math.max(
+            0,
+            Math.round(Number(row.quantityOnHand ?? row.quantity ?? row.stock ?? 0) || 0)
+          );
+          if (qty <= 0) continue;
+          byItemId.set(itemKey, (byItemId.get(itemKey) ?? 0) + qty);
+          const varRef = row.variantId ?? row.variant;
+          if (varRef !== undefined && varRef !== null && String(varRef).trim()) {
+            const k = `${itemKey}::${String(varRef).trim()}`;
+            byItemAndVariantId.set(k, (byItemAndVariantId.get(k) ?? 0) + qty);
+          }
+          const skuRef = extractLocalizedString(row.variantSku ?? row.sku).toUpperCase();
+          if (skuRef) {
+            const k = `${itemKey}::${skuRef}`;
+            byItemAndSku.set(k, (byItemAndSku.get(k) ?? 0) + qty);
+          }
+        }
+        if (byItemId.size > 0 || byItemAndVariantId.size > 0 || byItemAndSku.size > 0) {
+          stockLookup = { byItemAndVariantId, byItemAndSku, byItemId };
         }
       }
 
       let mediaEnrichCandidates = 0;
       let seoEnrichCandidates = 0;
       let variantEnrichCandidates = 0;
+      let optionEnrichCandidates = 0;
+      let shippingEnrichCandidates = 0;
 
       for (const rawItem of legacyItems) {
         const it = rawItem as unknown as Record<string, unknown>;
@@ -248,98 +364,86 @@ export async function runSenTuanMigration(
           .trim()
           .toUpperCase();
 
+        const gallery = extractGalleryUrls(it);
         const thumb =
           extractImageUrl(it.thumbnail) ||
           extractImageUrl(it.image) ||
-          extractGalleryUrls(it)[0] ||
+          extractImageUrl(it.cover) ||
+          gallery[0] ||
           '';
-        const gallery = extractGalleryUrls(it);
         const barcode = readFirstStr(it, ['barcode', 'ean', 'upc']);
         const uom = readFirstStr(it, ['uom', 'unit']);
-        const costPrice = Math.max(
+        const basePrices = resolveLegacyPricePair(it, 0, 0);
+        const costPrice = resolveLegacyCostPrice(it, 0);
+        const lastImportPrice = Math.max(
           0,
-          Math.round(Number(it.costPrice ?? it.lastImportPrice ?? it.importPrice ?? 0) || 0)
+          Math.round(Number(it.lastImportPrice ?? costPrice) || 0)
         );
-        const rawSeo = (it.seo && typeof it.seo === 'object' ? it.seo : {}) as Record<
-          string,
-          unknown
-        >;
-        const seoMetaTitle = toLocMap(rawSeo.metaTitle ?? rawSeo.title);
-        const seoMetaDesc = toLocMap(rawSeo.metaDescription ?? rawSeo.description);
-        const seoKeywords = Array.isArray(rawSeo.keywords)
-          ? rawSeo.keywords.map((k) => String(k).trim()).filter(Boolean)
-          : [];
+        const legacySeo = normalizeProductSeo(it.seo);
         const hasLegacySeo =
-          Object.keys(seoMetaTitle).length > 0 ||
-          Object.keys(seoMetaDesc).length > 0 ||
-          seoKeywords.length > 0;
+          Object.keys(legacySeo.metaTitle).length > 0 ||
+          Object.keys(legacySeo.metaDescription).length > 0 ||
+          legacySeo.keywords.length > 0;
 
-        const legacyTags = Array.isArray(it.tags)
-          ? it.tags.map((t) => String(t).trim()).filter(Boolean)
-          : [];
+        const legacyTags = normalizeProductTags(it.tags);
+        const legacyAttrs = normalizeProductAttributes(it.attributes);
+        const legacyPrices = normalizeProductPrices(it.prices);
+        const legacyShipping = normalizeProductShipping(it.shipping);
 
-        const legacyAttrs = Array.isArray(it.attributes)
-          ? it.attributes
-              .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === 'object'))
-              .map((a) => ({
-                k: String(a.k ?? a.key ?? a.name ?? '').trim(),
-                v: String(a.v ?? a.value ?? '').trim(),
-                g: String(a.g ?? a.group ?? '').trim(),
-              }))
-              .filter((a) => a.k)
-          : [];
+        const legacyVariants = normalizeProductVariants(it.variants, {
+          parentId: idStr,
+          parentSku: rawSku,
+          parentPrice: basePrices.price,
+          parentCompareAtPrice: basePrices.compareAtPrice,
+          parentCostPrice: costPrice,
+          stockLookup,
+        });
 
-        const legacyVariants = Array.isArray(it.variants)
-          ? it.variants
-              .filter((v): v is Record<string, unknown> => Boolean(v && typeof v === 'object'))
-              .map((v, idx) => {
-                const vAttrs = Array.isArray(v.attributes)
-                  ? v.attributes
-                      .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === 'object'))
-                      .map((a) => ({
-                        k: String(a.k ?? a.key ?? '').trim(),
-                        v: String(a.v ?? a.value ?? '').trim(),
-                      }))
-                      .filter((a) => a.k)
-                  : [];
-                const vSku = String(v.sku || `${rawSku}-V${idx + 1}`)
-                  .trim()
-                  .toUpperCase();
-                return {
-                  sku: vSku,
-                  barcode: String(v.barcode ?? '').trim(),
-                  label:
-                    String(v.label ?? v.title ?? '').trim() ||
-                    vAttrs.map((a) => a.v).join(' / ') ||
-                    vSku,
-                  attributes: vAttrs,
-                  price: Math.max(
-                    0,
-                    Math.round(Number(v.price ?? v.salePrice ?? v.basePrice ?? 0) || 0)
-                  ),
-                  compareAtPrice: Math.max(
-                    0,
-                    Math.round(Number(v.compareAtPrice ?? v.basePrice ?? 0) || 0)
-                  ),
-                  costPrice: Math.max(
-                    0,
-                    Math.round(Number(v.costPrice ?? v.lastImportPrice ?? 0) || 0)
-                  ),
-                  stock: Math.max(0, Math.round(Number(v.stock ?? 0) || 0)),
-                  thumbnail: extractImageUrl(v.thumbnail ?? v.image),
-                };
-              })
-          : [];
+        const legacyOptions = normalizeProductOptions(it.options, legacyVariants, {
+          byId: globalOptById,
+          byCode: globalOptByCode,
+        });
 
-        const existing = prodById.get(idStr) ?? prodBySku.get(rawSku);
+        const isVariable =
+          it.productType === 'variable' ||
+          it.type === 'variable' ||
+          it.hasVariants === true ||
+          legacyVariants.length > 0 ||
+          legacyOptions.length > 0;
+
+        const positiveVarPrices = legacyVariants.map((v) => v.price).filter((p) => p > 0);
+        const effectivePrice =
+          basePrices.price > 0
+            ? basePrices.price
+            : positiveVarPrices.length > 0
+              ? Math.min(...positiveVarPrices)
+              : 0;
+        const effectiveCompareAtPrice =
+          basePrices.compareAtPrice > 0
+            ? basePrices.compareAtPrice
+            : legacyVariants.reduce((mx, v) => Math.max(mx, v.compareAtPrice), 0);
+
+        const variantStockSum = legacyVariants.reduce((sum, v) => sum + v.stock, 0);
+        const rawItemStock = Math.max(0, Math.round(Number(it.stock ?? 0) || 0));
+        const invItemStock = stockLookup?.byItemId?.get(idStr) ?? 0;
+        const effectiveStock = isVariable && legacyVariants.length > 0
+          ? variantStockSum > 0
+            ? variantStockSum
+            : rawItemStock || invItemStock
+          : rawItemStock || invItemStock;
+
+        const itemSlugMap = toLocMap(it.slug);
+        const existing =
+          prodById.get(idStr) ??
+          prodBySku.get(rawSku) ??
+          (itemSlugMap.vi ? prodBySlugVi.get(itemSlugMap.vi.toLowerCase()) : undefined);
 
         if (!existing) {
           summary.missingToInsert += 1;
           if (mode === 'apply') {
             const name = toLocMap(it.title ?? it.name);
-            const rawSlug = toLocMap(it.slug);
             const slug: Record<string, string> = {};
-            for (const [loc, val] of Object.entries(rawSlug)) {
+            for (const [loc, val] of Object.entries(itemSlugMap)) {
               let candidate = val.trim();
               if (!candidate) continue;
               if (seenSlugs.has(`${loc}:${candidate}`)) {
@@ -356,68 +460,66 @@ export async function runSenTuanMigration(
 
             const firstCatId =
               Array.isArray(it.categories) && it.categories[0] ? String(it.categories[0]) : '';
-            const sale = Number(it.salePrice || 0);
-            const base = Number(it.basePrice || it.price || 0);
-            const price = Math.max(0, Math.round(sale > 0 ? sale : base));
-            const compareAtPrice = Math.max(0, Math.round(base));
-            const stock = Math.max(0, Number(it.stock ?? 0) || 0);
-            const status =
-              stock === 0 && it.manageStock
-                ? 'out_of_stock'
-                : it.isActive === false || it.status === 'draft'
-                  ? 'draft'
-                  : 'active';
+            const status = resolveLegacyProductStatus(it, effectiveStock);
 
             await prodCol.insertOne({
               _id: rawItem._id,
               sku,
               barcode,
               uom,
-              productType: legacyVariants.length > 0 ? 'variable' : 'simple',
+              productType: isVariable ? 'variable' : 'simple',
               name,
               slug,
               slugIndex: buildSlugIndex(slug),
               description: toLocMap(it.description),
               categoryId: firstCatId,
               categoryName: catTitleById.get(firstCatId) || 'Sản phẩm',
-              price,
-              compareAtPrice,
+              price: effectivePrice,
+              compareAtPrice: effectiveCompareAtPrice,
               costPrice,
-              stock,
+              lastImportPrice,
+              stock: effectiveStock,
               lowStockThreshold: Math.max(0, Number(it.minStock ?? 10) || 10),
+              manageStock: it.manageStock !== false,
+              hasImei: Boolean(it.hasImei),
+              ...(legacyShipping ? { shipping: legacyShipping } : {}),
               thumbnail: thumb,
               gallery,
+              prices: legacyPrices,
               tags: legacyTags,
               attributes: legacyAttrs,
-              options: [],
+              options: legacyOptions,
               variants: legacyVariants,
-              seo: {
-                metaTitle: seoMetaTitle,
-                metaDescription: seoMetaDesc,
-                keywords: seoKeywords,
-              },
+              seo: legacySeo,
               status,
               editorPreference: 'tiptap',
+              isDeleted: false,
               createdAt: it.createdAt ? new Date(it.createdAt as string) : new Date(),
               updatedAt: it.updatedAt ? new Date(it.updatedAt as string) : new Date(),
             });
             summary.inserted += 1;
           }
         } else {
-          // Check non-destructive enrichment (only backfill empty fields)
+          // Non-destructive enrichment: backfill missing or zero-clobbered canonical fields
           const patch: Record<string, unknown> = {};
           const existingThumb = extractImageUrl(existing.thumbnail);
           const existingGallery = Array.isArray(existing.gallery) ? existing.gallery : [];
-          const existingVariants = Array.isArray(existing.variants) ? existing.variants : [];
+          const existingVariants = normalizeProductVariants(existing.variants, {
+            parentId: String(existing._id),
+            parentSku: String(existing.sku ?? rawSku),
+            parentPrice: Number(existing.price ?? 0) || effectivePrice,
+            parentCompareAtPrice: Number(existing.compareAtPrice ?? 0) || effectiveCompareAtPrice,
+            parentCostPrice: Number(existing.costPrice ?? 0) || costPrice,
+          });
+          const existingOptions = Array.isArray(existing.options) ? existing.options : [];
           const existingAttrs = Array.isArray(existing.attributes) ? existing.attributes : [];
           const existingTags = Array.isArray(existing.tags) ? existing.tags : [];
-          const existingSeo = (existing.seo && typeof existing.seo === 'object'
-            ? existing.seo
-            : {}) as Record<string, unknown>;
+          const existingPrices = Array.isArray(existing.prices) ? existing.prices : [];
+          const existingSeo = normalizeProductSeo(existing.seo);
           const existingHasSeo =
-            Object.keys(toLocMap(existingSeo.metaTitle)).length > 0 ||
-            Object.keys(toLocMap(existingSeo.metaDescription)).length > 0 ||
-            (Array.isArray(existingSeo.keywords) && existingSeo.keywords.length > 0);
+            Object.keys(existingSeo.metaTitle).length > 0 ||
+            Object.keys(existingSeo.metaDescription).length > 0 ||
+            existingSeo.keywords.length > 0;
 
           if (!existingThumb && thumb) {
             patch.thumbnail = thumb;
@@ -428,22 +530,124 @@ export async function runSenTuanMigration(
           }
           if (!existing.barcode && barcode) patch.barcode = barcode;
           if (!existing.uom && uom) patch.uom = uom;
+          if ((!existing.price || Number(existing.price) === 0) && effectivePrice > 0) {
+            patch.price = effectivePrice;
+          }
+          if (
+            (!existing.compareAtPrice || Number(existing.compareAtPrice) === 0) &&
+            effectiveCompareAtPrice > 0
+          ) {
+            patch.compareAtPrice = effectiveCompareAtPrice;
+          }
           if ((!existing.costPrice || Number(existing.costPrice) === 0) && costPrice > 0) {
             patch.costPrice = costPrice;
           }
+          if (
+            (!existing.lastImportPrice || Number(existing.lastImportPrice) === 0) &&
+            lastImportPrice > 0
+          ) {
+            patch.lastImportPrice = lastImportPrice;
+          }
+          if (existingPrices.length === 0 && legacyPrices.length > 0) {
+            patch.prices = legacyPrices;
+          }
           if (existingTags.length === 0 && legacyTags.length > 0) patch.tags = legacyTags;
           if (existingAttrs.length === 0 && legacyAttrs.length > 0) patch.attributes = legacyAttrs;
+          if (!normalizeProductShipping(existing.shipping) && legacyShipping) {
+            patch.shipping = legacyShipping;
+            shippingEnrichCandidates += 1;
+          }
+          if (existing.manageStock === undefined && typeof it.manageStock === 'boolean') {
+            patch.manageStock = it.manageStock;
+          }
+          if (existing.hasImei === undefined && typeof it.hasImei === 'boolean') {
+            patch.hasImei = it.hasImei;
+          }
+
+          let finalVariants = existingVariants;
           if (existingVariants.length === 0 && legacyVariants.length > 0) {
             patch.variants = legacyVariants;
             patch.productType = 'variable';
+            finalVariants = legacyVariants;
             variantEnrichCandidates += 1;
+          } else if (existingVariants.length > 0 && legacyVariants.length > 0) {
+            // Repair partially migrated variants (e.g. price === 0 from legacy salePrice=0 bug, missing attributes/thumbnail/stock)
+            const legVarBySku = new Map(legacyVariants.map((lv) => [lv.sku, lv]));
+            let repaired = false;
+            const mergedVars = existingVariants.map((ev, idx) => {
+              const lv = legVarBySku.get(ev.sku) ?? legacyVariants[idx];
+              if (!lv) return ev;
+              const nextPrice = ev.price > 0 ? ev.price : lv.price;
+              const nextCompare = ev.compareAtPrice > 0 ? ev.compareAtPrice : lv.compareAtPrice;
+              const nextCost = ev.costPrice > 0 ? ev.costPrice : lv.costPrice;
+              const nextStock = ev.stock > 0 ? ev.stock : lv.stock;
+              const nextAttrs = ev.attributes.length > 0 ? ev.attributes : lv.attributes;
+              const nextThumb = ev.thumbnail || lv.thumbnail;
+              const nextBarcode = ev.barcode || lv.barcode;
+              const nextLabel =
+                ev.label && ev.label !== ev.sku
+                  ? ev.label
+                  : lv.label || nextAttrs.map((a) => a.v).join(' / ') || ev.sku;
+              if (
+                nextPrice !== ev.price ||
+                nextCompare !== ev.compareAtPrice ||
+                nextCost !== ev.costPrice ||
+                nextStock !== ev.stock ||
+                nextAttrs.length !== ev.attributes.length ||
+                nextThumb !== ev.thumbnail ||
+                nextBarcode !== ev.barcode ||
+                nextLabel !== ev.label
+              ) {
+                repaired = true;
+                return {
+                  ...ev,
+                  barcode: nextBarcode,
+                  label: nextLabel,
+                  attributes: nextAttrs,
+                  price: nextPrice,
+                  compareAtPrice: nextCompare,
+                  costPrice: nextCost,
+                  stock: nextStock,
+                  thumbnail: nextThumb,
+                };
+              }
+              return ev;
+            });
+            if (repaired) {
+              patch.variants = mergedVars;
+              finalVariants = mergedVars;
+              variantEnrichCandidates += 1;
+            }
           }
+
+          const resolvedOptions = normalizeProductOptions(
+            existingOptions.length > 0 ? existingOptions : it.options,
+            finalVariants,
+            { byId: globalOptById, byCode: globalOptByCode }
+          );
+          if (existingOptions.length === 0 && resolvedOptions.length > 0) {
+            patch.options = resolvedOptions;
+            optionEnrichCandidates += 1;
+          }
+
+          if (
+            existing.productType !== 'variable' &&
+            (isVariable || finalVariants.length > 0 || resolvedOptions.length > 0)
+          ) {
+            patch.productType = 'variable';
+          }
+
+          const nextVariantStock = finalVariants.reduce((sum, v) => sum + v.stock, 0);
+          const currentStock = Number(existing.stock ?? 0) || 0;
+          if (currentStock === 0 && (nextVariantStock > 0 || effectiveStock > 0)) {
+            patch.stock = nextVariantStock > 0 ? nextVariantStock : effectiveStock;
+            if (existing.status === 'out_of_stock') {
+              patch.status = 'active';
+            }
+          }
+
           if (!existingHasSeo && hasLegacySeo) {
-            patch.seo = {
-              metaTitle: seoMetaTitle,
-              metaDescription: seoMetaDesc,
-              keywords: seoKeywords,
-            };
+            patch.seo = legacySeo;
             seoEnrichCandidates += 1;
           }
 
@@ -463,7 +667,17 @@ export async function runSenTuanMigration(
         summary.notes.push(`${mediaEnrichCandidates} products missing thumbnail from legacy items.`);
       }
       if (variantEnrichCandidates > 0) {
-        summary.notes.push(`${variantEnrichCandidates} products missing legacy variants.`);
+        summary.notes.push(
+          `${variantEnrichCandidates} products missing or needing variant sync from legacy items.`
+        );
+      }
+      if (optionEnrichCandidates > 0) {
+        summary.notes.push(
+          `${optionEnrichCandidates} products missing option definitions from legacy items/variants.`
+        );
+      }
+      if (shippingEnrichCandidates > 0) {
+        summary.notes.push(`${shippingEnrichCandidates} products missing shipping dimensions.`);
       }
       if (seoEnrichCandidates > 0) {
         summary.notes.push(`${seoEnrichCandidates} products missing legacy SEO metadata.`);

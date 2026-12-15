@@ -14,6 +14,7 @@ import {
   validateAndPrepareProductModel3D,
 } from '@/server/products/productModel3dHelper';
 import { removeOwnerMediaUsages, syncOwnerMediaUsages } from '@/server/media/usageService';
+import { hydrateLegacyProductMedia } from '@/server/products/legacyMediaFallback';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -31,6 +32,56 @@ function sanitizeImageUrlField(raw: string | undefined): string {
   if (!trimmed) return '';
   const validated = validateExternalMediaUrl(trimmed);
   return validated ? validated.url : '';
+}
+
+export async function GET(
+  req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  const requestId = getRequestId(req);
+  const baseHeaders = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
+  const auth = await requireWorkspacePermission(req, 'products', 'view', requestId);
+  if (!auth.ok) return auth.response;
+
+  const { id } = await context.params;
+  if (!Types.ObjectId.isValid(id)) {
+    return NextResponse.json(
+      { error: 'Invalid product identifier' },
+      { status: 400, headers: baseHeaders }
+    );
+  }
+
+  const conn = await getMongoConnection();
+  if (!conn) {
+    return NextResponse.json(
+      { connected: false, error: 'Database not configured' },
+      { status: 503, headers: baseHeaders }
+    );
+  }
+
+  try {
+    const Product = getProductModel(conn);
+    const doc = await Product.findOne({ _id: id, isDeleted: { $ne: true } }).lean();
+    if (!doc) {
+      return NextResponse.json({ error: 'Product not found' }, { status: 404, headers: baseHeaders });
+    }
+    const [hydrated] = await hydrateLegacyProductMedia(conn, [
+      doc as unknown as Record<string, unknown> & { _id: { toString: () => string } },
+    ]);
+    return NextResponse.json(
+      { connected: true, item: serializeProduct(hydrated) },
+      { headers: baseHeaders }
+    );
+  } catch (err) {
+    logServerEvent('error', 'products.get_failed', requestId, {
+      productId: id,
+      reason: err instanceof Error ? err.message : 'unknown',
+    });
+    return NextResponse.json(
+      { error: 'Unable to load product' },
+      { status: 500, headers: baseHeaders }
+    );
+  }
 }
 
 export async function PATCH(
@@ -145,7 +196,11 @@ export async function PATCH(
     if (d.price !== undefined) updateDoc.price = d.price;
     if (d.compareAtPrice !== undefined) updateDoc.compareAtPrice = d.compareAtPrice;
     if (d.costPrice !== undefined) updateDoc.costPrice = d.costPrice;
+    if (d.lastImportPrice !== undefined) updateDoc.lastImportPrice = d.lastImportPrice;
     if (d.lowStockThreshold !== undefined) updateDoc.lowStockThreshold = d.lowStockThreshold;
+    if (d.manageStock !== undefined) updateDoc.manageStock = d.manageStock;
+    if (d.hasImei !== undefined) updateDoc.hasImei = d.hasImei;
+    if (d.shipping !== undefined) updateDoc.shipping = d.shipping;
     if (d.thumbnail !== undefined) updateDoc.thumbnail = sanitizeImageUrlField(d.thumbnail);
     if (d.gallery !== undefined) {
       updateDoc.gallery = d.gallery.map(sanitizeImageUrlField).filter(Boolean);

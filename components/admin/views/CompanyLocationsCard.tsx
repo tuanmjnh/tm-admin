@@ -6,22 +6,25 @@ import {
   Copy,
   Edit3,
   ExternalLink,
+  Map as MapIcon,
   MapPin,
   Plus,
   Star,
   Trash2,
 } from 'lucide-react';
 import {
-  buildGoogleMapsSearchUrl,
+  buildGoogleMapsOpenUrl,
   derivePrimaryAddressString,
   extractGoogleMapsEmbedUrl,
   joinLocalizedAddressValues,
   normalizeCompanyAddresses,
+  parseGoogleMapsEmbedMeta,
   pickFirstLocalizedValue,
   type CompanyAddressItem,
 } from '@/lib/mapsEmbed';
 import { cn } from '@/lib/utils';
 import { BentoCard } from '@/components/tm-ui/BentoGrid';
+import { CopyableText, CopyButton } from '@/components/tm-ui/CopyButton';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
@@ -58,8 +61,11 @@ export function CompanyLocationsCard({
   const [draftIsDefault, setDraftIsDefault] = useState(false);
   const [draftIsActive, setDraftIsActive] = useState(true);
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
+  const [expandedMapIds, setExpandedMapIds] = useState<Record<string, boolean>>({});
 
   const mapValidation = useMemo(() => extractGoogleMapsEmbedUrl(draftMapInput), [draftMapInput]);
+  const draftEmbedUrl = mapValidation.ok ? mapValidation.url : null;
+  const draftEmbedMeta = useMemo(() => parseGoogleMapsEmbedMeta(draftEmbedUrl), [draftEmbedUrl]);
 
   const commitList = (nextRaw: CompanyAddressItem[]) => {
     const normalized = normalizeCompanyAddresses(nextRaw);
@@ -193,6 +199,22 @@ export function CompanyLocationsCard({
     joinLocalizedAddressValues(draftAddress, draftLocale) ||
     pickFirstLocalizedValue(draftLabel, draftLocale);
 
+  const draftMapsOpenHref = useMemo(
+    () => buildGoogleMapsOpenUrl(draftEmbedUrl, previewAddressText),
+    [draftEmbedUrl, previewAddressText]
+  );
+
+  const isCardMapExpanded = (loc: CompanyAddressItem, idx: number) => {
+    if (!loc.mapEmbed) return false;
+    if (loc.id in expandedMapIds) return Boolean(expandedMapIds[loc.id]);
+    return addresses.length <= 2 && (loc.isDefault || idx === 0);
+  };
+
+  const toggleCardMap = (loc: CompanyAddressItem, idx: number) => {
+    const current = isCardMapExpanded(loc, idx);
+    setExpandedMapIds((prev) => ({ ...prev, [loc.id]: !current }));
+  };
+
   return (
     <>
       <BentoCard
@@ -243,107 +265,162 @@ export function CompanyLocationsCard({
               const addrText =
                 joinLocalizedAddressValues(loc.fullAddress, companyLocale) ||
                 joinLocalizedAddressValues(loc.address, companyLocale);
-              const mapsSearchHref = buildGoogleMapsSearchUrl(addrText || titleText);
+              const mapsOpenHref = buildGoogleMapsOpenUrl(loc.mapEmbed, addrText || titleText);
+              const embedMeta = parseGoogleMapsEmbedMeta(loc.mapEmbed);
+              const coordStr =
+                embedMeta.lat !== null && embedMeta.lng !== null
+                  ? `${embedMeta.lat.toFixed(6)}, ${embedMeta.lng.toFixed(6)}`
+                  : null;
+              const mapExpanded = isCardMapExpanded(loc, idx);
 
               return (
                 <div
                   className={cn(
-                    'flex flex-col gap-3 rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface)] p-3.5 sm:flex-row sm:items-start sm:justify-between',
+                    'space-y-3 rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface)] p-3.5',
                     !loc.isActive && 'opacity-65'
                   )}
                 >
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <SortableHandle handle={handle} label={t('dragToReorder')} className="-ml-1.5" />
-                      <MapPin className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
-                      <span className="text-xs font-medium text-slate-900 dark:text-slate-100">
-                        {titleText}
-                      </span>
-                      {loc.isDefault && (
-                        <StatusBadge label={t('companyLocDefaultBadge')} tone="accent" />
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <SortableHandle handle={handle} label={t('dragToReorder')} className="-ml-1.5" />
+                        <MapPin className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
+                        <span className="text-xs font-medium text-slate-900 dark:text-slate-100">
+                          {titleText}
+                        </span>
+                        {loc.isDefault && (
+                          <StatusBadge label={t('companyLocDefaultBadge')} tone="accent" />
+                        )}
+                        {!loc.isActive && (
+                          <StatusBadge label={t('companyLocInactiveBadge')} tone="neutral" />
+                        )}
+                        {loc.mapEmbed ? (
+                          <StatusBadge label={t('companyLocMapPinned')} tone="success" />
+                        ) : (
+                          <StatusBadge label={t('companyLocMapNone')} tone="warning" />
+                        )}
+                      </div>
+
+                      {addrText && (
+                        <p className="text-xs text-slate-600 dark:text-slate-300">{addrText}</p>
                       )}
-                      {!loc.isActive && (
-                        <StatusBadge label={t('companyLocInactiveBadge')} tone="neutral" />
+
+                      {embedMeta.placeName && (
+                        <p className="truncate text-[11px] text-emerald-700 dark:text-emerald-400">
+                          {embedMeta.placeName}
+                        </p>
                       )}
-                      {loc.mapEmbed ? (
-                        <StatusBadge label={t('companyLocMapPinned')} tone="success" />
-                      ) : (
-                        <StatusBadge label={t('companyLocMapNone')} tone="warning" />
-                      )}
+
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+                        {loc.phone && <CopyableText value={loc.phone} label={t('fieldPhone')} />}
+                        {loc.email && (
+                          <CopyableText value={loc.email} label={t('fieldEmail')} mono={false} />
+                        )}
+                        {coordStr && (
+                          <CopyableText
+                            value={coordStr}
+                            label={t('companyLocCoordinatesLabel')}
+                            textClassName="text-[11px]"
+                          />
+                        )}
+                        <span className="inline-flex items-center gap-1">
+                          <a
+                            href={mapsOpenHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-indigo-600 hover:underline dark:text-indigo-400"
+                          >
+                            <ExternalLink className="h-3 w-3" />
+                            <span>{t('companyLocOpenMaps')}</span>
+                          </a>
+                          <CopyButton value={mapsOpenHref} label={t('companyLocOpenMaps')} />
+                        </span>
+                      </div>
                     </div>
 
-                    {addrText && (
-                      <p className="text-xs text-slate-600 dark:text-slate-300">{addrText}</p>
-                    )}
-
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
-                      {loc.phone && <span className="font-mono">{loc.phone}</span>}
-                      {loc.email && <span>{loc.email}</span>}
-                      <a
-                        href={mapsSearchHref}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-indigo-600 hover:underline dark:text-indigo-400"
-                      >
-                        <ExternalLink className="h-3 w-3" />
-                        <span>{t('companyLocOpenMaps')}</span>
-                      </a>
-                    </div>
-                  </div>
-
-                  <div className="flex shrink-0 flex-wrap items-center gap-1">
-                    {!loc.isDefault && (
+                    <div className="flex shrink-0 flex-wrap items-center gap-1">
+                      {loc.mapEmbed && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => toggleCardMap(loc, idx)}
+                          className="h-7 gap-1 rounded-md px-2 text-xs font-normal"
+                        >
+                          <MapIcon className="h-3 w-3" />
+                          <span>
+                            {mapExpanded ? t('companyLocHideMapBtn') : t('companyLocPreviewMapBtn')}
+                          </span>
+                        </Button>
+                      )}
+                      {!loc.isDefault && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => handleSetDefault(loc.id)}
+                          title={t('companyLocSetDefault')}
+                          className="h-7 rounded-md px-2 text-xs font-normal"
+                        >
+                          <Star className="h-3 w-3" />
+                        </Button>
+                      )}
                       <Button
                         type="button"
                         size="sm"
                         variant="outline"
-                        onClick={() => handleSetDefault(loc.id)}
-                        title={t('companyLocSetDefault')}
+                        onClick={() => handleToggleActive(loc.id)}
                         className="h-7 rounded-md px-2 text-xs font-normal"
                       >
-                        <Star className="h-3 w-3" />
+                        {loc.isActive ? t('companyLocHideBtn') : t('companyLocShowBtn')}
                       </Button>
-                    )}
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => handleToggleActive(loc.id)}
-                      className="h-7 rounded-md px-2 text-xs font-normal"
-                    >
-                      {loc.isActive ? t('companyLocHideBtn') : t('companyLocShowBtn')}
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => handleDuplicate(loc)}
-                      title={t('companyLocDuplicate')}
-                      className="h-7 w-7 rounded-md p-0 font-normal"
-                    >
-                      <Copy className="h-3.5 w-3.5" />
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => openEdit(loc)}
-                      title={t('actionEdit')}
-                      className="h-7 w-7 rounded-md p-0 font-normal"
-                    >
-                      <Edit3 className="h-3.5 w-3.5" />
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setDeleteTargetId(loc.id)}
-                      title={t('companyLocDeleteTitle')}
-                      className="h-7 w-7 rounded-md p-0 font-normal text-rose-600 hover:text-rose-700"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => handleDuplicate(loc)}
+                        title={t('companyLocDuplicate')}
+                        className="h-7 w-7 rounded-md p-0 font-normal"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => openEdit(loc)}
+                        title={t('actionEdit')}
+                        className="h-7 w-7 rounded-md p-0 font-normal"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setDeleteTargetId(loc.id)}
+                        title={t('companyLocDeleteTitle')}
+                        className="h-7 w-7 rounded-md p-0 font-normal text-rose-600 hover:text-rose-700"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
                   </div>
+
+                  {loc.mapEmbed && mapExpanded && (
+                    <div className="overflow-hidden rounded-md border border-[var(--tm-hairline)]">
+                      <iframe
+                        key={loc.mapEmbed}
+                        title={`${t('companyLocMapPreviewTitle')} — ${titleText}`}
+                        src={loc.mapEmbed}
+                        loading="lazy"
+                        allowFullScreen
+                        referrerPolicy="no-referrer-when-downgrade"
+                        sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+                        className="h-64 w-full border-0"
+                      />
+                    </div>
+                  )}
                 </div>
               );
             }}
@@ -508,21 +585,24 @@ export function CompanyLocationsCard({
             </label>
           </div>
 
-          <div className="space-y-2 rounded-lg border border-[var(--tm-hairline)] p-3">
+          <div className="space-y-2.5 rounded-lg border border-[var(--tm-hairline)] p-3">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-slate-700 dark:text-slate-200">
                 {t('companyLocMapEmbedLabel')}
               </span>
-              {previewAddressText && (
-                <a
-                  href={buildGoogleMapsSearchUrl(previewAddressText)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-[11px] text-indigo-600 hover:underline dark:text-indigo-400"
-                >
-                  <ExternalLink className="h-3 w-3" />
-                  <span>{t('companyLocOpenMaps')}</span>
-                </a>
+              {(draftEmbedUrl || previewAddressText) && (
+                <span className="inline-flex items-center gap-1">
+                  <a
+                    href={draftMapsOpenHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] text-indigo-600 hover:underline dark:text-indigo-400"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                    <span>{t('companyLocOpenMaps')}</span>
+                  </a>
+                  <CopyButton value={draftMapsOpenHref} label={t('companyLocOpenMaps')} />
+                </span>
               )}
             </div>
             <AppTextarea
@@ -543,22 +623,43 @@ export function CompanyLocationsCard({
               </p>
             )}
 
-            {mapValidation.ok && mapValidation.extractedFromIframe && mapValidation.url && (
+            {mapValidation.ok && mapValidation.extractedFromIframe && draftEmbedUrl && (
               <p className="text-[11px] text-emerald-600 dark:text-emerald-400">
                 {t('companyLocIframeExtracted')}
               </p>
             )}
 
-            {mapValidation.ok && mapValidation.url && (
-              <div className="overflow-hidden rounded-md border border-[var(--tm-hairline)]">
-                <iframe
-                  title={t('companyLocMapPreviewTitle')}
-                  src={mapValidation.url}
-                  loading="lazy"
-                  referrerPolicy="no-referrer-when-downgrade"
-                  sandbox="allow-scripts allow-same-origin allow-popups"
-                  className="h-44 w-full border-0"
-                />
+            {draftEmbedUrl && (
+              <div className="space-y-2">
+                <div className="overflow-hidden rounded-md border border-[var(--tm-hairline)]">
+                  <iframe
+                    key={draftEmbedUrl}
+                    title={t('companyLocMapPreviewTitle')}
+                    src={draftEmbedUrl}
+                    loading="lazy"
+                    allowFullScreen
+                    referrerPolicy="no-referrer-when-downgrade"
+                    sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+                    className="h-72 w-full border-0"
+                  />
+                </div>
+                {(draftEmbedMeta.placeName ||
+                  (draftEmbedMeta.lat !== null && draftEmbedMeta.lng !== null)) && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/50 px-2.5 py-1.5 text-[11px]">
+                    {draftEmbedMeta.placeName && (
+                      <span className="min-w-0 flex-1 truncate font-medium text-slate-700 dark:text-slate-200">
+                        {draftEmbedMeta.placeName}
+                      </span>
+                    )}
+                    {draftEmbedMeta.lat !== null && draftEmbedMeta.lng !== null && (
+                      <CopyableText
+                        value={`${draftEmbedMeta.lat.toFixed(6)}, ${draftEmbedMeta.lng.toFixed(6)}`}
+                        label={t('companyLocCoordinatesLabel')}
+                        textClassName="text-[11px] text-slate-500 dark:text-slate-400"
+                      />
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>

@@ -86,7 +86,21 @@ export async function GET(req: NextRequest) {
     );
     const categoryId = pickTrimmedParam(searchParams, 'categoryId', 64);
     if (status) filter.status = status;
-    if (productType) filter.productType = productType;
+    if (productType === 'variable') {
+      filter.$and = [
+        ...(Array.isArray(filter.$and) ? filter.$and : []),
+        {
+          $or: [
+            { productType: 'variable' },
+            { type: 'variable' },
+            { 'variants.0': { $exists: true } },
+          ],
+        },
+      ];
+    } else if (productType === 'simple') {
+      filter.productType = { $ne: 'variable' };
+      filter['variants.0'] = { $exists: false };
+    }
     if (categoryId) filter.categoryId = categoryId;
     if (searchParams.get('lowStock') === 'true') {
       filter.$expr = { $lte: ['$stock', '$lowStockThreshold'] };
@@ -217,8 +231,12 @@ export async function POST(req: NextRequest) {
       price: data.price,
       compareAtPrice: data.compareAtPrice,
       costPrice: data.costPrice,
+      lastImportPrice: data.lastImportPrice ?? 0,
       stock: effectiveStock,
       lowStockThreshold: data.lowStockThreshold,
+      manageStock: data.manageStock ?? true,
+      hasImei: Boolean(data.hasImei),
+      ...(data.shipping ? { shipping: data.shipping } : {}),
       thumbnail: cleanThumbnail,
       gallery: cleanGallery,
       ...(preparedModel3d ? { model3d: preparedModel3d } : {}),

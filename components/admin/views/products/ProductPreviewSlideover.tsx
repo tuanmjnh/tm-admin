@@ -1,15 +1,36 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { Barcode, Box, Edit3, Image as ImageIcon, Loader2, PackagePlus } from 'lucide-react';
+import {
+  Barcode,
+  Box,
+  Edit3,
+  FileText,
+  Globe,
+  Image as ImageIcon,
+  Info,
+  Layers,
+  Loader2,
+  Package,
+  PackagePlus,
+  SlidersHorizontal,
+  Truck,
+} from 'lucide-react';
+import { cn } from '@/lib/utils';
 import { resolveLocalized } from '@/lib/i18n/messages';
 import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
-import { ImageGallery } from '@/components/tm-ui/SmartImage';
-import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
+import { CopyableText, CopyButton } from '@/components/tm-ui/CopyButton';
+import { ImageGallery, SmartImage } from '@/components/tm-ui/SmartImage';
+import { ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
+import {
+  ResponsiveSlideover,
+  type SlideoverRecordNav,
+  type SlideoverTab,
+} from '@/components/tm-ui/ResponsiveSlideover';
 import { Button } from '@/components/ui/button';
-import { formatVnd, type ProductItem } from '../../types';
+import { formatVnd, type ProductItem, type ProductVariantItem } from '../../types';
 
 const LazyModel3DPreview = dynamic(() => import('@/components/tm-ui/Model3DPreview'), {
   ssr: false,
@@ -20,214 +41,645 @@ const LazyModel3DPreview = dynamic(() => import('@/components/tm-ui/Model3DPrevi
   ),
 });
 
+type PreviewTabId = 'overview' | 'variants' | 'specs' | 'description';
+
 interface ProductPreviewSlideoverProps {
   product: ProductItem | null;
   statusLabel: string;
+  navigation?: SlideoverRecordNav;
   onClose: () => void;
   onBarcode: (product: ProductItem) => void;
   onAdjustStock: (product: ProductItem) => void;
+  onManageVariants?: (product: ProductItem) => void;
   onEdit: (product: ProductItem) => void;
 }
 
 export function ProductPreviewSlideover({
   product,
   statusLabel,
+  navigation,
   onClose,
   onBarcode,
   onAdjustStock,
+  onManageVariants,
   onEdit,
 }: ProductPreviewSlideoverProps) {
   const { locale, t, defaultContentLocale } = useI18n();
+  const [activeTab, setActiveTab] = useState<PreviewTabId>('overview');
   const [viewMode, setViewMode] = useState<'gallery' | '3d'>('gallery');
+  const [descLocale, setDescLocale] = useState<'vi' | 'en'>(locale === 'en' ? 'en' : 'vi');
+  const [inspectedVariant, setInspectedVariant] = useState<ProductVariantItem | null>(null);
+
+  const variants = useMemo(() => product?.variants ?? [], [product?.variants]);
+  const options = useMemo(() => product?.options ?? [], [product?.options]);
+  const attributes = useMemo(() => product?.attributes ?? [], [product?.attributes]);
+
+  const priceDisplay = useMemo(() => {
+    if (!product) return '—';
+    const vPrices = variants.map((v) => v.price).filter((p) => p > 0);
+    if (vPrices.length > 0) {
+      const min = Math.min(...vPrices);
+      const max = Math.max(...vPrices);
+      if (min !== max) return `${formatVnd(min, locale)} – ${formatVnd(max, locale)}`;
+      return formatVnd(min, locale);
+    }
+    return formatVnd(product.price, locale);
+  }, [product, variants, locale]);
+
+  const marginPct = useMemo(() => {
+    if (!product || !product.price || !product.costPrice) return null;
+    return Math.round(((product.price - product.costPrice) / product.price) * 100);
+  }, [product]);
+
+  const tabs: SlideoverTab[] = useMemo(() => {
+    const specsCount = attributes.length + (product?.shipping?.weight ? 1 : 0);
+    return [
+      { id: 'overview', label: t('slideoverTabOverview'), icon: Info },
+      {
+        id: 'variants',
+        label: t('prodVariantsHeading'),
+        icon: Layers,
+        badge: variants.length > 0 ? variants.length : undefined,
+      },
+      {
+        id: 'specs',
+        label: t('slideoverTabSpecsSeo'),
+        icon: SlidersHorizontal,
+        badge: specsCount > 0 ? specsCount : undefined,
+      },
+      { id: 'description', label: t('fieldDescription'), icon: FileText },
+    ];
+  }, [t, variants.length, attributes.length, product?.shipping?.weight]);
 
   const handleClose = () => {
     setViewMode('gallery');
+    setActiveTab('overview');
+    setInspectedVariant(null);
     onClose();
   };
 
+  const productName = product
+    ? resolveLocalized(product.name, locale, defaultContentLocale)
+    : '';
+  const productSlug = product
+    ? resolveLocalized(product.slug, locale, defaultContentLocale)
+    : '';
+
   return (
-    <ResponsiveSlideover
-      open={Boolean(product)}
-      onClose={handleClose}
-      title={product ? resolveLocalized(product.name, locale, defaultContentLocale) : ''}
-      description={product ? `${product.sku} · ${statusLabel}` : undefined}
-      size="md"
-      footer={
-        product && (
-          <>
-            <button
-              type="button"
-              onClick={() => onBarcode(product)}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-md border border-slate-200 px-3.5 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-200 dark:hover:bg-white/8"
-            >
-              <Barcode className="h-3.5 w-3.5" />
-              <span>{t('actionBarcodeLabel')}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onAdjustStock(product)}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-md border border-slate-200 px-3.5 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-200 dark:hover:bg-white/8"
-            >
-              <PackagePlus className="h-3.5 w-3.5" />
-              <span>{t('actionAdjustStock')}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onEdit(product)}
-              className="btn-glass-primary min-h-[40px] gap-1.5 px-4"
-            >
-              <Edit3 className="h-3.5 w-3.5" />
-              <span>{t('actionEdit')}</span>
-            </button>
-          </>
-        )
-      }
-    >
-      {product && (
-        <div className="space-y-4">
-          {product.model3d && (
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 px-3 py-2">
-              <div className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200">
-                <Box className="h-4 w-4 text-indigo-500" />
-                <span className="font-medium">
-                  {t('prod3dBadgeLabel')} ({product.model3d.format.toUpperCase()})
+    <>
+      <ResponsiveSlideover
+        open={Boolean(product)}
+        onClose={handleClose}
+        title={productName}
+        description={product ? `${product.sku} · ${statusLabel}` : undefined}
+        icon={Package}
+        size="lg"
+        tabs={tabs}
+        activeTab={activeTab}
+        onTabChange={(id) => setActiveTab(id as PreviewTabId)}
+        navigation={navigation}
+        footer={
+          product && (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => onBarcode(product)}
+              >
+                <Barcode className="h-3.5 w-3.5" />
+                <span>{t('actionBarcodeLabel')}</span>
+              </Button>
+              {onManageVariants && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onManageVariants(product)}
+                >
+                  <Layers className="h-3.5 w-3.5" />
+                  <span>{t('prodVariantsHeading')}</span>
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => onAdjustStock(product)}
+              >
+                <PackagePlus className="h-3.5 w-3.5" />
+                <span>{t('actionAdjustStock')}</span>
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => onEdit(product)}
+              >
+                <Edit3 className="h-3.5 w-3.5" />
+                <span>{t('actionEdit')}</span>
+              </Button>
+            </>
+          )
+        }
+      >
+        {product && activeTab === 'overview' && (
+          <div className="space-y-4">
+            {product.model3d && (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 px-3 py-2">
+                <div className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200">
+                  <Box className="h-4 w-4 text-indigo-500" />
+                  <span className="font-medium">
+                    {t('prod3dBadgeLabel')} ({product.model3d.format.toUpperCase()})
+                  </span>
+                </div>
+                <div className="flex items-center gap-1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={viewMode === 'gallery' ? 'default' : 'outline'}
+                    onClick={() => setViewMode('gallery')}
+                    className="h-7 rounded-md font-normal"
+                  >
+                    <ImageIcon className="h-3 w-3" />
+                    <span>2D</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={viewMode === '3d' ? 'default' : 'outline'}
+                    onClick={() => setViewMode('3d')}
+                    className="h-7 rounded-md font-normal"
+                  >
+                    <Box className="h-3 w-3" />
+                    <span>3D</span>
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {product.model3d && viewMode === '3d' ? (
+              <LazyModel3DPreview
+                url={product.model3d.url}
+                posterUrl={product.model3d.posterUrl}
+                usdzUrl={product.model3d.usdzUrl}
+                autoRotate={product.model3d.autoRotate}
+                cameraControls={product.model3d.cameraControls}
+                autoPlayAnimation={product.model3d.autoPlayAnimation}
+              />
+            ) : (
+              (product.thumbnail || (product.gallery && product.gallery.length > 0)) && (
+                <ImageGallery
+                  items={[
+                    ...(product.thumbnail ? [product.thumbnail] : []),
+                    ...(product.gallery ?? []).filter((g) => g !== product.thumbnail),
+                  ]}
+                  alt={productName}
+                  layout="hero-thumbs"
+                  preset="preview"
+                  thumbPreset="thumb"
+                  heroAspectClassName="aspect-[16/9]"
+                />
+              )
+            )}
+
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              <div className="rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 p-3">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">{t('colPrice')}</p>
+                <p className="mt-1 font-mono text-xs font-medium tabular-nums text-slate-900 dark:text-white">
+                  {priceDisplay}
+                </p>
+              </div>
+              <div className="rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 p-3">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">{t('prodCostLabel')}</p>
+                <p className="mt-1 font-mono text-xs font-medium tabular-nums text-slate-700 dark:text-slate-200">
+                  {product.costPrice ? formatVnd(product.costPrice, locale) : '—'}
+                </p>
+              </div>
+              <div className="rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 p-3">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">{t('prodMarginLabel')}</p>
+                <p
+                  className={cn(
+                    'mt-1 font-mono text-xs font-medium tabular-nums',
+                    marginPct === null
+                      ? 'text-slate-400'
+                      : marginPct >= 20
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : marginPct > 0
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : 'text-rose-600 dark:text-rose-400'
+                  )}
+                >
+                  {marginPct !== null ? `${marginPct}%` : '—'}
+                </p>
+              </div>
+              <div className="rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 p-3">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">{t('colStock')}</p>
+                <p
+                  className={cn(
+                    'mt-1 font-mono text-xs font-medium tabular-nums',
+                    product.stock === 0
+                      ? 'text-rose-600 dark:text-rose-400'
+                      : 'text-slate-900 dark:text-white'
+                  )}
+                >
+                  {product.stock} {product.uom || ''}
+                </p>
+              </div>
+            </div>
+
+            <div className="divide-y divide-[var(--tm-hairline)] rounded-lg border border-[var(--tm-hairline)] px-3.5 text-xs">
+              <div className="flex items-center justify-between gap-3 py-2">
+                <span className="text-slate-500 dark:text-slate-400">{t('fieldSku')}</span>
+                <CopyableText
+                  value={product.sku}
+                  label={t('fieldSku')}
+                  textClassName="text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              {product.barcode && (
+                <div className="flex items-center justify-between gap-3 py-2">
+                  <span className="text-slate-500 dark:text-slate-400">{t('fieldBarcode')}</span>
+                  <CopyableText
+                    value={product.barcode}
+                    label={t('fieldBarcode')}
+                    textClassName="text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+              )}
+              <div className="flex items-center justify-between gap-3 py-2">
+                <span className="text-slate-500 dark:text-slate-400">{t('fieldCategory')}</span>
+                <span className="text-slate-900 dark:text-slate-100">
+                  {product.categoryName || '—'}
                 </span>
               </div>
-              <div className="flex items-center gap-1">
+              <div className="flex items-center justify-between gap-3 py-2">
+                <span className="text-slate-500 dark:text-slate-400">{t('prodTypeLabel')}</span>
+                <span className="text-slate-900 dark:text-slate-100">
+                  {variants.length > 0
+                    ? `${t('prodTypeVariable')} · ${variants.length} ${t('prodVariantsSuffix')}`
+                    : t('prodTypeSimple')}
+                </span>
+              </div>
+              {product.tags && product.tags.length > 0 && (
+                <div className="flex items-center justify-between gap-3 py-2">
+                  <span className="shrink-0 text-slate-500 dark:text-slate-400">{t('fieldTags')}</span>
+                  <span className="truncate text-right text-slate-700 dark:text-slate-300">
+                    {product.tags.join(' · ')}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {variants.length > 0 && (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-indigo-500/20 bg-indigo-500/[0.05] px-3.5 py-2.5 text-xs">
+                <div className="min-w-0">
+                  <p className="font-medium text-slate-900 dark:text-slate-100">
+                    {variants.length} {t('prodVariantsSuffix')}
+                    {options.length > 0 && (
+                      <span className="ml-1.5 font-normal text-slate-500 dark:text-slate-400">
+                        · {options.map((o) => o.title).join(', ')}
+                      </span>
+                    )}
+                  </p>
+                </div>
                 <Button
                   type="button"
                   size="sm"
-                  variant={viewMode === 'gallery' ? 'default' : 'outline'}
-                  onClick={() => setViewMode('gallery')}
-                  className="h-7 rounded-md font-normal"
+                  variant="outline"
+                  onClick={() => setActiveTab('variants')}
+                  className="h-7 shrink-0"
                 >
-                  <ImageIcon className="h-3 w-3" />
-                  <span>2D</span>
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={viewMode === '3d' ? 'default' : 'outline'}
-                  onClick={() => setViewMode('3d')}
-                  className="h-7 rounded-md font-normal"
-                >
-                  <Box className="h-3 w-3" />
-                  <span>3D</span>
+                  {t('slideoverViewTabAction')}
                 </Button>
               </div>
-            </div>
-          )}
-
-          {product.model3d && viewMode === '3d' ? (
-            <LazyModel3DPreview
-              url={product.model3d.url}
-              posterUrl={product.model3d.posterUrl}
-              usdzUrl={product.model3d.usdzUrl}
-              autoRotate={product.model3d.autoRotate}
-              cameraControls={product.model3d.cameraControls}
-              autoPlayAnimation={product.model3d.autoPlayAnimation}
-            />
-          ) : (
-            (product.thumbnail || (product.gallery && product.gallery.length > 0)) && (
-              <ImageGallery
-                items={[
-                  ...(product.thumbnail ? [product.thumbnail] : []),
-                  ...(product.gallery ?? []).filter((g) => g !== product.thumbnail),
-                ]}
-                alt={resolveLocalized(product.name, locale, defaultContentLocale)}
-                layout="hero-thumbs"
-                preset="preview"
-                thumbPreset="thumb"
-                heroAspectClassName="aspect-[16/10]"
-              />
-            )
-          )}
-
-          <div className="grid grid-cols-1 gap-3 rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 p-3.5 sm:grid-cols-3">
-            <div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">{t('colPrice')}</p>
-              <p className="mt-1 font-mono text-sm font-medium tabular-nums text-slate-900 dark:text-white">
-                {formatVnd(product.price, locale)}
-              </p>
-            </div>
-            <div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">{t('prodCostLabel')}</p>
-              <p className="mt-1 font-mono text-sm font-medium tabular-nums text-slate-700 dark:text-slate-200">
-                {product.costPrice ? formatVnd(product.costPrice, locale) : '—'}
-              </p>
-            </div>
-            <div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">{t('colStock')}</p>
-              <p className="mt-1 font-mono text-sm font-medium tabular-nums text-slate-900 dark:text-white">
-                {product.stock} {product.uom || ''}
-              </p>
-            </div>
+            )}
           </div>
+        )}
 
-          {product.variants && product.variants.length > 0 && (
-            <div>
-              <h4 className="mb-2 text-xs font-medium text-slate-600 dark:text-slate-300">
-                {t('prodVariantsHeading')} ({product.variants.length})
-              </h4>
+        {product && activeTab === 'variants' && (
+          <div className="space-y-4">
+            {options.length > 0 && (
+              <div className="rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/35 p-3">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-200">
+                    {t('prodOptionsHeading')} ({options.length})
+                  </span>
+                  {onManageVariants && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => onManageVariants(product)}
+                      className="h-7"
+                    >
+                      <Layers className="h-3 w-3" />
+                      <span>{t('prodManageVariantsAction')}</span>
+                    </Button>
+                  )}
+                </div>
+                <div className="space-y-1.5 text-xs">
+                  {options.map((opt) => (
+                    <div key={opt.code || opt.title} className="flex items-baseline gap-2">
+                      <span className="shrink-0 font-medium text-slate-600 dark:text-slate-300">
+                        {opt.title}:
+                      </span>
+                      <span className="text-slate-500 dark:text-slate-400">
+                        {opt.values.join(' · ')}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {variants.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-[var(--tm-hairline-strong)] px-4 py-8 text-center">
+                <Layers className="mx-auto h-6 w-6 text-slate-400" />
+                <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+                  {t('prodNoVariantsYet')}
+                </p>
+                {onManageVariants && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => onManageVariants(product)}
+                    className="mt-3"
+                  >
+                    <Layers className="h-3.5 w-3.5" />
+                    <span>{t('prodManageVariantsAction')}</span>
+                  </Button>
+                )}
+              </div>
+            ) : (
               <div className="divide-y divide-[var(--tm-hairline)] rounded-lg border border-[var(--tm-hairline)]">
-                {product.variants.map((v) => (
-                  <div key={v.sku} className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
-                    <div className="min-w-0">
+                {variants.map((v) => (
+                  <button
+                    key={v.sku}
+                    type="button"
+                    onClick={() => setInspectedVariant(v)}
+                    className="flex w-full items-center gap-3 px-3 py-2.5 text-left text-xs transition-colors hover:bg-slate-50 dark:hover:bg-white/[0.03]"
+                  >
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-md border border-[var(--tm-hairline)] bg-slate-100 dark:bg-white/[0.05]">
+                      <SmartImage
+                        src={v.thumbnail || product.thumbnail}
+                        alt={v.label}
+                        preset="xs"
+                        fit="cover"
+                        containerClassName="h-full w-full"
+                        fallbackIcon={<ImageIcon className="h-3.5 w-3.5 text-slate-400" />}
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1">
                       <p className="truncate font-medium text-slate-900 dark:text-slate-100">
                         {v.label}
                       </p>
-                      <p className="font-mono text-[11px] text-slate-500">{v.sku}</p>
+                      <div className="flex items-center gap-1">
+                        <p className="truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                          {v.sku}
+                          {v.attributes.length > 0
+                            ? ` · ${v.attributes.map((a) => `${a.k}: ${a.v}`).join(' / ')}`
+                            : ''}
+                        </p>
+                        <CopyButton value={v.sku} label={t('fieldSku')} />
+                      </div>
                     </div>
                     <div className="shrink-0 text-right font-mono tabular-nums">
-                      <p className="text-slate-900 dark:text-slate-100">
+                      <p className="font-medium text-slate-900 dark:text-slate-100">
                         {formatVnd(v.price, locale)}
                       </p>
-                      <p className="text-[11px] text-slate-500">
+                      <p
+                        className={cn(
+                          'text-[11px]',
+                          v.stock === 0
+                            ? 'text-rose-500 dark:text-rose-400'
+                            : 'text-slate-500 dark:text-slate-400'
+                        )}
+                      >
                         {t('colStock')}: {v.stock}
                       </p>
                     </div>
-                  </div>
+                  </button>
                 ))}
               </div>
-            </div>
-          )}
+            )}
+          </div>
+        )}
 
-          {product.attributes && product.attributes.length > 0 && (
+        {product && activeTab === 'specs' && (
+          <div className="space-y-4">
             <div>
               <h4 className="mb-2 text-xs font-medium text-slate-600 dark:text-slate-300">
-                {t('prodSpecsHeading')}
+                {t('prodSpecsHeading')} ({attributes.length})
               </h4>
-              <div className="divide-y divide-[var(--tm-hairline)] rounded-lg border border-[var(--tm-hairline)] text-xs">
-                {product.attributes.map((a, idx) => (
-                  <div key={`${a.k}-${idx}`} className="flex items-center justify-between gap-3 px-3 py-2">
-                    <span className="text-slate-500 dark:text-slate-400">{a.k}</span>
-                    <span className="font-medium text-slate-900 dark:text-slate-100">{a.v}</span>
+              {attributes.length === 0 ? (
+                <p className="rounded-lg border border-[var(--tm-hairline)] px-3.5 py-4 text-xs text-slate-500 dark:text-slate-400">
+                  {t('emptyDesc')}
+                </p>
+              ) : (
+                <div className="divide-y divide-[var(--tm-hairline)] rounded-lg border border-[var(--tm-hairline)] text-xs">
+                  {attributes.map((a, idx) => (
+                    <div
+                      key={`${a.k}-${idx}`}
+                      className="flex items-center justify-between gap-3 px-3.5 py-2"
+                    >
+                      <span className="text-slate-500 dark:text-slate-400">{a.k}</span>
+                      <span className="font-medium text-slate-900 dark:text-slate-100">{a.v}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {product.shipping && (
+              <div>
+                <h4 className="mb-2 flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300">
+                  <Truck className="h-3.5 w-3.5 text-slate-400" />
+                  <span>{t('prodShippingHeading')}</span>
+                </h4>
+                <div className="grid grid-cols-2 gap-2.5 rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/35 p-3 text-xs sm:grid-cols-4">
+                  <div>
+                    <p className="text-[11px] text-slate-500">{t('prodWeightLabel')}</p>
+                    <p className="mt-0.5 font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                      {product.shipping.weight || 0} g
+                    </p>
                   </div>
+                  <div>
+                    <p className="text-[11px] text-slate-500">{t('prodLengthLabel')}</p>
+                    <p className="mt-0.5 font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                      {product.shipping.length || 0} cm
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] text-slate-500">{t('prodWidthLabel')}</p>
+                    <p className="mt-0.5 font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                      {product.shipping.width || 0} cm
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] text-slate-500">{t('prodHeightLabel')}</p>
+                    <p className="mt-0.5 font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                      {product.shipping.height || 0} cm
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div>
+              <h4 className="mb-2 flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300">
+                <Globe className="h-3.5 w-3.5 text-slate-400" />
+                <span>SEO</span>
+              </h4>
+              <div className="rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/30 p-3.5 text-xs">
+                <CopyableText
+                  value={`/products/${productSlug || product.sku.toLowerCase()}`}
+                  label="URL"
+                  textClassName="text-[11px] text-emerald-700 dark:text-emerald-400"
+                />
+                <p className="mt-1 font-medium text-indigo-700 dark:text-indigo-300">
+                  {resolveLocalized(product.seo?.metaTitle, locale, defaultContentLocale) ||
+                    productName}
+                </p>
+                <p className="mt-1 line-clamp-2 text-slate-600 dark:text-slate-300">
+                  {resolveLocalized(product.seo?.metaDescription, locale, defaultContentLocale) ||
+                    '—'}
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {product && activeTab === 'description' && (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                {t('fieldDescription')}
+              </span>
+              <div className="inline-flex rounded-md border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-subtle)]/60 p-0.5">
+                {(['vi', 'en'] as const).map((code) => (
+                  <button
+                    key={code}
+                    type="button"
+                    onClick={() => setDescLocale(code)}
+                    className={cn(
+                      'rounded px-2 py-0.5 font-mono text-[11px] uppercase transition-colors',
+                      descLocale === code
+                        ? 'bg-[var(--tm-surface-solid)] text-indigo-600 shadow-xs dark:text-indigo-300'
+                        : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
+                    )}
+                  >
+                    {code}
+                  </button>
                 ))}
               </div>
             </div>
-          )}
-
-          <div>
-            <h4 className="mb-2 text-xs font-medium text-slate-500 dark:text-slate-400">
-              {t('fieldDescription')} ({locale.toUpperCase()})
-            </h4>
             <div
               className="tm-editor-prose rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/30 p-4 text-sm text-slate-700 dark:text-slate-200"
               dangerouslySetInnerHTML={{
                 __html: sanitizeRichHtml(
                   resolveLocalized(
                     product.description,
-                    locale,
+                    descLocale,
                     defaultContentLocale,
-                    `<p>${t('missingTranslationHint')}</p>`
+                    `<p>${t('previewNoContent')}</p>`
                   )
                 ),
               }}
             />
           </div>
-        </div>
-      )}
-    </ResponsiveSlideover>
+        )}
+      </ResponsiveSlideover>
+
+      {/* Focused Modal for inspecting an individual Variant */}
+      <ResponsiveModal
+        open={Boolean(inspectedVariant)}
+        onClose={() => setInspectedVariant(null)}
+        title={inspectedVariant?.label || ''}
+        description={inspectedVariant?.sku}
+        icon={Layers}
+        size="sm"
+        footer={
+          product &&
+          onManageVariants && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                setInspectedVariant(null);
+                onManageVariants(product);
+              }}
+            >
+              <Edit3 className="h-3.5 w-3.5" />
+              <span>{t('prodManageVariantsAction')}</span>
+            </Button>
+          )
+        }
+      >
+        {inspectedVariant && product && (
+          <div className="space-y-3.5 text-xs">
+            {(inspectedVariant.thumbnail || product.thumbnail) && (
+              <div className="mx-auto aspect-[16/10] w-full overflow-hidden rounded-lg border border-[var(--tm-hairline)] bg-slate-100 dark:bg-white/[0.04]">
+                <SmartImage
+                  src={inspectedVariant.thumbnail || product.thumbnail}
+                  alt={inspectedVariant.label}
+                  preset="card"
+                  fit="cover"
+                  containerClassName="h-full w-full"
+                />
+              </div>
+            )}
+
+            <div className="grid grid-cols-3 gap-2">
+              <div className="rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 p-2.5">
+                <p className="text-[11px] text-slate-500">{t('colPrice')}</p>
+                <p className="mt-0.5 font-mono font-medium tabular-nums text-slate-900 dark:text-white">
+                  {formatVnd(inspectedVariant.price, locale)}
+                </p>
+              </div>
+              <div className="rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 p-2.5">
+                <p className="text-[11px] text-slate-500">{t('prodCostLabel')}</p>
+                <p className="mt-0.5 font-mono font-medium tabular-nums text-slate-700 dark:text-slate-200">
+                  {inspectedVariant.costPrice ? formatVnd(inspectedVariant.costPrice, locale) : '—'}
+                </p>
+              </div>
+              <div className="rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 p-2.5">
+                <p className="text-[11px] text-slate-500">{t('colStock')}</p>
+                <p className="mt-0.5 font-mono font-medium tabular-nums text-slate-900 dark:text-white">
+                  {inspectedVariant.stock}
+                </p>
+              </div>
+            </div>
+
+            <div className="divide-y divide-[var(--tm-hairline)] rounded-md border border-[var(--tm-hairline)] px-3">
+              <div className="flex items-center justify-between gap-2 py-2">
+                <span className="text-slate-500">{t('fieldSku')}</span>
+                <CopyableText
+                  value={inspectedVariant.sku}
+                  label={t('fieldSku')}
+                  textClassName="text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              {inspectedVariant.barcode && (
+                <div className="flex items-center justify-between gap-2 py-2">
+                  <span className="text-slate-500">{t('fieldBarcode')}</span>
+                  <CopyableText
+                    value={inspectedVariant.barcode}
+                    label={t('fieldBarcode')}
+                    textClassName="text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+              )}
+              {inspectedVariant.attributes.map((attr) => (
+                <div key={`${attr.k}-${attr.v}`} className="flex justify-between gap-2 py-2">
+                  <span className="text-slate-500">{attr.k}</span>
+                  <span className="font-medium text-slate-900 dark:text-slate-100">{attr.v}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </ResponsiveModal>
+    </>
   );
 }

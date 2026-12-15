@@ -10,16 +10,13 @@ import {
   Filter,
   Globe,
   Image as ImageIcon,
-  Loader2,
   Plus,
   RefreshCw,
-  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/apiClient';
 import { downloadCsv, downloadJson } from '@/lib/csvExport';
-import { CHROME_AI_ERROR_KEY_MAP, translateCmsContentHybrid } from '@/lib/hybridAi';
 import { resolveLocalized, type LocalizedText } from '@/lib/i18n/messages';
 import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
 import { cn } from '@/lib/utils';
@@ -28,19 +25,16 @@ import { GridList } from '@/components/tm-ui/GridList';
 import { KanbanBoard, type KanbanColumnDef } from '@/components/tm-ui/KanbanBoard';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
-import { ConfirmModal, ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
+import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
-import { RichTextEditor } from '@/components/tm-ui/RichTextEditor';
 import { SavedViewsBar } from '@/components/tm-ui/SavedViewsBar';
 import { ServerPaginationBar } from '@/components/tm-ui/ServerPaginationBar';
 import { SmartImage } from '@/components/tm-ui/SmartImage';
 import type { EditorEngine, GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import { useServerPaginatedResource } from '../useServerPaginatedResource';
 import { Button } from '@/components/ui/button';
-import { AppInput } from '@/components/ui/input';
-import { AppSelect } from '@/components/ui/select';
-import { AppTextarea } from '@/components/ui/textarea';
 import type { AuditLogItem, CategoryItem } from '../types';
+import { PostFormWorkspace, type PostFormSubmitPayload } from './content/PostFormWorkspace';
 
 export type PostFormatType =
   | 'standard'
@@ -67,6 +61,9 @@ export interface ContentPost {
   quote?: { text?: LocalizedText; author?: string } | null;
   linkUrl?: string;
   tags?: string[];
+  seoTitle?: LocalizedText;
+  seoDescription?: LocalizedText;
+  seoKeywords?: string[];
   views: number;
   updatedAt: string;
   author: string;
@@ -92,15 +89,6 @@ interface PostsViewProps {
     severity?: AuditLogItem['severity']
   ) => void;
   showToast: (msg: string) => void;
-}
-
-function slugify(text: string): string {
-  return text
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/(^-|-$)/g, '');
 }
 
 function parseDmyDateValue(raw?: string): number {
@@ -145,79 +133,13 @@ export function PostsView({
   // Quick Preview Slideover
   const [previewPost, setPreviewPost] = useState<ContentPost | null>(null);
 
-  // Full Editor Modal (multi-language)
-  const [editorModalOpen, setEditorModalOpen] = useState(false);
+  // Full-Page 2-Column Editor Workspace
+  const [formOpen, setFormOpen] = useState(false);
   const [editingPost, setEditingPost] = useState<ContentPost | null>(null);
-  const [editingLocale, setEditingLocale] = useState<string>(defaultContentLocale);
-  const [draftTitle, setDraftTitle] = useState<LocalizedText>({});
-  const [draftSlug, setDraftSlug] = useState<LocalizedText>({});
-  const [draftExcerpt, setDraftExcerpt] = useState<LocalizedText>({});
-  const [draftBody, setDraftBody] = useState<LocalizedText>({});
-  const [draftCategory, setDraftCategory] = useState('Tin tức');
-  const [draftFormat, setDraftFormat] = useState<PostFormatType>('standard');
-  const [draftStatus, setDraftStatus] = useState<ContentPost['status']>('draft');
-  const [draftEngine, setDraftEngine] = useState<EditorEngine>(defaultEditor);
-  const [draftThumbnail, setDraftThumbnail] = useState('');
-  const [draftGalleryText, setDraftGalleryText] = useState('');
-  const [draftMediaUrl, setDraftMediaUrl] = useState('');
-  const [draftQuoteText, setDraftQuoteText] = useState<LocalizedText>({});
-  const [draftQuoteAuthor, setDraftQuoteAuthor] = useState('');
-  const [draftLinkUrl, setDraftLinkUrl] = useState('');
-  const [draftTagsText, setDraftTagsText] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<ContentPost | null>(null);
-  const [isTranslatingPost, setIsTranslatingPost] = useState(false);
 
   const lastCreateSignalRef = useRef<number>(0);
   const lastPreviewSeqRef = useRef<number>(0);
-
-  const handleTranslatePost = async () => {
-    if (isTranslatingPost) return;
-    const sourceLocale: 'vi' | 'en' = editingLocale === 'en' ? 'en' : 'vi';
-    const targetLocale: 'vi' | 'en' = sourceLocale === 'vi' ? 'en' : 'vi';
-    const sourceTitle = (draftTitle[sourceLocale] ?? '').trim();
-    const sourceExcerpt = (draftExcerpt[sourceLocale] ?? '').trim();
-    const sourceBody = (draftBody[sourceLocale] ?? '').trim();
-    if (!sourceTitle && !sourceExcerpt && !sourceBody) {
-      showToast(t('aiTranslateEmptySource'));
-      return;
-    }
-
-    setIsTranslatingPost(true);
-    try {
-      const res = await translateCmsContentHybrid({
-        sourceLocale,
-        targetLocale,
-        title: sourceTitle,
-        excerpt: sourceExcerpt,
-        bodyHtml: sourceBody,
-      });
-      if (!res.ok || !res.data) {
-        const errMsg =
-          res.error ||
-          (res.chromeErrorCode ? t(CHROME_AI_ERROR_KEY_MAP[res.chromeErrorCode]) : '') ||
-          t('aiTranslateFailed');
-        showToast(errMsg);
-        return;
-      }
-      const { title, excerpt, bodyHtml } = res.data;
-      if (title) {
-        setDraftTitle((prev) => ({ ...prev, [targetLocale]: title }));
-        setDraftSlug((prev) =>
-          prev[targetLocale]?.trim() ? prev : { ...prev, [targetLocale]: slugify(title) }
-        );
-      }
-      if (excerpt) {
-        setDraftExcerpt((prev) => ({ ...prev, [targetLocale]: excerpt }));
-      }
-      if (bodyHtml) {
-        setDraftBody((prev) => ({ ...prev, [targetLocale]: bodyHtml }));
-      }
-      setEditingLocale(targetLocale);
-      showToast(`${t('aiTranslateSuccess')} (${res.providerLabel || 'AI'})`);
-    } finally {
-      setIsTranslatingPost(false);
-    }
-  };
 
   const statusMeta = useMemo<Record<ContentPost['status'], { text: string; color: string }>>(
     () => ({
@@ -245,52 +167,14 @@ export function PostsView({
 
   const openCreatePost = useCallback(() => {
     setEditingPost(null);
-    setEditingLocale(defaultContentLocale);
-    setDraftTitle({ [defaultContentLocale]: '' });
-    setDraftSlug({ [defaultContentLocale]: '' });
-    setDraftExcerpt({ [defaultContentLocale]: '' });
-    setDraftBody({ [defaultContentLocale]: '' });
-    setDraftCategory('Tin tức');
-    setDraftFormat('standard');
-    setDraftStatus('draft');
-    setDraftEngine(defaultEditor);
-    setDraftThumbnail('');
-    setDraftGalleryText('');
-    setDraftMediaUrl('');
-    setDraftQuoteText({ [defaultContentLocale]: '' });
-    setDraftQuoteAuthor('');
-    setDraftLinkUrl('');
-    setDraftTagsText('');
-    setEditorModalOpen(true);
-  }, [defaultContentLocale, defaultEditor]);
+    setFormOpen(true);
+  }, []);
 
-  const openEditPost = useCallback(
-    (post: ContentPost, initialLocale?: string) => {
-      setPreviewPost(null);
-      setEditingPost(post);
-      setEditingLocale(
-        initialLocale ??
-          (enabledLanguages.some((l) => l.code === locale) ? locale : defaultContentLocale)
-      );
-      setDraftTitle({ ...post.title });
-      setDraftSlug({ ...post.slug });
-      setDraftExcerpt({ ...(post.excerpt ?? {}) });
-      setDraftBody({ ...post.body });
-      setDraftCategory(post.category);
-      setDraftFormat(post.format ?? 'standard');
-      setDraftStatus(post.status);
-      setDraftEngine(post.editorPreference);
-      setDraftThumbnail(post.thumbnail ?? '');
-      setDraftGalleryText((post.gallery ?? []).join('\n'));
-      setDraftMediaUrl(post.media?.[0]?.url ?? '');
-      setDraftQuoteText({ ...(post.quote?.text ?? {}) });
-      setDraftQuoteAuthor(post.quote?.author ?? '');
-      setDraftLinkUrl(post.linkUrl ?? '');
-      setDraftTagsText((post.tags ?? []).join(', '));
-      setEditorModalOpen(true);
-    },
-    [defaultContentLocale, enabledLanguages, locale]
-  );
+  const openEditPost = useCallback((post: ContentPost) => {
+    setPreviewPost(null);
+    setEditingPost(post);
+    setFormOpen(true);
+  }, []);
 
   // React to external "Create Post" trigger from Dashboard or CommandPalette
   useEffect(() => {
@@ -313,19 +197,6 @@ export function PostsView({
     return undefined;
   }, [previewRequest]);
 
-  const postCategoryNames = useMemo(() => {
-    const names = categories
-      .filter((c) => c.type === 'post')
-      .map((c) => resolveLocalized(c.name, defaultContentLocale, defaultContentLocale))
-      .filter(Boolean);
-    const fallback = ['Khuyến mãi', 'Sản phẩm', 'Tin tức', 'Hướng dẫn'];
-    const merged = names.length > 0 ? names : fallback;
-    if (draftCategory && !merged.includes(draftCategory)) {
-      return [...merged, draftCategory];
-    }
-    return merged;
-  }, [categories, defaultContentLocale, draftCategory]);
-
   const handleSort = (key: string) => {
     if (sortKey === key) {
       setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
@@ -335,69 +206,9 @@ export function PostsView({
     }
   };
 
-  const handleSavePost = async () => {
+  const handleSavePost = async (payload: PostFormSubmitPayload) => {
     if (isSavingPost) return;
-    const nextTitle: LocalizedText = { ...draftTitle };
-    const nextSlug: LocalizedText = { ...draftSlug };
-    const nextBody: LocalizedText = { ...draftBody };
-
-    let wasUntitled = false;
-    if (!Object.values(nextTitle).some((v) => v.trim())) {
-      wasUntitled = true;
-      nextTitle[defaultContentLocale] = t('postUntitledFallback');
-    }
-
-    for (const lang of enabledLanguages) {
-      const ttl = nextTitle[lang.code]?.trim();
-      const rawSlug = nextSlug[lang.code]?.trim().replace(/^\/+|\/+$/g, '') ?? '';
-      if (rawSlug) {
-        nextSlug[lang.code] = rawSlug;
-      } else if (ttl) {
-        const base = slugify(ttl);
-        nextSlug[lang.code] =
-          wasUntitled && !editingPost ? `${base}-${Date.now().toString(36).slice(-4)}` : base;
-      }
-    }
-
-    const parsedGallery = draftGalleryText
-      .split(/\r?\n/)
-      .map((u) => u.trim())
-      .filter(Boolean);
-    const parsedTags = draftTagsText
-      .split(',')
-      .map((tag) => tag.trim())
-      .filter(Boolean);
-    const trimmedMedia = draftMediaUrl.trim();
-    const parsedMedia = trimmedMedia
-      ? [
-          {
-            type: (draftFormat === 'audio' ? 'audio' : 'video') as 'audio' | 'video',
-            url: trimmedMedia,
-            title: '',
-          },
-        ]
-      : [];
-    const hasQuote =
-      Object.values(draftQuoteText).some((v) => v.trim()) || Boolean(draftQuoteAuthor.trim());
-
-    const payload = {
-      title: nextTitle,
-      slug: nextSlug,
-      excerpt: { ...draftExcerpt },
-      body: nextBody,
-      category: draftCategory.trim() || 'Tin tức',
-      format: draftFormat,
-      status: draftStatus,
-      editorPreference: draftEngine,
-      thumbnail: draftThumbnail.trim(),
-      gallery: parsedGallery,
-      media: parsedMedia,
-      quote: hasQuote ? { text: { ...draftQuoteText }, author: draftQuoteAuthor.trim() } : null,
-      linkUrl: draftLinkUrl.trim(),
-      tags: parsedTags,
-    };
-
-    const resolvedTitle = resolveLocalized(nextTitle, locale, defaultContentLocale);
+    const resolvedTitle = resolveLocalized(payload.title, locale, defaultContentLocale);
 
     const formatApiError = (status: number, rawError?: string) => {
       if (status === 409) {
@@ -422,9 +233,14 @@ export function PostsView({
             return;
           }
           setPosts((prev) => prev.map((p) => (p.id === editingPost.id ? data.item : p)));
-          onRecordAudit('content', t('editPost'), resolvedTitle, nextSlug[defaultContentLocale] ?? '');
+          onRecordAudit(
+            'content',
+            t('editPost'),
+            resolvedTitle,
+            payload.slug[defaultContentLocale] ?? ''
+          );
           showToast(t('toastSavedPost'));
-          setEditorModalOpen(false);
+          setFormOpen(false);
           return;
         }
         const now = new Date();
@@ -432,15 +248,20 @@ export function PostsView({
         setPosts((prev) =>
           prev.map((p) => (p.id === editingPost.id ? { ...p, ...payload, updatedAt: todayStr } : p))
         );
-        onRecordAudit('content', t('editPost'), resolvedTitle, nextSlug[defaultContentLocale] ?? '');
+        onRecordAudit(
+          'content',
+          t('editPost'),
+          resolvedTitle,
+          payload.slug[defaultContentLocale] ?? ''
+        );
         showToast(t('toastSavedPost'));
-        setEditorModalOpen(false);
+        setFormOpen(false);
       } else {
         if (dbConnected) {
           const res = await apiFetch('/api/posts', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ...payload, author: authorName }),
+            body: JSON.stringify(payload),
           });
           const data = await res.json().catch(() => null);
           if (!res.ok || !data?.item) {
@@ -448,9 +269,14 @@ export function PostsView({
             return;
           }
           setPosts((prev) => [data.item, ...prev]);
-          onRecordAudit('content', t('createPost'), resolvedTitle, nextSlug[defaultContentLocale] ?? '');
+          onRecordAudit(
+            'content',
+            t('createPost'),
+            resolvedTitle,
+            payload.slug[defaultContentLocale] ?? ''
+          );
           showToast(t('toastCreatedPost'));
-          setEditorModalOpen(false);
+          setFormOpen(false);
           return;
         }
         const now = new Date();
@@ -460,12 +286,16 @@ export function PostsView({
           ...payload,
           views: 0,
           updatedAt: todayStr,
-          author: authorName,
         };
         setPosts((prev) => [created, ...prev]);
-        onRecordAudit('content', t('createPost'), resolvedTitle, nextSlug[defaultContentLocale] ?? '');
+        onRecordAudit(
+          'content',
+          t('createPost'),
+          resolvedTitle,
+          payload.slug[defaultContentLocale] ?? ''
+        );
         showToast(t('toastCreatedPost'));
-        setEditorModalOpen(false);
+        setFormOpen(false);
       }
     } catch {
       showToast(t('postSaveNetworkError'));
@@ -749,6 +579,22 @@ export function PostsView({
       ),
     },
   ];
+
+  if (formOpen) {
+    return (
+      <PostFormWorkspace
+        initialPost={editingPost}
+        categories={categories}
+        defaultEditor={defaultEditor}
+        allowEditorSwitch={allowEditorSwitch}
+        defaultAuthor={authorName}
+        saving={isSavingPost}
+        onCancel={() => setFormOpen(false)}
+        onSubmit={handleSavePost}
+        showToast={showToast}
+      />
+    );
+  }
 
   return (
     <Page
@@ -1146,7 +992,7 @@ export function PostsView({
                       </div>
                       <button
                         type="button"
-                        onClick={() => openEditPost(previewPost, lang.code)}
+                        onClick={() => openEditPost(previewPost)}
                         className="shrink-0 rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-200 dark:hover:bg-white/8"
                       >
                         {t('actionEdit')}
@@ -1178,303 +1024,6 @@ export function PostsView({
           </div>
         )}
       </ResponsiveSlideover>
-
-      {/* MULTI-LANGUAGE CONTENT EDITOR MODAL */}
-      <ResponsiveModal
-        open={editorModalOpen}
-        onClose={() => setEditorModalOpen(false)}
-        title={editingPost ? t('editPost') : t('createPost')}
-        description={t('editorModalDesc')}
-        size="xl"
-        footer={
-          <>
-            <Button
-              variant="outline"
-              size="lg"
-              disabled={isSavingPost}
-              onClick={() => setEditorModalOpen(false)}
-            >
-              {t('close')}
-            </Button>
-            <Button size="lg" disabled={isSavingPost} onClick={() => void handleSavePost()}>
-              {isSavingPost ? t('postSaving') : t('savePost')}
-            </Button>
-          </>
-        }
-      >
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200/80 bg-slate-50/70 px-3 py-2 dark:border-white/10 dark:bg-white/[0.025]">
-            <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
-              {t('editingLocaleHint')}
-            </span>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {enabledLanguages.map((lang) => {
-                const hasValue = Boolean(draftTitle[lang.code]?.trim());
-                const active = editingLocale === lang.code;
-                return (
-                  <button
-                    key={lang.code}
-                    type="button"
-                    onClick={() => setEditingLocale(lang.code)}
-                    className={cn(
-                      'inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-normal transition-colors',
-                      active
-                        ? 'bg-indigo-600 text-white'
-                        : 'bg-white text-slate-700 hover:bg-slate-100 dark:bg-white/[0.06] dark:text-slate-300 dark:hover:bg-white/12'
-                    )}
-                  >
-                    <span>{lang.nativeName}</span>
-                    <span className="font-mono text-[10px] opacity-80">
-                      {hasValue ? '✓' : '—'}
-                    </span>
-                  </button>
-                );
-              })}
-              {(editingLocale === 'vi' || editingLocale === 'en') && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={isTranslatingPost}
-                  onClick={() => void handleTranslatePost()}
-                  className="ml-1 border-indigo-200/80 bg-indigo-50/70 text-indigo-700 hover:bg-indigo-100/80 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25"
-                >
-                  {isTranslatingPost ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Sparkles className="h-3.5 w-3.5" />
-                  )}
-                  <span>
-                    {isTranslatingPost
-                      ? t('aiTranslating')
-                      : editingLocale === 'vi'
-                        ? t('aiTranslateToEn')
-                        : t('aiTranslateToVi')}
-                  </span>
-                </Button>
-              )}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-            <label className="block sm:col-span-2">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('fieldTitle')} ({editingLocale.toUpperCase()})
-              </span>
-              <AppInput
-                type="text"
-                value={draftTitle[editingLocale] ?? ''}
-                onChange={(e) =>
-                  setDraftTitle((prev) => ({ ...prev, [editingLocale]: e.target.value }))
-                }
-                placeholder={t('fieldTitlePlaceholder')}
-                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-              />
-            </label>
-            <label className="block">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('fieldSlug')} ({editingLocale.toUpperCase()})
-              </span>
-              <AppInput
-                type="text"
-                value={draftSlug[editingLocale] ?? ''}
-                onChange={(e) =>
-                  setDraftSlug((prev) => ({ ...prev, [editingLocale]: e.target.value }))
-                }
-                placeholder={t('fieldSlugPlaceholder')}
-                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-              />
-            </label>
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-              <label className="block">
-                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  {t('fieldCategory')}
-                </span>
-                <AppSelect
-                  value={draftCategory}
-                  onChange={(e) => setDraftCategory(e.target.value)}
-                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-                >
-                  {postCategoryNames.map((catName) => (
-                    <option key={catName} value={catName}>
-                      {catName}
-                    </option>
-                  ))}
-                </AppSelect>
-              </label>
-              <label className="block">
-                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  {t('postFieldFormat')}
-                </span>
-                <AppSelect
-                  value={draftFormat}
-                  onChange={(e) => setDraftFormat(e.target.value as PostFormatType)}
-                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-                >
-                  <option value="standard">{t('postFormatStandard')}</option>
-                  <option value="gallery">{t('postFormatGallery')}</option>
-                  <option value="video">{t('postFormatVideo')}</option>
-                  <option value="audio">{t('postFormatAudio')}</option>
-                  <option value="quote">{t('postFormatQuote')}</option>
-                  <option value="link">{t('postFormatLink')}</option>
-                  <option value="dynamic">{t('postFormatDynamic')}</option>
-                </AppSelect>
-              </label>
-              <label className="block">
-                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  {t('fieldStatus')}
-                </span>
-                <AppSelect
-                  value={draftStatus}
-                  onChange={(e) => setDraftStatus(e.target.value as ContentPost['status'])}
-                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-                >
-                  <option value="draft">{t('statusDraft')}</option>
-                  <option value="published">{t('statusPublished')}</option>
-                  <option value="scheduled">{t('statusScheduled')}</option>
-                </AppSelect>
-              </label>
-            </div>
-
-            <label className="block sm:col-span-2">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('postFieldExcerpt')} ({editingLocale.toUpperCase()})
-              </span>
-              <AppTextarea
-                rows={2}
-                maxLength={500}
-                value={draftExcerpt[editingLocale] ?? ''}
-                onChange={(e) =>
-                  setDraftExcerpt((prev) => ({ ...prev, [editingLocale]: e.target.value }))
-                }
-                placeholder={t('postExcerptPlaceholder')}
-                className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white p-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-              />
-            </label>
-
-            <label className="block">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('postFieldThumbnailUrl')}
-              </span>
-              <AppInput
-                type="url"
-                maxLength={500}
-                value={draftThumbnail}
-                onChange={(e) => setDraftThumbnail(e.target.value)}
-                placeholder="https://.../cover.jpg"
-                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-              />
-            </label>
-            <label className="block">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('postFieldTags')}
-              </span>
-              <AppInput
-                type="text"
-                maxLength={300}
-                value={draftTagsText}
-                onChange={(e) => setDraftTagsText(e.target.value)}
-                placeholder="tin-tuc, khuyen-mai, huong-dan"
-                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-              />
-            </label>
-
-            {draftFormat === 'gallery' && (
-              <label className="block sm:col-span-2">
-                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  {t('postFieldGalleryUrls')}
-                </span>
-                <AppTextarea
-                  rows={3}
-                  maxLength={2000}
-                  value={draftGalleryText}
-                  onChange={(e) => setDraftGalleryText(e.target.value)}
-                  placeholder={'https://.../img1.jpg\nhttps://.../img2.jpg'}
-                  className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white p-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-                />
-              </label>
-            )}
-
-            {(draftFormat === 'video' || draftFormat === 'audio') && (
-              <label className="block sm:col-span-2">
-                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  {draftFormat === 'video' ? 'URL Video (YouTube / MP4)' : 'URL Audio / Podcast'}
-                </span>
-                <AppInput
-                  type="url"
-                  maxLength={500}
-                  value={draftMediaUrl}
-                  onChange={(e) => setDraftMediaUrl(e.target.value)}
-                  placeholder={
-                    draftFormat === 'video'
-                      ? 'https://www.youtube.com/watch?v=...'
-                      : 'https://.../audio.mp3'
-                  }
-                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-                />
-              </label>
-            )}
-
-            {draftFormat === 'quote' && (
-              <>
-                <label className="block">
-                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                    {t('postFieldQuoteText')}
-                  </span>
-                  <AppInput
-                    type="text"
-                    maxLength={500}
-                    value={draftQuoteText[editingLocale] ?? ''}
-                    onChange={(e) =>
-                      setDraftQuoteText((prev) => ({ ...prev, [editingLocale]: e.target.value }))
-                    }
-                    className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-                  />
-                </label>
-                <label className="block">
-                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                    {t('postFieldQuoteAuthor')}
-                  </span>
-                  <AppInput
-                    type="text"
-                    maxLength={120}
-                    value={draftQuoteAuthor}
-                    onChange={(e) => setDraftQuoteAuthor(e.target.value)}
-                    className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-                  />
-                </label>
-              </>
-            )}
-
-            {draftFormat === 'link' && (
-              <label className="block sm:col-span-2">
-                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  {t('postFieldExternalLink')}
-                </span>
-                <AppInput
-                  type="url"
-                  maxLength={500}
-                  value={draftLinkUrl}
-                  onChange={(e) => setDraftLinkUrl(e.target.value)}
-                  placeholder="https://example.com/resource"
-                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-                />
-              </label>
-            )}
-          </div>
-
-          <RichTextEditor
-            key={`${editingPost?.id ?? 'new'}-${editingLocale}`}
-            value={draftBody[editingLocale] ?? ''}
-            onChange={(html) => setDraftBody((prev) => ({ ...prev, [editingLocale]: html }))}
-            engine={draftEngine}
-            onEngineChange={setDraftEngine}
-            allowEngineSwitch={allowEditorSwitch}
-            contentLocale={editingLocale}
-            onAiNotice={showToast}
-          />
-        </div>
-      </ResponsiveModal>
 
       {/* Delete Confirm Modal */}
       <ConfirmModal

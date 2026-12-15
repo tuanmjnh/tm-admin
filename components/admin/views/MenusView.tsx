@@ -5,18 +5,24 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   ChevronDown,
+  Clock,
   Edit3,
   ExternalLink,
   FileJson,
   FileText,
   FolderPlus,
   FolderTree,
+  History,
   Layers,
   Link2,
   ListTree,
+  Loader2,
   Plus,
+  RotateCcw,
+  Save,
   Trash2,
 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { downloadJson } from '@/lib/csvExport';
 import { resolveLocalized, type LocalizedText } from '@/lib/i18n/messages';
@@ -111,6 +117,24 @@ export function MenusView({
   // Tree Multi-select & Bulk Delete
   const [selectedNodeIds, setSelectedNodeIds] = useState<string[]>([]);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+
+  // Menu Revision History Slideover
+  interface MenuRevisionEntry {
+    id: string;
+    menuId: string | null;
+    location: MenuNavItem['location'];
+    label: string;
+    itemCount: number;
+    createdBy: string;
+    createdAt: string;
+  }
+  const [revisionsOpen, setRevisionsOpen] = useState(false);
+  const [revisions, setRevisions] = useState<MenuRevisionEntry[]>([]);
+  const [revisionsLoading, setRevisionsLoading] = useState(false);
+  const [snapshotLabel, setSnapshotLabel] = useState('');
+  const [savingSnapshot, setSavingSnapshot] = useState(false);
+  const [restoreTarget, setRestoreTarget] = useState<MenuRevisionEntry | null>(null);
+  const [restoringRevision, setRestoringRevision] = useState(false);
 
   useEffect(() => {
     if (!selectedMenuId && menuGroups.length > 0) {
@@ -478,6 +502,91 @@ export function MenusView({
     showToast(t('toastDeletedMenu'));
   };
 
+  const loadRevisions = async () => {
+    if (!dbConnected) return;
+    setRevisionsLoading(true);
+    try {
+      const qs = new URLSearchParams();
+      if (hasMenuGroups && selectedMenuId) {
+        qs.set('menuId', selectedMenuId);
+      } else {
+        qs.set('location', locationTab);
+      }
+      const res = await apiFetch(`/api/menus/revisions?${qs.toString()}`);
+      if (res.ok) {
+        const data = await res.json();
+        setRevisions(Array.isArray(data?.items) ? data.items : []);
+      }
+    } catch {
+      // ignore transient errors
+    } finally {
+      setRevisionsLoading(false);
+    }
+  };
+
+  const openRevisions = () => {
+    setRevisionsOpen(true);
+    void loadRevisions();
+  };
+
+  const handleCreateSnapshot = async () => {
+    if (!dbConnected || savingSnapshot) return;
+    setSavingSnapshot(true);
+    try {
+      const resolvedLoc: MenuNavItem['location'] =
+        activeGroup?.position === 'footer' || activeGroup?.position === 'quick'
+          ? activeGroup.position
+          : locationTab;
+      const res = await apiFetch('/api/menus/revisions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'snapshot',
+          menuId: hasMenuGroups && selectedMenuId ? selectedMenuId : null,
+          location: resolvedLoc,
+          label: snapshotLabel.trim() || undefined,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.revision) {
+          setRevisions((prev) => [data.revision, ...prev]);
+        }
+        setSnapshotLabel('');
+        showToast(t('menuRevisionSavedToast'));
+      }
+    } finally {
+      setSavingSnapshot(false);
+    }
+  };
+
+  const handleRestoreRevision = async () => {
+    if (!restoreTarget || !dbConnected || restoringRevision) return;
+    setRestoringRevision(true);
+    try {
+      const res = await apiFetch('/api/menus/revisions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'restore',
+          revisionId: restoreTarget.id,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data?.items)) {
+          setMenus(data.items);
+        }
+        setRestoreTarget(null);
+        showToast(t('menuRevisionRestoredToast'));
+        onRecordAudit?.(t('menuRevisionRestoreBtn'), restoreTarget.label, restoreTarget.id);
+        void loadRevisions();
+      }
+    } finally {
+      setRestoringRevision(false);
+    }
+  };
+
   const pageActions: PageAction[] = useMemo(
     () => [
       {
@@ -494,6 +603,12 @@ export function MenusView({
         icon: Plus,
         primary: true,
         onSelect: () => openCreate(),
+      },
+      {
+        id: 'menu-revisions',
+        label: t('menuRevisionHistoryBtn'),
+        icon: History,
+        onSelect: openRevisions,
       },
       {
         id: 'create-menu-group',
@@ -1308,6 +1423,112 @@ export function MenusView({
           setDeleteGroupTarget(null);
           showToast(t('toastDeletedMenu'));
         }}
+      />
+
+      <ResponsiveSlideover
+        open={revisionsOpen}
+        onClose={() => setRevisionsOpen(false)}
+        title={t('menuRevisionTitle')}
+        subtitle={t('menuRevisionSubtitle')}
+        maxWidthClass="max-w-lg"
+      >
+        <div className="space-y-4">
+          <div className="rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] p-3 space-y-2.5">
+            <p className="text-xs font-medium text-slate-800 dark:text-slate-100">
+              {t('menuRevisionSaveSection')}
+            </p>
+            <div className="flex items-center gap-2">
+              <AppInput
+                showCount={false}
+                maxLength={120}
+                value={snapshotLabel}
+                onChange={(e) => setSnapshotLabel(e.target.value)}
+                placeholder={t('menuRevisionLabelPlaceholder')}
+                className="h-8 flex-1 text-xs"
+              />
+              <Button
+                type="button"
+                size="sm"
+                className="h-8 shrink-0 font-normal"
+                disabled={savingSnapshot || !dbConnected}
+                onClick={() => void handleCreateSnapshot()}
+              >
+                {savingSnapshot ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Save className="h-3.5 w-3.5" />
+                )}
+                <span>{t('menuRevisionSaveBtn')}</span>
+              </Button>
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              {t('menuRevisionAutoBackupHint')}
+            </p>
+          </div>
+
+          {revisionsLoading ? (
+            <div className="flex items-center justify-center py-10 text-slate-400">
+              <Loader2 className="h-5 w-5 animate-spin" />
+            </div>
+          ) : revisions.length === 0 ? (
+            <div className="rounded-md border border-dashed border-[var(--tm-hairline-strong)] py-10 text-center">
+              <History className="mx-auto mb-2 h-6 w-6 text-slate-400" />
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {t('menuRevisionEmpty')}
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {revisions.map((rev) => (
+                <div
+                  key={rev.id}
+                  className="flex items-start justify-between gap-3 rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-solid)] p-3"
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <p className="truncate text-xs font-medium text-slate-900 dark:text-slate-100">
+                      {rev.label}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+                      <span className="inline-flex items-center gap-1 font-mono tabular-nums">
+                        <Clock className="h-3 w-3" />
+                        {new Date(rev.createdAt).toLocaleString(locale === 'vi' ? 'vi-VN' : 'en-US')}
+                      </span>
+                      <span className="rounded border border-[var(--tm-hairline)] px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
+                        {rev.itemCount} {t('menuRevisionItemsUnit')}
+                      </span>
+                      {rev.createdBy ? <span>{rev.createdBy}</span> : null}
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 shrink-0 font-normal"
+                    onClick={() => setRestoreTarget(rev)}
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    <span>{t('menuRevisionRestoreBtn')}</span>
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </ResponsiveSlideover>
+
+      <ConfirmModal
+        open={Boolean(restoreTarget)}
+        onClose={() => setRestoreTarget(null)}
+        title={t('menuRevisionRestoreConfirmTitle')}
+        message={
+          restoreTarget
+            ? t('menuRevisionRestoreConfirmMsg')
+                .replace('{label}', restoreTarget.label)
+                .replace('{n}', String(restoreTarget.itemCount))
+            : ''
+        }
+        confirmLabel={t('menuRevisionRestoreBtn')}
+        onConfirm={() => void handleRestoreRevision()}
       />
 
       <ConfirmModal

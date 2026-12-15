@@ -100,10 +100,15 @@ export function toTmAuthSession(user: SessionUser | null, expiresAt?: string): A
   };
 }
 
-export function signSessionToken(user: SessionUser): { token: string; expiresAt: string } {
+export function signSessionToken(user: SessionUser): {
+  token: string;
+  jti: string;
+  expiresAt: string;
+} {
   const nowSec = Math.floor(Date.now() / 1000);
   const exp = nowSec + SESSION_TTL_SEC;
   const normalizedRoles = Array.isArray(user.roleCodes) ? user.roleCodes.filter(Boolean) : [];
+  const jti = crypto.randomBytes(12).toString('hex');
 
   const payload: TokenPayload = {
     sub: user.id,
@@ -114,7 +119,7 @@ export function signSessionToken(user: SessionUser): { token: string; expiresAt:
     roles: normalizedRoles,
     code: user.linkedEntityCode,
     prv: 'local',
-    jti: crypto.randomBytes(12).toString('hex'),
+    jti,
     iat: nowSec,
     exp,
   };
@@ -122,6 +127,7 @@ export function signSessionToken(user: SessionUser): { token: string; expiresAt:
   const sig = crypto.createHmac('sha256', getSigningKey()).update(encoded).digest('base64url');
   return {
     token: `${encoded}.${sig}`,
+    jti,
     expiresAt: new Date(exp * 1000).toISOString(),
   };
 }
@@ -209,16 +215,16 @@ export async function verifySessionTokenVerified(
   return verified;
 }
 
-export async function revokeSessionTokenPersistent(
-  token: string,
+export async function revokeJtiPersistent(
+  jti: string,
+  expiresAt: Date,
   revokedBy = '',
-  reason = 'logout'
+  reason = 'admin_revoke'
 ): Promise<void> {
-  const verified = verifySessionToken(token);
-  if (!verified) return;
-
+  if (!jti) return;
+  const expSec = Math.floor(expiresAt.getTime() / 1000);
   const store = getRevokedStore();
-  store.set(verified.jti, verified.exp);
+  store.set(jti, expSec);
   pruneRevokedMemoryStore();
 
   const conn = await getMongoConnection();
@@ -226,12 +232,12 @@ export async function revokeSessionTokenPersistent(
   try {
     const RevokedSession = getRevokedSessionModel(conn);
     await RevokedSession.updateOne(
-      { jti: verified.jti },
+      { jti },
       {
         $setOnInsert: {
-          jti: verified.jti,
-          expiresAt: new Date(verified.exp * 1000),
-          revokedBy: revokedBy || verified.user.email,
+          jti,
+          expiresAt,
+          revokedBy,
           reason,
         },
       },
@@ -240,6 +246,22 @@ export async function revokeSessionTokenPersistent(
   } catch {
     // Memory revocation already applied; DB TTL persistence is best-effort if DB momentarily unavailable
   }
+}
+
+export async function revokeSessionTokenPersistent(
+  token: string,
+  revokedBy = '',
+  reason = 'logout'
+): Promise<void> {
+  const verified = verifySessionToken(token);
+  if (!verified) return;
+
+  await revokeJtiPersistent(
+    verified.jti,
+    new Date(verified.exp * 1000),
+    revokedBy || verified.user.email,
+    reason
+  );
 }
 
 export function extractBearerToken(req: NextRequest): string | null {

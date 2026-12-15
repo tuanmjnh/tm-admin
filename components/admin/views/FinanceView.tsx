@@ -18,6 +18,7 @@ import {
 import { cn } from '@/lib/utils';
 import { downloadCsv, downloadJson } from '@/lib/csvExport';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
+import { CopyableText } from '@/components/tm-ui/CopyButton';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
@@ -350,6 +351,25 @@ export function FinanceView({
     });
   }, [dbConnected, paginatedFinance.items, transactions, search, typeFilter]);
 
+  const methodBreakdown = useMemo(() => {
+    const map: Record<
+      FinanceTxItem['paymentMethod'],
+      { income: number; expense: number; count: number }
+    > = {
+      cash: { income: 0, expense: 0, count: 0 },
+      bank_transfer: { income: 0, expense: 0, count: 0 },
+      card: { income: 0, expense: 0, count: 0 },
+    };
+    for (const tx of filtered) {
+      if (tx.status === 'cancelled') continue;
+      const bucket = map[tx.paymentMethod] ?? map.cash;
+      bucket.count += 1;
+      if (tx.type === 'income') bucket.income += tx.amount;
+      else bucket.expense += tx.amount;
+    }
+    return map;
+  }, [filtered]);
+
   const pageActions: PageAction[] = useMemo(
     () => [
       {
@@ -431,9 +451,12 @@ export function FinanceView({
       widthClass: 'w-36',
       render: (item) => (
         <div>
-          <div className="font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">
-            {item.txCode}
-          </div>
+          <CopyableText
+            value={item.txCode}
+            label={t('colTxCode')}
+            revealOnHover
+            textClassName="text-xs font-semibold text-slate-900 dark:text-slate-100"
+          />
           <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
             {item.txDate}
           </div>
@@ -453,7 +476,12 @@ export function FinanceView({
             {item.referenceCode && (
               <>
                 <span aria-hidden="true">·</span>
-                <span className="font-mono text-[11px]">{item.referenceCode}</span>
+                <CopyableText
+                  value={item.referenceCode}
+                  label={t('colTxCode')}
+                  revealOnHover
+                  textClassName="text-[11px]"
+                />
               </>
             )}
           </div>
@@ -753,6 +781,51 @@ export function FinanceView({
             </div>
           </BentoCard>
         </BentoGrid>
+
+        {/* Payment Method Breakdown Strip */}
+        <div className="grid shrink-0 grid-cols-1 gap-2 sm:grid-cols-3">
+          {(['cash', 'bank_transfer', 'card'] as const).map((method) => {
+            const stat = methodBreakdown[method];
+            const net = stat.income - stat.expense;
+            return (
+              <div
+                key={method}
+                className="flex items-center justify-between gap-2 rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-solid)] px-3 py-2 text-xs"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-medium text-slate-800 dark:text-slate-100">
+                      {methodLabel[method]}
+                    </span>
+                    <span className="rounded border border-[var(--tm-hairline)] px-1 py-0.2 font-mono text-[10px] tabular-nums text-slate-500">
+                      {stat.count}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 flex items-center gap-2 font-mono text-[10px] tabular-nums text-slate-500 dark:text-slate-400">
+                    <span className="text-emerald-600 dark:text-emerald-400">
+                      +{formatVnd(stat.income, locale)}
+                    </span>
+                    <span>·</span>
+                    <span className="text-rose-600 dark:text-rose-400">
+                      -{formatVnd(stat.expense, locale)}
+                    </span>
+                  </div>
+                </div>
+                <div
+                  className={cn(
+                    'shrink-0 font-mono text-xs font-medium tabular-nums',
+                    net >= 0
+                      ? 'text-slate-900 dark:text-slate-100'
+                      : 'text-rose-600 dark:text-rose-400'
+                  )}
+                >
+                  {net >= 0 ? '+' : ''}
+                  {formatVnd(net, locale)}
+                </div>
+              </div>
+            );
+          })}
+        </div>
 
         <GridList
           items={filtered}

@@ -11,108 +11,18 @@ import {
   parseListQuery,
   pickAllowedParam,
 } from '@/server/api/listQuery';
+import {
+  derivePrimaryAddressText,
+  serializeCustomer,
+  type LinkedUserSummary,
+} from '@/server/services/customerSerialization';
 import { createCustomerSchema } from '@/server/validation/schemas';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-function formatDate(d: Date | string | undefined): string {
-  const date = d ? new Date(d) : new Date();
-  const dd = String(date.getDate()).padStart(2, '0');
-  const mm = String(date.getMonth() + 1).padStart(2, '0');
-  const yyyy = date.getFullYear();
-  return `${dd}/${mm}/${yyyy}`;
-}
-
-function normalizeSegment(rawSegment: unknown, customerSegment: unknown): 'retail' | 'vip' | 'wholesale' {
-  const candidate = String(rawSegment ?? customerSegment ?? '').toLowerCase();
-  if (candidate.includes('vip')) return 'vip';
-  if (candidate.includes('wholesale') || candidate.includes('si') || candidate.includes('b2b')) return 'wholesale';
-  return 'retail';
-}
-
-interface LinkedUserSummary {
-  fullName: string;
-  email: string;
-  phone: string;
-}
-
 function nonEmptyString(val: unknown): string {
   return typeof val === 'string' && val.trim().length > 0 ? val.trim() : '';
-}
-
-function serializeCustomer(
-  doc: CustomerDoc & { _id: { toString: () => string } },
-  userById?: Map<string, LinkedUserSummary>
-) {
-  const raw = doc as unknown as Record<string, unknown>;
-  const addresses = Array.isArray(raw.addresses)
-    ? (raw.addresses as Array<Record<string, unknown>>)
-    : [];
-  const primaryAddr =
-    addresses.find((a) => a && a.isDefault === true) ?? addresses[0];
-  const metrics =
-    raw.metrics && typeof raw.metrics === 'object'
-      ? (raw.metrics as Record<string, unknown>)
-      : {};
-  const linkedUser = raw.userId ? userById?.get(String(raw.userId)) : undefined;
-  const customerCode = String(
-    raw.customerCode ?? raw.code ?? doc._id.toString().slice(-6).toUpperCase()
-  );
-
-  const name =
-    nonEmptyString(raw.name) ||
-    nonEmptyString(raw.fullName) ||
-    nonEmptyString(primaryAddr?.recipientName) ||
-    nonEmptyString(primaryAddr?.fullName) ||
-    nonEmptyString(primaryAddr?.name) ||
-    linkedUser?.fullName ||
-    customerCode;
-
-  const phone =
-    nonEmptyString(raw.phone) ||
-    nonEmptyString(primaryAddr?.phone) ||
-    linkedUser?.phone ||
-    '';
-
-  const email = nonEmptyString(raw.email) || linkedUser?.email || '';
-
-  const address =
-    nonEmptyString(raw.address) ||
-    (primaryAddr
-      ? [
-          primaryAddr.street,
-          primaryAddr.ward,
-          primaryAddr.district,
-          primaryAddr.city ?? primaryAddr.province,
-        ]
-          .map((part) => nonEmptyString(part))
-          .filter(Boolean)
-          .join(', ')
-      : '');
-
-  return {
-    id: doc._id.toString(),
-    customerCode,
-    name,
-    phone,
-    email,
-    segment: normalizeSegment(raw.segment, raw.customerSegment),
-    segmentCode: nonEmptyString(raw.segmentCode).toUpperCase(),
-    hubUserId: nonEmptyString(raw.hubUserId),
-    loyaltyPoints: Math.max(0, Number(raw.loyaltyPoints ?? metrics.loyaltyPoints ?? 0) || 0),
-    address,
-    totalOrders: Number(raw.totalOrders ?? metrics.totalOrders ?? 0) || 0,
-    totalSpent: Number(raw.totalSpent ?? metrics.totalSpent ?? 0) || 0,
-    note: nonEmptyString(raw.note),
-    active:
-      typeof raw.active === 'boolean'
-        ? raw.active
-        : typeof raw.isActive === 'boolean'
-          ? raw.isActive
-          : true,
-    createdAt: formatDate(doc.createdAt),
-  };
 }
 
 export async function GET(req: NextRequest) {
@@ -275,9 +185,14 @@ export async function POST(req: NextRequest) {
   try {
     const Customer = getCustomerModel(conn);
     const customerCode = `KH-${String(Math.floor(1000 + Math.random() * 9000))}`;
+    const resolvedAddress = derivePrimaryAddressText(
+      parsed.data.addresses,
+      parsed.data.address
+    );
     const created = await Customer.create({
       customerCode,
       ...parsed.data,
+      address: resolvedAddress,
     });
     await recordAuditLog(conn, {
       user: auth.user,

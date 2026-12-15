@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDown, ArrowUp, ArrowUpDown, GripVertical } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight, GripVertical } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAuth } from './AuthProvider';
 import { EmptyState } from './EmptyState';
@@ -42,6 +42,9 @@ interface GridListProps<T extends { id: string }> {
   onReorder?: (items: T[]) => void;
   /** Override the card-view grid classes (density control per screen). */
   gridClassName?: string;
+  /** Optional expandable inline sub-row panel (e.g. product variants preview). */
+  isRowExpandable?: (item: T) => boolean;
+  renderExpandedRow?: (item: T) => React.ReactNode;
 }
 
 export function GridList<T extends { id: string }>({
@@ -69,6 +72,8 @@ export function GridList<T extends { id: string }>({
   draggable = false,
   onReorder,
   gridClassName,
+  isRowExpandable,
+  renderExpandedRow,
 }: GridListProps<T>) {
   const { t } = useI18n();
   const { isRoot } = useAuth();
@@ -80,6 +85,7 @@ export function GridList<T extends { id: string }>({
   const [mobileSheetItem, setMobileSheetItem] = useState<T | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
   const [order, setOrder] = useState<string[] | null>(null);
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
   const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const draggingIdRef = useRef<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -194,6 +200,15 @@ export function GridList<T extends { id: string }>({
   const toggleAll = () => {
     if (!onSelectionChange) return;
     onSelectionChange(allSelected ? [] : items.map((i) => i.id));
+  };
+
+  const toggleExpand = (id: string) => {
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   };
 
   const toggleOne = (id: string) => {
@@ -357,6 +372,7 @@ export function GridList<T extends { id: string }>({
             {/* Column header (table semantics without a table) */}
             <div className="sticky top-0 z-10 flex items-center gap-3 border-b border-slate-200/80 bg-slate-50/90 px-3 py-2 text-[11px] font-medium text-slate-500 backdrop-blur-sm dark:border-white/[0.07] dark:bg-[#0d1017]/90 dark:text-slate-400">
               {draggable && <span className="w-5 shrink-0" aria-hidden />}
+              {renderExpandedRow && <span className="w-5 shrink-0" aria-hidden />}
               {selectable && <span className="w-4 shrink-0">{allSelectedCheckbox}</span>}
               {columns.map((col, index) => (
                 <div key={col.key} className={cellClass(col, index)}>
@@ -393,62 +409,104 @@ export function GridList<T extends { id: string }>({
                 const isChecked = selectedIds.includes(item.id);
                 const isDropTarget =
                   dragOverId === item.id && draggingIdRef.current !== item.id;
+                const canExpand = Boolean(
+                  renderExpandedRow && (isRowExpandable ? isRowExpandable(item) : true)
+                );
+                const isExpanded = canExpand && expandedIds.has(item.id);
                 return (
                   <div
                     key={item.id}
-                    role={onRowClick ? 'button' : undefined}
-                    tabIndex={onRowClick ? 0 : undefined}
-                    onClick={() => onRowClick?.(item)}
-                    onKeyDown={(e) => handleRowKeyDown(item, e)}
-                    onContextMenu={(e) => openContextFor(item, e)}
-                    onDragOver={
-                      draggable
-                        ? (e) => {
-                            e.preventDefault();
-                            e.dataTransfer.dropEffect = 'move';
-                            if (dragOverId !== item.id) setDragOverId(item.id);
-                          }
-                        : undefined
-                    }
-                    onDragLeave={
-                      draggable
-                        ? () => setDragOverId((curr) => (curr === item.id ? null : curr))
-                        : undefined
-                    }
-                    onDrop={
-                      draggable
-                        ? (e) => {
-                            e.preventDefault();
-                            dropOn(item.id);
-                          }
-                        : undefined
-                    }
-                    className={cn(
-                      'flex items-center gap-3 border-b border-slate-200/60 px-3 py-2 text-[13px] transition-colors last:border-b-0 dark:border-white/[0.05]',
-                      onRowClick && 'cursor-pointer',
-                      isChecked
-                        ? 'bg-indigo-500/[0.06] dark:bg-indigo-500/[0.09]'
-                        : 'hover:bg-slate-50/90 dark:hover:bg-white/[0.025]',
-                      isDropTarget && 'ring-1 ring-indigo-500/60 ring-inset bg-indigo-500/[0.04]'
-                    )}
+                    className="border-b border-slate-200/60 last:border-b-0 dark:border-white/[0.05]"
                   >
-                    {draggable && dragHandle(item)}
-                    {selectable && <span className="w-4 shrink-0">{rowCheckbox(item)}</span>}
-                    {columns.map((col, index) => (
+                    <div
+                      role={onRowClick ? 'button' : undefined}
+                      tabIndex={onRowClick ? 0 : undefined}
+                      onClick={() => onRowClick?.(item)}
+                      onKeyDown={(e) => handleRowKeyDown(item, e)}
+                      onContextMenu={(e) => openContextFor(item, e)}
+                      onDragOver={
+                        draggable
+                          ? (e) => {
+                              e.preventDefault();
+                              e.dataTransfer.dropEffect = 'move';
+                              if (dragOverId !== item.id) setDragOverId(item.id);
+                            }
+                          : undefined
+                      }
+                      onDragLeave={
+                        draggable
+                          ? () => setDragOverId((curr) => (curr === item.id ? null : curr))
+                          : undefined
+                      }
+                      onDrop={
+                        draggable
+                          ? (e) => {
+                              e.preventDefault();
+                              dropOn(item.id);
+                            }
+                          : undefined
+                      }
+                      className={cn(
+                        'flex items-center gap-3 px-3 py-2 text-[13px] transition-colors',
+                        onRowClick && 'cursor-pointer',
+                        isChecked
+                          ? 'bg-indigo-500/[0.06] dark:bg-indigo-500/[0.09]'
+                          : isExpanded
+                            ? 'bg-slate-50/80 dark:bg-white/[0.03]'
+                            : 'hover:bg-slate-50/90 dark:hover:bg-white/[0.025]',
+                        isDropTarget && 'ring-1 ring-indigo-500/60 ring-inset bg-indigo-500/[0.04]'
+                      )}
+                    >
+                      {draggable && dragHandle(item)}
+                      {renderExpandedRow && (
+                        <span className="flex w-5 shrink-0 items-center justify-center">
+                          {canExpand ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleExpand(item.id);
+                              }}
+                              aria-expanded={isExpanded}
+                              aria-label={t('expandRowToggle')}
+                              title={t('expandRowToggle')}
+                              className="inline-flex h-5 w-5 items-center justify-center rounded text-slate-400 transition-colors hover:bg-slate-200/70 hover:text-slate-700 dark:text-slate-500 dark:hover:bg-white/10 dark:hover:text-slate-200"
+                            >
+                              <ChevronRight
+                                className={cn(
+                                  'h-3.5 w-3.5 transition-transform duration-150',
+                                  isExpanded && 'rotate-90 text-indigo-600 dark:text-indigo-400'
+                                )}
+                              />
+                            </button>
+                          ) : null}
+                        </span>
+                      )}
+                      {selectable && <span className="w-4 shrink-0">{rowCheckbox(item)}</span>}
+                      {columns.map((col, index) => (
+                        <div
+                          key={col.key}
+                          className={cn(
+                            cellClass(col, index),
+                            'truncate',
+                            col.align === 'right' && 'font-mono tabular-nums'
+                          )}
+                        >
+                          {col.render(item)}
+                        </div>
+                      ))}
+                      {showActionButton && (
+                        <div className="shrink-0" onClick={(e) => e.stopPropagation()}>
+                          {renderRowMenu(item)}
+                        </div>
+                      )}
+                    </div>
+                    {isExpanded && renderExpandedRow && (
                       <div
-                        key={col.key}
-                        className={cn(
-                          cellClass(col, index),
-                          'truncate',
-                          col.align === 'right' && 'font-mono tabular-nums'
-                        )}
+                        onClick={(e) => e.stopPropagation()}
+                        className="border-t border-slate-200/60 bg-slate-50/55 px-4 py-2.5 dark:border-white/[0.05] dark:bg-white/[0.02]"
                       >
-                        {col.render(item)}
-                      </div>
-                    ))}
-                    {showActionButton && (
-                      <div className="shrink-0" onClick={(e) => e.stopPropagation()}>
-                        {renderRowMenu(item)}
+                        {renderExpandedRow(item)}
                       </div>
                     )}
                   </div>

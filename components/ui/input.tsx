@@ -5,6 +5,15 @@ import { Eye, EyeOff } from 'lucide-react';
 import { z } from 'zod';
 import { cn } from '@/lib/utils';
 
+const NON_BOX_TYPES = new Set([
+  'checkbox',
+  'radio',
+  'file',
+  'hidden',
+  'color',
+  'range',
+]);
+
 const NON_TEXT_TYPES = new Set([
   'checkbox',
   'radio',
@@ -21,24 +30,31 @@ const NON_TEXT_TYPES = new Set([
   'range',
 ]);
 
+const BASE_INPUT_CLASS =
+  'flex h-9 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] px-3 text-xs text-slate-900 placeholder:text-slate-400 transition-colors focus:border-indigo-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:text-slate-100 dark:placeholder:text-slate-500';
+
 export interface AppInputProps extends React.InputHTMLAttributes<HTMLInputElement> {
   showCount?: boolean;
   zodSchema?: z.ZodType<string>;
+  startAdornment?: React.ReactNode;
   endAdornment?: React.ReactNode;
+  wrapperClassName?: string;
 }
 
 export const AppInput = React.forwardRef<HTMLInputElement, AppInputProps>(
   (
     {
       className,
+      wrapperClassName,
       type = 'text',
       value,
       defaultValue,
       maxLength,
       minLength,
       required,
-      showCount,
+      showCount = false,
       zodSchema,
+      startAdornment,
       endAdornment,
       onChange,
       onBlur,
@@ -46,9 +62,9 @@ export const AppInput = React.forwardRef<HTMLInputElement, AppInputProps>(
     },
     ref
   ) => {
+    const isBoxInput = !NON_BOX_TYPES.has(type) && !className?.includes('sr-only');
     const isTextLike = !NON_TEXT_TYPES.has(type);
-    const shouldShowCount = showCount ?? isTextLike;
-    const effectiveMax = maxLength ?? (type === 'password' ? 128 : type === 'tel' ? 32 : 160);
+    const shouldShowCount = Boolean(showCount && isTextLike && typeof maxLength === 'number');
 
     const [internalLen, setInternalLen] = React.useState<number>(() => {
       if (value !== undefined && value !== null) return String(value).length;
@@ -60,16 +76,24 @@ export const AppInput = React.forwardRef<HTMLInputElement, AppInputProps>(
     const currentLen =
       value !== undefined && value !== null ? String(value).length : internalLen;
 
+    const shouldValidate = Boolean(
+      isTextLike &&
+        (zodSchema || required || minLength || typeof maxLength === 'number' || type === 'email')
+    );
+
     const validateValue = React.useCallback(
       (raw: string, checkRequired: boolean) => {
-        if (!isTextLike) return;
+        if (!shouldValidate) return;
         if (zodSchema) {
           const res = zodSchema.safeParse(raw);
           setZodError(res.success ? '' : res.error.issues[0]?.message || 'Invalid value');
           return;
         }
 
-        let schema = z.string().max(effectiveMax, `Tối đa ${effectiveMax} ký tự`);
+        let schema = z.string();
+        if (typeof maxLength === 'number') {
+          schema = schema.max(maxLength, `Tối đa ${maxLength} ký tự`);
+        }
         if (checkRequired && required) {
           schema = schema.min(1, 'Trường này không được để trống');
         } else if (minLength && raw.length > 0) {
@@ -82,99 +106,118 @@ export const AppInput = React.forwardRef<HTMLInputElement, AppInputProps>(
         const res = schema.safeParse(raw);
         setZodError(res.success ? '' : res.error.issues[0]?.message || 'Giá trị không hợp lệ');
       },
-      [effectiveMax, isTextLike, minLength, required, type, zodSchema]
+      [maxLength, minLength, required, shouldValidate, type, zodSchema]
     );
 
-    if (!shouldShowCount) {
-      if (!endAdornment) {
-        return (
-          <input
-            ref={ref}
-            type={type}
-            value={value}
-            defaultValue={defaultValue}
-            maxLength={maxLength}
-            minLength={minLength}
-            required={required}
-            onChange={onChange}
-            onBlur={onBlur}
-            className={className}
-            {...props}
-          />
-        );
+    const hasAdornments = Boolean(startAdornment || endAdornment);
+    const { outerMarginClasses, innerClasses } = React.useMemo(() => {
+      if (!hasAdornments || !className) {
+        return { outerMarginClasses: '', innerClasses: className };
       }
-      return (
-        <div className="relative flex w-full items-center">
-          <input
-            ref={ref}
-            type={type}
-            value={value}
-            defaultValue={defaultValue}
-            maxLength={maxLength}
-            minLength={minLength}
-            required={required}
-            onChange={onChange}
-            onBlur={onBlur}
-            className={cn(className, 'pr-10')}
-            {...props}
-          />
+      const margins: string[] = [];
+      const rest: string[] = [];
+      for (const token of className.split(/\s+/).filter(Boolean)) {
+        if (/^-?m[trblxy]?-/.test(token)) {
+          margins.push(token);
+        } else {
+          rest.push(token);
+        }
+      }
+      return { outerMarginClasses: margins.join(' '), innerClasses: rest.join(' ') };
+    }, [className, hasAdornments]);
+
+    const inputClasses = cn(
+      isBoxInput && BASE_INPUT_CLASS,
+      innerClasses,
+      startAdornment && 'pl-9',
+      endAdornment && 'pr-9',
+      zodError && '!border-rose-500 focus:!border-rose-500'
+    );
+
+    const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+      if (shouldShowCount) setInternalLen(e.target.value.length);
+      if (shouldValidate) validateValue(e.target.value, false);
+      onChange?.(e);
+    };
+
+    const handleBlur = (e: React.FocusEvent<HTMLInputElement>) => {
+      if (shouldValidate) validateValue(e.target.value, true);
+      onBlur?.(e);
+    };
+
+    const inputEl = (
+      <input
+        ref={ref}
+        type={type}
+        value={value}
+        defaultValue={defaultValue}
+        maxLength={maxLength}
+        minLength={minLength}
+        required={required}
+        aria-invalid={Boolean(zodError) || undefined}
+        onChange={handleChange}
+        onBlur={handleBlur}
+        className={inputClasses}
+        {...props}
+      />
+    );
+
+    const showFooter = Boolean(zodError || shouldShowCount);
+
+    if (!hasAdornments && !showFooter) {
+      return inputEl;
+    }
+
+    const inputWithAdornments = hasAdornments ? (
+      <div
+        className={cn(
+          'relative flex w-full items-center',
+          !showFooter && outerMarginClasses,
+          !showFooter && wrapperClassName
+        )}
+      >
+        {startAdornment && (
+          <div className="pointer-events-none absolute left-3 top-1/2 flex -translate-y-1/2 items-center text-slate-400">
+            {startAdornment}
+          </div>
+        )}
+        {inputEl}
+        {endAdornment && (
           <div className="absolute right-2.5 top-1/2 flex -translate-y-1/2 items-center">
             {endAdornment}
           </div>
-        </div>
-      );
+        )}
+      </div>
+    ) : (
+      inputEl
+    );
+
+    if (!showFooter) {
+      return inputWithAdornments;
     }
 
+    const effectiveMax = maxLength ?? 0;
     const ratio = effectiveMax > 0 ? currentLen / effectiveMax : 0;
 
     return (
-      <div className="w-full">
-        <div className="relative flex w-full items-center">
-          <input
-            ref={ref}
-            type={type}
-            value={value}
-            defaultValue={defaultValue}
-            maxLength={effectiveMax}
-            minLength={minLength}
-            required={required}
-            aria-invalid={Boolean(zodError) || undefined}
-            onChange={(e) => {
-              setInternalLen(e.target.value.length);
-              validateValue(e.target.value, false);
-              onChange?.(e);
-            }}
-            onBlur={(e) => {
-              validateValue(e.target.value, true);
-              onBlur?.(e);
-            }}
-            className={cn(
-              className,
-              endAdornment && 'pr-10',
-              zodError && '!border-rose-500 focus:!border-rose-500'
-            )}
-            {...props}
-          />
-          {endAdornment && (
-            <div className="absolute right-2.5 top-1/2 flex -translate-y-1/2 items-center">
-              {endAdornment}
-            </div>
-          )}
-        </div>
+      <div className={cn('w-full', outerMarginClasses, wrapperClassName)}>
+        {inputWithAdornments}
         <div className="mt-1 flex items-center justify-between gap-2 px-0.5">
           <span className="truncate text-[10px] text-rose-500">{zodError}</span>
-          <span
-            className={cn(
-              'shrink-0 font-mono text-[10px] tabular-nums',
-              zodError || ratio >= 1
-                ? 'text-rose-500'
-                : ratio >= 0.85
-                  ? 'text-amber-500'
-                  : 'text-slate-400 dark:text-slate-500'
-            )}
-          >
-            {currentLen}/{effectiveMax}
-          </span>
+          {shouldShowCount && (
+            <span
+              className={cn(
+                'shrink-0 font-mono text-[10px] tabular-nums',
+                zodError || ratio >= 1
+                  ? 'text-rose-500'
+                  : ratio >= 0.85
+                    ? 'text-amber-500'
+                    : 'text-slate-400 dark:text-slate-500'
+              )}
+            >
+              {currentLen}/{effectiveMax}
+            </span>
+          )}
         </div>
       </div>
     );

@@ -17,6 +17,7 @@ import { cn } from '@/lib/utils';
 import { downloadCsv, downloadJson } from '@/lib/csvExport';
 import { formatMoneyWithConfig, type SystemConfigData } from '@/lib/systemConfig';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
+import { CopyableText } from '@/components/tm-ui/CopyButton';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
@@ -339,9 +340,11 @@ export function PromotionsView({
       label: t('promoColCode'),
       widthClass: 'w-32',
       render: (item) => (
-        <span className="font-mono text-xs font-semibold text-indigo-600 dark:text-indigo-400">
-          {item.code}
-        </span>
+        <CopyableText
+          value={item.code}
+          label={t('promoColCode')}
+          textClassName="text-xs font-semibold text-indigo-600 dark:text-indigo-400"
+        />
       ),
     },
     {

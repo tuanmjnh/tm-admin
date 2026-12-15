@@ -54,6 +54,11 @@ export function serializePurchaseOrder(
           ? quantity
           : 0;
     const receivedQuantity = Math.min(quantity, Math.max(0, rawReceived));
+    const rejectedQuantity = Math.min(
+      Math.max(0, quantity - receivedQuantity),
+      Math.max(0, Number(it.rejectedQuantity ?? 0) || 0)
+    );
+    const rejectNote = typeof it.rejectNote === 'string' ? it.rejectNote.trim() : '';
     const unitCost =
       Number(it.unitCost ?? it.purchasePrice ?? it.importPrice ?? it.costPrice ?? it.price ?? 0) ||
       0;
@@ -64,6 +69,8 @@ export function serializePurchaseOrder(
       productName,
       quantity,
       receivedQuantity,
+      rejectedQuantity,
+      rejectNote,
       unitCost,
       lineTotal: explicitLineTotal > 0 ? explicitLineTotal : quantity * unitCost,
     };
@@ -461,7 +468,13 @@ export async function receivePurchaseOrderItems(
   conn: Connection,
   params: {
     id: string;
-    items: Array<{ index?: number; lineIndex?: number; receiveQty: number }>;
+    items: Array<{
+      index?: number;
+      lineIndex?: number;
+      receiveQty: number;
+      rejectQty?: number;
+      rejectNote?: string;
+    }>;
     warehouseId?: string;
     warehouseName?: string;
     note?: string;
@@ -482,11 +495,18 @@ export async function receivePurchaseOrderItems(
     throw new ServiceError(409, 'Purchase order is already received or cancelled');
   }
 
-  const receiveByIndex = new Map<number, number>();
+  const actionByIndex = new Map<
+    number,
+    { receiveQty: number; rejectQty: number; rejectNotes: string[] }
+  >();
   for (const entry of params.items) {
     const idx = entry.index ?? entry.lineIndex ?? -1;
     if (idx < 0) continue;
-    receiveByIndex.set(idx, (receiveByIndex.get(idx) ?? 0) + entry.receiveQty);
+    const prev = actionByIndex.get(idx) ?? { receiveQty: 0, rejectQty: 0, rejectNotes: [] };
+    prev.receiveQty += Math.max(0, entry.receiveQty ?? 0);
+    prev.rejectQty += Math.max(0, entry.rejectQty ?? 0);
+    if (entry.rejectNote?.trim()) prev.rejectNotes.push(entry.rejectNote.trim());
+    actionByIndex.set(idx, prev);
   }
 
   const updatedItems = (existing.items ?? []).map((item) => ({
@@ -495,36 +515,53 @@ export async function receivePurchaseOrderItems(
     productName: item.productName,
     quantity: Math.max(1, Number(item.quantity ?? 1) || 1),
     receivedQuantity: Math.max(0, Number(item.receivedQuantity ?? 0) || 0),
+    rejectedQuantity: Math.max(0, Number(item.rejectedQuantity ?? 0) || 0),
+    rejectNote: typeof item.rejectNote === 'string' ? item.rejectNote.trim() : '',
     unitCost: Math.max(0, Number(item.unitCost ?? 0) || 0),
     lineTotal: Number(item.lineTotal ?? 0) || item.quantity * item.unitCost,
   }));
 
   const appliedLines: ReceiptSideEffectsLine[] = [];
+  let totalQtyRejected = 0;
 
-  for (const [idx, qty] of receiveByIndex.entries()) {
+  for (const [idx, action] of actionByIndex.entries()) {
     const target = updatedItems[idx];
     if (!target) {
       throw new ServiceError(400, `Line item index ${idx} does not exist`);
     }
-    const remaining = Math.max(0, target.quantity - target.receivedQuantity);
-    if (qty <= 0 || qty > remaining) {
+    const remaining = Math.max(
+      0,
+      target.quantity - target.receivedQuantity - target.rejectedQuantity
+    );
+    const totalHandled = action.receiveQty + action.rejectQty;
+    if (totalHandled <= 0 || totalHandled > remaining) {
       throw new ServiceError(
         409,
-        `Receive quantity (${qty}) exceeds remaining (${remaining}) for ${target.productName}`
+        `Receive quantity (${totalHandled}) exceeds remaining (${remaining}) for ${target.productName}`
       );
     }
-    target.receivedQuantity += qty;
-    appliedLines.push({
-      productId: target.productId,
-      sku: target.sku,
-      productName: target.productName,
-      quantity: qty,
-      unitCost: target.unitCost,
-    });
+    target.receivedQuantity += action.receiveQty;
+    target.rejectedQuantity += action.rejectQty;
+    totalQtyRejected += action.rejectQty;
+    if (action.rejectNotes.length > 0) {
+      const mergedNote = [target.rejectNote, ...action.rejectNotes].filter(Boolean).join('; ');
+      target.rejectNote = mergedNote.slice(0, 400);
+    }
+    if (action.receiveQty > 0) {
+      appliedLines.push({
+        productId: target.productId,
+        sku: target.sku,
+        productName: target.productName,
+        quantity: action.receiveQty,
+        unitCost: target.unitCost,
+      });
+    }
   }
 
-  const allReceived = updatedItems.every((it) => it.receivedQuantity >= it.quantity);
-  const nextStatus = allReceived ? 'received' : 'partial';
+  const allResolved = updatedItems.every(
+    (it) => it.receivedQuantity + it.rejectedQuantity >= it.quantity
+  );
+  const nextStatus = allResolved ? 'received' : 'partial';
 
   const { warehouseId, warehouseName } = await resolveWarehouse(conn, {
     warehouseId: params.warehouseId || existing.warehouseId || '',
@@ -539,7 +576,7 @@ export async function receivePurchaseOrderItems(
         status: nextStatus,
         warehouseId,
         warehouseName,
-        ...(allReceived ? { receivedAt: new Date() } : {}),
+        ...(allResolved ? { receivedAt: new Date() } : {}),
       },
     },
     { new: true }
@@ -553,32 +590,47 @@ export async function receivePurchaseOrderItems(
   const batchSuffix = String(Date.now()).slice(-4);
   const totalQtyReceived = appliedLines.reduce((sum, l) => sum + l.quantity, 0);
 
-  const receivedValue = await applyPurchaseReceiptSideEffects(conn, {
-    poCode: existing.poCode,
-    supplierId: existing.supplierId,
-    supplierName: existing.supplierName,
-    warehouseId,
-    warehouseName,
-    lines: appliedLines,
-    batchSuffix,
-    txCode: `PC-${existing.poCode.replace(/^PN-/, '')}-${batchSuffix}`,
-    movementNoteBuilder: () =>
-      params.note ||
-      `Nhập kho (${nextStatus === 'received' ? 'hoàn tất' : 'từng phần'}) phiếu ${existing.poCode}`,
-    financeNote: `Công nợ nhập hàng (${nextStatus === 'received' ? 'hoàn tất' : 'đợt nhận'}) từ phiếu ${existing.poCode}`,
-    auditAction: nextStatus === 'received' ? 'po_received' : 'po_partial_received',
-    auditSummary: `Nhận ${totalQtyReceived} SP vào ${warehouseName} cho phiếu ${existing.poCode} (${existing.supplierName}) -> ${nextStatus}`,
-    auditActor: actor,
-    movementActor: actor,
-    financeLogEvent: 'purchasing.receive_finance_sync_failed',
-    requestId: params.requestId,
-  });
+  let receivedValue = 0;
+  if (appliedLines.length > 0) {
+    receivedValue = await applyPurchaseReceiptSideEffects(conn, {
+      poCode: existing.poCode,
+      supplierId: existing.supplierId,
+      supplierName: existing.supplierName,
+      warehouseId,
+      warehouseName,
+      lines: appliedLines,
+      batchSuffix,
+      txCode: `PC-${existing.poCode.replace(/^PN-/, '')}-${batchSuffix}`,
+      movementNoteBuilder: () =>
+        params.note ||
+        `Nhập kho (${nextStatus === 'received' ? 'hoàn tất' : 'từng phần'}) phiếu ${existing.poCode}`,
+      financeNote: `Công nợ nhập hàng (${nextStatus === 'received' ? 'hoàn tất' : 'đợt nhận'}) từ phiếu ${existing.poCode}`,
+      auditAction: nextStatus === 'received' ? 'po_received' : 'po_partial_received',
+      auditSummary: `Nhận ${totalQtyReceived} SP${totalQtyRejected > 0 ? ` · Loại/Lỗi ${totalQtyRejected} SP` : ''} vào ${warehouseName} cho phiếu ${existing.poCode} (${existing.supplierName}) -> ${nextStatus}`,
+      auditActor: actor,
+      movementActor: actor,
+      financeLogEvent: 'purchasing.receive_finance_sync_failed',
+      requestId: params.requestId,
+    });
+  } else if (totalQtyRejected > 0) {
+    await getAuditLogModel(conn)
+      .create({
+        module: 'products',
+        action: nextStatus === 'received' ? 'po_received' : 'po_partial_received',
+        summary: `Ghi nhận loại/lỗi ${totalQtyRejected} SP cho phiếu ${existing.poCode} (${existing.supplierName}) -> ${nextStatus}`,
+        actor,
+        targetCode: existing.poCode,
+        severity: 'warning',
+      })
+      .catch(() => {});
+  }
 
   return {
     item: serializePurchaseOrder(
       updatedPo as unknown as PurchaseOrderDoc & { _id: { toString: () => string } }
     ),
     receivedQuantity: totalQtyReceived,
+    rejectedQuantity: totalQtyRejected,
     receivedValue,
   };
 }

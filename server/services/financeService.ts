@@ -46,6 +46,7 @@ export async function recordOrderIncomeVoucher(
     txCode: string;
     category: string;
     note: string;
+    paymentMethod?: FinancePaymentMethod;
     dedupeByReference?: boolean;
   }
 ): Promise<void> {
@@ -63,7 +64,7 @@ export async function recordOrderIncomeVoucher(
     type: 'income',
     category: params.category,
     amount: params.amount,
-    paymentMethod: params.channel === 'pos' ? 'cash' : 'bank_transfer',
+    paymentMethod: params.paymentMethod ?? (params.channel === 'pos' ? 'cash' : 'bank_transfer'),
     referenceCode: params.orderCode,
     counterparty: params.customerName,
     status: 'completed',

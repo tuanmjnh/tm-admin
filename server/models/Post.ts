@@ -40,6 +40,9 @@ export interface PostDoc {
   quote?: PostQuoteData | null;
   linkUrl: string;
   tags: string[];
+  seoTitle?: Map<string, string>;
+  seoDescription?: Map<string, string>;
+  seoKeywords?: string[];
   status: 'published' | 'draft' | 'scheduled';
   editorPreference: 'tiptap' | 'tinymce';
   views: number;
@@ -100,6 +103,9 @@ const postSchema = new Schema<PostDoc>(
     },
     linkUrl: { type: String, default: '' },
     tags: { type: [String], default: [] },
+    seoTitle: { type: Map, of: String, default: {} },
+    seoDescription: { type: Map, of: String, default: {} },
+    seoKeywords: { type: [String], default: [] },
     status: {
       type: String,
       enum: ['published', 'draft', 'scheduled'],

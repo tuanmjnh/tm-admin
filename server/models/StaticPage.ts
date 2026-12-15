@@ -12,6 +12,7 @@ export interface StaticPageDoc {
   body: Map<string, string>;
   seoTitle: Map<string, string>;
   seoDescription: Map<string, string>;
+  seoKeywords?: string[];
   template: StaticPageTemplate;
   status: StaticPageStatus;
   editorPreference: 'tiptap' | 'tinymce';
@@ -38,6 +39,7 @@ const staticPageSchema = new Schema<StaticPageDoc>(
     body: { type: Map, of: String, default: {} },
     seoTitle: { type: Map, of: String, default: {} },
     seoDescription: { type: Map, of: String, default: {} },
+    seoKeywords: { type: [String], default: [] },
     template: {
       type: String,
       enum: ['standard', 'landing', 'policy', 'contact'],
@@ -90,6 +92,7 @@ export function serializeStaticPage(
     body: mapToRecord(doc.body),
     seoTitle: mapToRecord(doc.seoTitle),
     seoDescription: mapToRecord(doc.seoDescription),
+    seoKeywords: Array.isArray(doc.seoKeywords) ? doc.seoKeywords : [],
     template: doc.template ?? 'standard',
     status: doc.status ?? 'draft',
     editorPreference: doc.editorPreference ?? 'tiptap',

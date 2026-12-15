@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Expand, ImageOff, Images } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
@@ -83,10 +83,18 @@ export function SmartImage({
   const cleanRawSrc = sanitizeImageSrc(src);
   const cleanFullSrc = sanitizeImageSrc(fullSrc) || cleanRawSrc;
 
+  const [prevRawSrc, setPrevRawSrc] = useState(cleanRawSrc);
   const [useRawFallback, setUseRawFallback] = useState(false);
   const [failed, setFailed] = useState(false);
   const [loadedSrc, setLoadedSrc] = useState('');
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+
+  if (prevRawSrc !== cleanRawSrc) {
+    setPrevRawSrc(cleanRawSrc);
+    setUseRawFallback(false);
+    setFailed(false);
+  }
 
   const transformOptions = useMemo(
     () => ({
@@ -110,6 +118,20 @@ export function SmartImage({
     if (!cleanRawSrc || useRawFallback) return undefined;
     return buildImageSrcSet(cleanRawSrc, transformOptions);
   }, [cleanRawSrc, useRawFallback, transformOptions]);
+
+  useEffect(() => {
+    const img = imgRef.current;
+    if (!img || !resolvedSrc || failed) return;
+    if (img.complete) {
+      if (img.naturalWidth > 0) {
+        setLoadedSrc(resolvedSrc);
+      } else if (!useRawFallback && resolvedSrc !== cleanRawSrc) {
+        setUseRawFallback(true);
+      } else {
+        setFailed(true);
+      }
+    }
+  }, [resolvedSrc, cleanRawSrc, useRawFallback, failed]);
 
   const resolvedSizes = sizes ?? IMAGE_PRESETS[preset].sizes;
   const isLoaded = loadedSrc === resolvedSrc && resolvedSrc !== '';
@@ -168,6 +190,7 @@ export function SmartImage({
       )}
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
+        ref={imgRef}
         src={resolvedSrc}
         srcSet={resolvedSrcSet}
         sizes={resolvedSrcSet ? resolvedSizes : undefined}

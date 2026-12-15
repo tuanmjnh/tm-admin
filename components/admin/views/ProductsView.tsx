@@ -6,12 +6,10 @@ import dynamic from 'next/dynamic';
 import {
   ArrowUpDown,
   Barcode,
-  ChevronDown,
   Download,
   Edit3,
   Eye,
   FileJson,
-  Filter,
   Image as ImageIcon,
   Layers,
   Plus,
@@ -22,10 +20,11 @@ import { cn } from '@/lib/utils';
 import { downloadCsv, downloadJson } from '@/lib/csvExport';
 import { resolveLocalized } from '@/lib/i18n/messages';
 import { useAuth } from '@/components/tm-ui/AuthProvider';
-import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
+import { CopyableText } from '@/components/tm-ui/CopyButton';
+import { FloatingBulkBar } from '@/components/tm-ui/FloatingBulkBar';
 import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
-import { Page } from '@/components/tm-ui/Page';
+import { Page, type PageActiveFilter } from '@/components/tm-ui/Page';
 import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
 import { SmartImage } from '@/components/tm-ui/SmartImage';
 import { StatusBadge } from '@/components/tm-ui/StatusBadge';
@@ -56,8 +55,12 @@ const ProductBarcodeSlideover = dynamic(
   () => import('./products/ProductBarcodeSlideover').then((m) => m.ProductBarcodeSlideover),
   { ssr: false }
 );
-const ProductFormModal = dynamic(
-  () => import('./products/ProductFormModal').then((m) => m.ProductFormModal),
+const ProductFormWorkspace = dynamic(
+  () => import('./products/ProductFormWorkspace').then((m) => m.ProductFormWorkspace),
+  { ssr: false }
+);
+const ProductVariantsSlideover = dynamic(
+  () => import('./products/ProductVariantsSlideover').then((m) => m.ProductVariantsSlideover),
   { ssr: false }
 );
 
@@ -88,6 +91,8 @@ export function ProductsView({
   );
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | ProductItem['status']>('all');
+  const [productTypeFilter, setProductTypeFilter] = useState<'all' | 'variable' | 'simple'>('all');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [sortKey, setSortKey] = useState<string>('updatedAt');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
@@ -103,10 +108,12 @@ export function ProductsView({
   const [bulkRunning, setBulkRunning] = useState(false);
   const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false);
 
-  // Preview, Stock & Barcode Label Slideovers
+  // Preview, Stock, Barcode & Variants Slideovers
   const [previewProduct, setPreviewProduct] = useState<ProductItem | null>(null);
   const [stockTarget, setStockTarget] = useState<ProductItem | null>(null);
   const [barcodeTarget, setBarcodeTarget] = useState<ProductItem | null>(null);
+  const [variantsTarget, setVariantsTarget] = useState<ProductItem | null>(null);
+  const [savingVariants, setSavingVariants] = useState(false);
 
   // Create/Edit Modal & Delete Confirmation
   const [modalOpen, setModalOpen] = useState(false);
@@ -182,7 +189,64 @@ export function ProductsView({
     setStockTarget(null);
   };
 
-  const productFilters = useMemo(() => ({ status: statusFilter }), [statusFilter]);
+  const handleSaveVariantsDirect = async (next: {
+    productType: 'simple' | 'variable';
+    options: ProductItem['options'];
+    variants: ProductItem['variants'];
+  }) => {
+    if (!variantsTarget || savingVariants) return;
+    setSavingVariants(true);
+    try {
+      const nextVariants = next.productType === 'variable' ? (next.variants ?? []) : [];
+      const nextOptions = next.productType === 'variable' ? (next.options ?? []) : [];
+      const nextStock =
+        next.productType === 'variable' && nextVariants.length > 0
+          ? nextVariants.reduce((sum, v) => sum + (v.stock || 0), 0)
+          : variantsTarget.stock;
+      const payload = {
+        productType: next.productType,
+        options: nextOptions,
+        variants: nextVariants,
+        stock: nextStock,
+      };
+      if (dbConnected) {
+        const res = await apiFetch(`/api/products/${encodeURIComponent(variantsTarget.id)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok) {
+          showToast(data?.error || t('errorGeneric'));
+          return;
+        }
+        if (data?.item) {
+          setProducts((prev) =>
+            prev.map((p) => (p.id === variantsTarget.id ? data.item : p))
+          );
+          showToast(t('toastSavedProduct'));
+          setVariantsTarget(null);
+          return;
+        }
+      }
+      setProducts((prev) =>
+        prev.map((p) => (p.id === variantsTarget.id ? { ...p, ...payload } : p))
+      );
+      showToast(t('toastSavedProduct'));
+      setVariantsTarget(null);
+    } finally {
+      setSavingVariants(false);
+    }
+  };
+
+  const productFilters = useMemo(
+    () => ({
+      status: statusFilter,
+      productType: productTypeFilter,
+      categoryId: categoryFilter,
+    }),
+    [statusFilter, productTypeFilter, categoryFilter]
+  );
   const paginatedProducts = useServerPaginatedResource<ProductItem>({
     endpoint: '/api/products',
     enabled: dbConnected,
@@ -209,6 +273,13 @@ export function ProductsView({
     const q = search.trim().toLowerCase();
     const list = products.filter((p) => {
       if (statusFilter !== 'all' && p.status !== statusFilter) return false;
+      if (productTypeFilter === 'variable' && (p.variants?.length ?? 0) === 0 && p.productType !== 'variable') {
+        return false;
+      }
+      if (productTypeFilter === 'simple' && ((p.variants?.length ?? 0) > 0 || p.productType === 'variable')) {
+        return false;
+      }
+      if (categoryFilter !== 'all' && p.categoryId !== categoryFilter) return false;
       if (!q) return true;
       return (
         p.sku.toLowerCase().includes(q) ||
@@ -222,7 +293,17 @@ export function ProductsView({
       if (sortKey === 'stock') return (a.stock - b.stock) * dir;
       return a.updatedAt.localeCompare(b.updatedAt) * dir;
     });
-  }, [dbConnected, paginatedProducts.items, products, search, statusFilter, sortKey, sortDir]);
+  }, [
+    dbConnected,
+    paginatedProducts.items,
+    products,
+    search,
+    statusFilter,
+    productTypeFilter,
+    categoryFilter,
+    sortKey,
+    sortDir,
+  ]);
 
   const handleSort = (key: string) => {
     if (sortKey === key) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
@@ -293,19 +374,48 @@ export function ProductsView({
     [locale, defaultEditor, filtered]
   );
 
-  const filterActions: PageAction[] = useMemo(
-    () => [
-      { id: 'all', label: t('filterAll'), onSelect: () => setStatusFilter('all') },
-      { id: 'active', label: t('productStatusActive'), onSelect: () => setStatusFilter('active') },
-      { id: 'draft', label: t('productStatusDraft'), onSelect: () => setStatusFilter('draft') },
-      {
-        id: 'out_of_stock',
-        label: t('productStatusOut'),
-        onSelect: () => setStatusFilter('out_of_stock'),
-      },
-    ],
+  const activeFilterChips = useMemo<PageActiveFilter[]>(() => {
+    const chips: PageActiveFilter[] = [];
+    if (statusFilter !== 'all') {
+      chips.push({
+        id: 'status',
+        label: `${t('colStatus')}: ${statusMeta[statusFilter].text}`,
+        onRemove: () => setStatusFilter('all'),
+      });
+    }
+    if (productTypeFilter !== 'all') {
+      chips.push({
+        id: 'productType',
+        label: `${t('prodTypeLabel')}: ${
+          productTypeFilter === 'variable' ? t('prodTypeVariable') : t('prodTypeSimple')
+        }`,
+        onRemove: () => setProductTypeFilter('all'),
+      });
+    }
+    if (categoryFilter !== 'all') {
+      const cat = productCategories.find((c) => c.id === categoryFilter);
+      const catLabel = cat
+        ? resolveLocalized(cat.name, locale, defaultContentLocale)
+        : categoryFilter;
+      chips.push({
+        id: 'category',
+        label: `${t('colCategory')}: ${catLabel}`,
+        onRemove: () => setCategoryFilter('all'),
+      });
+    }
+    return chips;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [locale]
+  }, [statusFilter, productTypeFilter, categoryFilter, productCategories, locale, defaultContentLocale]);
+
+  const resetAllFilters = () => {
+    setStatusFilter('all');
+    setProductTypeFilter('all');
+    setCategoryFilter('all');
+  };
+
+  const previewIndex = useMemo(
+    () => (previewProduct ? filtered.findIndex((p) => p.id === previewProduct.id) : -1),
+    [previewProduct, filtered]
   );
 
   const columns: GridColumn<ProductItem>[] = [
@@ -341,11 +451,25 @@ export function ProductsView({
                 {resolveLocalized(item.name, locale, defaultContentLocale)}
               </span>
               {item.variants && item.variants.length > 0 && (
-                <StatusBadge label={`${item.variants.length} BT`} tone="accent" />
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setVariantsTarget(item);
+                  }}
+                  title={t('prodManageVariantsAction')}
+                >
+                  <StatusBadge label={`${item.variants.length} ${t('prodVariantsSuffix')}`} tone="accent" />
+                </button>
               )}
             </div>
             <div className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-              <span className="font-mono text-[11px]">{item.sku}</span>
+              <CopyableText
+                value={item.sku}
+                label={t('fieldSku')}
+                revealOnHover
+                textClassName="text-[11px]"
+              />
               {item.categoryName && (
                 <>
                   <span aria-hidden="true">·</span>
@@ -362,19 +486,27 @@ export function ProductsView({
       label: t('colPrice'),
       align: 'right',
       sortable: true,
-      widthClass: 'w-36',
-      render: (item) => (
-        <div>
-          <div className="text-xs font-medium text-slate-900 dark:text-slate-100">
-            {formatVnd(item.price, locale)}
-          </div>
-          {item.compareAtPrice > item.price && (
-            <div className="text-[11px] text-slate-400 line-through">
+      widthClass: 'w-44',
+      render: (item) => {
+        const varPrices = (item.variants ?? []).map((v) => v.price).filter((p) => p > 0);
+        const minPrice = varPrices.length > 0 ? Math.min(...varPrices) : item.price;
+        const maxPrice = varPrices.length > 0 ? Math.max(...varPrices) : item.price;
+        const hasRange = varPrices.length > 1 && minPrice < maxPrice;
+        return (
+          <div>
+            <div className="font-mono text-xs font-medium tabular-nums text-slate-900 dark:text-slate-100">
+              {hasRange
+                ? `${formatVnd(minPrice, locale)} – ${formatVnd(maxPrice, locale)}`
+                : formatVnd(minPrice, locale)}
+            </div>
+          {item.compareAtPrice > minPrice && !hasRange && (
+            <div className="font-mono text-[11px] tabular-nums text-slate-400 line-through">
               {formatVnd(item.compareAtPrice, locale)}
             </div>
           )}
         </div>
-      ),
+        );
+      },
     },
     {
       key: 'stock',
@@ -428,9 +560,6 @@ export function ProductsView({
       ),
     },
   ];
-
-  const activeFilterLabel =
-    statusFilter === 'all' ? t('filterAll') : statusMeta[statusFilter].text;
 
   const canTriggerBulk =
     selectedIds.length > 0 &&
@@ -525,6 +654,31 @@ export function ProductsView({
     }
   };
 
+  if (modalOpen) {
+    return (
+      <ProductFormWorkspace
+        key={editing?.id ?? 'new'}
+        editing={editing}
+        categories={categories}
+        defaultEditor={defaultEditor}
+        allowEditorSwitch={allowEditorSwitch}
+        dbConnected={dbConnected}
+        onBack={() => {
+          setModalOpen(false);
+          setEditing(null);
+        }}
+        onSaved={(saved, isEdit) => {
+          if (isEdit) {
+            setProducts((prev) => prev.map((p) => (p.id === saved.id ? saved : p)));
+          } else {
+            setProducts((prev) => [saved, ...prev]);
+          }
+        }}
+        showToast={showToast}
+      />
+    );
+  }
+
   return (
     <Page
       title={t('productsTitle')}
@@ -535,26 +689,56 @@ export function ProductsView({
       searchPlaceholder={t('productsSearchPlaceholder')}
       viewMode={viewMode}
       onViewModeChange={setViewMode}
+      filterPopover
+      activeFilters={activeFilterChips}
+      onResetFilters={resetAllFilters}
       filters={
-        <DropdownMenu
-          actions={filterActions}
-          align="left"
-          sheetTitle={t('colStatus')}
-          widthClass="w-44"
-          trigger={({ toggle }) => (
-            <button
-              type="button"
-              onClick={toggle}
-              className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-200/90 bg-white/85 px-3 text-xs font-normal text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 sm:h-8 whitespace-nowrap shrink-0"
+        <div className="space-y-2.5">
+          <div>
+            <p className="mb-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              {t('colStatus')}
+            </p>
+            <AppSelect
+              value={statusFilter}
+              onValueChange={(v) => setStatusFilter(v as 'all' | ProductItem['status'])}
             >
-              <Filter className="h-3.5 w-3.5 text-slate-400" />
-              <span>
-                {t('colStatus')}: {activeFilterLabel}
-              </span>
-              <ChevronDown className="h-3 w-3 opacity-60" />
-            </button>
+              <option value="all">{t('filterAll')}</option>
+              <option value="active">{t('productStatusActive')}</option>
+              <option value="draft">{t('productStatusDraft')}</option>
+              <option value="out_of_stock">{t('productStatusOut')}</option>
+            </AppSelect>
+          </div>
+
+          <div>
+            <p className="mb-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              {t('prodTypeLabel')}
+            </p>
+            <AppSelect
+              value={productTypeFilter}
+              onValueChange={(v) => setProductTypeFilter(v as 'all' | 'variable' | 'simple')}
+            >
+              <option value="all">{t('filterAll')}</option>
+              <option value="variable">{t('prodTypeVariable')}</option>
+              <option value="simple">{t('prodTypeSimple')}</option>
+            </AppSelect>
+          </div>
+
+          {productCategories.length > 0 && (
+            <div>
+              <p className="mb-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                {t('colCategory')}
+              </p>
+              <AppSelect value={categoryFilter} onValueChange={setCategoryFilter}>
+                <option value="all">{t('filterAll')}</option>
+                {productCategories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {resolveLocalized(c.name, locale, defaultContentLocale)}
+                  </option>
+                ))}
+              </AppSelect>
+            </div>
           )}
-        />
+        </div>
       }
       footerLeft={
         <span className="font-mono tabular-nums">
@@ -564,91 +748,81 @@ export function ProductsView({
       loading={paginatedProducts.loading}
       fill
     >
-      {selectedIds.length > 0 && (
-        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-indigo-500/30 bg-indigo-500/[0.06] px-3 py-2 text-xs dark:bg-indigo-500/[0.1]">
-          <span className="font-mono font-medium tabular-nums text-indigo-700 dark:text-indigo-300">
-            {t('bulkSelectedPrefix')}: {selectedIds.length}
-          </span>
-          <div className="w-52">
-            <AppSelect
-              value={bulkAction}
-              onValueChange={(v) =>
-                setBulkAction(
-                  v as '' | 'active' | 'draft' | 'out_of_stock' | 'category' | 'price' | 'delete'
-                )
-              }
-            >
-              <option value="">{t('bulkProductActionPlaceholder')}</option>
-              <option value="active">{t('bulkProductSetActive')}</option>
-              <option value="draft">{t('bulkProductSetDraft')}</option>
-              <option value="out_of_stock">{t('bulkProductSetOutOfStock')}</option>
-              {productCategories.length > 0 && (
-                <option value="category">{t('bulkProductSetCategory')}</option>
-              )}
-              <option value="price">{t('bulkProductAdjustPrice')}</option>
-              {isRoot && <option value="delete">{t('bulkProductDelete')}</option>}
+      <FloatingBulkBar
+        selectedCount={selectedIds.length}
+        disabled={bulkRunning}
+        onClear={() => {
+          setSelectedIds([]);
+          setBulkAction('');
+        }}
+      >
+        <div className="w-48">
+          <AppSelect
+            value={bulkAction}
+            onValueChange={(v) =>
+              setBulkAction(
+                v as '' | 'active' | 'draft' | 'out_of_stock' | 'category' | 'price' | 'delete'
+              )
+            }
+          >
+            <option value="">{t('bulkProductActionPlaceholder')}</option>
+            <option value="active">{t('bulkProductSetActive')}</option>
+            <option value="draft">{t('bulkProductSetDraft')}</option>
+            <option value="out_of_stock">{t('bulkProductSetOutOfStock')}</option>
+            {productCategories.length > 0 && (
+              <option value="category">{t('bulkProductSetCategory')}</option>
+            )}
+            <option value="price">{t('bulkProductAdjustPrice')}</option>
+            {isRoot && <option value="delete">{t('bulkProductDelete')}</option>}
+          </AppSelect>
+        </div>
+
+        {bulkAction === 'category' && (
+          <div className="w-44">
+            <AppSelect value={bulkCategoryId} onValueChange={setBulkCategoryId}>
+              <option value="">{t('fieldCategory')}...</option>
+              {productCategories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {resolveLocalized(c.name, locale, defaultContentLocale)}
+                </option>
+              ))}
             </AppSelect>
           </div>
+        )}
 
-          {bulkAction === 'category' && (
-            <div className="w-48">
-              <AppSelect value={bulkCategoryId} onValueChange={setBulkCategoryId}>
-                <option value="">{t('fieldCategory')}...</option>
-                {productCategories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {resolveLocalized(c.name, locale, defaultContentLocale)}
-                  </option>
-                ))}
+        {bulkAction === 'price' && (
+          <>
+            <div className="w-36">
+              <AppSelect
+                value={bulkPriceMode}
+                onValueChange={(v) => setBulkPriceMode(v as 'percent' | 'fixed')}
+              >
+                <option value="percent">{t('bulkPriceModePercent')}</option>
+                <option value="fixed">{t('bulkPriceModeFixed')}</option>
               </AppSelect>
             </div>
-          )}
+            <div className="w-28">
+              <AppInput
+                type="number"
+                value={bulkPriceDelta}
+                onChange={(e) => setBulkPriceDelta(e.target.value)}
+                placeholder={t('bulkPriceDeltaPlaceholder')}
+                className="h-8 font-mono text-xs tabular-nums"
+              />
+            </div>
+          </>
+        )}
 
-          {bulkAction === 'price' && (
-            <>
-              <div className="w-40">
-                <AppSelect
-                  value={bulkPriceMode}
-                  onValueChange={(v) => setBulkPriceMode(v as 'percent' | 'fixed')}
-                >
-                  <option value="percent">{t('bulkPriceModePercent')}</option>
-                  <option value="fixed">{t('bulkPriceModeFixed')}</option>
-                </AppSelect>
-              </div>
-              <div className="w-32">
-                <AppInput
-                  type="number"
-                  value={bulkPriceDelta}
-                  onChange={(e) => setBulkPriceDelta(e.target.value)}
-                  placeholder={t('bulkPriceDeltaPlaceholder')}
-                  className="h-8 font-mono text-xs tabular-nums"
-                />
-              </div>
-            </>
-          )}
-
-          <div className="ml-auto flex items-center gap-1.5">
-            <Button
-              size="sm"
-              variant={bulkAction === 'delete' ? 'destructive' : 'default'}
-              disabled={!canTriggerBulk || bulkRunning}
-              onClick={() => setBulkConfirmOpen(true)}
-            >
-              {bulkRunning ? t('bulkProcessing') : t('bulkApplyBtn')}
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={bulkRunning}
-              onClick={() => {
-                setSelectedIds([]);
-                setBulkAction('');
-              }}
-            >
-              {t('bulkClearBtn')}
-            </Button>
-          </div>
-        </div>
-      )}
+        <Button
+          size="sm"
+          variant={bulkAction === 'delete' ? 'destructive' : 'default'}
+          disabled={!canTriggerBulk || bulkRunning}
+          onClick={() => setBulkConfirmOpen(true)}
+          className="ml-auto"
+        >
+          {bulkRunning ? t('bulkProcessing') : t('bulkApplyBtn')}
+        </Button>
+      </FloatingBulkBar>
 
       <GridList
         items={filtered}
@@ -666,12 +840,93 @@ export function ProductsView({
         sortDir={sortDir}
         onSort={handleSort}
         onRowClick={(item) => setPreviewProduct(item)}
+        isRowExpandable={(item) => Boolean(item.variants && item.variants.length > 0)}
+        renderExpandedRow={(item) => {
+          const itemVariants = item.variants ?? [];
+          const visibleVariants = itemVariants.slice(0, 8);
+          const remainingCount = itemVariants.length - visibleVariants.length;
+          return (
+            <div className="pl-7">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                  <Layers className="h-3.5 w-3.5 text-indigo-500" />
+                  <span className="font-medium text-slate-700 dark:text-slate-200">
+                    {itemVariants.length} {t('prodVariantsSuffix')}
+                  </span>
+                  {item.options && item.options.length > 0 && (
+                    <span>· {item.options.map((o) => o.title).join(' / ')}</span>
+                  )}
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setVariantsTarget(item)}
+                  className="h-7"
+                >
+                  <Layers className="h-3 w-3" />
+                  <span>{t('prodManageVariantsAction')}</span>
+                </Button>
+              </div>
+              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 xl:grid-cols-3">
+                {visibleVariants.map((v) => (
+                  <div
+                    key={v.sku}
+                    className="flex items-center justify-between gap-2 rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-solid)] px-2.5 py-1.5 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-slate-800 dark:text-slate-100">
+                        {v.label}
+                      </p>
+                      <CopyableText
+                        value={v.sku}
+                        label={t('fieldSku')}
+                        revealOnHover
+                        textClassName="text-[10px] text-slate-500 dark:text-slate-400"
+                      />
+                    </div>
+                    <div className="shrink-0 text-right font-mono tabular-nums">
+                      <p className="text-[11px] font-medium text-slate-900 dark:text-slate-100">
+                        {formatVnd(v.price, locale)}
+                      </p>
+                      <p
+                        className={cn(
+                          'text-[10px]',
+                          v.stock === 0
+                            ? 'text-rose-500 dark:text-rose-400'
+                            : 'text-slate-500 dark:text-slate-400'
+                        )}
+                      >
+                        {t('colStock')}: {v.stock}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {remainingCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setVariantsTarget(item)}
+                  className="mt-2 text-[11px] text-indigo-600 hover:underline dark:text-indigo-400"
+                >
+                  +{remainingCount} {t('prodVariantsSuffix')} →
+                </button>
+              )}
+            </div>
+          );
+        }}
         rowActions={(item) => [
           {
             id: 'preview',
             label: t('prodQuickView'),
             icon: Eye,
             onSelect: () => setPreviewProduct(item),
+          },
+          {
+            id: 'variants',
+            label: t('prodManageVariantsAction'),
+            icon: Layers,
+            onSelect: () => setVariantsTarget(item),
           },
           {
             id: 'stock',
@@ -721,7 +976,23 @@ export function ProductsView({
                   fallbackIcon={<ImageIcon className="h-7 w-7 text-slate-300 dark:text-slate-600" />}
                 />
                 {item.variants && item.variants.length > 0 && (
-                  <span className="absolute top-2 left-2">
+                  <span
+                    role="button"
+                    tabIndex={0}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setVariantsTarget(item);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setVariantsTarget(item);
+                      }
+                    }}
+                    title={t('prodManageVariantsAction')}
+                    className="absolute top-2 left-2"
+                  >
                     <StatusBadge
                       label={`${item.variants.length} ${t('prodVariantsSuffix')}`}
                       tone="accent"
@@ -766,14 +1037,28 @@ export function ProductsView({
 
                 <div className="mt-3 flex items-center justify-between border-t border-[var(--tm-hairline)] pt-2.5 text-xs">
                   <div>
-                    <span className="font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
-                      {formatVnd(item.price, locale)}
-                    </span>
-                    {item.compareAtPrice > item.price && (
-                      <span className="ml-1.5 font-mono text-[10px] text-slate-400 line-through">
-                        {formatVnd(item.compareAtPrice, locale)}
-                      </span>
-                    )}
+                    {(() => {
+                      const vPrices = (item.variants ?? [])
+                        .map((v) => v.price)
+                        .filter((p) => p > 0);
+                      const minP = vPrices.length > 0 ? Math.min(...vPrices) : item.price;
+                      const maxP = vPrices.length > 0 ? Math.max(...vPrices) : item.price;
+                      const hasRange = vPrices.length > 1 && minP < maxP;
+                      return (
+                        <>
+                          <span className="font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
+                            {hasRange
+                              ? `${formatVnd(minP, locale)} – ${formatVnd(maxP, locale)}`
+                              : formatVnd(minP, locale)}
+                          </span>
+                          {!hasRange && item.compareAtPrice > minP && (
+                            <span className="ml-1.5 font-mono text-[10px] text-slate-400 line-through">
+                              {formatVnd(item.compareAtPrice, locale)}
+                            </span>
+                          )}
+                        </>
+                      );
+                    })()}
                   </div>
                   <span
                     className={cn(
@@ -798,9 +1083,29 @@ export function ProductsView({
         <ProductPreviewSlideover
           product={previewProduct}
           statusLabel={statusMeta[previewProduct.status].text}
+          navigation={
+            previewIndex >= 0
+              ? {
+                  currentIndex: previewIndex,
+                  total: filtered.length,
+                  onPrev: () => {
+                    if (previewIndex > 0) setPreviewProduct(filtered[previewIndex - 1]);
+                  },
+                  onNext: () => {
+                    if (previewIndex < filtered.length - 1) {
+                      setPreviewProduct(filtered[previewIndex + 1]);
+                    }
+                  },
+                }
+              : undefined
+          }
           onClose={() => setPreviewProduct(null)}
           onBarcode={(p) => setBarcodeTarget(p)}
           onAdjustStock={(p) => setStockTarget(p)}
+          onManageVariants={(p) => {
+            setPreviewProduct(null);
+            setVariantsTarget(p);
+          }}
           onEdit={(p) => {
             setPreviewProduct(null);
             openEdit(p);
@@ -814,30 +1119,6 @@ export function ProductsView({
           target={stockTarget}
           onClose={() => setStockTarget(null)}
           onApply={handleAdjustStock}
-        />
-      )}
-
-      {modalOpen && (
-        <ProductFormModal
-          key={editing?.id ?? 'new'}
-          open={modalOpen}
-          editing={editing}
-          categories={categories}
-          defaultEditor={defaultEditor}
-          allowEditorSwitch={allowEditorSwitch}
-          dbConnected={dbConnected}
-          onClose={() => {
-            setModalOpen(false);
-            setEditing(null);
-          }}
-          onSaved={(saved, isEdit) => {
-            if (isEdit) {
-              setProducts((prev) => prev.map((p) => (p.id === saved.id ? saved : p)));
-            } else {
-              setProducts((prev) => [saved, ...prev]);
-            }
-          }}
-          showToast={showToast}
         />
       )}
 
@@ -879,6 +1160,27 @@ export function ProductsView({
           key={barcodeTarget.id}
           target={barcodeTarget}
           onClose={() => setBarcodeTarget(null)}
+        />
+      )}
+
+      {variantsTarget && (
+        <ProductVariantsSlideover
+          open={Boolean(variantsTarget)}
+          onClose={() => setVariantsTarget(null)}
+          productName={resolveLocalized(variantsTarget.name, locale, defaultContentLocale)}
+          baseSku={variantsTarget.sku}
+          basePrice={variantsTarget.price}
+          baseCompareAtPrice={variantsTarget.compareAtPrice}
+          baseCostPrice={variantsTarget.costPrice}
+          baseStock={variantsTarget.stock}
+          baseThumbnail={variantsTarget.thumbnail}
+          productType={variantsTarget.productType ?? 'simple'}
+          options={variantsTarget.options ?? []}
+          variants={variantsTarget.variants ?? []}
+          dbConnected={dbConnected}
+          saving={savingVariants}
+          onApply={handleSaveVariantsDirect}
+          showToast={showToast}
         />
       )}
 

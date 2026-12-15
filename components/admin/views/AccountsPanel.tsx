@@ -3,9 +3,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
+  Clock,
   Edit3,
   FileJson,
+  Loader2,
   Lock,
+  LogOut,
+  MonitorSmartphone,
   RefreshCw,
   Search,
   Trash2,
@@ -18,6 +22,7 @@ import { cn } from '@/lib/utils';
 import { downloadJson } from '@/lib/csvExport';
 import { useAuth, type ClientAccountRole } from '@/components/tm-ui/AuthProvider';
 import { BentoCard } from '@/components/tm-ui/BentoGrid';
+import { CopyableText } from '@/components/tm-ui/CopyButton';
 import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { ListFooter } from '@/components/tm-ui/ListFooter';
@@ -96,6 +101,88 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
   const [formError, setFormError] = useState<string>('');
 
   const [deleteTarget, setDeleteTarget] = useState<SystemAccountItem | null>(null);
+
+  // User Session Management Slideover
+  interface UserSessionEntry {
+    id: string;
+    jti: string;
+    accountId: string;
+    email: string;
+    displayName: string;
+    role: ClientAccountRole;
+    userAgent: string;
+    ip: string;
+    status: 'active' | 'revoked' | 'expired';
+    isCurrent: boolean;
+    revokedAt: string | null;
+    revokedBy: string;
+    createdAt: string;
+    expiresAt: string;
+  }
+  const [sessionsOpen, setSessionsOpen] = useState(false);
+  const [sessionsAccount, setSessionsAccount] = useState<SystemAccountItem | null>(null);
+  const [sessions, setSessions] = useState<UserSessionEntry[]>([]);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [revokeTarget, setRevokeTarget] = useState<
+    | { type: 'single'; jti: string; label: string }
+    | { type: 'all'; accountId: string; label: string }
+    | null
+  >(null);
+  const [revoking, setRevoking] = useState(false);
+
+  const loadSessions = useCallback(async (account?: SystemAccountItem | null) => {
+    setSessionsLoading(true);
+    try {
+      const qs = account ? `?accountId=${encodeURIComponent(account.id)}` : '';
+      const res = await apiFetch(`/api/accounts/sessions${qs}`, { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        setSessions(Array.isArray(data?.items) ? (data.items as UserSessionEntry[]) : []);
+      }
+    } catch {
+      // ignore transient network errors
+    } finally {
+      setSessionsLoading(false);
+    }
+  }, []);
+
+  const openSessions = useCallback(
+    (account: SystemAccountItem | null = null) => {
+      setSessionsAccount(account);
+      setSessionsOpen(true);
+      void loadSessions(account);
+    },
+    [loadSessions]
+  );
+
+  const handleConfirmRevoke = async () => {
+    if (!revokeTarget || revoking) return;
+    setRevoking(true);
+    try {
+      const payload =
+        revokeTarget.type === 'single'
+          ? { action: 'revoke_session', jti: revokeTarget.jti }
+          : { action: 'revoke_user_sessions', accountId: revokeTarget.accountId };
+      const res = await apiFetch('/api/accounts/sessions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) {
+        showToast(t('accountsSessionRevokedToast'));
+        onRecordAudit?.(
+          t('accountsRevokeSessionBtn'),
+          revokeTarget.label,
+          revokeTarget.type === 'single' ? revokeTarget.jti.slice(0, 12) : revokeTarget.accountId,
+          'warning'
+        );
+        setRevokeTarget(null);
+        await loadSessions(sessionsAccount);
+      }
+    } finally {
+      setRevoking(false);
+    }
+  };
 
   const loadAccounts = useCallback(async () => {
     if (!isAdmin) return;
@@ -400,9 +487,14 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
                   </span>
                 )}
               </div>
-              <div className="truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                {acc.email}
-                {acc.username ? ` · @${acc.username}` : ''}
+              <div className="flex items-center gap-1 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                <CopyableText
+                  value={acc.email}
+                  label={t('fieldEmail')}
+                  revealOnHover
+                  textClassName="text-[11px]"
+                />
+                {acc.username && <span className="truncate">· @{acc.username}</span>}
               </div>
             </div>
           );
@@ -430,9 +522,12 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
         key: 'linkedEntityCode',
         label: t('accountsColEntity'),
         render: (acc) => (
-          <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
-            {acc.linkedEntityCode || '—'}
-          </span>
+          <CopyableText
+            value={acc.linkedEntityCode}
+            label={t('accountsColEntity')}
+            revealOnHover
+            textClassName="text-[11px] text-slate-500 dark:text-slate-400"
+          />
         ),
       },
       {
@@ -474,6 +569,13 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
           onSelect: () => openEdit(acc),
         },
         {
+          id: 'sessions',
+          label: t('accountsManageSessions'),
+          icon: MonitorSmartphone,
+          disabled: lockedByRoot,
+          onSelect: () => openSessions(acc),
+        },
+        {
           id: 'toggle',
           label: acc.active ? t('accountsStatusDisabled') : t('accountsStatusActive'),
           icon: acc.active ? UserX : UserCheck,
@@ -493,7 +595,7 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
       }
       return actions;
     },
-    [handleToggleActive, isRoot, openEdit, t, user?.id]
+    [handleToggleActive, isRoot, openEdit, openSessions, t, user?.id]
   );
 
   if (!isAdmin) {
@@ -527,16 +629,15 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
         {/* Toolbar */}
         <div className="glass-panel surface-solid flex flex-col gap-3 p-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center gap-2">
-            <div className="relative min-w-[200px] flex-1 sm:flex-initial">
-              <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-              <AppInput
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder={t('accountsSearchPlaceholder')}
-                className="h-8 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] pr-3 pl-8 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:text-slate-100"
-              />
-            </div>
+            <AppInput
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={t('accountsSearchPlaceholder')}
+              startAdornment={<Search className="h-3.5 w-3.5" />}
+              wrapperClassName="min-w-[200px] flex-1 sm:flex-initial"
+              className="h-8 w-full text-xs"
+            />
 
             <div className="inline-flex rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] p-0.5">
               {(['all', 'root', 'admin', 'staff', 'customer', 'supplier'] as const).map((r) => (
@@ -570,6 +671,14 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
               aria-label={t('accountsReloadLabel')}
             >
               <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => openSessions(null)}
+            >
+              <MonitorSmartphone className="h-3.5 w-3.5" />
+              <span>{t('accountsSessionsBtn')}</span>
             </Button>
             <Button
               variant="outline"
@@ -828,6 +937,169 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
           </label>
         </div>
       </ResponsiveSlideover>
+
+      <ResponsiveSlideover
+        open={sessionsOpen}
+        onClose={() => setSessionsOpen(false)}
+        title={
+          sessionsAccount
+            ? `${t('accountsSessionsTitle')} · ${sessionsAccount.displayName}`
+            : t('accountsSessionsTitle')
+        }
+        subtitle={
+          sessionsAccount ? sessionsAccount.email : t('accountsSessionsSubtitle')
+        }
+        maxWidthClass="max-w-xl"
+        footer={
+          <div className="flex items-center justify-between gap-2">
+            {sessionsAccount && sessions.some((s) => s.status === 'active') ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="text-rose-600 hover:text-rose-700 dark:text-rose-400"
+                onClick={() =>
+                  setRevokeTarget({
+                    type: 'all',
+                    accountId: sessionsAccount.id,
+                    label: `${sessionsAccount.displayName} (${sessionsAccount.email})`,
+                  })
+                }
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span>{t('accountsForceLogoutAllBtn')}</span>
+              </Button>
+            ) : (
+              <div />
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void loadSessions(sessionsAccount)}
+            >
+              <RefreshCw className={cn('h-3.5 w-3.5', sessionsLoading && 'animate-spin')} />
+              <span>{t('accountsReloadLabel')}</span>
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-3">
+          {sessionsLoading ? (
+            <div className="flex items-center justify-center py-10 text-slate-400">
+              <Loader2 className="h-5 w-5 animate-spin" />
+            </div>
+          ) : sessions.length === 0 ? (
+            <div className="rounded-md border border-dashed border-[var(--tm-hairline-strong)] py-10 text-center">
+              <MonitorSmartphone className="mx-auto mb-2 h-6 w-6 text-slate-400" />
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {t('accountsSessionsEmpty')}
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {sessions.map((sess) => {
+                const lockedByRoot = sess.role === 'root' && !isRoot;
+                return (
+                  <div
+                    key={sess.id}
+                    className="rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-solid)] p-3 space-y-2"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="truncate text-xs font-medium text-slate-900 dark:text-slate-100">
+                            {sess.displayName}
+                          </span>
+                          <StatusBadge
+                            label={
+                              sess.status === 'active'
+                                ? t('accountsSessionActive')
+                                : sess.status === 'revoked'
+                                  ? t('accountsSessionRevoked')
+                                  : t('accountsSessionExpired')
+                            }
+                            tone={
+                              sess.status === 'active'
+                                ? 'success'
+                                : sess.status === 'revoked'
+                                  ? 'danger'
+                                  : 'neutral'
+                            }
+                            dot
+                          />
+                          {sess.isCurrent && (
+                            <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 text-[10px] text-indigo-600 dark:text-indigo-300">
+                              {t('accountsSessionCurrent')}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                          {sess.email} {sess.ip ? `· ${sess.ip}` : ''}
+                        </p>
+                      </div>
+                      {sess.status === 'active' && !lockedByRoot && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-7 shrink-0 text-rose-600 hover:text-rose-700 dark:text-rose-400"
+                          onClick={() =>
+                            setRevokeTarget({
+                              type: 'single',
+                              jti: sess.jti,
+                              label: `${sess.email} (${sess.ip || sess.jti.slice(0, 8)})`,
+                            })
+                          }
+                        >
+                          <LogOut className="h-3 w-3" />
+                          <span>{t('accountsRevokeSessionBtn')}</span>
+                        </Button>
+                      )}
+                    </div>
+                    {sess.userAgent && (
+                      <p className="line-clamp-2 text-[11px] text-slate-500 dark:text-slate-400">
+                        {sess.userAgent}
+                      </p>
+                    )}
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] font-mono tabular-nums text-slate-400">
+                      <span className="inline-flex items-center gap-1">
+                        <Clock className="h-3 w-3" />
+                        {new Date(sess.createdAt).toLocaleString(locale === 'vi' ? 'vi-VN' : 'en-US')}
+                      </span>
+                      <span>
+                        {t('accountsSessionExpires')}:{' '}
+                        {new Date(sess.expiresAt).toLocaleString(locale === 'vi' ? 'vi-VN' : 'en-US')}
+                      </span>
+                      {sess.revokedBy && (
+                        <span className="text-rose-500">
+                          {t('accountsSessionRevokedBy')}: {sess.revokedBy}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </ResponsiveSlideover>
+
+      <ConfirmModal
+        open={Boolean(revokeTarget)}
+        onClose={() => setRevokeTarget(null)}
+        onConfirm={() => void handleConfirmRevoke()}
+        title={t('accountsRevokeConfirmTitle')}
+        message={
+          revokeTarget?.type === 'all'
+            ? t('accountsForceLogoutAllConfirm').replace('{target}', revokeTarget.label)
+            : revokeTarget
+              ? t('accountsRevokeSingleConfirm').replace('{target}', revokeTarget.label)
+              : ''
+        }
+        confirmLabel={t('accountsRevokeSessionBtn')}
+        danger
+      />
 
       <ConfirmModal
         open={Boolean(deleteTarget)}

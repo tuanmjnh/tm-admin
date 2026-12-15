@@ -148,6 +148,31 @@ export interface CompatCompanyDto {
   fax?: string;
   logo?: string;
   favicon?: string;
+  coverImage?: string;
+  workingHours?: string;
+  businessLicense?: string;
+  bankInfo?: {
+    bankName?: string;
+    accountNumber?: string;
+    accountHolder?: string;
+    branch?: string;
+  };
+  socialLinks?: {
+    facebook?: string;
+    zalo?: string;
+    youtube?: string;
+    tiktok?: string;
+    instagram?: string;
+    linkedin?: string;
+  };
+  seoDefaults?: {
+    metaTitle?: string;
+    metaDescription?: string;
+    ogImage?: string;
+    googleAnalyticsId?: string;
+    facebookPixelId?: string;
+    footerNote?: string;
+  };
 }
 
 function extractCompanyAddress(rawAddress: unknown): string {
@@ -331,6 +356,24 @@ export function serializeCompatCompany(rawDoc: Record<string, unknown>): CompatC
     ...(typeof rawDoc.favicon === 'string' && rawDoc.favicon.trim()
       ? { favicon: rawDoc.favicon.trim() }
       : {}),
+    ...(typeof rawDoc.coverImage === 'string' && rawDoc.coverImage.trim()
+      ? { coverImage: rawDoc.coverImage.trim() }
+      : {}),
+    ...(typeof rawDoc.workingHours === 'string' && rawDoc.workingHours.trim()
+      ? { workingHours: rawDoc.workingHours.trim() }
+      : {}),
+    ...(typeof rawDoc.businessLicense === 'string' && rawDoc.businessLicense.trim()
+      ? { businessLicense: rawDoc.businessLicense.trim() }
+      : {}),
+    ...(rawDoc.bankInfo && typeof rawDoc.bankInfo === 'object'
+      ? { bankInfo: rawDoc.bankInfo as CompatCompanyDto['bankInfo'] }
+      : {}),
+    ...(rawDoc.socialLinks && typeof rawDoc.socialLinks === 'object'
+      ? { socialLinks: rawDoc.socialLinks as CompatCompanyDto['socialLinks'] }
+      : {}),
+    ...(rawDoc.seoDefaults && typeof rawDoc.seoDefaults === 'object'
+      ? { seoDefaults: rawDoc.seoDefaults as CompatCompanyDto['seoDefaults'] }
+      : {}),
   };
 }
 
@@ -377,6 +420,17 @@ export async function saveCompatCompany(
       taxCode: patch.taxCode ?? '',
       email: patch.email ?? '',
       phone: patch.phone ?? '',
+      hotline: patch.hotline ?? '',
+      fax: patch.fax ?? '',
+      website: patch.website ?? '',
+      logo: patch.logo ?? '',
+      favicon: patch.favicon ?? '',
+      coverImage: patch.coverImage ?? '',
+      workingHours: patch.workingHours ?? '',
+      businessLicense: patch.businessLicense ?? '',
+      bankInfo: patch.bankInfo ?? {},
+      socialLinks: patch.socialLinks ?? {},
+      seoDefaults: patch.seoDefaults ?? {},
       address: derivedPrimaryAddress ?? '',
       addresses: normalizedAddresses ?? [],
       about: patch.about ?? {},
@@ -410,6 +464,17 @@ export async function saveCompatCompany(
   if (patch.taxCode !== undefined) setFields.taxCode = patch.taxCode;
   if (patch.email !== undefined) setFields.email = patch.email;
   if (patch.phone !== undefined) setFields.phone = patch.phone;
+  if (patch.hotline !== undefined) setFields.hotline = patch.hotline;
+  if (patch.fax !== undefined) setFields.fax = patch.fax;
+  if (patch.website !== undefined) setFields.website = patch.website;
+  if (patch.logo !== undefined) setFields.logo = patch.logo;
+  if (patch.favicon !== undefined) setFields.favicon = patch.favicon;
+  if (patch.coverImage !== undefined) setFields.coverImage = patch.coverImage;
+  if (patch.workingHours !== undefined) setFields.workingHours = patch.workingHours;
+  if (patch.businessLicense !== undefined) setFields.businessLicense = patch.businessLicense;
+  if (patch.bankInfo !== undefined) setFields.bankInfo = patch.bankInfo;
+  if (patch.socialLinks !== undefined) setFields.socialLinks = patch.socialLinks;
+  if (patch.seoDefaults !== undefined) setFields.seoDefaults = patch.seoDefaults;
   if (patch.about !== undefined) {
     setFields.about = patch.about;
     if (isLegacySchema) setFields.desc = patch.about;

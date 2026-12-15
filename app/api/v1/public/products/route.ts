@@ -8,6 +8,7 @@ import {
   loadCompatSystemConfig,
 } from '@/server/db/legacyCompat';
 import { getProductModel, serializeProduct } from '@/server/models/Product';
+import { hydrateLegacyProducts } from '@/server/products/legacyMediaFallback';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { checkRateLimit } from '@/server/security/rateLimit';
 import { localeCodeSchema } from '@/server/validation/schemas';
@@ -100,6 +101,12 @@ export async function GET(req: NextRequest) {
         .lean(),
       Product.countDocuments(query),
     ]);
+    const hydratedDocs = await hydrateLegacyProducts(
+      conn,
+      docs as unknown as Array<
+        Record<string, unknown> & { _id: { toString: () => string } }
+      >
+    );
 
     const payload: PublicProductsResponse & {
       items: Array<
@@ -120,10 +127,8 @@ export async function GET(req: NextRequest) {
       page,
       limit,
       total,
-      items: docs.map((d) => {
-        const p = serializeProduct(
-          d as unknown as Record<string, unknown> & { _id: { toString: () => string } }
-        );
+      items: hydratedDocs.map((d) => {
+        const p = serializeProduct(d);
         const resolvedName = resolveLocalized(p.name, locale, defaultLocale);
         return {
           id: p.id,

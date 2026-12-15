@@ -89,7 +89,7 @@ import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { useMobileBar } from '@/components/tm-ui/MobileBarContext';
-import { Page } from '@/components/tm-ui/Page';
+import { HeaderActions, Page } from '@/components/tm-ui/Page';
 import { BottomActionSheet } from '@/components/tm-ui/ResponsiveModal';
 import { useTheme } from '@/components/tm-ui/ThemeProvider';
 import { ViewLoadingSkeleton } from '@/components/tm-ui/ViewLoadingSkeleton';
@@ -359,7 +359,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
     t,
     defaultContentLocale,
   } = useI18n();
-  const { actions: mobileBarActions } = useMobileBar();
+  const { actions: mobileBarActions, pageMeta } = useMobileBar();
 
   const isAdminRole =
     isAuthSignedIn && (authUser?.role === 'root' || authUser?.role === 'admin');
@@ -1697,17 +1697,22 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                     <span aria-hidden="true">/</span>
                   </span>
                 )}
-                <span className="font-display truncate text-sm font-medium text-slate-900 dark:text-slate-50">
-                  {activeNavLabel}
-                </span>
+                <h1 className="font-display truncate text-sm font-medium text-slate-900 dark:text-slate-50">
+                  {pageMeta?.title || activeNavLabel}
+                </h1>
               </div>
               <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
-                {activeNavSubtitle}
+                {pageMeta?.subtitle || activeNavSubtitle}
               </p>
             </div>
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
+            {mobileBarActions.length > 0 && (
+              <div className="hidden items-center gap-1.5 border-r border-[var(--tm-hairline-strong)] pr-2 md:flex">
+                <HeaderActions actions={mobileBarActions} />
+              </div>
+            )}
             {/* Global Command Palette Trigger (Ctrl/Cmd + K) */}
             <Button
               variant="outline"

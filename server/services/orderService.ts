@@ -147,9 +147,48 @@ export function serializeOrder(doc: OrderDoc & { _id: { toString: () => string }
       ? Math.min(100, Math.max(0, raw.vatRate))
       : 0;
 
+  const deliveryMode: 'delivery' | 'at_counter' =
+    raw.deliveryMode === 'at_counter' ? 'at_counter' : 'delivery';
+  const shippingFee =
+    typeof raw.shippingFee === 'number' && Number.isFinite(raw.shippingFee)
+      ? Math.max(0, raw.shippingFee)
+      : 0;
+  const paymentMethod: 'cash' | 'bank_transfer' | 'card' | 'cod' =
+    raw.paymentMethod === 'bank_transfer' ||
+    raw.paymentMethod === 'card' ||
+    raw.paymentMethod === 'cod'
+      ? raw.paymentMethod
+      : 'cash';
+
+  const normalizedShippingAddress = shippingAddr
+    ? {
+        recipientName:
+          typeof shippingAddr.recipientName === 'string' && shippingAddr.recipientName.trim()
+            ? shippingAddr.recipientName.trim()
+            : typeof shippingAddr.fullName === 'string'
+              ? shippingAddr.fullName.trim()
+              : '',
+        phone: typeof shippingAddr.phone === 'string' ? shippingAddr.phone.trim() : '',
+        street: typeof shippingAddr.street === 'string' ? shippingAddr.street.trim() : '',
+        ward: typeof shippingAddr.ward === 'string' ? shippingAddr.ward.trim() : '',
+        district: typeof shippingAddr.district === 'string' ? shippingAddr.district.trim() : '',
+        city:
+          typeof shippingAddr.city === 'string' && shippingAddr.city.trim()
+            ? shippingAddr.city.trim()
+            : typeof shippingAddr.province === 'string'
+              ? shippingAddr.province.trim()
+              : '',
+        country:
+          typeof shippingAddr.country === 'string' && shippingAddr.country.trim()
+            ? shippingAddr.country.trim()
+            : 'Vietnam',
+      }
+    : undefined;
+
   return {
     id: doc._id.toString(),
     orderCode,
+    customerId: typeof raw.customerId === 'string' ? raw.customerId.trim() : '',
     customerName:
       typeof raw.customerName === 'string' && raw.customerName.trim()
         ? raw.customerName.trim()
@@ -166,6 +205,13 @@ export function serializeOrder(doc: OrderDoc & { _id: { toString: () => string }
     dueDate: typeof raw.dueDate === 'string' ? raw.dueDate.trim() : '',
     vatRate,
     linkedPurchaseOrderIds,
+    warehouseId: typeof raw.warehouseId === 'string' ? raw.warehouseId.trim() : '',
+    warehouseName: typeof raw.warehouseName === 'string' ? raw.warehouseName.trim() : '',
+    deliveryMode,
+    shippingFee,
+    shippingAddress: normalizedShippingAddress,
+    paymentMethod,
+    bankInfo: typeof raw.bankInfo === 'string' ? raw.bankInfo.trim() : '',
     items,
     subtotal,
     discount,
@@ -205,10 +251,24 @@ export interface CreateOrderInput {
   }>;
   discount: number;
   shippingFee?: number;
+  deliveryMode?: 'delivery' | 'at_counter';
+  shippingAddress?: {
+    recipientName?: string;
+    phone?: string;
+    street?: string;
+    ward?: string;
+    district?: string;
+    city?: string;
+    country?: string;
+  };
+  paymentMethod?: 'cash' | 'bank_transfer' | 'card' | 'cod';
+  bankInfo?: string;
+  paidAmount?: number;
   paymentStatus: 'unpaid' | 'partial' | 'paid' | 'refunded';
   status: 'pending' | 'confirmed' | 'shipping' | 'completed' | 'cancelled';
   note?: string;
   warehouseId?: string;
+  warehouseName?: string;
   idempotencyKey?: string;
   skipIdempotencyReplay?: boolean;
   movementActor?: string;
@@ -269,8 +329,38 @@ export async function createOrder(conn: Connection, input: CreateOrderInput) {
       now.getMonth() + 1
     ).padStart(2, '0')}-${randomSuffix}`;
 
+    const resolvedPaidAmount =
+      typeof input.paidAmount === 'number' && Number.isFinite(input.paidAmount)
+        ? Math.min(total, Math.max(0, Math.round(input.paidAmount)))
+        : input.paymentStatus === 'paid'
+          ? total
+          : 0;
+    const resolvedPaymentStatus: OrderDoc['paymentStatus'] =
+      typeof input.paidAmount === 'number' && Number.isFinite(input.paidAmount)
+        ? resolvedPaidAmount >= total && total > 0
+          ? 'paid'
+          : resolvedPaidAmount > 0
+            ? 'partial'
+            : input.paymentStatus === 'refunded'
+              ? 'refunded'
+              : 'unpaid'
+        : input.paymentStatus;
+
+    let resolvedWarehouseId = input.warehouseId ?? '';
+    let resolvedWarehouseName = input.warehouseName ?? '';
+    if (resolvedWarehouseId && !resolvedWarehouseName) {
+      try {
+        const wh = await resolveWarehouse(conn, resolvedWarehouseId);
+        resolvedWarehouseId = wh.warehouseId;
+        resolvedWarehouseName = wh.warehouseName;
+      } catch {
+        // Optional warehouse name lookup
+      }
+    }
+
     const created = await Order.create({
       orderCode,
+      customerId: input.customerId ?? '',
       customerName: input.customerName,
       customerPhone: input.customerPhone ?? '',
       customerEmail: input.customerEmail ?? '',
@@ -282,12 +372,19 @@ export async function createOrder(conn: Connection, input: CreateOrderInput) {
       dueDate: input.dueDate ?? '',
       vatRate,
       linkedPurchaseOrderIds: input.linkedPurchaseOrderIds ?? [],
+      warehouseId: resolvedWarehouseId,
+      warehouseName: resolvedWarehouseName,
+      deliveryMode: input.deliveryMode ?? 'delivery',
+      shippingFee,
+      ...(input.shippingAddress ? { shippingAddress: input.shippingAddress } : {}),
+      paymentMethod: input.paymentMethod ?? (input.channel === 'pos' ? 'cash' : 'bank_transfer'),
+      bankInfo: input.bankInfo ?? '',
       items: computedItems,
       subtotal,
       discount,
       total,
-      paidAmount: input.paymentStatus === 'paid' ? total : 0,
-      paymentStatus: input.paymentStatus,
+      paidAmount: resolvedPaidAmount,
+      paymentStatus: resolvedPaymentStatus,
       status: input.status,
       note: input.note ?? '',
       ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
@@ -298,7 +395,7 @@ export async function createOrder(conn: Connection, input: CreateOrderInput) {
         await writeOrderExportMovements(conn, {
           deducted,
           orderCode,
-          warehouseId: input.warehouseId,
+          warehouseId: resolvedWarehouseId || undefined,
           actor: input.movementActor || 'Hệ thống',
           noteBuilder: input.movementNotePrefix
             ? () => `${input.movementNotePrefix}${orderCode}`
@@ -312,16 +409,31 @@ export async function createOrder(conn: Connection, input: CreateOrderInput) {
       }
     }
 
-    if (input.paymentStatus === 'paid' && total > 0) {
+    if (resolvedPaidAmount > 0) {
       try {
+        const voucherMethod =
+          input.paymentMethod === 'bank_transfer' || input.paymentMethod === 'card'
+            ? input.paymentMethod
+            : input.paymentMethod === 'cash'
+              ? 'cash'
+              : input.channel === 'pos'
+                ? 'cash'
+                : 'bank_transfer';
+        const bankSuffix = input.bankInfo?.trim() ? ` · ${input.bankInfo.trim()}` : '';
         await recordOrderIncomeVoucher(conn, {
           orderCode,
           channel: input.channel,
           customerName: input.customerName,
-          amount: total,
+          amount: resolvedPaidAmount,
           txCode: `PT-${orderCode.replace(/^DH-/, '')}`,
-          category: input.channel === 'pos' ? 'Doanh thu POS' : 'Doanh thu bán hàng',
-          note: `Thu tự động từ đơn ${orderCode}`,
+          category:
+            input.channel === 'pos'
+              ? 'Doanh thu POS'
+              : resolvedPaymentStatus === 'partial'
+                ? 'Thu cọc / từng phần đơn hàng'
+                : 'Doanh thu bán hàng',
+          paymentMethod: voucherMethod,
+          note: `Thu từ đơn ${orderCode}${resolvedPaymentStatus === 'partial' ? ' (thanh toán một phần)' : ''}${bankSuffix}`,
           dedupeByReference: true,
         });
       } catch (finErr) {
@@ -472,6 +584,19 @@ export async function updateOrder(
       dueDate?: string;
       vatRate?: number;
       linkedPurchaseOrderIds?: string[];
+      deliveryMode?: 'delivery' | 'at_counter';
+      shippingFee?: number;
+      shippingAddress?: {
+        recipientName?: string;
+        phone?: string;
+        street?: string;
+        ward?: string;
+        district?: string;
+        city?: string;
+        country?: string;
+      };
+      paymentMethod?: 'cash' | 'bank_transfer' | 'card' | 'cod';
+      bankInfo?: string;
       note?: string;
     };
     user: ServiceActor;
@@ -526,6 +651,13 @@ export async function updateOrder(
   if (params.patch.linkedPurchaseOrderIds !== undefined) {
     updateDoc.linkedPurchaseOrderIds = params.patch.linkedPurchaseOrderIds;
   }
+  if (params.patch.deliveryMode !== undefined) updateDoc.deliveryMode = params.patch.deliveryMode;
+  if (params.patch.shippingFee !== undefined) updateDoc.shippingFee = params.patch.shippingFee;
+  if (params.patch.shippingAddress !== undefined) {
+    updateDoc.shippingAddress = params.patch.shippingAddress;
+  }
+  if (params.patch.paymentMethod !== undefined) updateDoc.paymentMethod = params.patch.paymentMethod;
+  if (params.patch.bankInfo !== undefined) updateDoc.bankInfo = params.patch.bankInfo;
   if (params.patch.note !== undefined) updateDoc.note = params.patch.note;
 
   const updated = await Order.findByIdAndUpdate(

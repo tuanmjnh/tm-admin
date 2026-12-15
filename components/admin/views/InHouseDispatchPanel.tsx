@@ -1018,15 +1018,14 @@ export function InHouseDispatchPanel({ orders, staff, showToast }: InHouseDispat
         <div className="space-y-3">
           {/* Toolbar: Search left, Filters + ViewMode right */}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="relative min-w-[220px] flex-1 sm:max-w-sm">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-              <AppInput
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder={t('searchPlaceholder')}
-                className="h-8 pl-8 text-xs"
-              />
-            </div>
+            <AppInput
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={t('searchPlaceholder')}
+              startAdornment={<Search className="h-3.5 w-3.5" />}
+              wrapperClassName="min-w-[220px] flex-1 sm:max-w-sm"
+              className="h-8 w-full text-xs"
+            />
 
             <div className="flex flex-wrap items-center gap-1.5">
               <DropdownMenu

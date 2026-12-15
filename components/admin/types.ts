@@ -60,6 +60,13 @@ export interface ProductModel3DItem {
   checksum?: string;
 }
 
+export interface ProductShippingData {
+  weight?: number;
+  length?: number;
+  width?: number;
+  height?: number;
+}
+
 export interface ProductItem {
   id: string;
   sku: string;
@@ -74,8 +81,12 @@ export interface ProductItem {
   price: number;
   compareAtPrice: number;
   costPrice?: number;
+  lastImportPrice?: number;
   stock: number;
   lowStockThreshold: number;
+  manageStock?: boolean;
+  hasImei?: boolean;
+  shipping?: ProductShippingData;
   thumbnail?: string;
   gallery?: string[];
   prices?: Array<{ k: string; v: number }>;
@@ -101,10 +112,23 @@ export interface OrderLineItem {
 }
 
 export type OrderType = 'retail' | 'wholesale' | 'project_tender';
+export type OrderDeliveryMode = 'delivery' | 'at_counter';
+export type OrderPaymentMethod = 'cash' | 'bank_transfer' | 'card' | 'cod';
+
+export interface OrderShippingAddress {
+  recipientName: string;
+  phone: string;
+  street: string;
+  ward: string;
+  district: string;
+  city: string;
+  country: string;
+}
 
 export interface OrderItem {
   id: string;
   orderCode: string;
+  customerId?: string;
   customerName: string;
   customerPhone: string;
   customerEmail: string;
@@ -116,6 +140,13 @@ export interface OrderItem {
   dueDate?: string;
   vatRate?: number;
   linkedPurchaseOrderIds?: string[];
+  warehouseId?: string;
+  warehouseName?: string;
+  deliveryMode?: OrderDeliveryMode;
+  shippingFee?: number;
+  shippingAddress?: OrderShippingAddress;
+  paymentMethod?: OrderPaymentMethod;
+  bankInfo?: string;
   items: OrderLineItem[];
   subtotal: number;
   discount: number;
@@ -192,17 +223,54 @@ export interface CustomerSegmentItem {
   createdAt?: string;
 }
 
+export type CustomerGender = 'male' | 'female' | 'other' | '';
+
+export interface CustomerAddressItem {
+  id: string;
+  label: string;
+  recipientName: string;
+  phone: string;
+  street: string;
+  ward: string;
+  district: string;
+  city: string;
+  country: string;
+  isDefault: boolean;
+}
+
+export interface CustomerBankAccountItem {
+  bankName: string;
+  accountNumber: string;
+  accountHolder: string;
+  branch: string;
+  isDefault: boolean;
+}
+
+export interface CustomerSocialLinks {
+  facebook?: string;
+  zalo?: string;
+  instagram?: string;
+  linkedin?: string;
+  website?: string;
+}
+
 export interface CustomerItem {
   id: string;
   customerCode: string;
   name: string;
   phone: string;
   email: string;
+  avatar?: string;
+  gender?: CustomerGender;
+  birthday?: string;
   segment: 'retail' | 'vip' | 'wholesale';
   segmentCode?: string;
   hubUserId?: string;
   loyaltyPoints?: number;
   address: string;
+  addresses?: CustomerAddressItem[];
+  bankAccounts?: CustomerBankAccountItem[];
+  socialLinks?: CustomerSocialLinks;
   totalOrders: number;
   totalSpent: number;
   note: string;
@@ -230,6 +298,8 @@ export interface PurchaseOrderLineItem {
   productName: string;
   quantity: number;
   receivedQuantity?: number;
+  rejectedQuantity?: number;
+  rejectNote?: string;
   unitCost: number;
   lineTotal: number;
 }
@@ -465,6 +535,8 @@ export interface WarehouseItem {
   address: string;
   manager: string;
   phone: string;
+  staffIds?: string[];
+  staffNames?: string[];
   active: boolean;
   isDefault: boolean;
 }
@@ -495,6 +567,7 @@ export interface StaticPageItem {
   body: LocalizedText;
   seoTitle: LocalizedText;
   seoDescription: LocalizedText;
+  seoKeywords?: string[];
   template: 'standard' | 'landing' | 'policy' | 'contact';
   status: 'published' | 'draft';
   editorPreference: 'tiptap' | 'tinymce';
@@ -594,6 +667,15 @@ export interface InquiryItem {
   assignee: string;
   internalNote: string;
   source: 'website' | 'portal' | 'hotline';
+  replies?: Array<{
+    id: string;
+    subject: string;
+    body: string;
+    sentBy: string;
+    sentAt: string;
+    channel: 'email' | 'note';
+    deliveryStatus?: 'sent' | 'logged';
+  }>;
   createdAt: string;
 }
 

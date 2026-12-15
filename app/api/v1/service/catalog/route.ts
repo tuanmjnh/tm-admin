@@ -3,8 +3,8 @@ import { clampPagination } from '@tuanmjnh/tm-core';
 import { PUBLIC_API_CONTRACT_VERSION } from '@tuanmjnh/tm-admin-contracts/common';
 import type { ServiceCatalogResponse } from '@tuanmjnh/tm-admin-contracts/service/v1';
 import { getMongoConnection } from '@/server/db/mongodb';
-import { mapToRecord } from '@/server/models/Post';
-import { getProductModel, type ProductDoc } from '@/server/models/Product';
+import { getProductModel, serializeProduct } from '@/server/models/Product';
+import { hydrateLegacyProducts } from '@/server/products/legacyMediaFallback';
 import { requireAdminOrServiceKey } from '@/server/auth/guard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { checkRateLimit } from '@/server/security/rateLimit';
@@ -66,7 +66,7 @@ export async function GET(req: NextRequest) {
   const rawStatus = (params.get('status') ?? '').trim();
   const rawSort = (params.get('sort') ?? 'updated_desc').trim();
 
-  const query: Record<string, unknown> = {};
+  const query: Record<string, unknown> = { isDeleted: { $ne: true } };
   if (rawStatus && ALLOWED_STATUSES.has(rawStatus)) {
     query.status = rawStatus;
   }
@@ -82,31 +82,34 @@ export async function GET(req: NextRequest) {
         .lean(),
       Product.countDocuments(query),
     ]);
+    const hydrated = await hydrateLegacyProducts(
+      conn,
+      docs as unknown as Array<
+        Record<string, unknown> & { _id: { toString: () => string }; updatedAt?: Date }
+      >
+    );
 
     const payload: ServiceCatalogResponse = {
       version: PUBLIC_API_CONTRACT_VERSION,
       page,
       limit,
       total,
-      items: docs.map((d) => {
-        const doc = d as unknown as ProductDoc & {
-          _id: { toString: () => string };
-          updatedAt?: Date;
-        };
+      items: hydrated.map((d) => {
+        const p = serializeProduct(d);
         return {
-          id: doc._id.toString(),
-          sku: doc.sku,
-          name: mapToRecord(doc.name),
-          slug: mapToRecord(doc.slug),
-          description: mapToRecord(doc.description),
-          categoryId: doc.categoryId,
-          categoryName: doc.categoryName,
-          price: doc.price,
-          compareAtPrice: doc.compareAtPrice,
-          stock: doc.stock,
-          lowStockThreshold: doc.lowStockThreshold,
-          status: doc.status,
-          updatedAt: doc.updatedAt ? new Date(doc.updatedAt).toISOString() : null,
+          id: p.id,
+          sku: p.sku,
+          name: p.name,
+          slug: p.slug,
+          description: p.description,
+          categoryId: p.categoryId,
+          categoryName: p.categoryName,
+          price: p.price,
+          compareAtPrice: p.compareAtPrice,
+          stock: p.stock,
+          lowStockThreshold: p.lowStockThreshold,
+          status: p.status,
+          updatedAt: d.updatedAt ? new Date(d.updatedAt).toISOString() : null,
         };
       }),
     };

@@ -10,15 +10,20 @@ import {
   Eye,
   FileJson,
   Filter,
+  Loader2,
   Mail,
+  MessageSquare,
   Phone,
   Plus,
+  Send,
   Trash2,
   UserCheck,
 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { downloadCsv, downloadJson } from '@/lib/csvExport';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
+import { CopyableText } from '@/components/tm-ui/CopyButton';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
@@ -65,6 +70,11 @@ export function InquiriesView({
   const [editPriority, setEditPriority] = useState<InquiryItem['priority']>('normal');
   const [editAssignee, setEditAssignee] = useState('');
   const [editNote, setEditNote] = useState('');
+  const [replyChannel, setReplyChannel] = useState<'email' | 'note'>('email');
+  const [replySubject, setReplySubject] = useState('');
+  const [replyBody, setReplyBody] = useState('');
+  const [replyNextStatus, setReplyNextStatus] = useState<'' | 'in_progress' | 'resolved'>('in_progress');
+  const [sendingReply, setSendingReply] = useState(false);
 
   // Create slideover
   const [createOpen, setCreateOpen] = useState(false);
@@ -144,6 +154,101 @@ export function InquiriesView({
     setEditPriority(item.priority);
     setEditAssignee(item.assignee);
     setEditNote(item.internalNote);
+    setReplyChannel(item.email ? 'email' : 'note');
+    setReplySubject(`Re: ${item.subject}`);
+    setReplyBody('');
+    setReplyNextStatus(item.status === 'new' ? 'in_progress' : '');
+  };
+
+  const applyReplyTemplate = (tpl: 'received' | 'quote' | 'warranty') => {
+    if (!activeInquiry) return;
+    const customer = activeInquiry.customerName || '';
+    if (tpl === 'received') {
+      setReplyBody(
+        t('inqReplyTplReceivedBody')
+          .replace('{name}', customer)
+          .replace('{code}', activeInquiry.ticketCode)
+      );
+    } else if (tpl === 'quote') {
+      setReplyBody(
+        t('inqReplyTplQuoteBody')
+          .replace('{name}', customer)
+          .replace('{code}', activeInquiry.ticketCode)
+      );
+    } else {
+      setReplyBody(
+        t('inqReplyTplWarrantyBody')
+          .replace('{name}', customer)
+          .replace('{code}', activeInquiry.ticketCode)
+      );
+    }
+  };
+
+  const handleSendReply = async () => {
+    if (!activeInquiry || !replyBody.trim() || sendingReply) return;
+    setSendingReply(true);
+    try {
+      const payload = {
+        subject: replySubject.trim() || `Re: ${activeInquiry.subject}`,
+        body: replyBody.trim(),
+        channel: replyChannel,
+        nextStatus: replyNextStatus || undefined,
+      };
+      if (dbConnected) {
+        const res = await apiFetch(
+          `/api/inquiries/${encodeURIComponent(activeInquiry.id)}/reply`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          }
+        );
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.item) {
+            setInquiries((prev) =>
+              prev.map((i) => (i.id === activeInquiry.id ? data.item : i))
+            );
+            setActiveInquiry(data.item);
+            setEditStatus(data.item.status);
+          }
+          setReplyBody('');
+          showToast(
+            data?.deliveryStatus === 'sent'
+              ? t('inqReplySentEmailToast')
+              : t('inqReplyLoggedToast')
+          );
+          onRecordAudit(
+            t('inqReplySendBtn'),
+            `${activeInquiry.ticketCode} · ${payload.subject}`,
+            activeInquiry.ticketCode
+          );
+          return;
+        }
+      }
+      // Fallback local state if DB offline
+      const localReply = {
+        id: `rep-${Date.now()}`,
+        subject: payload.subject,
+        body: payload.body,
+        sentBy: 'Admin',
+        sentAt: new Date().toISOString(),
+        channel: payload.channel,
+        deliveryStatus: 'logged' as const,
+      };
+      const updatedItem: InquiryItem = {
+        ...activeInquiry,
+        status: payload.nextStatus ?? activeInquiry.status,
+        replies: [...(activeInquiry.replies ?? []), localReply],
+      };
+      setInquiries((prev) => prev.map((i) => (i.id === activeInquiry.id ? updatedItem : i)));
+      setActiveInquiry(updatedItem);
+      setEditStatus(updatedItem.status);
+      setReplyBody('');
+      showToast(t('inqReplyLoggedToast'));
+    } finally {
+      setSendingReply(false);
+    }
   };
 
   const openCreate = () => {
@@ -399,9 +504,12 @@ export function InquiriesView({
       widthClass: 'w-32',
       render: (item) => (
         <div>
-          <div className="font-mono text-xs font-medium text-slate-900 dark:text-slate-100">
-            {item.ticketCode}
-          </div>
+          <CopyableText
+            value={item.ticketCode}
+            label={t('inqColCode')}
+            revealOnHover
+            textClassName="text-xs font-medium text-slate-900 dark:text-slate-100"
+          />
           <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
             {sourceLabels[item.source]}
           </div>
@@ -720,15 +828,19 @@ export function InquiriesView({
                   </div>
                 )}
                 {activeInquiry.phone && (
-                  <div className="flex items-center gap-2 font-mono">
-                    <Phone className="h-3.5 w-3.5 text-slate-400" />
-                    <span>{activeInquiry.phone}</span>
+                  <div className="flex items-center gap-2">
+                    <Phone className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                    <CopyableText value={activeInquiry.phone} label={t('fieldPhone')} />
                   </div>
                 )}
                 {activeInquiry.email && (
-                  <div className="flex items-center gap-2">
-                    <Mail className="h-3.5 w-3.5 text-slate-400" />
-                    <span className="truncate">{activeInquiry.email}</span>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Mail className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                    <CopyableText
+                      value={activeInquiry.email}
+                      label={t('fieldEmail')}
+                      mono={false}
+                    />
                   </div>
                 )}
               </div>
@@ -789,13 +901,161 @@ export function InquiriesView({
                   {t('inqFieldInternalNote')}
                 </span>
                 <AppTextarea
-                  rows={4}
+                  rows={3}
                   value={editNote}
                   onChange={(e) => setEditNote(e.target.value)}
                   className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white p-3 text-xs leading-relaxed text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
                 />
               </label>
             </div>
+
+            {/* Quick Reply Composer */}
+            <div className="space-y-3 rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-medium text-slate-800 dark:text-slate-100">
+                  <MessageSquare className="h-3.5 w-3.5 text-indigo-500" />
+                  <span>{t('inqReplyComposerTitle')}</span>
+                </div>
+                <div className="inline-flex rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-solid)] p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    disabled={!activeInquiry.email}
+                    onClick={() => setReplyChannel('email')}
+                    className={cn(
+                      'rounded px-2 py-0.5 transition-colors disabled:opacity-40',
+                      replyChannel === 'email'
+                        ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-200'
+                        : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
+                    )}
+                  >
+                    {t('inqReplyChannelEmail')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReplyChannel('note')}
+                    className={cn(
+                      'rounded px-2 py-0.5 transition-colors',
+                      replyChannel === 'note'
+                        ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-200'
+                        : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
+                    )}
+                  >
+                    {t('inqReplyChannelNote')}
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {t('inqReplyTemplatesLabel')}:
+                </span>
+                {(
+                  [
+                    ['received', t('inqReplyTplReceived')],
+                    ['quote', t('inqReplyTplQuote')],
+                    ['warranty', t('inqReplyTplWarranty')],
+                  ] as const
+                ).map(([tplKey, tplLabel]) => (
+                  <button
+                    key={tplKey}
+                    type="button"
+                    onClick={() => applyReplyTemplate(tplKey)}
+                    className="rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-solid)] px-2 py-0.5 text-[11px] text-slate-600 transition-colors hover:border-indigo-500/40 hover:text-indigo-600 dark:text-slate-300 dark:hover:text-indigo-300"
+                  >
+                    {tplLabel}
+                  </button>
+                ))}
+              </div>
+
+              <AppInput
+                showCount={false}
+                maxLength={200}
+                value={replySubject}
+                onChange={(e) => setReplySubject(e.target.value)}
+                placeholder={t('inqReplySubjectPlaceholder')}
+                className="h-8 w-full text-xs"
+              />
+
+              <AppTextarea
+                rows={4}
+                maxLength={5000}
+                value={replyBody}
+                onChange={(e) => setReplyBody(e.target.value)}
+                placeholder={t('inqReplyBodyPlaceholder')}
+                className="w-full text-xs leading-relaxed"
+              />
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <AppSelect
+                  value={replyNextStatus}
+                  onChange={(e) =>
+                    setReplyNextStatus(e.target.value as '' | 'in_progress' | 'resolved')
+                  }
+                  className="h-8 w-44 text-xs"
+                >
+                  <option value="">{t('inqReplyKeepStatus')}</option>
+                  <option value="in_progress">{t('inqStatusProgress')}</option>
+                  <option value="resolved">{t('inqStatusResolved')}</option>
+                </AppSelect>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-8 font-normal"
+                  disabled={sendingReply || !replyBody.trim()}
+                  onClick={() => void handleSendReply()}
+                >
+                  {sendingReply ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Send className="h-3.5 w-3.5" />
+                  )}
+                  <span>{t('inqReplySendBtn')}</span>
+                </Button>
+              </div>
+            </div>
+
+            {/* Reply History Timeline */}
+            {Array.isArray(activeInquiry.replies) && activeInquiry.replies.length > 0 && (
+              <div className="space-y-2">
+                <h5 className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  {t('inqReplyHistoryTitle')} ({activeInquiry.replies.length})
+                </h5>
+                <div className="space-y-2">
+                  {[...activeInquiry.replies].reverse().map((rep) => (
+                    <div
+                      key={rep.id}
+                      className="rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-solid)] p-3 text-xs space-y-1.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-medium text-slate-900 dark:text-slate-100">
+                            {rep.sentBy || 'Admin'}
+                          </span>
+                          <span className="rounded border border-[var(--tm-hairline)] px-1.5 py-0.5 text-[10px] text-slate-500">
+                            {rep.channel === 'email'
+                              ? rep.deliveryStatus === 'sent'
+                                ? t('inqReplyStatusSent')
+                                : t('inqReplyStatusLogged')
+                              : t('inqReplyChannelNote')}
+                          </span>
+                        </div>
+                        <span className="font-mono text-[10px] tabular-nums text-slate-400">
+                          {new Date(rep.sentAt).toLocaleString(locale === 'vi' ? 'vi-VN' : 'en-US')}
+                        </span>
+                      </div>
+                      {rep.subject && (
+                        <p className="font-medium text-slate-700 dark:text-slate-200">
+                          {rep.subject}
+                        </p>
+                      )}
+                      <p className="whitespace-pre-wrap text-slate-600 dark:text-slate-300 leading-relaxed">
+                        {rep.body}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </ResponsiveSlideover>

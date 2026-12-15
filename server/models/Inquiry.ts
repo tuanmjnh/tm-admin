@@ -6,6 +6,16 @@ export type InquiryPriority = 'normal' | 'high' | 'urgent';
 export type InquiryStatus = 'new' | 'in_progress' | 'resolved' | 'archived';
 export type InquirySource = 'website' | 'portal' | 'hotline';
 
+export interface InquiryReplySubdoc {
+  id: string;
+  subject: string;
+  body: string;
+  sentBy: string;
+  sentAt: Date;
+  channel: 'email' | 'note';
+  deliveryStatus?: 'sent' | 'logged' | 'failed';
+}
+
 export interface InquiryDoc {
   ticketCode: string;
   type: InquiryType;
@@ -20,6 +30,7 @@ export interface InquiryDoc {
   assignee: string;
   internalNote: string;
   source: InquirySource;
+  replies?: InquiryReplySubdoc[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -56,6 +67,27 @@ const inquirySchema = new Schema<InquiryDoc>(
       type: String,
       enum: ['website', 'portal', 'hotline'],
       default: 'website',
+    },
+    replies: {
+      type: [
+        new Schema<InquiryReplySubdoc>(
+          {
+            id: { type: String, required: true },
+            subject: { type: String, default: '', trim: true },
+            body: { type: String, required: true, trim: true },
+            sentBy: { type: String, default: '', trim: true },
+            sentAt: { type: Date, default: () => new Date() },
+            channel: { type: String, enum: ['email', 'note'], default: 'email' },
+            deliveryStatus: {
+              type: String,
+              enum: ['sent', 'logged', 'failed'],
+              default: 'logged',
+            },
+          },
+          { _id: false }
+        ),
+      ],
+      default: [],
     },
   },
   {
@@ -96,6 +128,17 @@ export function serializeInquiry(
     assignee: doc.assignee ?? '',
     internalNote: doc.internalNote ?? '',
     source: doc.source ?? 'website',
+    replies: Array.isArray(doc.replies)
+      ? doc.replies.map((r) => ({
+          id: r.id,
+          subject: r.subject ?? '',
+          body: r.body,
+          sentBy: r.sentBy ?? '',
+          sentAt: r.sentAt ? new Date(r.sentAt).toISOString() : new Date().toISOString(),
+          channel: r.channel === 'note' ? ('note' as const) : ('email' as const),
+          deliveryStatus: r.deliveryStatus ?? 'logged',
+        }))
+      : [],
     createdAt: doc.createdAt ? formatDateTime(new Date(doc.createdAt)) : '25/11/2026',
   };
 }

@@ -50,11 +50,10 @@ import type { PageAction } from '@/components/tm-ui/types';
 import { ModuleRegistryPanel } from './ModuleRegistryPanel';
 import { SeedStudioPanel } from './SeedStudioPanel';
 import { SystemMaintenancePanel } from './SystemMaintenancePanel';
-import { CompanyLocationsCard } from './CompanyLocationsCard';
+import { CompanyProfileTabs } from './settings/CompanyProfileTabs';
 import type { CompanyAddressItem } from '@/lib/mapsEmbed';
 import { AppSelect } from '@/components/ui/select';
 import { AppInput } from '@/components/ui/input';
-import { AppTextarea } from '@/components/ui/textarea';
 
 export interface CompanyFormData {
   companyName: LocalizedText;
@@ -62,6 +61,36 @@ export interface CompanyFormData {
   taxCode: string;
   email: string;
   phone: string;
+  hotline?: string;
+  fax?: string;
+  website?: string;
+  logo?: string;
+  favicon?: string;
+  coverImage?: string;
+  workingHours?: string;
+  businessLicense?: string;
+  bankInfo?: {
+    bankName?: string;
+    accountNumber?: string;
+    accountHolder?: string;
+    branch?: string;
+  };
+  socialLinks?: {
+    facebook?: string;
+    zalo?: string;
+    youtube?: string;
+    tiktok?: string;
+    instagram?: string;
+    linkedin?: string;
+  };
+  seoDefaults?: {
+    metaTitle?: string;
+    metaDescription?: string;
+    ogImage?: string;
+    googleAnalyticsId?: string;
+    facebookPixelId?: string;
+    footerNote?: string;
+  };
   address: string;
   addresses?: CompanyAddressItem[];
   about: LocalizedText;
@@ -491,177 +520,16 @@ export function SettingsView({
         </div>
       }
     >
-      {/* 1. COMPANY PROFILE */}
+      {/* 1. COMPANY PROFILE (7 TABS) */}
       {subTab === 'company' && (
-        <BentoGrid>
-          <BentoCard
-            span={8}
-            spanSm={6}
-            solid
-            title={t('companyCardTitle')}
-            subtitle={t('companyCardSubtitle')}
-            action={
-              <div className="inline-flex items-center rounded-lg border border-slate-200/80 bg-slate-100/70 p-0.5 dark:border-white/10 dark:bg-white/[0.04]">
-                {enabledLanguages.map((lang) => (
-                  <button
-                    key={lang.code}
-                    type="button"
-                    onClick={() => setCompanyLocale(lang.code)}
-                    className={cn(
-                      'h-6 rounded-md px-2 font-mono text-[11px] uppercase transition-colors',
-                      companyLocale === lang.code
-                        ? 'bg-white text-slate-900 shadow-xs dark:bg-white/12 dark:text-white'
-                        : 'text-slate-500 dark:text-slate-400'
-                    )}
-                  >
-                    {lang.code}
-                  </button>
-                ))}
-              </div>
-            }
-          >
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <label className="block">
-                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  {t('fieldCompanyName')} ({companyLocale.toUpperCase()})
-                </span>
-                <AppInput
-                  type="text"
-                  value={companyForm.companyName[companyLocale] ?? ''}
-                  onChange={(e) =>
-                    setCompanyForm((f) => ({
-                      ...f,
-                      companyName: { ...f.companyName, [companyLocale]: e.target.value },
-                    }))
-                  }
-                  className={inputClass}
-                />
-              </label>
-              <label className="block">
-                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  {t('fieldBrandName')}
-                </span>
-                <AppInput
-                  type="text"
-                  value={companyForm.brandName}
-                  onChange={(e) => setCompanyForm((f) => ({ ...f, brandName: e.target.value }))}
-                  className={inputClass}
-                />
-              </label>
-              <label className="block">
-                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  {t('fieldTaxCode')}
-                </span>
-                <AppInput
-                  type="text"
-                  value={companyForm.taxCode}
-                  onChange={(e) => setCompanyForm((f) => ({ ...f, taxCode: e.target.value }))}
-                  className={cn(inputClass, 'font-mono')}
-                />
-              </label>
-              <label className="block">
-                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  {t('fieldEmail')}
-                </span>
-                <AppInput
-                  type="email"
-                  value={companyForm.email}
-                  onChange={(e) => setCompanyForm((f) => ({ ...f, email: e.target.value }))}
-                  className={inputClass}
-                />
-              </label>
-              <label className="block">
-                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  {t('fieldPhone')}
-                </span>
-                <AppInput
-                  type="text"
-                  value={companyForm.phone}
-                  onChange={(e) => setCompanyForm((f) => ({ ...f, phone: e.target.value }))}
-                  className={cn(inputClass, 'font-mono')}
-                />
-              </label>
-              <label className="block">
-                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  {t('fieldAddress')}
-                </span>
-                <AppInput
-                  type="text"
-                  value={companyForm.address}
-                  onChange={(e) => setCompanyForm((f) => ({ ...f, address: e.target.value }))}
-                  className={inputClass}
-                />
-              </label>
-              <label className="block sm:col-span-2">
-                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  {t('fieldAbout')} ({companyLocale.toUpperCase()})
-                </span>
-                <AppTextarea
-                  rows={3}
-                  value={companyForm.about[companyLocale] ?? ''}
-                  onChange={(e) =>
-                    setCompanyForm((f) => ({
-                      ...f,
-                      about: { ...f.about, [companyLocale]: e.target.value },
-                    }))
-                  }
-                  className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white p-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0e1118] dark:text-slate-100"
-                />
-              </label>
-            </div>
-          </BentoCard>
-
-          <BentoCard
-            span={4}
-            spanSm={6}
-            blur
-            title={t('brandChannelsTitle')}
-            subtitle={t('brandChannelsSubtitle')}
-          >
-            <div className="divide-y divide-slate-200/70 text-xs dark:divide-white/[0.06]">
-              <div className="flex items-center justify-between py-2.5">
-                <span className="text-slate-600 dark:text-slate-300">
-                  {t('brandChannelWebsite')}
-                </span>
-                <span
-                  className={cn(
-                    'font-medium',
-                    configForm.publishToWebsite
-                      ? 'text-emerald-600 dark:text-emerald-400'
-                      : 'text-slate-400'
-                  )}
-                >
-                  {configForm.publishToWebsite ? t('brandStatusSynced') : t('brandStatusPaused')}
-                </span>
-              </div>
-              <div className="flex items-center justify-between py-2.5">
-                <span className="text-slate-600 dark:text-slate-300">{t('brandChannelPos')}</span>
-                <span className="font-medium text-emerald-600 dark:text-emerald-400">
-                  {t('brandStatusSynced')}
-                </span>
-              </div>
-              <div className="flex items-center justify-between py-2.5">
-                <span className="text-slate-600 dark:text-slate-300">{t('brandChannelEmail')}</span>
-                <span className="font-medium text-emerald-600 dark:text-emerald-400">
-                  {t('brandStatusSynced')}
-                </span>
-              </div>
-            </div>
-          </BentoCard>
-
-          <CompanyLocationsCard
-            addresses={companyForm.addresses ?? []}
-            companyLocale={companyLocale}
-            onChange={(nextAddresses, primaryAddressFallback) =>
-              setCompanyForm((f) => ({
-                ...f,
-                addresses: nextAddresses,
-                address: primaryAddressFallback || f.address,
-              }))
-            }
-            showToast={showToast}
-          />
-        </BentoGrid>
+        <CompanyProfileTabs
+          companyForm={companyForm}
+          setCompanyForm={setCompanyForm}
+          configForm={configForm}
+          companyLocale={companyLocale}
+          setCompanyLocale={setCompanyLocale}
+          showToast={showToast}
+        />
       )}
 
       {/* 2. GENERAL & EDITOR */}

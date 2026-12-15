@@ -12,11 +12,12 @@ import {
   Plus,
   Printer,
   Trash2,
+  Wallet,
   XCircle,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { downloadCsv, downloadJson } from '@/lib/csvExport';
-import { resolveLocalized } from '@/lib/i18n/messages';
+import { CopyableText } from '@/components/tm-ui/CopyButton';
 import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { useServerPaginatedResource } from '@/components/admin/useServerPaginatedResource';
@@ -25,7 +26,7 @@ import {
   PrintableDocumentModal,
   type PrintableDocumentData,
 } from '@/components/tm-ui/PrintableDocumentModal';
-import { ConfirmModal, ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
+import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import {
@@ -36,9 +37,11 @@ import {
   type SupplierItem,
   type WarehouseItem,
 } from '../types';
-import { AppSelect } from '@/components/ui/select';
 import { AppInput } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
+import { PurchaseOrderFormWorkspace } from './purchasing/PurchaseOrderFormWorkspace';
+import { PurchaseOrderReceiveModal } from './purchasing/PurchaseOrderReceiveModal';
+import { SupplierDebtPaymentModal } from './purchasing/SupplierDebtPaymentModal';
 
 interface PurchasingViewProps {
   purchaseOrders: PurchaseOrderItem[];
@@ -65,7 +68,7 @@ export function PurchasingView({
   dbConnected,
   showToast,
 }: PurchasingViewProps) {
-  const { locale, t, defaultContentLocale } = useI18n();
+  const { locale, t } = useI18n();
   const [subTab, setSubTab] = useState<'po' | 'suppliers'>('po');
   const [search, setSearch] = useState('');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
@@ -88,28 +91,19 @@ export function PurchasingView({
     [setParentPurchaseOrders, setPaginatedPOItems]
   );
 
-  // PO detail, print & create
+  // PO detail, print & full-page create workspace
   const [detailPO, setDetailPO] = useState<PurchaseOrderItem | null>(null);
   const [printPO, setPrintPO] = useState<PurchaseOrderItem | null>(null);
   const [createPOOpen, setCreatePOOpen] = useState(false);
-  const [poSupplierId, setPoSupplierId] = useState('');
-  const [poWarehouseId, setPoWarehouseId] = useState('');
-  const [poLinkedOrderId, setPoLinkedOrderId] = useState('');
-  const [poPackageCode, setPoPackageCode] = useState('');
-  const [poOrderedDate, setPoOrderedDate] = useState('');
-  const [poExpectedDeliveryDate, setPoExpectedDeliveryDate] = useState('');
-  const [poNote, setPoNote] = useState('');
-  const [poLines, setPoLines] = useState<
-    Array<{ productId: string; quantity: number; unitCost: number }>
-  >([]);
 
-  // Partial receipt modal
+  // Goods receipt modal (with barcode scan + diff/reject)
   const [receivePO, setReceivePO] = useState<PurchaseOrderItem | null>(null);
-  const [receiveWarehouseId, setReceiveWarehouseId] = useState('');
-  const [receiveQuantities, setReceiveQuantities] = useState<number[]>([]);
-  const [receiveNote, setReceiveNote] = useState('');
-  const [receivingBatch, setReceivingBatch] = useState(false);
-  const [receiveError, setReceiveError] = useState<string | null>(null);
+
+  // Supplier debt settlement modal
+  const [paySupplierTarget, setPaySupplierTarget] = useState<{
+    supplier: SupplierItem;
+    referenceCode?: string;
+  } | null>(null);
 
   // Supplier create/edit/delete
   const [supplierFormOpen, setSupplierFormOpen] = useState(false);
@@ -144,87 +138,57 @@ export function PurchasingView({
   };
 
   const openCreatePO = () => {
-    const firstProd = products[0];
-    const defaultWh = warehouses.find((w) => w.isDefault) ?? warehouses[0];
-    setPoSupplierId(suppliers[0]?.id ?? '');
-    setPoWarehouseId(defaultWh?.id ?? '');
-    setPoLinkedOrderId('');
-    setPoPackageCode('');
-    setPoOrderedDate(new Date().toISOString().slice(0, 10));
-    setPoExpectedDeliveryDate('');
-    setPoNote('');
-    setPoLines(
-      firstProd
-        ? [{ productId: firstProd.id, quantity: 10, unitCost: Math.round(firstProd.price * 0.65) }]
-        : []
-    );
     setCreatePOOpen(true);
   };
 
   const openPartialReceive = (po: PurchaseOrderItem) => {
-    const defaultWh =
-      warehouses.find((w) => w.id === po.warehouseId) ??
-      warehouses.find((w) => w.isDefault) ??
-      warehouses[0];
     setReceivePO(po);
-    setReceiveWarehouseId(defaultWh?.id ?? '');
-    setReceiveQuantities(
-      po.items.map((l) => Math.max(0, l.quantity - (l.receivedQuantity ?? 0)))
-    );
-    setReceiveNote('');
-    setReceiveError(null);
   };
 
-  const handleConfirmPartialReceive = async () => {
-    if (!receivePO || receivingBatch) return;
-    const batchItems = receivePO.items
-      .map((line, index) => ({
-        index,
-        lineIndex: index,
-        productId: line.productId,
-        sku: line.sku,
-        receiveQty: Math.max(0, Math.round(receiveQuantities[index] ?? 0)),
-      }))
-      .filter((x) => x.receiveQty > 0);
+  const handlePoReceived = ({
+    updatedPo,
+    addedByProduct,
+    batchCost,
+  }: {
+    updatedPo: PurchaseOrderItem;
+    addedByProduct: Map<string, number>;
+    batchCost: number;
+  }) => {
+    setPurchaseOrders((prev) => prev.map((p) => (p.id === updatedPo.id ? updatedPo : p)));
+    if (detailPO?.id === updatedPo.id) setDetailPO(updatedPo);
 
-    if (batchItems.length === 0) return;
+    if (addedByProduct.size > 0) {
+      setProducts((prev) =>
+        prev.map((p) => {
+          const add = addedByProduct.get(p.id);
+          if (!add) return p;
+          const nextStock = p.stock + add;
+          return {
+            ...p,
+            stock: nextStock,
+            status: nextStock > 0 && p.status === 'out_of_stock' ? 'active' : p.status,
+          };
+        })
+      );
+    }
+    if (batchCost > 0 && updatedPo.supplierId) {
+      setSuppliers((prev) =>
+        prev.map((s) =>
+          s.id === updatedPo.supplierId ? { ...s, debtBalance: s.debtBalance + batchCost } : s
+        )
+      );
+    }
+    showToast(t('toastPartialReceivedPO'));
+    setReceivePO(null);
+  };
 
-    const selectedWh = warehouses.find((w) => w.id === receiveWarehouseId);
-    setReceivingBatch(true);
-    setReceiveError(null);
-    try {
-      const res = await apiFetch(`/api/purchasing/${encodeURIComponent(receivePO.id)}/receive`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          warehouseId: selectedWh?.id ?? '',
-          warehouseName: selectedWh?.name ?? '',
-          note: receiveNote.trim(),
-          items: batchItems,
-        }),
-      });
-      const data = await res.json().catch(() => null);
-      if (!res.ok || !data?.item) {
-        setReceiveError(data?.error || t('portalApiError'));
-        setReceivingBatch(false);
-        return;
-      }
-      const updatedPo = data.item as PurchaseOrderItem;
-      setPurchaseOrders((prev) => prev.map((p) => (p.id === updatedPo.id ? updatedPo : p)));
-      if (detailPO?.id === updatedPo.id) setDetailPO(updatedPo);
-
-      // Update product stock locally for received batch
+  const handlePoCreated = (created: PurchaseOrderItem) => {
+    setPurchaseOrders((prev) => [created, ...prev]);
+    if (created.status === 'received') {
       const addedByProduct = new Map<string, number>();
-      let batchCost = 0;
-      for (const b of batchItems) {
-        const line = receivePO.items[b.lineIndex];
-        if (!line) continue;
-        batchCost += b.receiveQty * line.unitCost;
-        if (line.productId) {
-          addedByProduct.set(
-            line.productId,
-            (addedByProduct.get(line.productId) ?? 0) + b.receiveQty
-          );
+      for (const l of created.items) {
+        if (l.productId && l.quantity > 0) {
+          addedByProduct.set(l.productId, (addedByProduct.get(l.productId) ?? 0) + l.quantity);
         }
       }
       if (addedByProduct.size > 0) {
@@ -241,20 +205,31 @@ export function PurchasingView({
           })
         );
       }
-      if (batchCost > 0 && receivePO.supplierId) {
+      if (created.total > 0 && created.supplierId) {
         setSuppliers((prev) =>
           prev.map((s) =>
-            s.id === receivePO.supplierId ? { ...s, debtBalance: s.debtBalance + batchCost } : s
+            s.id === created.supplierId ? { ...s, debtBalance: s.debtBalance + created.total } : s
           )
         );
       }
-      showToast(t('toastPartialReceivedPO'));
-      setReceivePO(null);
-    } catch {
-      setReceiveError(t('portalApiError'));
-    } finally {
-      setReceivingBatch(false);
     }
+    showToast(t('toastCreatedPO'));
+    setCreatePOOpen(false);
+  };
+
+  const handleSupplierDebtSettled = ({
+    supplierId,
+    remainingDebt,
+  }: {
+    supplierId: string;
+    remainingDebt: number;
+    paidAmount: number;
+  }) => {
+    setSuppliers((prev) =>
+      prev.map((s) => (s.id === supplierId ? { ...s, debtBalance: remainingDebt } : s))
+    );
+    showToast(t('toastSupplierDebtPaid'));
+    setPaySupplierTarget(null);
   };
 
   const openCreateSupplier = () => {
@@ -279,97 +254,6 @@ export function PurchasingView({
     setSupAddress(s.address);
     setSupDebt(s.debtBalance);
     setSupplierFormOpen(true);
-  };
-
-  const resolvedPoLines = useMemo(() => {
-    return poLines
-      .map((l) => {
-        const prod = products.find((p) => p.id === l.productId);
-        if (!prod) return null;
-        const qty = Math.max(1, l.quantity);
-        const cost = Math.max(0, Math.round(l.unitCost));
-        return {
-          productId: prod.id,
-          sku: prod.sku,
-          productName: resolveLocalized(prod.name, locale, defaultContentLocale),
-          quantity: qty,
-          unitCost: cost,
-          lineTotal: qty * cost,
-        };
-      })
-      .filter((x): x is NonNullable<typeof x> => Boolean(x));
-  }, [poLines, products, locale, defaultContentLocale]);
-
-  const draftPoTotal = resolvedPoLines.reduce((s, l) => s + l.lineTotal, 0);
-
-  const handleCreatePO = async () => {
-    const matchedSup = suppliers.find((s) => s.id === poSupplierId);
-    if (!matchedSup || resolvedPoLines.length === 0) return;
-
-    const selectedWh = warehouses.find((w) => w.id === poWarehouseId);
-    const linkedOrder = orders.find((o) => o.id === poLinkedOrderId);
-    const payload = {
-      supplierId: matchedSup.id,
-      supplierName: matchedSup.name,
-      warehouseId: selectedWh?.id ?? '',
-      warehouseName: selectedWh?.name ?? '',
-      linkedOrderId: linkedOrder?.id ?? '',
-      linkedOrderCode: linkedOrder?.orderCode ?? '',
-      packageCode: poPackageCode.trim() || linkedOrder?.packageCode || '',
-      orderedDate: poOrderedDate.trim(),
-      expectedDeliveryDate: poExpectedDeliveryDate.trim(),
-      items: resolvedPoLines.map((l) => ({
-        productId: l.productId,
-        sku: l.sku,
-        productName: l.productName,
-        quantity: l.quantity,
-        unitCost: l.unitCost,
-      })),
-      status: 'ordered' as const,
-      note: poNote.trim(),
-    };
-
-    if (dbConnected) {
-      try {
-        const res = await apiFetch('/api/purchasing', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (data?.item) {
-            setPurchaseOrders((prev) => [data.item, ...prev]);
-            showToast(t('toastCreatedPO'));
-            setCreatePOOpen(false);
-            return;
-          }
-        }
-      } catch {
-        // Fall back locally
-      }
-    }
-
-    const created: PurchaseOrderItem = {
-      id: `po-${Date.now()}`,
-      poCode: `PN-2611-${String(Math.floor(1000 + Math.random() * 9000))}`,
-      supplierId: matchedSup.id,
-      supplierName: matchedSup.name,
-      linkedOrderId: payload.linkedOrderId,
-      linkedOrderCode: payload.linkedOrderCode,
-      packageCode: payload.packageCode,
-      orderedDate: payload.orderedDate,
-      expectedDeliveryDate: payload.expectedDeliveryDate,
-      items: resolvedPoLines,
-      total: draftPoTotal,
-      status: 'ordered',
-      receivedAt: null,
-      note: payload.note,
-      createdAt: '25/11/2026',
-    };
-    setPurchaseOrders((prev) => [created, ...prev]);
-    showToast(t('toastCreatedPO'));
-    setCreatePOOpen(false);
   };
 
   const handleReceivePO = async (po: PurchaseOrderItem) => {
@@ -648,9 +532,12 @@ export function PurchasingView({
       widthClass: 'w-36',
       render: (item) => (
         <div>
-          <div className="font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">
-            {item.poCode}
-          </div>
+          <CopyableText
+            value={item.poCode}
+            label={t('colPOCode')}
+            revealOnHover
+            textClassName="text-xs font-semibold text-slate-900 dark:text-slate-100"
+          />
           <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
             {item.createdAt}
           </div>
@@ -680,9 +567,12 @@ export function PurchasingView({
         item.linkedOrderCode || item.packageCode ? (
           <div className="min-w-0">
             {item.linkedOrderCode && (
-              <div className="font-mono text-xs font-medium text-indigo-600 dark:text-indigo-400">
-                {item.linkedOrderCode}
-              </div>
+              <CopyableText
+                value={item.linkedOrderCode}
+                label={t('colOrderCode')}
+                revealOnHover
+                textClassName="text-xs font-medium text-indigo-600 dark:text-indigo-400"
+              />
             )}
             {item.packageCode && (
               <div className="truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
@@ -736,9 +626,24 @@ export function PurchasingView({
           <div className="truncate font-medium text-slate-900 dark:text-slate-100">
             {item.name}
           </div>
-          <div className="mt-0.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
-            {item.supplierCode}
-            {item.taxCode ? ` · ${item.taxCode}` : ''}
+          <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
+            <CopyableText
+              value={item.supplierCode}
+              label={t('colSupplier')}
+              revealOnHover
+              textClassName="text-[11px]"
+            />
+            {item.taxCode && (
+              <>
+                <span aria-hidden="true">·</span>
+                <CopyableText
+                  value={item.taxCode}
+                  label={t('fieldTaxCode')}
+                  revealOnHover
+                  textClassName="text-[11px]"
+                />
+              </>
+            )}
           </div>
         </div>
       ),
@@ -751,9 +656,12 @@ export function PurchasingView({
         <div className="text-xs">
           <div className="text-slate-800 dark:text-slate-200">{item.contactName || '—'}</div>
           {item.phone && (
-            <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-              {item.phone}
-            </div>
+            <CopyableText
+              value={item.phone}
+              label={t('fieldPhone')}
+              revealOnHover
+              textClassName="text-[11px] text-slate-500 dark:text-slate-400"
+            />
           )}
         </div>
       ),
@@ -777,6 +685,20 @@ export function PurchasingView({
       ),
     },
   ];
+
+  if (createPOOpen) {
+    return (
+      <PurchaseOrderFormWorkspace
+        suppliers={suppliers}
+        products={products}
+        warehouses={warehouses}
+        orders={orders}
+        dbConnected={dbConnected}
+        onBack={() => setCreatePOOpen(false)}
+        onCreated={handlePoCreated}
+      />
+    );
+  }
 
   return (
     <Page
@@ -932,21 +854,32 @@ export function PurchasingView({
           viewMode={viewMode}
           scrollable
           onRowClick={openEditSupplier}
-          rowActions={(item) => [
-            {
-              id: 'edit',
-              label: t('actionEdit'),
-              icon: Edit3,
-              onSelect: () => openEditSupplier(item),
-            },
-            {
+          rowActions={(item) => {
+            const acts: PageAction[] = [
+              {
+                id: 'edit',
+                label: t('actionEdit'),
+                icon: Edit3,
+                onSelect: () => openEditSupplier(item),
+              },
+            ];
+            if (item.debtBalance > 0) {
+              acts.push({
+                id: 'settle-debt',
+                label: t('poSupplierPayAction'),
+                icon: Wallet,
+                onSelect: () => setPaySupplierTarget({ supplier: item }),
+              });
+            }
+            acts.push({
               id: 'delete',
               label: t('deleteConfirmBtn'),
               icon: Trash2,
               tone: 'danger',
               onSelect: () => setDeleteSupplierTarget(item),
-            },
-          ]}
+            });
+            return acts;
+          }}
           renderCard={(item, actionsMenu) => (
             <article className="glass-panel flex h-full flex-col justify-between p-4">
               <div className="flex items-start justify-between gap-2">
@@ -1088,7 +1021,10 @@ export function PurchasingView({
             <div className="divide-y divide-slate-200/70 rounded-xl border border-slate-200/80 dark:divide-white/[0.06] dark:border-white/10">
               {detailPO.items.map((line, i) => {
                 const rcv =
-                  detailPO.status === 'received' ? line.quantity : (line.receivedQuantity ?? 0);
+                  detailPO.status === 'received' && !(line.rejectedQuantity ?? 0)
+                    ? line.quantity
+                    : (line.receivedQuantity ?? 0);
+                const rej = line.rejectedQuantity ?? 0;
                 return (
                   <div
                     key={`${line.sku}-${i}`}
@@ -1111,7 +1047,17 @@ export function PurchasingView({
                         >
                           {t('poReceivedProgress')}: {rcv}/{line.quantity}
                         </span>
+                        {rej > 0 && (
+                          <span className="ml-2 text-rose-600 dark:text-rose-400">
+                            · {t('poFieldRejectQty')}: {rej}
+                          </span>
+                        )}
                       </p>
+                      {line.rejectNote && (
+                        <p className="mt-0.5 text-[11px] text-rose-600 dark:text-rose-400">
+                          {line.rejectNote}
+                        </p>
+                      )}
                     </div>
                     <span className="shrink-0 font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
                       {formatVnd(line.lineTotal, locale)}
@@ -1130,6 +1076,38 @@ export function PurchasingView({
               </span>
             </div>
 
+            {/* Supplier Debt Settlement Box */}
+            {(() => {
+              const matchedSup = suppliers.find((s) => s.id === detailPO.supplierId);
+              if (!matchedSup || matchedSup.debtBalance <= 0) return null;
+              return (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs">
+                  <div>
+                    <div className="text-[11px] text-amber-700 dark:text-amber-300">
+                      {t('poSupplierCurrentDebt')} ({matchedSup.name})
+                    </div>
+                    <div className="font-mono text-sm font-medium tabular-nums text-amber-800 dark:text-amber-200">
+                      {formatVnd(matchedSup.debtBalance, locale)}
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() =>
+                      setPaySupplierTarget({
+                        supplier: matchedSup,
+                        referenceCode: detailPO.poCode,
+                      })
+                    }
+                    className="h-8 gap-1.5 rounded-md font-normal"
+                  >
+                    <Wallet className="h-3.5 w-3.5" />
+                    <span>{t('poSupplierPayAction')}</span>
+                  </Button>
+                </div>
+              );
+            })()}
+
             {detailPO.note && (
               <p className="text-xs text-slate-500 dark:text-slate-400">{detailPO.note}</p>
             )}
@@ -1137,399 +1115,23 @@ export function PurchasingView({
         )}
       </ResponsiveSlideover>
 
-      {/* Create PO Modal */}
-      <ResponsiveModal
-        open={createPOOpen}
-        onClose={() => setCreatePOOpen(false)}
-        title={t('createPOTitle')}
-        description={t('createPODesc')}
-        size="lg"
-        footer={
-          <>
-            <button
-              type="button"
-              onClick={() => setCreatePOOpen(false)}
-              className="min-h-[40px] rounded-md border border-slate-200 px-4 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
-            >
-              {t('cancel')}
-            </button>
-            <button
-              type="button"
-              disabled={!poSupplierId || resolvedPoLines.length === 0}
-              onClick={() => void handleCreatePO()}
-              className="btn-glass-primary min-h-[40px] px-4 disabled:opacity-45"
-            >
-              {t('actionCreatePO')}
-            </button>
-          </>
-        }
-      >
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <label className="block">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('fieldSupplier')}
-              </span>
-              <AppSelect
-                value={poSupplierId}
-                onChange={(e) => setPoSupplierId(e.target.value)}
-                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-              >
-                {suppliers.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </AppSelect>
-            </label>
-            {warehouses.length > 0 && (
-              <label className="block">
-                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  {t('poFieldWarehouse')}
-                </span>
-                <AppSelect
-                  value={poWarehouseId}
-                  onChange={(e) => setPoWarehouseId(e.target.value)}
-                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-                >
-                  {warehouses.map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.code} · {w.name}
-                    </option>
-                  ))}
-                </AppSelect>
-              </label>
-            )}
-            <label className="block">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('fieldOrderNote')}
-              </span>
-              <AppInput
-                type="text"
-                value={poNote}
-                onChange={(e) => setPoNote(e.target.value)}
-                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-              />
-            </label>
-          </div>
+      {/* Goods Receipt Modal (with Barcode Scan + Diff/Reject) */}
+      <PurchaseOrderReceiveModal
+        po={receivePO}
+        products={products}
+        warehouses={warehouses}
+        onClose={() => setReceivePO(null)}
+        onReceived={handlePoReceived}
+      />
 
-          <div className="grid grid-cols-1 gap-3 rounded-xl border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] p-3 sm:grid-cols-2 lg:grid-cols-4">
-            <label className="block sm:col-span-2">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('poFieldLinkedOrder')}
-              </span>
-              <div className="mt-1 flex items-center gap-1.5">
-                <AppSelect
-                  value={poLinkedOrderId}
-                  onChange={(e) => {
-                    const nextId = e.target.value;
-                    setPoLinkedOrderId(nextId);
-                    const found = orders.find((o) => o.id === nextId);
-                    if (found?.packageCode) setPoPackageCode(found.packageCode);
-                  }}
-                  className="h-9 flex-1 text-xs"
-                >
-                  <option value="">{t('poNoLinkedOrder')}</option>
-                  {orders
-                    .filter((o) => o.status !== 'cancelled')
-                    .map((o) => (
-                      <option key={o.id} value={o.id}>
-                        {o.orderCode}
-                        {o.packageCode ? ` [${o.packageCode}]` : ''} · {o.customerName}
-                      </option>
-                    ))}
-                </AppSelect>
-                {poLinkedOrderId && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      const found = orders.find((o) => o.id === poLinkedOrderId);
-                      if (!found || found.items.length === 0) return;
-                      const mapped = found.items
-                        .filter((l) => products.some((p) => p.id === l.productId))
-                        .map((l) => {
-                          const prod = products.find((p) => p.id === l.productId);
-                          return {
-                            productId: l.productId,
-                            quantity: Math.max(1, l.quantity),
-                            unitCost:
-                              prod?.costPrice && prod.costPrice > 0
-                                ? prod.costPrice
-                                : Math.round(l.unitPrice * 0.7),
-                          };
-                        });
-                      if (mapped.length > 0) setPoLines(mapped);
-                    }}
-                    className="h-9 shrink-0 rounded-md px-2.5 text-xs font-normal"
-                  >
-                    {t('poFillFromOrderBtn')}
-                  </Button>
-                )}
-              </div>
-            </label>
-            <label className="block">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('poFieldPackageCode')}
-              </span>
-              <AppInput
-                type="text"
-                value={poPackageCode}
-                onChange={(e) => setPoPackageCode(e.target.value)}
-                placeholder={t('orderFieldPackageCodePlaceholder')}
-                className="mt-1 h-9 font-mono text-xs"
-              />
-            </label>
-            <label className="block">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('poFieldExpectedDelivery')}
-              </span>
-              <AppInput
-                type="date"
-                value={poExpectedDeliveryDate}
-                onChange={(e) => setPoExpectedDeliveryDate(e.target.value)}
-                className="mt-1 h-9 font-mono text-xs"
-              />
-            </label>
-          </div>
-
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('orderItemsList')}
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  const p = products[0];
-                  if (p) {
-                    setPoLines((prev) => [
-                      ...prev,
-                      { productId: p.id, quantity: 10, unitCost: Math.round(p.price * 0.65) },
-                    ]);
-                  }
-                }}
-                className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-500 dark:text-indigo-400"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>{t('orderAddLine')}</span>
-              </button>
-            </div>
-
-            {poLines.map((line, idx) => (
-              <div key={idx} className="grid grid-cols-12 items-center gap-2">
-                <AppSelect
-                  value={line.productId}
-                  onChange={(e) => {
-                    const nextProd = products.find((p) => p.id === e.target.value);
-                    setPoLines((prev) =>
-                      prev.map((x, i) =>
-                        i === idx
-                          ? {
-                              ...x,
-                              productId: e.target.value,
-                              unitCost: nextProd ? Math.round(nextProd.price * 0.65) : x.unitCost,
-                            }
-                          : x
-                      )
-                    );
-                  }}
-                  className="col-span-6 h-10 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-                >
-                  {products.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {resolveLocalized(p.name, locale, defaultContentLocale)}
-                    </option>
-                  ))}
-                </AppSelect>
-                <AppInput
-                  type="number"
-                  min={1}
-                  value={line.quantity}
-                  onChange={(e) =>
-                    setPoLines((prev) =>
-                      prev.map((x, i) =>
-                        i === idx ? { ...x, quantity: Math.max(1, Number(e.target.value) || 1) } : x
-                      )
-                    )
-                  }
-                  className="col-span-2 h-10 rounded-lg border border-slate-200 bg-white px-2 font-mono text-xs tabular-nums text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-                />
-                <AppInput
-                  type="number"
-                  min={0}
-                  value={line.unitCost}
-                  onChange={(e) =>
-                    setPoLines((prev) =>
-                      prev.map((x, i) =>
-                        i === idx ? { ...x, unitCost: Math.max(0, Number(e.target.value) || 0) } : x
-                      )
-                    )
-                  }
-                  className="col-span-3 h-10 rounded-lg border border-slate-200 bg-white px-2 font-mono text-xs tabular-nums text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
-                />
-                <div className="col-span-1 flex justify-end">
-                  {poLines.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => setPoLines((prev) => prev.filter((_, i) => i !== idx))}
-                      aria-label="Remove line"
-                      className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/10"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div className="flex items-center justify-between rounded-xl border border-slate-200/80 bg-slate-50/70 px-4 py-3 dark:border-white/10 dark:bg-white/[0.025]">
-            <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
-              {t('colPOCost')}
-            </span>
-            <span className="font-mono text-base font-semibold tabular-nums text-slate-900 dark:text-white">
-              {formatVnd(draftPoTotal, locale)}
-            </span>
-          </div>
-        </div>
-      </ResponsiveModal>
-
-      {/* Partial Goods Receipt Modal */}
-      <ResponsiveModal
-        open={Boolean(receivePO)}
-        onClose={() => {
-          if (!receivingBatch) setReceivePO(null);
-        }}
-        title={receivePO ? `${t('poReceiveModalTitle')} · ${receivePO.poCode}` : ''}
-        description={receivePO?.supplierName}
-        size="lg"
-        footer={
-          <>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setReceivePO(null)}
-              className="h-9 rounded-md font-normal"
-            >
-              {t('cancel')}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              disabled={
-                receivingBatch ||
-                receiveQuantities.reduce((sum, q) => sum + Math.max(0, q), 0) <= 0
-              }
-              onClick={() => void handleConfirmPartialReceive()}
-              className="h-9 rounded-md bg-emerald-600 font-normal text-white hover:bg-emerald-500"
-            >
-              {t('poConfirmReceivePartialBtn')}
-            </Button>
-          </>
-        }
-      >
-        {receivePO && (
-          <div className="space-y-4">
-            {receiveError && (
-              <div className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-600 dark:text-red-400">
-                {receiveError}
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {warehouses.length > 0 && (
-                <label className="block">
-                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                    {t('poFieldWarehouse')}
-                  </span>
-                  <AppSelect
-                    value={receiveWarehouseId}
-                    onChange={(e) => setReceiveWarehouseId(e.target.value)}
-                    className="mt-1.5"
-                  >
-                    {warehouses.map((w) => (
-                      <option key={w.id} value={w.id}>
-                        {w.code} · {w.name}
-                      </option>
-                    ))}
-                  </AppSelect>
-                </label>
-              )}
-              <label className="block">
-                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  {t('fieldOrderNote')}
-                </span>
-                <AppInput
-                  type="text"
-                  maxLength={300}
-                  value={receiveNote}
-                  onChange={(e) => setReceiveNote(e.target.value)}
-                  className="mt-1.5"
-                />
-              </label>
-            </div>
-
-            <div className="overflow-x-auto rounded-lg border border-[var(--tm-hairline)]">
-              <table className="w-full border-collapse text-left text-xs">
-                <thead>
-                  <tr className="border-b border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                    <th className="px-3 py-2">{t('colProduct')}</th>
-                    <th className="px-3 py-2 text-right">{t('poReceivedProgress')}</th>
-                    <th className="px-3 py-2 text-right">{t('poFieldRemaining')}</th>
-                    <th className="px-3 py-2 text-right">{t('poFieldReceiveNow')}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--tm-hairline)]">
-                  {receivePO.items.map((line, idx) => {
-                    const already = line.receivedQuantity ?? 0;
-                    const remaining = Math.max(0, line.quantity - already);
-                    return (
-                      <tr key={`${line.sku}-${idx}`}>
-                        <td className="px-3 py-2">
-                          <div className="font-medium text-slate-900 dark:text-slate-100">
-                            {line.productName}
-                          </div>
-                          <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                            {line.sku}
-                          </div>
-                        </td>
-                        <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
-                          {already}/{line.quantity}
-                        </td>
-                        <td className="px-3 py-2 text-right font-mono tabular-nums text-amber-600 dark:text-amber-400">
-                          {remaining}
-                        </td>
-                        <td className="w-28 px-3 py-2 text-right">
-                          <AppInput
-                            type="number"
-                            min={0}
-                            max={remaining}
-                            disabled={remaining === 0}
-                            value={receiveQuantities[idx] ?? 0}
-                            onChange={(e) => {
-                              const val = Math.min(
-                                remaining,
-                                Math.max(0, Math.round(Number(e.target.value) || 0))
-                              );
-                              setReceiveQuantities((prev) =>
-                                prev.map((x, i) => (i === idx ? val : x))
-                              );
-                            }}
-                            className="h-8 text-right font-mono tabular-nums"
-                          />
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-      </ResponsiveModal>
+      {/* Supplier Debt Settlement Modal */}
+      <SupplierDebtPaymentModal
+        supplier={paySupplierTarget?.supplier ?? null}
+        referenceCode={paySupplierTarget?.referenceCode}
+        dbConnected={dbConnected}
+        onClose={() => setPaySupplierTarget(null)}
+        onSettled={handleSupplierDebtSettled}
+      />
 
       {/* Supplier Slideover */}
       <ResponsiveSlideover

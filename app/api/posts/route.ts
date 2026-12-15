@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { extractMediaGallery, extractMediaUrl } from '@/lib/mediaUrlExtract';
 import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { buildSlugIndex, getPostModel, mapToRecord, type PostDoc } from '@/server/models/Post';
@@ -42,6 +43,15 @@ function normalizeStatus(status: unknown): PostDoc['status'] {
 }
 
 function serializePost(doc: PostDoc & { _id: { toString: () => string } }) {
+  const raw = doc as unknown as Record<string, unknown>;
+  const gallery = extractMediaGallery(raw.gallery ?? raw.images);
+  const thumbnail =
+    extractMediaUrl(raw.thumbnail) ||
+    extractMediaUrl(raw.cover) ||
+    extractMediaUrl(raw.image) ||
+    gallery[0] ||
+    '';
+
   return {
     id: doc._id.toString(),
     title: mapToRecord(doc.title),
@@ -52,14 +62,17 @@ function serializePost(doc: PostDoc & { _id: { toString: () => string } }) {
     format: doc.format ?? 'standard',
     status: normalizeStatus(doc.status),
     editorPreference: doc.editorPreference === 'tinymce' ? 'tinymce' : 'tiptap',
-    thumbnail: doc.thumbnail ?? '',
-    gallery: Array.isArray(doc.gallery) ? doc.gallery : [],
+    thumbnail,
+    gallery,
     media: Array.isArray(doc.media) ? doc.media : [],
     quote: doc.quote
       ? { text: mapToRecord(doc.quote.text), author: doc.quote.author ?? '' }
       : null,
     linkUrl: doc.linkUrl ?? '',
     tags: Array.isArray(doc.tags) ? doc.tags : [],
+    seoTitle: mapToRecord(doc.seoTitle),
+    seoDescription: mapToRecord(doc.seoDescription),
+    seoKeywords: Array.isArray(doc.seoKeywords) ? doc.seoKeywords : [],
     views: typeof doc.views === 'number' && Number.isFinite(doc.views) ? doc.views : 0,
     author: doc.author ?? 'Minh Tuấn',
     updatedAt: formatDate(doc.updatedAt),
@@ -202,6 +215,9 @@ export async function POST(req: NextRequest) {
       quote: parsed.data.quote ?? null,
       linkUrl: parsed.data.linkUrl ?? '',
       tags: parsed.data.tags ?? [],
+      seoTitle: parsed.data.seoTitle ?? {},
+      seoDescription: parsed.data.seoDescription ?? {},
+      seoKeywords: parsed.data.seoKeywords ?? [],
       author: parsed.data.author,
       views: 0,
     });

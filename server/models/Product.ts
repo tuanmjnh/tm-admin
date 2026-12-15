@@ -1,7 +1,27 @@
 import 'server-only';
 import { Schema, type Connection, type Model } from 'mongoose';
+import { extractMediaGallery, extractMediaUrl } from '@/lib/mediaUrlExtract';
 import type { SlugIndexEntry } from './Post';
 import { normalizeLocalizedRecord } from '@/server/db/legacyCompat';
+import {
+  normalizeProductAttributes,
+  normalizeProductOptions,
+  normalizeProductPrices,
+  normalizeProductSeo,
+  normalizeProductShipping,
+  normalizeProductTags,
+  normalizeProductVariants,
+  resolveLegacyCostPrice,
+  resolveLegacyPricePair,
+  resolveLegacyProductStatus,
+} from '@/server/products/legacyProductCompat';
+
+export interface ProductShippingEntry {
+  weight?: number;
+  length?: number;
+  width?: number;
+  height?: number;
+}
 
 export interface ProductAttributeEntry {
   k: string;
@@ -68,8 +88,12 @@ export interface ProductDoc {
   price: number;
   compareAtPrice: number;
   costPrice: number;
+  lastImportPrice?: number;
   stock: number;
   lowStockThreshold: number;
+  manageStock?: boolean;
+  hasImei?: boolean;
+  shipping?: ProductShippingEntry;
   thumbnail: string;
   gallery: string[];
   prices: ProductPriceEntry[];
@@ -194,8 +218,23 @@ const productSchema = new Schema<ProductDoc>(
     price: { type: Number, required: true, min: 0, default: 0 },
     compareAtPrice: { type: Number, min: 0, default: 0 },
     costPrice: { type: Number, min: 0, default: 0 },
+    lastImportPrice: { type: Number, min: 0, default: 0 },
     stock: { type: Number, required: true, min: 0, default: 0 },
     lowStockThreshold: { type: Number, min: 0, default: 10 },
+    manageStock: { type: Boolean, default: true },
+    hasImei: { type: Boolean, default: false },
+    shipping: {
+      type: new Schema<ProductShippingEntry>(
+        {
+          weight: { type: Number, min: 0, default: 0 },
+          length: { type: Number, min: 0, default: 0 },
+          width: { type: Number, min: 0, default: 0 },
+          height: { type: Number, min: 0, default: 0 },
+        },
+        { _id: false }
+      ),
+      default: undefined,
+    },
     thumbnail: { type: String, default: '', trim: true },
     gallery: { type: [String], default: [] },
     prices: { type: [priceSchema], default: [] },
@@ -242,16 +281,6 @@ export function getProductModel(conn: Connection): Model<ProductDoc> {
   );
 }
 
-function extractImageUrl(raw: unknown): string {
-  if (typeof raw === 'string') return raw.trim();
-  if (raw && typeof raw === 'object') {
-    const obj = raw as Record<string, unknown>;
-    if (typeof obj.secure_url === 'string') return obj.secure_url.trim();
-    if (typeof obj.url === 'string') return obj.url.trim();
-  }
-  return '';
-}
-
 function formatDate(d: Date | string | number | undefined): string {
   const date = d ? new Date(d) : new Date();
   if (Number.isNaN(date.getTime())) return '';
@@ -267,110 +296,99 @@ export function serializeProduct(
   const doc = rawDoc as unknown as Partial<ProductDoc> & {
     _id: { toString: () => string };
     title?: unknown;
+    type?: unknown;
+    hasVariants?: unknown;
+    categories?: unknown;
+    minStock?: number;
     basePrice?: number;
     salePrice?: number;
     lastImportPrice?: number;
+    importPrice?: number;
+    image?: unknown;
+    cover?: unknown;
+    images?: unknown;
+    media?: unknown;
+    unit?: unknown;
+    ean?: unknown;
+    upc?: unknown;
   };
+  const rawRecord = rawDoc as Record<string, unknown>;
+  const idStr = doc._id.toString();
 
   const nameMap = normalizeLocalizedRecord(doc.name ?? doc.title);
   const slugMap = normalizeLocalizedRecord(doc.slug);
   const descMap = normalizeLocalizedRecord(doc.description);
 
-  const thumbnail = extractImageUrl(doc.thumbnail);
-  const gallery = Array.isArray(doc.gallery)
-    ? doc.gallery.map(extractImageUrl).filter(Boolean)
-    : [];
+  const gallery = extractMediaGallery(doc.gallery ?? doc.images ?? doc.media);
+  const thumbnail =
+    extractMediaUrl(doc.thumbnail) ||
+    extractMediaUrl(doc.image) ||
+    extractMediaUrl(doc.cover) ||
+    gallery[0] ||
+    '';
 
-  const attributes: ProductAttributeEntry[] = Array.isArray(doc.attributes)
-    ? doc.attributes
-        .filter((a) => a && typeof a.k === 'string' && a.k.trim())
-        .map((a) => ({
-          k: a.k.trim(),
-          v: String(a.v ?? '').trim(),
-          g: typeof a.g === 'string' ? a.g.trim() : '',
-        }))
-    : [];
+  const attributes: ProductAttributeEntry[] = normalizeProductAttributes(doc.attributes);
 
-  const options: ProductOptionEntry[] = Array.isArray(doc.options)
-    ? doc.options
-        .filter((o) => o && typeof o.title === 'string' && o.title.trim())
-        .map((o) => ({
-          title: o.title.trim(),
-          code: (o.code || o.title).trim().toLowerCase(),
-          values: Array.isArray(o.values)
-            ? o.values
-                .map((v) =>
-                  typeof v === 'string'
-                    ? v.trim()
-                    : v && typeof v === 'object' && 'label' in (v as Record<string, unknown>)
-                      ? String((v as Record<string, unknown>).label ?? '').trim()
-                      : ''
-                )
-                .filter(Boolean)
-            : [],
-        }))
-    : [];
+  const basePrices = resolveLegacyPricePair(rawRecord, 0, 0);
+  const resolvedCostPrice = resolveLegacyCostPrice(rawRecord, 0);
+  const resolvedLastImportPrice =
+    typeof doc.lastImportPrice === 'number' && Number.isFinite(doc.lastImportPrice) && doc.lastImportPrice >= 0
+      ? Math.round(doc.lastImportPrice)
+      : resolvedCostPrice;
 
-  const variants: ProductVariantEntry[] = Array.isArray(doc.variants)
-    ? doc.variants
-        .filter((v) => v && typeof v.sku === 'string' && v.sku.trim())
-        .map((v) => {
-          const rawVar = v as unknown as Record<string, unknown>;
-          const attrs = Array.isArray(v.attributes)
-            ? v.attributes
-                .filter((a) => a && typeof a.k === 'string')
-                .map((a) => ({ k: a.k.trim(), v: String(a.v ?? '').trim() }))
-            : [];
-          return {
-            sku: v.sku.trim().toUpperCase(),
-            barcode: typeof v.barcode === 'string' ? v.barcode.trim() : '',
-            label:
-              typeof v.label === 'string' && v.label.trim()
-                ? v.label.trim()
-                : attrs.map((a) => a.v).join(' / ') || v.sku,
-            attributes: attrs,
-            price:
-              typeof v.price === 'number'
-                ? v.price
-                : typeof rawVar.salePrice === 'number'
-                  ? rawVar.salePrice
-                  : typeof rawVar.basePrice === 'number'
-                    ? rawVar.basePrice
-                    : doc.price ?? 0,
-            compareAtPrice:
-              typeof v.compareAtPrice === 'number'
-                ? v.compareAtPrice
-                : typeof rawVar.basePrice === 'number'
-                  ? rawVar.basePrice
-                  : 0,
-            costPrice:
-              typeof v.costPrice === 'number'
-                ? v.costPrice
-                : typeof rawVar.lastImportPrice === 'number'
-                  ? rawVar.lastImportPrice
-                  : 0,
-            stock: typeof v.stock === 'number' ? v.stock : 0,
-            thumbnail: extractImageUrl(v.thumbnail),
-          };
-        })
-    : [];
+  const variants: ProductVariantEntry[] = normalizeProductVariants(doc.variants, {
+    parentId: idStr,
+    parentSku: doc.sku ?? '',
+    parentPrice: basePrices.price,
+    parentCompareAtPrice: basePrices.compareAtPrice,
+    parentCostPrice: resolvedCostPrice,
+  });
 
-  const rawSeo = (doc.seo ?? {}) as Record<string, unknown>;
-  const seo = {
-    metaTitle: normalizeLocalizedRecord(rawSeo.metaTitle ?? rawSeo.title),
-    metaDescription: normalizeLocalizedRecord(rawSeo.metaDescription ?? rawSeo.description),
-    keywords: Array.isArray(rawSeo.keywords)
-      ? rawSeo.keywords.map((k) => String(k).trim()).filter(Boolean)
-      : [],
-  };
+  const options: ProductOptionEntry[] = normalizeProductOptions(doc.options, variants);
+
+  const seo = normalizeProductSeo(doc.seo);
 
   const productType: 'simple' | 'variable' =
-    doc.productType === 'variable' || variants.length > 0 ? 'variable' : 'simple';
+    doc.productType === 'variable' ||
+    doc.type === 'variable' ||
+    doc.hasVariants === true ||
+    variants.length > 0 ||
+    options.length > 0
+      ? 'variable'
+      : 'simple';
 
-  const status: 'active' | 'draft' | 'out_of_stock' =
-    doc.status === 'active' || doc.status === 'draft' || doc.status === 'out_of_stock'
-      ? doc.status
-      : 'active';
+  // Aggregate variant pricing/stock safely when parent fields were left at 0 on legacy records
+  const positiveVariantPrices = variants.map((v) => v.price).filter((p) => p > 0);
+  const effectivePrice =
+    basePrices.price > 0
+      ? basePrices.price
+      : positiveVariantPrices.length > 0
+        ? Math.min(...positiveVariantPrices)
+        : 0;
+
+  const variantCompareCandidates = variants
+    .map((v) => v.compareAtPrice)
+    .filter((p) => p > 0);
+  const effectiveCompareAtPrice =
+    basePrices.compareAtPrice > 0
+      ? basePrices.compareAtPrice
+      : variantCompareCandidates.length > 0
+        ? Math.max(...variantCompareCandidates)
+        : 0;
+
+  const variantStockSum = variants.reduce((sum, v) => sum + (v.stock || 0), 0);
+  const rawStock =
+    typeof doc.stock === 'number' && Number.isFinite(doc.stock) && doc.stock >= 0
+      ? Math.round(doc.stock)
+      : 0;
+  const effectiveStock =
+    productType === 'variable' && variants.length > 0
+      ? rawStock > 0
+        ? rawStock
+        : variantStockSum
+      : rawStock;
+
+  const status = resolveLegacyProductStatus(rawRecord, effectiveStock);
 
   const rawModel = doc.model3d;
   const model3d: ProductModel3DEntry | undefined =
@@ -409,34 +427,51 @@ export function serializeProduct(
         }
       : undefined;
 
+  const shipping = normalizeProductShipping(doc.shipping);
+  const categoryId =
+    (typeof doc.categoryId === 'string' && doc.categoryId.trim()) ||
+    (Array.isArray(doc.categories) && doc.categories[0] ? String(doc.categories[0]).trim() : '') ||
+    '';
+  const barcode =
+    (typeof doc.barcode === 'string' && doc.barcode.trim()) ||
+    (typeof doc.ean === 'string' && doc.ean.trim()) ||
+    (typeof doc.upc === 'string' && doc.upc.trim()) ||
+    '';
+  const uom =
+    (typeof doc.uom === 'string' && doc.uom.trim()) ||
+    (typeof doc.unit === 'string' && doc.unit.trim()) ||
+    '';
+
   return {
-    id: doc._id.toString(),
-    sku: doc.sku ?? '',
-    barcode: doc.barcode ?? '',
-    uom: doc.uom ?? '',
+    id: idStr,
+    sku: (typeof doc.sku === 'string' ? doc.sku.trim() : '') || '',
+    barcode,
+    uom,
     productType,
     name: nameMap,
     slug: slugMap,
     description: descMap,
-    categoryId: doc.categoryId ?? '',
+    categoryId,
     categoryName: doc.categoryName ?? '',
-    price: doc.price ?? doc.salePrice ?? doc.basePrice ?? 0,
-    compareAtPrice: doc.compareAtPrice ?? 0,
-    costPrice: doc.costPrice ?? doc.lastImportPrice ?? 0,
-    stock: doc.stock ?? 0,
-    lowStockThreshold: doc.lowStockThreshold ?? 10,
+    price: effectivePrice,
+    compareAtPrice: effectiveCompareAtPrice,
+    costPrice: resolvedCostPrice,
+    lastImportPrice: resolvedLastImportPrice,
+    stock: effectiveStock,
+    lowStockThreshold:
+      typeof doc.lowStockThreshold === 'number' && Number.isFinite(doc.lowStockThreshold)
+        ? doc.lowStockThreshold
+        : typeof doc.minStock === 'number' && Number.isFinite(doc.minStock)
+          ? doc.minStock
+          : 10,
+    manageStock: doc.manageStock !== false,
+    hasImei: Boolean(doc.hasImei),
+    ...(shipping ? { shipping } : {}),
     thumbnail,
     gallery,
-    prices: Array.isArray(doc.prices)
-      ? doc.prices
-          .map((p) => ({
-            k: String(p.k ?? '').trim(),
-            v: typeof p.v === 'number' && Number.isFinite(p.v) ? p.v : 0,
-          }))
-          .filter((p) => Boolean(p.k))
-      : [],
+    prices: normalizeProductPrices(doc.prices),
     ...(model3d ? { model3d } : {}),
-    tags: Array.isArray(doc.tags) ? doc.tags.map((t) => String(t).trim()).filter(Boolean) : [],
+    tags: normalizeProductTags(doc.tags),
     attributes,
     options,
     variants,

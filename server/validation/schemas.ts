@@ -63,6 +63,9 @@ export const createPostSchema = z.object({
     .default(null),
   linkUrl: z.string().trim().max(1000).optional().default(''),
   tags: z.array(z.string().trim().max(64)).max(30).optional().default([]),
+  seoTitle: localizedStringRecordSchema.optional().default({}),
+  seoDescription: localizedStringRecordSchema.optional().default({}),
+  seoKeywords: z.array(z.string().trim().max(80)).max(30).optional().default([]),
   status: postStatusSchema.default('draft'),
   editorPreference: editorEngineSchema.default('tiptap'),
   author: z.string().trim().min(1).max(120).optional().default('Minh Tuấn'),
@@ -105,6 +108,42 @@ export const updateCompanySchema = z.object({
   taxCode: z.string().trim().max(64).default(''),
   email: z.string().trim().max(180).default(''),
   phone: z.string().trim().max(64).default(''),
+  hotline: z.string().trim().max(64).optional().default(''),
+  fax: z.string().trim().max(64).optional().default(''),
+  website: z.string().trim().max(300).optional().default(''),
+  logo: z.string().trim().max(1000).optional().default(''),
+  favicon: z.string().trim().max(1000).optional().default(''),
+  coverImage: z.string().trim().max(1000).optional().default(''),
+  workingHours: z.string().trim().max(240).optional().default(''),
+  businessLicense: z.string().trim().max(160).optional().default(''),
+  bankInfo: z
+    .object({
+      bankName: z.string().trim().max(160).optional().default(''),
+      accountNumber: z.string().trim().max(80).optional().default(''),
+      accountHolder: z.string().trim().max(160).optional().default(''),
+      branch: z.string().trim().max(160).optional().default(''),
+    })
+    .optional(),
+  socialLinks: z
+    .object({
+      facebook: z.string().trim().max(300).optional().default(''),
+      zalo: z.string().trim().max(300).optional().default(''),
+      youtube: z.string().trim().max(300).optional().default(''),
+      tiktok: z.string().trim().max(300).optional().default(''),
+      instagram: z.string().trim().max(300).optional().default(''),
+      linkedin: z.string().trim().max(300).optional().default(''),
+    })
+    .optional(),
+  seoDefaults: z
+    .object({
+      metaTitle: z.string().trim().max(200).optional().default(''),
+      metaDescription: z.string().trim().max(400).optional().default(''),
+      ogImage: z.string().trim().max(1000).optional().default(''),
+      googleAnalyticsId: z.string().trim().max(80).optional().default(''),
+      facebookPixelId: z.string().trim().max(80).optional().default(''),
+      footerNote: z.string().trim().max(400).optional().default(''),
+    })
+    .optional(),
   address: z.string().trim().max(400).default(''),
   addresses: z.array(companyAddressSchema).max(50).optional(),
   about: localizedStringRecordSchema,
@@ -246,7 +285,7 @@ export const productAttributeSchema = z.object({
 export const productOptionSchema = z.object({
   title: z.string().trim().min(1).max(80),
   code: z.string().trim().min(1).max(60),
-  values: z.array(z.string().trim().min(1).max(80)).max(30).default([]),
+  values: z.array(z.string().trim().min(1).max(80)).max(60).default([]),
 });
 
 export const productVariantSchema = z.object({
@@ -317,6 +356,13 @@ export const productModel3DSchema = z.object({
   checksum: z.string().trim().max(128).optional(),
 });
 
+export const productShippingSchema = z.object({
+  weight: z.number().min(0).max(10_000_000).optional().default(0),
+  length: z.number().min(0).max(100_000).optional().default(0),
+  width: z.number().min(0).max(100_000).optional().default(0),
+  height: z.number().min(0).max(100_000).optional().default(0),
+});
+
 export const createProductSchema = z.object({
   sku: z
     .string()
@@ -335,15 +381,19 @@ export const createProductSchema = z.object({
   price: z.number().int().min(0).max(9_999_999_999),
   compareAtPrice: z.number().int().min(0).max(9_999_999_999).optional().default(0),
   costPrice: z.number().int().min(0).max(9_999_999_999).optional().default(0),
+  lastImportPrice: z.number().int().min(0).max(9_999_999_999).optional().default(0),
   stock: z.number().int().min(0).max(9_999_999).default(0),
   lowStockThreshold: z.number().int().min(0).max(999_999).optional().default(10),
+  manageStock: z.boolean().optional().default(true),
+  hasImei: z.boolean().optional().default(false),
+  shipping: productShippingSchema.optional(),
   thumbnail: optionalSafeUrlSchema.optional().default(''),
   gallery: z.array(optionalSafeUrlSchema).max(20).optional().default([]),
   model3d: productModel3DSchema.nullable().optional(),
   tags: z.array(z.string().trim().max(50)).max(25).optional().default([]),
   attributes: z.array(productAttributeSchema).max(40).optional().default([]),
-  options: z.array(productOptionSchema).max(5).optional().default([]),
-  variants: z.array(productVariantSchema).max(80).optional().default([]),
+  options: z.array(productOptionSchema).max(12).optional().default([]),
+  variants: z.array(productVariantSchema).max(250).optional().default([]),
   seo: productSeoSchema,
   status: productStatusSchema.default('active'),
   editorPreference: editorEngineSchema.optional().default('tiptap'),
@@ -368,15 +418,19 @@ export const updateProductSchema = z.object({
   price: z.number().int().min(0).max(9_999_999_999).optional(),
   compareAtPrice: z.number().int().min(0).max(9_999_999_999).optional(),
   costPrice: z.number().int().min(0).max(9_999_999_999).optional(),
+  lastImportPrice: z.number().int().min(0).max(9_999_999_999).optional(),
   stock: z.number().int().min(0).max(9_999_999).optional(),
   lowStockThreshold: z.number().int().min(0).max(999_999).optional(),
+  manageStock: z.boolean().optional(),
+  hasImei: z.boolean().optional(),
+  shipping: productShippingSchema.optional(),
   thumbnail: optionalSafeUrlSchema.optional(),
   gallery: z.array(optionalSafeUrlSchema).max(20).optional(),
   model3d: productModel3DSchema.nullable().optional(),
   tags: z.array(z.string().trim().max(50)).max(25).optional(),
   attributes: z.array(productAttributeSchema).max(40).optional(),
-  options: z.array(productOptionSchema).max(5).optional(),
-  variants: z.array(productVariantSchema).max(80).optional(),
+  options: z.array(productOptionSchema).max(12).optional(),
+  variants: z.array(productVariantSchema).max(250).optional(),
   seo: z
     .object({
       metaTitle: localizedStringRecordSchema.optional().default({}),
@@ -416,7 +470,21 @@ const optionalIsoDateSchema = z
     message: 'Invalid date format (expected YYYY-MM-DD)',
   });
 
+export const orderDeliveryModeSchema = z.enum(['delivery', 'at_counter']);
+export const orderPaymentMethodSchema = z.enum(['cash', 'bank_transfer', 'card', 'cod']);
+
+export const orderShippingAddressSchema = z.object({
+  recipientName: z.string().trim().max(180).optional().default(''),
+  phone: z.string().trim().max(40).optional().default(''),
+  street: z.string().trim().max(260).optional().default(''),
+  ward: z.string().trim().max(120).optional().default(''),
+  district: z.string().trim().max(120).optional().default(''),
+  city: z.string().trim().max(120).optional().default(''),
+  country: z.string().trim().max(80).optional().default('Vietnam'),
+});
+
 export const createOrderSchema = z.object({
+  customerId: z.string().trim().max(64).optional().default(''),
   customerName: z.string().trim().min(1).max(180),
   customerPhone: z.string().trim().max(40).optional().default(''),
   customerEmail: z.string().trim().max(180).optional().default(''),
@@ -428,6 +496,14 @@ export const createOrderSchema = z.object({
   dueDate: optionalIsoDateSchema.optional().default(''),
   vatRate: z.number().min(0).max(100).optional().default(0),
   linkedPurchaseOrderIds: z.array(z.string().trim().min(1).max(64)).max(50).optional().default([]),
+  warehouseId: z.string().trim().max(64).optional().default(''),
+  warehouseName: z.string().trim().max(160).optional().default(''),
+  deliveryMode: orderDeliveryModeSchema.optional().default('delivery'),
+  shippingFee: z.number().int().min(0).max(9_999_999_999).optional().default(0),
+  shippingAddress: orderShippingAddressSchema.optional(),
+  paymentMethod: orderPaymentMethodSchema.optional().default('cash'),
+  bankInfo: z.string().trim().max(300).optional().default(''),
+  paidAmount: z.number().int().min(0).max(9_999_999_999).optional(),
   items: z.array(orderItemInputSchema).min(1).max(100),
   discount: z.number().int().min(0).max(9_999_999_999).optional().default(0),
   paymentStatus: orderPaymentStatusSchema.optional().default('unpaid'),
@@ -445,20 +521,61 @@ export const updateOrderSchema = z.object({
   dueDate: optionalIsoDateSchema.optional(),
   vatRate: z.number().min(0).max(100).optional(),
   linkedPurchaseOrderIds: z.array(z.string().trim().min(1).max(64)).max(50).optional(),
+  deliveryMode: orderDeliveryModeSchema.optional(),
+  shippingFee: z.number().int().min(0).max(9_999_999_999).optional(),
+  shippingAddress: orderShippingAddressSchema.optional(),
+  paymentMethod: orderPaymentMethodSchema.optional(),
+  bankInfo: z.string().trim().max(300).optional(),
   note: z.string().trim().max(1000).optional(),
 });
 
 export const customerSegmentSchema = z.enum(['retail', 'vip', 'wholesale']);
+export const customerGenderSchema = z.enum(['male', 'female', 'other', '']);
+
+export const customerAddressInputSchema = z.object({
+  id: z.string().trim().max(64).optional().default(''),
+  label: z.string().trim().max(80).optional().default(''),
+  recipientName: z.string().trim().max(180).optional().default(''),
+  phone: z.string().trim().max(40).optional().default(''),
+  street: z.string().trim().max(260).optional().default(''),
+  ward: z.string().trim().max(120).optional().default(''),
+  district: z.string().trim().max(120).optional().default(''),
+  city: z.string().trim().max(120).optional().default(''),
+  country: z.string().trim().max(80).optional().default('Vietnam'),
+  isDefault: z.boolean().optional().default(false),
+});
+
+export const customerBankAccountInputSchema = z.object({
+  bankName: z.string().trim().max(120).optional().default(''),
+  accountNumber: z.string().trim().max(60).optional().default(''),
+  accountHolder: z.string().trim().max(160).optional().default(''),
+  branch: z.string().trim().max(160).optional().default(''),
+  isDefault: z.boolean().optional().default(false),
+});
+
+export const customerSocialLinksInputSchema = z.object({
+  facebook: z.string().trim().max(300).optional().default(''),
+  zalo: z.string().trim().max(300).optional().default(''),
+  instagram: z.string().trim().max(300).optional().default(''),
+  linkedin: z.string().trim().max(300).optional().default(''),
+  website: z.string().trim().max(300).optional().default(''),
+});
 
 export const createCustomerSchema = z.object({
   name: z.string().trim().min(1).max(180),
   phone: z.string().trim().max(40).optional().default(''),
   email: z.string().trim().max(180).optional().default(''),
+  avatar: optionalSafeUrlSchema.optional().default(''),
+  gender: customerGenderSchema.optional().default(''),
+  birthday: optionalIsoDateSchema.optional().default(''),
   segment: customerSegmentSchema.optional().default('retail'),
   segmentCode: z.string().trim().max(40).optional().default(''),
   hubUserId: z.string().trim().max(120).optional().default(''),
   loyaltyPoints: z.number().int().min(0).max(100_000_000).optional().default(0),
   address: z.string().trim().max(400).optional().default(''),
+  addresses: z.array(customerAddressInputSchema).max(20).optional().default([]),
+  bankAccounts: z.array(customerBankAccountInputSchema).max(10).optional().default([]),
+  socialLinks: customerSocialLinksInputSchema.optional(),
   note: z.string().trim().max(1000).optional().default(''),
   active: z.boolean().optional().default(true),
 });
@@ -467,11 +584,17 @@ export const updateCustomerSchema = z.object({
   name: z.string().trim().min(1).max(180).optional(),
   phone: z.string().trim().max(40).optional(),
   email: z.string().trim().max(180).optional(),
+  avatar: optionalSafeUrlSchema.optional(),
+  gender: customerGenderSchema.optional(),
+  birthday: optionalIsoDateSchema.optional(),
   segment: customerSegmentSchema.optional(),
   segmentCode: z.string().trim().max(40).optional(),
   hubUserId: z.string().trim().max(120).optional(),
   loyaltyPoints: z.number().int().min(0).max(100_000_000).optional(),
   address: z.string().trim().max(400).optional(),
+  addresses: z.array(customerAddressInputSchema).max(20).optional(),
+  bankAccounts: z.array(customerBankAccountInputSchema).max(10).optional(),
+  socialLinks: customerSocialLinksInputSchema.optional(),
   note: z.string().trim().max(1000).optional(),
   active: z.boolean().optional(),
 });
@@ -716,10 +839,15 @@ export const receivePurchaseOrderSchema = z.object({
         .object({
           index: z.number().int().min(0).max(200).optional(),
           lineIndex: z.number().int().min(0).max(200).optional(),
-          receiveQty: z.number().int().min(1).max(100_000),
+          receiveQty: z.number().int().min(0).max(100_000).default(0),
+          rejectQty: z.number().int().min(0).max(100_000).optional().default(0),
+          rejectNote: z.string().trim().max(300).optional().default(''),
         })
         .refine((v) => v.index !== undefined || v.lineIndex !== undefined, {
           message: 'Line index is required',
+        })
+        .refine((v) => v.receiveQty + (v.rejectQty ?? 0) >= 1, {
+          message: 'Receive or reject quantity must be at least 1',
         })
     )
     .min(1)
@@ -938,6 +1066,8 @@ export const createWarehouseSchema = z.object({
   address: z.string().trim().max(300).optional().default(''),
   manager: z.string().trim().max(120).optional().default(''),
   phone: z.string().trim().max(40).optional().default(''),
+  staffIds: z.array(z.string().trim().min(1).max(64)).max(100).optional().default([]),
+  staffNames: z.array(z.string().trim().min(1).max(160)).max(100).optional().default([]),
   active: z.boolean().optional().default(true),
   isDefault: z.boolean().optional().default(false),
 });
@@ -962,6 +1092,27 @@ export const createStockMovementSchema = z.object({
   actor: z.string().trim().max(120).optional().default('Minh Tuấn'),
 });
 
+export const createStockMovementBatchLineSchema = z.object({
+  productId: z.string().trim().min(1).max(64),
+  productSku: z.string().trim().max(64).optional().default(''),
+  productName: z.string().trim().min(1).max(200),
+  quantity: z.number().int().min(1).max(1_000_000),
+  note: z.string().trim().max(400).optional().default(''),
+});
+
+export const createStockMovementBatchSchema = z.object({
+  type: stockMovementTypeSchema,
+  direction: z.enum(['in', 'out']).optional().default('in'),
+  warehouseId: z.string().trim().min(1).max(64),
+  warehouseName: z.string().trim().min(1).max(160),
+  toWarehouseId: z.string().trim().max(64).optional().default(''),
+  toWarehouseName: z.string().trim().max(160).optional().default(''),
+  referenceCode: z.string().trim().max(64).optional().default(''),
+  note: z.string().trim().max(600).optional().default(''),
+  actor: z.string().trim().max(120).optional().default(''),
+  items: z.array(createStockMovementBatchLineSchema).min(1).max(100),
+});
+
 export const staticPageTemplateSchema = z.enum(['standard', 'landing', 'policy', 'contact']);
 export const staticPageStatusSchema = z.enum(['published', 'draft']);
 
@@ -971,6 +1122,7 @@ export const createStaticPageSchema = z.object({
   body: localizedHtmlRecordSchema.optional().default({}),
   seoTitle: localizedStringRecordSchema.optional().default({}),
   seoDescription: localizedStringRecordSchema.optional().default({}),
+  seoKeywords: z.array(z.string().trim().max(80)).max(30).optional().default([]),
   template: staticPageTemplateSchema.optional().default('standard'),
   status: staticPageStatusSchema.optional().default('draft'),
   editorPreference: z.enum(['tiptap', 'tinymce']).optional().default('tiptap'),
