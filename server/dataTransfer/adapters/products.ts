@@ -221,11 +221,12 @@ export const productsAdapter: EntityAdapter = {
     const categoryName = data.categoryName || '';
     if (categoryName) {
       const catSlug = normalizeSlug(categoryName);
-      const foundCat = await Category.findOne({
+      const catFilter: Record<string, unknown> = {
         type: 'product',
         isDeleted: { $ne: true },
         $or: [{ slug: catSlug }, { 'name.vi': categoryName }, { 'name.en': categoryName }],
-      }).lean();
+      };
+      const foundCat = await Category.findOne(catFilter).lean();
       if (foundCat) {
         categoryId = String(foundCat._id);
       }

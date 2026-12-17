@@ -10,6 +10,7 @@ import { getPostModel } from '@/server/models/Post';
 import { getProductModel } from '@/server/models/Product';
 import { getWarehouseModel } from '@/server/models/Warehouse';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
+import { resolveUserPermissions } from '@/server/policies/permissions';
 import { checkRateLimit } from '@/server/security/rateLimit';
 
 export const runtime = 'nodejs';
@@ -31,6 +32,18 @@ const PORTAL_ONLY_ROLES = new Set(['customer', 'supplier', 'portal']);
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function extractLocalizedProductName(rawName: unknown, fallback: string): string {
+  if (!rawName) return fallback;
+  if (rawName instanceof Map) {
+    return String(rawName.get('vi') || rawName.get('en') || fallback);
+  }
+  if (typeof rawName === 'object') {
+    const obj = rawName as Record<string, unknown>;
+    return String(obj.vi || obj.en || fallback);
+  }
+  return typeof rawName === 'string' && rawName.trim() ? rawName : fallback;
 }
 
 function extractLookupKeywords(text: string): string[] {
@@ -131,8 +144,7 @@ async function buildLiveWorkspaceContext(
     lines.push(
       'Low-stock products:',
       ...lowStockDocs.map((p) => {
-        const nameMap = p.name as Record<string, string> | undefined;
-        const name = nameMap?.vi || nameMap?.en || p.sku;
+        const name = extractLocalizedProductName(p.name, p.sku);
         return `  * ${p.sku} | ${name} | stock=${p.stock} (threshold=${p.lowStockThreshold}) | price=${p.price} VND`;
       })
     );
@@ -175,8 +187,7 @@ async function buildLiveWorkspaceContext(
       lines.push(
         'Matched products for query:',
         ...matchedProducts.map((p) => {
-          const nameMap = p.name as Record<string, string> | undefined;
-          const name = nameMap?.vi || nameMap?.en || p.sku;
+          const name = extractLocalizedProductName(p.name, p.sku);
           return `  * ${p.sku} | ${name} | stock=${p.stock} | price=${p.price} VND | status=${p.status}`;
         })
       );
@@ -223,7 +234,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const auth = await requireAuthenticatedUser(req, requestId);
+  const auth = await requireAuthenticatedUser(req);
   if (!auth.ok) return auth.response;
 
   const roleLower = String(auth.user.role || '').toLowerCase();
@@ -260,9 +271,10 @@ export async function POST(req: NextRequest) {
 
   try {
     const isAdmin =
-      roleLower === 'admin' || roleLower === 'super_admin' || Boolean(auth.user.isRoot);
+      roleLower === 'root' || roleLower === 'admin' || roleLower === 'super_admin';
+    const resolvedPermissions = await resolveUserPermissions(auth.user);
     const allowedModules = new Set<string>(
-      Object.entries(auth.user.permissions ?? {})
+      Object.entries(resolvedPermissions)
         .filter(([, actions]) => Array.isArray(actions) && actions.includes('view'))
         .map(([mod]) => mod)
     );
@@ -275,7 +287,7 @@ export async function POST(req: NextRequest) {
 
     const replyLang = locale === 'en' ? 'English' : 'Vietnamese';
     const systemPromptParts = [
-      `You are the internal operations & content assistant for TM-Admin staff (logged-in user: ${auth.user.name || auth.user.email || 'Staff'}).`,
+      `You are the internal operations & content assistant for TM-Admin staff (logged-in user: ${auth.user.displayName || auth.user.email || 'Staff'}).`,
       `Respond clearly, concisely, and practically in ${replyLang} unless the user writes in another language.`,
       'Help staff with: operational Q&A, inventory/order lookups, drafting Vietnamese/English SEO articles, architecture & interior project descriptions, customer responses, and quotation preparation.',
       'Never invent exact stock numbers, order totals, or customer records that are not present in the provided live snapshot. If data is missing or not permitted, say so transparently.',
@@ -324,7 +336,7 @@ export async function POST(req: NextRequest) {
     const message = err instanceof Error ? err.message : 'AI chat request failed';
     logServerEvent('error', 'ai.chat_failed', requestId, {
       error: message,
-      actor: auth.user.email || auth.user.sub,
+      actor: auth.user.email || auth.user.id,
     });
     return NextResponse.json(
       { error: message },

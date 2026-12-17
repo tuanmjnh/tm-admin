@@ -1402,3 +1402,29 @@ An account with `role: 'customer'`/`'supplier'` and an empty `linkedEntityCode`,
 | `npm run check:boundary` | 0 | **173 files / 0 boundary violations** |
 | `./node_modules/.bin/tsc --noEmit` (filtered for modified files) & live `:3000` `/` | 0 | **0 TypeScript errors** in modified files; HTTP `200 OK` |
 
+---
+
+## Entry 049 — 2026-12-17 — Optimal Compatible Dependency Upgrades & Full GitHub CI Remediation
+
+### Work done
+
+| Area / Files | Change |
+|---|---|
+| **Optimal Compatible Package Upgrades & Lockfile Sync**: `package.json`, `pnpm-lock.yaml` | Upgraded runtime and dev packages along non-breaking Next 15 / React 19 / Tailwind CSS v4 / ESLint 9 / Node 22 compatible lines (`next@^15.5.31`, `eslint-config-next@15.5.31`, `eslint@9.39.5`, `tailwindcss@4.3.5`, `@tailwindcss/postcss@4.3.5`, `tw-animate-css@^1.5.0`, `postcss@^8.5.35`, `mongoose@^9.13.6`, `@google/genai@^2.32.0`, `@radix-ui/react-{dialog,dropdown-menu,popover,select,switch,tabs,tooltip}`, `@types/react@^19.3.4`, `@types/node@^22`, `firebase-tools@^15.40.0`) and regenerated `pnpm-lock.yaml` with `pnpm@10.34.10` so `pnpm install --frozen-lockfile` succeeds cleanly |
+| **AI SDK & Chat Route Type Safety**: `server/ai/client.ts`, `app/api/ai/chat/route.ts` | Updated `generateWithServerGeminiEnv` to construct typed `Step[]` / string input for `@google/genai` `ai.interactions.create` and read `interaction.output_text` (with `model_output` steps fallback); fixed `app/api/ai/chat/route.ts` to call `requireAuthenticatedUser(req)`, resolve permissions via `resolveUserPermissions(auth.user)`, use `SessionUser.displayName` / `SessionUser.id`, and extract `Map` or object localized product names safely |
+| **API Contracts, Mongoose v9 Filter & Workspace Exclude**: `app/api/v1/public/posts/route.ts`, `server/dataTransfer/adapters/products.ts`, `tsconfig.json` | Mapped `'3d'` post format to `'standard'` on `PublicPostsResponse` while preserving `model3d` metadata; typed `Category.findOne` query filter safely for Mongoose v9 `_QueryFilter`; excluded `.next-tenants` isolated build directory in `tsconfig.json` |
+| **Slideover, Media Field & Missing Bilingual i18n Keys**: `components/tm-ui/ResponsiveSlideover.tsx`, `components/admin/views/customers/CustomerFormWorkspace.tsx`, `lib/i18n/messages.ts` | Added optional `maxWidthClass?: string` prop on `ResponsiveSlideover`; removed unused `dbConnected`/`showToast` props on `<MediaGalleryField>` in `CustomerFormWorkspace`; added all 55 missing `vi`/`en` keys (`actionQrLabel`, `prodWarehouse*`, `prodVariant*`, `qr*`) with 100% locale parity (`3,177` keys each) |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `npx --yes pnpm@10 install --frozen-lockfile --lockfile-only` / `next typegen` | 0 | Lockfile verified cleanly with `pnpm@10.34.10` & route types generated |
+| `tsc --noEmit` | 0 | **0 TypeScript errors** (down from 79 errors across 11 files) |
+| `npm run lint` (`eslint .`) | 0 | **0 errors, 0 warnings** |
+| `npm run check:boundary` | 0 | **0 client/server boundary violations** |
+| `npm test` (`node --test scripts/test-unit.mjs`) | 0 | **31/31 passed** (`0 fail`, `0 skipped`) |
+| `npx tsx` i18n parity check (`lib/i18n/messages.ts`) | 0 | **`3,177` `vi` / `3,177` `en` (`0` missing keys)** |
+| `npm run build` (`next build`) | 0 | **Production Next.js build succeeded** |
+
+

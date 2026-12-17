@@ -451,8 +451,6 @@ export function CustomerFormWorkspace({
               onThumbnailChange={setAvatar}
               showGallery={false}
               thumbnailLabel={t('customerSectionAvatar')}
-              dbConnected={dbConnected}
-              showToast={showToast}
             />
           </FormSection>
 

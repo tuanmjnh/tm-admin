@@ -232,16 +232,21 @@ async function generateWithServerGeminiEnv(
   });
 
   const systemParts: string[] = [];
-  const turns: Array<{ role: 'user' | 'model'; content: string }> = [];
+  const turns: Array<
+    | { type: 'user_input'; content: Array<{ type: 'text'; text: string }> }
+    | { type: 'model_output'; content: Array<{ type: 'text'; text: string }> }
+  > = [];
+  let singleUserPrompt = '';
   for (const msg of request.messages) {
     const text = typeof msg.content === 'string' ? msg.content.trim() : '';
     if (!text) continue;
     if (msg.role === 'system') {
       systemParts.push(text);
     } else if (msg.role === 'assistant') {
-      turns.push({ role: 'model', content: text });
+      turns.push({ type: 'model_output', content: [{ type: 'text', text }] });
     } else {
-      turns.push({ role: 'user', content: text });
+      singleUserPrompt = text;
+      turns.push({ type: 'user_input', content: [{ type: 'text', text }] });
     }
   }
 
@@ -250,25 +255,31 @@ async function generateWithServerGeminiEnv(
   }
 
   const input =
-    turns.length === 1 && turns[0].role === 'user' ? turns[0].content : turns;
+    turns.length === 1 && turns[0].type === 'user_input' ? singleUserPrompt : turns;
 
   const interaction = await ai.interactions.create({
     model,
     input,
     ...(systemParts.length > 0 ? { system_instruction: systemParts.join('\n\n') } : {}),
-    generation_config: {
-      ...(typeof request.temperature === 'number' ? { temperature: request.temperature } : {}),
-      ...(typeof request.maxTokens === 'number' ? { max_output_tokens: request.maxTokens } : {}),
-    },
+    ...(typeof request.maxTokens === 'number'
+      ? { generation_config: { max_output_tokens: request.maxTokens } }
+      : {}),
     store: false,
   });
 
-  const outputs = Array.isArray(interaction.outputs) ? interaction.outputs : [];
-  const content = outputs
-    .filter((o): o is { type: 'text'; text: string } => o.type === 'text' && typeof o.text === 'string')
-    .map((o) => o.text)
-    .join('')
-    .trim();
+  let content = typeof interaction.output_text === 'string' ? interaction.output_text.trim() : '';
+  if (!content && Array.isArray(interaction.steps)) {
+    content = interaction.steps
+      .filter((step) => step.type === 'model_output')
+      .flatMap((step) => (Array.isArray(step.content) ? step.content : []))
+      .filter(
+        (block): block is { type: 'text'; text: string } =>
+          block.type === 'text' && typeof block.text === 'string'
+      )
+      .map((block) => block.text)
+      .join('')
+      .trim();
+  }
 
   return {
     providerKey: 'ai:gemini',

@@ -32,6 +32,7 @@
     ".vercel",
     ".netlify",
     "out",
+    ".next-tenants",
     "open-next.config.ts",
     "nuxt4-cms-main"
   ]

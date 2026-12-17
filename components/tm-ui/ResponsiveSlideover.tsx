@@ -31,6 +31,7 @@ interface ResponsiveSlideoverProps {
   subtitle?: string;
   icon?: React.ComponentType<{ className?: string }>;
   size?: 'sm' | 'md' | 'lg' | 'xl';
+  maxWidthClass?: string;
   tabs?: SlideoverTab[];
   activeTab?: string;
   onTabChange?: (tabId: string) => void;
@@ -57,6 +58,7 @@ export function ResponsiveSlideover({
   subtitle,
   icon: Icon,
   size = 'md',
+  maxWidthClass,
   tabs,
   activeTab,
   onTabChange,
@@ -133,7 +135,7 @@ export function ResponsiveSlideover({
             transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
             className={cn(
               'glass-panel surface-solid relative z-10 flex h-full w-full flex-col overflow-hidden rounded-none border-l border-[var(--tm-hairline-strong)] shadow-2xl',
-              WIDTH_MAP[size]
+              maxWidthClass || WIDTH_MAP[size]
             )}
           >
             <header className="flex min-h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--tm-hairline)] px-4 py-2 sm:min-h-14 sm:px-6">

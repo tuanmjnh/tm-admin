@@ -128,7 +128,10 @@ export async function GET(req: NextRequest) {
                 ? raw.image
                 : '',
           gallery: Array.isArray(doc.gallery) ? doc.gallery : [],
-          format: doc.format ?? 'standard',
+          format:
+            !doc.format || doc.format === '3d'
+              ? 'standard'
+              : (doc.format as PublicPostsResponse['items'][number]['format']),
           model3d: doc.model3d
             ? {
                 url: doc.model3d.url,
