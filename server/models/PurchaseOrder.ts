@@ -6,6 +6,7 @@ export type PurchaseOrderStatus = 'draft' | 'ordered' | 'partial' | 'received' |
 export interface PurchaseOrderLine {
   productId: string;
   sku: string;
+  variantSku?: string;
   productName: string;
   quantity: number;
   receivedQuantity: number;
@@ -43,6 +44,7 @@ const poLineSchema = new Schema<PurchaseOrderLine>(
   {
     productId: { type: String, default: '' },
     sku: { type: String, default: '' },
+    variantSku: { type: String, default: '', trim: true, uppercase: true },
     productName: { type: String, required: true },
     quantity: { type: Number, required: true, min: 1 },
     receivedQuantity: { type: Number, default: 0, min: 0 },
@@ -86,6 +88,8 @@ purchaseOrderSchema.index({ status: 1, createdAt: -1 });
 purchaseOrderSchema.index({ isDeleted: 1, createdAt: -1 });
 purchaseOrderSchema.index({ isDeleted: 1, status: 1, createdAt: -1 });
 purchaseOrderSchema.index({ supplierId: 1, createdAt: -1 });
+purchaseOrderSchema.index({ warehouseId: 1, createdAt: -1 });
+purchaseOrderSchema.index({ packageCode: 1, createdAt: -1 }, { sparse: true });
 purchaseOrderSchema.index({ linkedOrderId: 1, createdAt: -1 }, { sparse: true });
 
 export function getPurchaseOrderModel(conn: Connection): Model<PurchaseOrderDoc> {

@@ -10,6 +10,7 @@ import {
   Edit3,
   Eye,
   FileJson,
+  FileText,
   Filter,
   MapPin,
   Plus,
@@ -36,6 +37,7 @@ import {
   type CustomerItem,
   type CustomerSegmentItem,
   type OrderItem,
+  type QuotationItem,
 } from '../types';
 import { AppInput } from '@/components/ui/input';
 import { AppTextarea } from '@/components/ui/textarea';
@@ -57,6 +59,19 @@ interface CustomersViewProps {
   showToast: (msg: string) => void;
 }
 
+interface Customer360Summary {
+  ordersCount: number;
+  cancelledOrdersCount: number;
+  totalSpent: number;
+  paidTotal: number;
+  unpaidTotal: number;
+  unpaidOrdersCount: number;
+  avgOrderValue: number;
+  quotationsCount: number;
+  convertedQuotationsCount: number;
+  lastOrderAt: string | null;
+}
+
 export function CustomersView({
   customers,
   setCustomers: setParentCustomers,
@@ -72,8 +87,12 @@ export function CustomersView({
   const [segmentFilter, setSegmentFilter] = useState<'all' | CustomerItem['segment']>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [detailCustomer, setDetailCustomer] = useState<CustomerItem | null>(null);
-  const [detailTab, setDetailTab] = useState<'profile' | 'addresses' | 'orders'>('profile');
+  const [detailTab, setDetailTab] = useState<'profile' | 'addresses' | 'orders' | 'quotations'>(
+    'profile'
+  );
   const [detailOrders, setDetailOrders] = useState<OrderItem[]>([]);
+  const [detailQuotations, setDetailQuotations] = useState<QuotationItem[]>([]);
+  const [detailSummary, setDetailSummary] = useState<Customer360Summary | null>(null);
   const [inspectedOrder, setInspectedOrder] = useState<OrderItem | null>(null);
 
   // Full-page Create/Edit Customer Workspace
@@ -231,10 +250,12 @@ export function CustomersView({
     setFormOpen(true);
   };
 
-  // Hydrate full detail + recent orders when opening the customer detail slideover
+  // Hydrate full detail + Customer 360° orders, quotations & financial summary
   useEffect(() => {
     if (!detailCustomer?.id || !dbConnected) {
       setDetailOrders([]);
+      setDetailQuotations([]);
+      setDetailSummary(null);
       return;
     }
     let cancelled = false;
@@ -247,6 +268,12 @@ export function CustomersView({
         }
         if (Array.isArray(data.recentOrders)) {
           setDetailOrders(data.recentOrders as OrderItem[]);
+        }
+        if (Array.isArray(data.recentQuotations)) {
+          setDetailQuotations(data.recentQuotations as QuotationItem[]);
+        }
+        if (data.summary && typeof data.summary === 'object') {
+          setDetailSummary(data.summary as Customer360Summary);
         }
       })
       .catch(() => {});
@@ -377,6 +404,37 @@ export function CustomersView({
       return Boolean(samePhone || sameName);
     });
   }, [detailCustomer, detailOrders, orders]);
+
+  const resolved360Summary = useMemo<Customer360Summary | null>(() => {
+    if (!detailCustomer) return null;
+    if (detailSummary) return detailSummary;
+    const activeOrders = matchedOrders.filter((o) => o.status !== 'cancelled');
+    const ordersCount = activeOrders.length || detailCustomer.totalOrders;
+    const totalSpent =
+      activeOrders.length > 0
+        ? activeOrders.reduce((s, o) => s + o.total, 0)
+        : detailCustomer.totalSpent;
+    const paidTotal = activeOrders.reduce(
+      (s, o) => s + (o.paymentStatus === 'paid' ? o.total : Math.min(o.total, o.paidAmount ?? 0)),
+      0
+    );
+    const unpaidOrdersCount = activeOrders.filter(
+      (o) => o.paymentStatus === 'unpaid' || o.paymentStatus === 'partial'
+    ).length;
+    const unpaidTotal = Math.max(0, totalSpent - paidTotal);
+    return {
+      ordersCount,
+      cancelledOrdersCount: matchedOrders.filter((o) => o.status === 'cancelled').length,
+      totalSpent,
+      paidTotal,
+      unpaidTotal,
+      unpaidOrdersCount,
+      avgOrderValue: ordersCount > 0 ? Math.round(totalSpent / ordersCount) : 0,
+      quotationsCount: detailQuotations.length,
+      convertedQuotationsCount: detailQuotations.filter((q) => q.status === 'converted').length,
+      lastOrderAt: matchedOrders[0]?.createdAt ?? null,
+    };
+  }, [detailCustomer, detailSummary, matchedOrders, detailQuotations]);
 
   const filteredSegments = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -886,6 +944,8 @@ export function CustomersView({
         onClose={() => {
           setDetailCustomer(null);
           setDetailTab('profile');
+          setDetailQuotations([]);
+          setDetailSummary(null);
           setInspectedOrder(null);
         }}
         title={detailCustomer?.name ?? ''}
@@ -913,10 +973,18 @@ export function CustomersView({
               icon: ShoppingBag,
               badge: matchedOrders.length || undefined,
             },
+            {
+              id: 'quotations',
+              label: t('custTabQuotations'),
+              icon: FileText,
+              badge: detailQuotations.length || undefined,
+            },
           ] satisfies SlideoverTab[]
         }
         activeTab={detailTab}
-        onTabChange={(id) => setDetailTab(id as 'profile' | 'addresses' | 'orders')}
+        onTabChange={(id) =>
+          setDetailTab(id as 'profile' | 'addresses' | 'orders' | 'quotations')
+        }
         navigation={(() => {
           const idx = detailCustomer ? filtered.findIndex((c) => c.id === detailCustomer.id) : -1;
           if (idx < 0) return undefined;
@@ -1013,6 +1081,67 @@ export function CustomersView({
                 </p>
               </div>
             </div>
+
+            {resolved360Summary && (
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                <div className="rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 p-2.5">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {t('cust360DebtLabel')}
+                  </p>
+                  <p
+                    className={cn(
+                      'mt-1 font-mono text-xs font-medium tabular-nums',
+                      resolved360Summary.unpaidTotal > 0
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : 'text-slate-700 dark:text-slate-200'
+                    )}
+                  >
+                    {formatVnd(resolved360Summary.unpaidTotal, locale)}
+                  </p>
+                  {resolved360Summary.unpaidOrdersCount > 0 && (
+                    <p className="mt-0.5 text-[10px] text-rose-500/80 dark:text-rose-400/80">
+                      {resolved360Summary.unpaidOrdersCount} {t('cust360UnpaidOrdersHint')}
+                    </p>
+                  )}
+                </div>
+                <div className="rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 p-2.5">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {t('cust360PaidLabel')}
+                  </p>
+                  <p className="mt-1 font-mono text-xs font-medium tabular-nums text-emerald-600 dark:text-emerald-400">
+                    {formatVnd(resolved360Summary.paidTotal, locale)}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 p-2.5">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {t('cust360AvgOrderLabel')}
+                  </p>
+                  <p className="mt-1 font-mono text-xs font-medium tabular-nums text-slate-900 dark:text-white">
+                    {formatVnd(resolved360Summary.avgOrderValue, locale)}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 p-2.5">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {t('cust360QuotationsLabel')}
+                  </p>
+                  <p className="mt-1 font-mono text-xs font-medium tabular-nums text-indigo-600 dark:text-indigo-400">
+                    {resolved360Summary.convertedQuotationsCount} /{' '}
+                    {resolved360Summary.quotationsCount}
+                  </p>
+                  {resolved360Summary.lastOrderAt && (
+                    <p className="mt-0.5 truncate text-[10px] text-slate-500 dark:text-slate-400">
+                      {t('cust360LastOrderLabel')}:{' '}
+                      {(() => {
+                        const dt = new Date(resolved360Summary.lastOrderAt);
+                        return Number.isNaN(dt.getTime())
+                          ? resolved360Summary.lastOrderAt
+                          : dt.toLocaleDateString(locale === 'vi' ? 'vi-VN' : 'en-US');
+                      })()}
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
 
             <div className="divide-y divide-slate-200/70 rounded-lg border border-slate-200/80 px-3.5 text-xs dark:divide-white/[0.06] dark:border-white/10">
               <div className="flex items-center justify-between gap-2 py-2.5">
@@ -1214,6 +1343,71 @@ export function CustomersView({
                       </p>
                     </div>
                   </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {detailCustomer && detailTab === 'quotations' && (
+          <div>
+            {detailQuotations.length === 0 ? (
+              <p className="rounded-lg border border-slate-200/80 p-4 text-center text-xs text-slate-500 dark:border-white/10 dark:text-slate-400">
+                {t('cust360NoQuotations')}
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-200/70 rounded-lg border border-slate-200/80 dark:divide-white/[0.06] dark:border-white/10">
+                {detailQuotations.map((qt) => (
+                  <div
+                    key={qt.id}
+                    className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono font-medium text-indigo-600 dark:text-indigo-400">
+                          {qt.quotationCode}
+                        </span>
+                        <CopyButton value={qt.quotationCode} label={t('quotationColCode')} />
+                        <StatusBadge
+                          label={
+                            qt.status === 'converted'
+                              ? t('quotationStatusConverted')
+                              : qt.status === 'accepted'
+                                ? t('quotationStatusAccepted')
+                                : qt.status === 'sent'
+                                  ? t('quotationStatusSent')
+                                  : qt.status === 'rejected'
+                                    ? t('quotationStatusRejected')
+                                    : qt.status === 'expired'
+                                      ? t('quotationStatusExpired')
+                                      : t('quotationStatusDraft')
+                          }
+                          tone={
+                            qt.status === 'converted' || qt.status === 'accepted'
+                              ? 'success'
+                              : qt.status === 'sent'
+                                ? 'info'
+                                : qt.status === 'rejected'
+                                  ? 'danger'
+                                  : qt.status === 'expired'
+                                    ? 'warning'
+                                    : 'neutral'
+                          }
+                        />
+                        {qt.convertedOrderCode && (
+                          <span className="font-mono text-[11px] text-emerald-600 dark:text-emerald-400">
+                            → {qt.convertedOrderCode}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 truncate text-[11px] text-slate-600 dark:text-slate-300">
+                        {qt.title || qt.customerName} · {qt.createdAt}
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
+                      {formatVnd(qt.total, locale)}
+                    </div>
+                  </div>
                 ))}
               </div>
             )}

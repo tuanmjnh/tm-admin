@@ -8,6 +8,8 @@ export type AuditModule =
   | 'content'
   | 'menus'
   | 'staff'
+  | 'accounts'
+  | 'inquiries'
   | 'settings'
   | 'data';
 
@@ -29,7 +31,18 @@ const auditLogSchema = new Schema<AuditLogDoc>(
   {
     module: {
       type: String,
-      enum: ['orders', 'products', 'finance', 'content', 'menus', 'staff', 'settings', 'data'],
+      enum: [
+        'orders',
+        'products',
+        'finance',
+        'content',
+        'menus',
+        'staff',
+        'accounts',
+        'inquiries',
+        'settings',
+        'data',
+      ],
       required: true,
       index: true,
     },
@@ -70,7 +83,10 @@ const VALID_MODULES = new Set<AuditModule>([
   'content',
   'menus',
   'staff',
+  'accounts',
+  'inquiries',
   'settings',
+  'data',
 ]);
 
 function normalizeAuditModule(rawModule: unknown, resourceType: unknown): AuditModule {
@@ -82,10 +98,13 @@ function normalizeAuditModule(rawModule: unknown, resourceType: unknown): AuditM
   if (rt.includes('product') || rt.includes('item') || rt.includes('catalog')) return 'products';
   if (rt.includes('finance') || rt.includes('payment')) return 'finance';
   if (rt.includes('menu')) return 'menus';
+  if (rt.includes('account') || rt.includes('session')) return 'accounts';
+  if (rt.includes('inquir')) return 'inquiries';
   if (rt.includes('staff') || rt.includes('user')) return 'staff';
   if (rt.includes('content') || rt.includes('post') || rt.includes('page') || rt.includes('category')) {
     return 'content';
   }
+  if (rt.includes('data') || rt.includes('import') || rt.includes('export')) return 'data';
   return 'settings';
 }
 

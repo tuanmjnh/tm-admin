@@ -41,10 +41,27 @@ const editorTransformInputSchema = z.object({
   preferredProvider: z.string().trim().max(60).optional(),
 });
 
+const editorGenerateInputSchema = z.object({
+  task: z.literal('editor_generate'),
+  mode: z
+    .enum(['article', 'outline', 'project_desc', 'product_desc', 'email_reply'])
+    .optional()
+    .default('article'),
+  prompt: z.string().trim().min(2).max(2000),
+  contextTitle: z.string().trim().max(300).optional().default(''),
+  tone: z
+    .enum(['professional', 'luxury', 'friendly', 'concise', 'seo'])
+    .optional()
+    .default('professional'),
+  language: z.enum(['vi', 'en']).optional().default('vi'),
+  preferredProvider: z.string().trim().max(60).optional(),
+});
+
 const assistRequestSchema = z.discriminatedUnion('task', [
   productSeoInputSchema,
   translateContentInputSchema,
   editorTransformInputSchema,
+  editorGenerateInputSchema,
 ]);
 
 function extractJsonObject(raw: string): Record<string, unknown> | null {
@@ -281,6 +298,73 @@ export async function POST(req: NextRequest) {
           providerKey,
           model: result.model ?? '',
           data: { html },
+        },
+        { headers: baseHeaders }
+      );
+    }
+
+    if (payload.task === 'editor_generate') {
+      const langLabel = payload.language === 'en' ? 'English' : 'Vietnamese';
+      const toneMap: Record<typeof payload.tone, string> = {
+        professional: 'clear, authoritative, and business-professional',
+        luxury: 'refined, architectural, premium, and design-focused',
+        friendly: 'warm, approachable, and consultative',
+        concise: 'direct, structured, and easy to scan',
+        seo: 'search-engine-optimized with natural headings and semantic keywords',
+      };
+      const modeInstructions: Record<typeof payload.mode, string> = {
+        article: `Write a complete, well-structured article in ${langLabel} with an engaging opening paragraph, clear <h2>/<h3> sections, concise bullet points where helpful, and a closing takeaway.`,
+        outline: `Create a detailed editorial outline in ${langLabel} using <h2> main sections, <h3> sub-sections, and <ul><li> key talking points for each section.`,
+        project_desc: `Write a compelling architecture / interior design project showcase description in ${langLabel} covering concept overview, spatial & material highlights, functional layout, and key project specifications.`,
+        product_desc: `Write a persuasive, accurate product description in ${langLabel} highlighting core value, materials/specifications, ideal usage scenarios, and practical care or warranty notes.`,
+        email_reply: `Draft a courteous, clear business email or customer response in ${langLabel} with greeting, direct answer/action steps, and professional sign-off.`,
+      };
+
+      const systemPrompt = [
+        'You are a senior CMS content strategist and copywriter.',
+        modeInstructions[payload.mode],
+        `Tone of voice: ${toneMap[payload.tone]}.`,
+        'Use only clean semantic HTML tags (<p>, <h2>, <h3>, <ul>, <ol>, <li>, <strong>, <em>, <blockquote>). Never include scripts, inline styles, or fabricated certifications/prices.',
+        'Respond with STRICT JSON ONLY: {"title":"optional suggested headline","excerpt":"1-2 sentence summary","html":"<h2>...</h2><p>...</p>"}',
+      ].join(' ');
+
+      const userPrompt = payload.contextTitle
+        ? `Context title: ${payload.contextTitle}\n\nRequest / keywords:\n${payload.prompt}`
+        : payload.prompt;
+
+      const { providerKey, result } = await generateChatWithConfiguredAI(
+        {
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt },
+          ],
+          temperature: 0.55,
+          maxTokens: 2000,
+        },
+        payload.preferredProvider
+      );
+
+      const obj = extractJsonObject(result.content || '');
+      const rawHtml = obj ? asCleanString(obj.html, 20_000) : asCleanString(result.content, 20_000);
+      const html = wrapPlainTextAsHtml(rawHtml);
+      if (!html) {
+        return NextResponse.json(
+          { error: 'AI provider returned empty content. Please retry.' },
+          { status: 502, headers: baseHeaders }
+        );
+      }
+
+      return NextResponse.json(
+        {
+          ok: true,
+          task: 'editor_generate',
+          providerKey,
+          model: result.model ?? '',
+          data: {
+            html,
+            suggestedTitle: obj ? asCleanString(obj.title, 300) : '',
+            suggestedExcerpt: obj ? asCleanString(obj.excerpt, 600) : '',
+          },
         },
         { headers: baseHeaders }
       );

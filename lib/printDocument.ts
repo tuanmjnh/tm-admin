@@ -32,7 +32,13 @@ export interface PrintableDocumentLabels {
 }
 
 export interface PrintableDocumentPayload {
-  kind: 'quotation' | 'order' | 'purchase_order' | 'stock_voucher' | 'delivery_handover';
+  kind:
+    | 'quotation'
+    | 'order'
+    | 'purchase_order'
+    | 'stock_voucher'
+    | 'delivery_handover'
+    | 'finance_voucher';
   code: string;
   title?: string;
   issuedAt: string;

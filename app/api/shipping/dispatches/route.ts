@@ -67,7 +67,7 @@ export async function GET(req: NextRequest) {
       },
     });
 
-    const filter: Record<string, unknown> = {};
+    const filter: Record<string, unknown> = { isDeleted: { $ne: true } };
     const statusParam = pickAllowedParam(searchParams, 'status', ALLOWED_STATUSES);
     if (statusParam) filter.status = statusParam;
 
@@ -117,7 +117,9 @@ export async function GET(req: NextRequest) {
       const Order = getOrderModel(conn);
       const [orderDoc, allOrderDispatches] = await Promise.all([
         Order.findById(orderIdParam).select({ items: 1 }).lean(),
-        Dispatch.find({ orderId: orderIdParam }).select({ status: 1, items: 1 }).lean(),
+        Dispatch.find({ orderId: orderIdParam, isDeleted: { $ne: true } })
+          .select({ status: 1, items: 1 })
+          .lean(),
       ]);
       if (orderDoc) {
         orderAllocation = computeOrderAllocationSummary(

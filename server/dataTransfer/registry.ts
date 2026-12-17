@@ -3,14 +3,22 @@ import { DATA_FORMATS, type EntitySummary } from './types';
 import { attributesAdapter } from './adapters/attributes';
 import { categoriesAdapter } from './adapters/categories';
 import { customersAdapter } from './adapters/customers';
+import { deliveriesAdapter } from './adapters/deliveries';
+import { inventoryAdapter } from './adapters/inventory';
 import { optionsAdapter } from './adapters/options';
+import { ordersAdapter } from './adapters/orders';
 import { pagesAdapter } from './adapters/pages';
 import { postsAdapter } from './adapters/posts';
+import { productsAdapter } from './adapters/products';
 import { promotionsAdapter } from './adapters/promotions';
 import { suppliersAdapter } from './adapters/suppliers';
 import type { EntityAdapter } from './types';
 
 export const ENTITY_ADAPTERS: readonly EntityAdapter[] = [
+  productsAdapter,
+  ordersAdapter,
+  deliveriesAdapter,
+  inventoryAdapter,
   attributesAdapter,
   optionsAdapter,
   categoriesAdapter,

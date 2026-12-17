@@ -11,6 +11,13 @@ import {
 import { requireWorkspacePermission } from '@/server/auth/guard';
 import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
+import { mapToRecord } from '@/server/models/Post';
+import { validateAndPrepareProductModel3D } from '@/server/products/productModel3dHelper';
+import {
+  collectContentMediaRefs,
+  removeOwnerMediaUsages,
+  syncOwnerMediaUsages,
+} from '@/server/media/usageService';
 import { updateStaticPageSchema } from '@/server/validation/schemas';
 
 export const runtime = 'nodejs';
@@ -69,6 +76,20 @@ export async function PATCH(
   try {
     const StaticPage = getStaticPageModel(conn);
     const updatePayload: Record<string, unknown> = { ...parsed.data };
+    if (parsed.data.model3d !== undefined) {
+      if (parsed.data.model3d === null) {
+        updatePayload.model3d = null;
+      } else {
+        const checked = await validateAndPrepareProductModel3D(conn, parsed.data.model3d);
+        if (!checked.ok) {
+          return NextResponse.json(
+            { error: checked.error },
+            { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
+          );
+        }
+        updatePayload.model3d = checked.model3d;
+      }
+    }
     if (parsed.data.slug) {
       updatePayload.slugIndex = buildSlugIndex(parsed.data.slug);
     }
@@ -86,6 +107,19 @@ export async function PATCH(
         { error: 'Page not found' },
         { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
+    }
+    if (parsed.data.body !== undefined || parsed.data.model3d !== undefined) {
+      const updatedDoc = updated as unknown as StaticPageDoc & { _id: { toString: () => string } };
+      const titleMap = mapToRecord(updatedDoc.title);
+      await syncOwnerMediaUsages(conn, {
+        ownerCollection: 'static_pages',
+        ownerId: updatedDoc._id.toString(),
+        ownerLabel: titleMap.vi || titleMap.en || updatedDoc._id.toString(),
+        refs: collectContentMediaRefs({
+          body: updatedDoc.body,
+          model3d: updatedDoc.model3d ?? null,
+        }),
+      }).catch(() => {});
     }
     await recordAuditLog(conn, {
       user: auth.user,
@@ -169,6 +203,9 @@ export async function DELETE(
         { error: 'Page not found' },
         { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
+    }
+    if (permanent) {
+      await removeOwnerMediaUsages(conn, 'static_pages', id).catch(() => {});
     }
     await recordAuditLog(conn, {
       user: auth.user,

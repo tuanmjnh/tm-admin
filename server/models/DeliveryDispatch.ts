@@ -58,6 +58,9 @@ export interface DeliveryDispatchDoc {
   proofImages: string[];
   note: string;
   activityLogs: DeliveryDispatchActivityLogDoc[];
+  isDeleted?: boolean;
+  deletedAt?: Date | null;
+  deletedBy?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -144,6 +147,9 @@ const deliveryDispatchSchema = new Schema<DeliveryDispatchDoc>(
     proofImages: { type: [String], default: [] },
     note: { type: String, default: '', trim: true },
     activityLogs: { type: [dispatchActivityLogSchema], default: [] },
+    isDeleted: { type: Boolean, default: false, index: true },
+    deletedAt: { type: Date, default: null },
+    deletedBy: { type: String, default: '' },
   },
   { timestamps: true, collection: 'delivery_dispatches' }
 );
@@ -152,6 +158,7 @@ deliveryDispatchSchema.index({ orderId: 1, status: 1 });
 deliveryDispatchSchema.index({ tripId: 1, stopOrder: 1 });
 deliveryDispatchSchema.index({ scheduledDate: 1, status: 1 });
 deliveryDispatchSchema.index({ area: 1, scheduledDate: 1 });
+deliveryDispatchSchema.index({ packageCode: 1, scheduledDate: 1 });
 deliveryDispatchSchema.index({ status: 1, createdAt: -1 });
 
 export function getDeliveryDispatchModel(conn: Connection): Model<DeliveryDispatchDoc> {

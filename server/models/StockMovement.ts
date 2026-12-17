@@ -8,6 +8,7 @@ export interface StockMovementDoc {
   type: StockMovementType;
   productId: string;
   productSku: string;
+  variantSku?: string;
   productName: string;
   warehouseId: string;
   warehouseName: string;
@@ -33,6 +34,7 @@ const stockMovementSchema = new Schema<StockMovementDoc>(
     },
     productId: { type: String, required: true, index: true },
     productSku: { type: String, default: '', trim: true },
+    variantSku: { type: String, default: '', trim: true, uppercase: true },
     productName: { type: String, required: true, trim: true },
     warehouseId: { type: String, required: true, index: true },
     warehouseName: { type: String, required: true, trim: true },
@@ -53,6 +55,10 @@ const stockMovementSchema = new Schema<StockMovementDoc>(
 stockMovementSchema.index({ createdAt: -1 });
 stockMovementSchema.index({ type: 1, createdAt: -1 });
 stockMovementSchema.index({ warehouseId: 1, createdAt: -1 });
+stockMovementSchema.index({ productId: 1, warehouseId: 1, createdAt: -1 });
+stockMovementSchema.index({ productId: 1, variantSku: 1, warehouseId: 1, createdAt: -1 });
+stockMovementSchema.index({ productSku: 1, createdAt: -1 });
+stockMovementSchema.index({ referenceCode: 1 });
 
 export function getStockMovementModel(conn: Connection): Model<StockMovementDoc> {
   return (
@@ -75,6 +81,7 @@ export function serializeStockMovement(
     type: doc.type,
     productId: doc.productId,
     productSku: doc.productSku ?? '',
+    variantSku: doc.variantSku ?? '',
     productName: doc.productName,
     warehouseId: doc.warehouseId,
     warehouseName: doc.warehouseName,

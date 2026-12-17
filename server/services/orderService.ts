@@ -23,6 +23,11 @@ import {
   writeOrderExportMovements,
   type DeductedStockEntry,
 } from '@/server/services/inventoryService';
+import {
+  generateNextSequentialCode,
+  getConfiguredPrefixes,
+} from '@/server/services/codeGenerator';
+import { roundVnd } from '@/server/models/sharedSchemas';
 
 export function normalizeCompatOrderStatus(raw: unknown): OrderDoc['status'] {
   if (raw === 'delivered') return 'completed';
@@ -73,13 +78,16 @@ export function normalizeCompatOrderItems(rawItems: unknown): OrderDoc['items'] 
         : variantLabel && baseName
           ? `${baseName} (${variantLabel})`
           : baseName;
+    const variantSku =
+      typeof it.variantSku === 'string' ? it.variantSku.trim().toUpperCase() : '';
     const lineTotal =
       typeof it.lineTotal === 'number' && Number.isFinite(it.lineTotal)
-        ? Math.max(0, it.lineTotal)
+        ? roundVnd(it.lineTotal)
         : calculateOrderLineTotal(quantity, unitPrice);
     return {
       productId: typeof it.productId === 'string' ? it.productId : '',
       sku: typeof it.sku === 'string' ? it.sku : '',
+      variantSku,
       productName,
       quantity,
       unitPrice,
@@ -215,6 +223,14 @@ export function serializeOrder(doc: OrderDoc & { _id: { toString: () => string }
     items,
     subtotal,
     discount,
+    loyaltyPointsUsed:
+      typeof raw.loyaltyPointsUsed === 'number' && Number.isFinite(raw.loyaltyPointsUsed)
+        ? Math.max(0, Math.round(raw.loyaltyPointsUsed))
+        : 0,
+    loyaltyPointsEarned:
+      typeof raw.loyaltyPointsEarned === 'number' && Number.isFinite(raw.loyaltyPointsEarned)
+        ? Math.max(0, Math.round(raw.loyaltyPointsEarned))
+        : 0,
     total,
     paidAmount:
       typeof raw.paidAmount === 'number'
@@ -228,6 +244,9 @@ export function serializeOrder(doc: OrderDoc & { _id: { toString: () => string }
     createdAt: formatShortDate(doc.createdAt),
   };
 }
+
+export const LOYALTY_EARN_VND_PER_POINT = 50_000;
+export const LOYALTY_REDEEM_VND_PER_POINT = 500;
 
 export interface CreateOrderInput {
   customerId?: string;
@@ -245,11 +264,13 @@ export interface CreateOrderInput {
   items: Array<{
     productId?: string;
     sku?: string;
+    variantSku?: string;
     productName: string;
     quantity: number;
     unitPrice: number;
   }>;
   discount: number;
+  redeemPoints?: number;
   shippingFee?: number;
   deliveryMode?: 'delivery' | 'at_counter';
   shippingAddress?: {
@@ -282,6 +303,8 @@ export interface CreateOrderInput {
 export async function createOrder(conn: Connection, input: CreateOrderInput) {
   const Order = getOrderModel(conn);
   const deducted: DeductedStockEntry[] = [];
+  let redeemedPoints = 0;
+  let redeemedCustomerId: string | null = null;
 
   try {
     if (input.idempotencyKey && !input.skipIdempotencyReplay) {
@@ -297,41 +320,111 @@ export async function createOrder(conn: Connection, input: CreateOrderInput) {
       }
     }
 
-    const computedItems = input.items.map((line) => ({
-      productId: line.productId ?? '',
-      sku: line.sku ?? '',
-      productName: line.productName,
-      quantity: line.quantity,
-      unitPrice: line.unitPrice,
-      lineTotal: line.quantity * line.unitPrice,
-    }));
+    const computedItems = input.items.map((line) => {
+      const unitPrice = roundVnd(line.unitPrice);
+      const quantity = Math.max(1, Math.round(line.quantity));
+      return {
+        productId: line.productId ?? '',
+        sku: line.sku ?? '',
+        variantSku: (line.variantSku ?? '').trim().toUpperCase(),
+        productName: line.productName,
+        quantity,
+        unitPrice,
+        lineTotal: quantity * unitPrice,
+      };
+    });
 
     const subtotal = computedItems.reduce((sum, line) => sum + line.lineTotal, 0);
-    const discount = Math.min(input.discount, subtotal);
-    const shippingFee = Math.max(0, input.shippingFee ?? 0);
+    const baseDiscount = Math.min(roundVnd(input.discount), subtotal);
+    const shippingFee = roundVnd(input.shippingFee ?? 0);
     const vatRate = Math.min(100, Math.max(0, Number(input.vatRate ?? 0) || 0));
+
+    const normalizedEmail = input.customerEmail?.trim().toLowerCase() ?? '';
+    const normalizedPhone = input.customerPhone?.trim() ?? '';
+    const customerMatchConditions: Array<Record<string, unknown>> = [];
+    if (input.customerId && Types.ObjectId.isValid(input.customerId)) {
+      customerMatchConditions.push({ _id: input.customerId });
+    }
+    if (normalizedEmail) customerMatchConditions.push({ email: normalizedEmail });
+    if (normalizedPhone) customerMatchConditions.push({ phone: normalizedPhone });
+
+    const requestedRedeem = Math.max(0, Math.round(Number(input.redeemPoints ?? 0) || 0));
+    if (requestedRedeem > 0 && customerMatchConditions.length > 0) {
+      const Customer = getCustomerModel(conn);
+      const maxPointsBySubtotal = Math.floor(
+        Math.max(0, subtotal - baseDiscount) / LOYALTY_REDEEM_VND_PER_POINT
+      );
+      if (maxPointsBySubtotal > 0 && typeof Customer.findOne === 'function') {
+        const custDoc = await Customer.findOne({ $or: customerMatchConditions })
+          .select('_id loyaltyPoints')
+          .lean();
+        if (custDoc) {
+          const availablePoints = Math.max(
+            0,
+            Number((custDoc as { loyaltyPoints?: number }).loyaltyPoints ?? 0) || 0
+          );
+          const targetRedeem = Math.min(requestedRedeem, availablePoints, maxPointsBySubtotal);
+          if (targetRedeem > 0 && typeof Customer.findOneAndUpdate === 'function') {
+            const reservedCust = await Customer.findOneAndUpdate(
+              { _id: custDoc._id, loyaltyPoints: { $gte: targetRedeem } },
+              { $inc: { loyaltyPoints: -targetRedeem } },
+              { new: true }
+            ).lean();
+            if (!reservedCust) {
+              throw new ServiceError(409, 'Insufficient customer loyalty points');
+            }
+            redeemedPoints = targetRedeem;
+            redeemedCustomerId = String(custDoc._id);
+          }
+        }
+      }
+    }
+
+    const loyaltyDiscount = redeemedPoints * LOYALTY_REDEEM_VND_PER_POINT;
+    const discount = Math.min(subtotal, baseDiscount + loyaltyDiscount);
     const taxableBase = Math.max(0, subtotal - discount);
     const vatAmount = vatRate > 0 ? Math.round((taxableBase * vatRate) / 100) : 0;
     const total = Math.max(0, taxableBase + vatAmount + shippingFee);
+    const loyaltyPointsEarned =
+      customerMatchConditions.length > 0 && input.status !== 'cancelled'
+        ? Math.floor(total / LOYALTY_EARN_VND_PER_POINT)
+        : 0;
+
+    let resolvedWarehouseId = input.warehouseId ?? '';
+    let resolvedWarehouseName = input.warehouseName ?? '';
+    if (!resolvedWarehouseId || !resolvedWarehouseName) {
+      try {
+        const wh = await resolveWarehouse(conn, {
+          warehouseId: resolvedWarehouseId || undefined,
+          warehouseName: resolvedWarehouseName || undefined,
+        });
+        resolvedWarehouseId = wh.warehouseId;
+        resolvedWarehouseName = wh.warehouseName;
+      } catch {
+        // Optional warehouse name lookup
+      }
+    }
 
     const batchDeducted = await deductStockBatch(
       conn,
       computedItems,
       input.formatInsufficientStock
         ? (line) => input.formatInsufficientStock!(line.productName)
-        : undefined
+        : undefined,
+      { warehouseId: resolvedWarehouseId || undefined, warehouseName: resolvedWarehouseName || undefined }
     );
     deducted.push(...batchDeducted);
 
-    const now = new Date();
-    const randomSuffix = String(Math.floor(1000 + Math.random() * 9000));
-    const orderCode = `DH-${now.getFullYear().toString().slice(-2)}${String(
-      now.getMonth() + 1
-    ).padStart(2, '0')}-${randomSuffix}`;
+    const { orderPrefix } = await getConfiguredPrefixes(conn);
+    const orderCode = await generateNextSequentialCode(conn, {
+      prefix: orderPrefix,
+      collectionName: 'orders',
+      codeField: 'orderCode',
+    });
 
     const resolvedPaidAmount =
       typeof input.paidAmount === 'number' && Number.isFinite(input.paidAmount)
-        ? Math.min(total, Math.max(0, Math.round(input.paidAmount)))
+        ? Math.min(total, roundVnd(input.paidAmount))
         : input.paymentStatus === 'paid'
           ? total
           : 0;
@@ -345,18 +438,6 @@ export async function createOrder(conn: Connection, input: CreateOrderInput) {
               ? 'refunded'
               : 'unpaid'
         : input.paymentStatus;
-
-    let resolvedWarehouseId = input.warehouseId ?? '';
-    let resolvedWarehouseName = input.warehouseName ?? '';
-    if (resolvedWarehouseId && !resolvedWarehouseName) {
-      try {
-        const wh = await resolveWarehouse(conn, resolvedWarehouseId);
-        resolvedWarehouseId = wh.warehouseId;
-        resolvedWarehouseName = wh.warehouseName;
-      } catch {
-        // Optional warehouse name lookup
-      }
-    }
 
     const created = await Order.create({
       orderCode,
@@ -382,6 +463,8 @@ export async function createOrder(conn: Connection, input: CreateOrderInput) {
       items: computedItems,
       subtotal,
       discount,
+      loyaltyPointsUsed: redeemedPoints,
+      loyaltyPointsEarned,
       total,
       paidAmount: resolvedPaidAmount,
       paymentStatus: resolvedPaymentStatus,
@@ -425,7 +508,7 @@ export async function createOrder(conn: Connection, input: CreateOrderInput) {
           channel: input.channel,
           customerName: input.customerName,
           amount: resolvedPaidAmount,
-          txCode: `PT-${orderCode.replace(/^DH-/, '')}`,
+          txCode: `PT-${orderCode.replace(/^[A-Z0-9]+-/, '')}`,
           category:
             input.channel === 'pos'
               ? 'Doanh thu POS'
@@ -444,23 +527,17 @@ export async function createOrder(conn: Connection, input: CreateOrderInput) {
       }
     }
 
-    const normalizedEmail = input.customerEmail?.trim().toLowerCase() ?? '';
-    const normalizedPhone = input.customerPhone?.trim() ?? '';
-    if (normalizedEmail || normalizedPhone || input.customerId) {
+    if (customerMatchConditions.length > 0) {
       try {
         const Customer = getCustomerModel(conn);
-        const matchConditions: Array<Record<string, unknown>> = [];
-        if (input.customerId && Types.ObjectId.isValid(input.customerId)) {
-          matchConditions.push({ _id: input.customerId });
+        const incDoc: Record<string, number> = { totalOrders: 1, totalSpent: total };
+        if (loyaltyPointsEarned > 0) {
+          incDoc.loyaltyPoints = loyaltyPointsEarned;
         }
-        if (normalizedEmail) matchConditions.push({ email: normalizedEmail });
-        if (normalizedPhone) matchConditions.push({ phone: normalizedPhone });
-        if (matchConditions.length > 0) {
-          await Customer.findOneAndUpdate(
-            { $or: matchConditions },
-            { $inc: { totalOrders: 1, totalSpent: total } }
-          );
-        }
+        await Customer.findOneAndUpdate(
+          redeemedCustomerId ? { _id: redeemedCustomerId } : { $or: customerMatchConditions },
+          { $inc: incDoc }
+        );
       } catch (custErr) {
         logServerEvent('warn', 'orders.customer_sync_failed', input.requestId, {
           orderCode,
@@ -551,6 +628,17 @@ export async function createOrder(conn: Connection, input: CreateOrderInput) {
     };
   } catch (err) {
     await rollbackDeductedStock(conn, deducted);
+    try {
+      if (typeof redeemedPoints === 'number' && redeemedPoints > 0 && redeemedCustomerId) {
+        const Customer = getCustomerModel(conn);
+        await Customer.findOneAndUpdate(
+          { _id: redeemedCustomerId },
+          { $inc: { loyaltyPoints: redeemedPoints } }
+        );
+      }
+    } catch {
+      // Best-effort rollback
+    }
 
     const mongoCode = (err as { code?: number })?.code;
     if (mongoCode === 11000 && input.idempotencyKey && !input.skipIdempotencyReplay) {
@@ -672,9 +760,12 @@ export async function updateOrder(
 
   let restoredItems = 0;
   if (isCancelling && Array.isArray(existing.items) && existing.items.length > 0) {
-    const { warehouseId, warehouseName } = await resolveWarehouse(conn);
+    const { warehouseId, warehouseName } = await resolveWarehouse(conn, {
+      warehouseId: existing.warehouseId || undefined,
+      warehouseName: existing.warehouseName || undefined,
+    });
     const actor = resolveActorLabel(params.user);
-    const orderCodeBody = existing.orderCode.replace(/^DH-/, '');
+    const orderCodeBody = existing.orderCode.replace(/^[A-Z0-9]+-/, '');
 
     for (let i = 0; i < existing.items.length; i++) {
       const line = existing.items[i];
@@ -684,6 +775,7 @@ export async function updateOrder(
       const restored = await incrementStockAndLogMovement(conn, {
         productId: line.productId,
         sku: line.sku,
+        variantSku: line.variantSku,
         productName: line.productName,
         quantity: line.quantity,
         movementCode: `NK-HUY-${orderCodeBody}-${i + 1}`,
@@ -704,6 +796,57 @@ export async function updateOrder(
         actor,
         targetCode: existing.orderCode,
         severity: 'warning',
+      });
+    }
+  }
+
+  if (isCancelling) {
+    try {
+      const matchConds: Array<Record<string, unknown>> = [];
+      if (existing.customerId && Types.ObjectId.isValid(existing.customerId)) {
+        matchConds.push({ _id: existing.customerId });
+      }
+      if (existing.customerEmail?.trim()) {
+        matchConds.push({ email: existing.customerEmail.trim().toLowerCase() });
+      }
+      if (existing.customerPhone?.trim()) {
+        matchConds.push({ phone: existing.customerPhone.trim() });
+      }
+      if (matchConds.length > 0) {
+        const Customer = getCustomerModel(conn);
+        if (typeof Customer.findOne === 'function' && typeof Customer.findOneAndUpdate === 'function') {
+          const cust = await Customer.findOne({ $or: matchConds })
+            .select('_id totalOrders totalSpent loyaltyPoints')
+            .lean();
+          if (cust) {
+            const c = cust as unknown as {
+              _id: unknown;
+              totalOrders?: number;
+              totalSpent?: number;
+              loyaltyPoints?: number;
+            };
+            const usedPts = Math.max(0, Number(existing.loyaltyPointsUsed ?? 0) || 0);
+            const earnedPts = Math.max(0, Number(existing.loyaltyPointsEarned ?? 0) || 0);
+            const nextOrders = Math.max(0, (c.totalOrders ?? 0) - 1);
+            const nextSpent = Math.max(0, (c.totalSpent ?? 0) - (existing.total ?? 0));
+            const nextPoints = Math.max(0, (c.loyaltyPoints ?? 0) + usedPts - earnedPts);
+            await Customer.findOneAndUpdate(
+              { _id: String(c._id) },
+              {
+                $set: {
+                  totalOrders: nextOrders,
+                  totalSpent: nextSpent,
+                  loyaltyPoints: nextPoints,
+                },
+              }
+            );
+          }
+        }
+      }
+    } catch (custErr) {
+      logServerEvent('warn', 'orders.customer_cancel_sync_failed', params.requestId, {
+        orderCode: existing.orderCode,
+        reason: custErr instanceof Error ? custErr.message : 'unknown',
       });
     }
   }

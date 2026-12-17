@@ -2,7 +2,9 @@
 
 import { apiFetch } from '@/lib/apiClient';
 import React, { useMemo, useState } from 'react';
+import dynamic from 'next/dynamic';
 import {
+  Box,
   ChevronDown,
   Download,
   Edit3,
@@ -10,6 +12,7 @@ import {
   FileJson,
   Filter,
   Globe,
+  Loader2,
   Plus,
   Search,
   Trash2,
@@ -27,6 +30,16 @@ import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import type { EditorEngine, GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import type { StaticPageItem } from '../types';
 import { PageFormWorkspace, type PageFormSubmitPayload } from './content/PageFormWorkspace';
+
+const Model3DPreview = dynamic(() => import('@/components/tm-ui/Model3DPreview'), {
+  ssr: false,
+  loading: () => (
+    <div className="flex h-56 items-center justify-center rounded-xl border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] text-xs text-slate-400">
+      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+      Loading 3D...
+    </div>
+  ),
+});
 
 interface PagesViewProps {
   pages: StaticPageItem[];
@@ -560,6 +573,25 @@ export function PagesView({
                 ))}
               </div>
             </div>
+
+            {/* Interactive 3D Model Preview */}
+            {previewPage.model3d?.url && (
+              <div>
+                <h4 className="mb-2 flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">
+                  <Box className="h-3.5 w-3.5 text-indigo-500" />
+                  <span>{t('contentModel3dHeading')}</span>
+                </h4>
+                <Model3DPreview
+                  url={previewPage.model3d.url}
+                  posterUrl={previewPage.model3d.posterUrl}
+                  usdzUrl={previewPage.model3d.usdzUrl}
+                  autoRotate={previewPage.model3d.autoRotate}
+                  cameraControls={previewPage.model3d.cameraControls}
+                  autoPlayAnimation={previewPage.model3d.autoPlayAnimation}
+                  className="h-64 w-full"
+                />
+              </div>
+            )}
 
             {/* Sanitized Content Preview */}
             <div>

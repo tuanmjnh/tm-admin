@@ -63,11 +63,14 @@ const MAPPED_COLLECTION_NAMES = new Set([
   'quotations',
   'shipping_carriers',
   'shipments',
+  'delivery_dispatches',
+  'delivery_trips',
   'customers',
   'customer_segments',
   'suppliers',
   'purchase_orders',
   'warehouses',
+  'warehouse_stocks',
   'stock_movements',
   'finance_transactions',
   'promotions',
@@ -76,16 +79,23 @@ const MAPPED_COLLECTION_NAMES = new Set([
   'payrolls',
   'roles',
   'accounts',
+  'user_sessions',
   'posts',
   'static_pages',
   'content_redirects',
   'categories',
+  'attributes',
+  'options',
   'menus',
   'menu_items',
+  'menu_revisions',
   'media_assets',
+  'media_asset_usages',
   'inquiries',
   'notifications',
   'audit_logs',
+  'background_jobs',
+  'counters',
   'companies',
   'system_configs',
   'languages',
@@ -381,13 +391,14 @@ export async function POST(req: NextRequest) {
           module: 'settings',
           action: 'reconcile_counters',
           targetCode: 'MAINT-COUNTERS',
-          summary: `Reconciled R-04 counters (roles=${reconciled.rolesUpdated}/${reconciled.rolesDrifted}, customers=${reconciled.customersUpdated}/${reconciled.customersDrifted}, suppliers=${reconciled.suppliersUpdated}/${reconciled.suppliersDrifted}, products=${reconciled.productsUpdated}/${reconciled.productsDrifted}, orders=${reconciled.ordersUpdated}/${reconciled.ordersDrifted}, ledgerDrift=${reconciled.stockLedgerDrifted})`,
+          summary: `Reconciled R-04 counters (roles=${reconciled.rolesUpdated}/${reconciled.rolesDrifted}, customers=${reconciled.customersUpdated}/${reconciled.customersDrifted}, suppliers=${reconciled.suppliersUpdated}/${reconciled.suppliersDrifted}, products=${reconciled.productsUpdated}/${reconciled.productsDrifted}, orders=${reconciled.ordersUpdated}/${reconciled.ordersDrifted}, warehouseStocksSynced=${reconciled.warehouseStocksSynced}, ledgerDrift=${reconciled.stockLedgerDrifted})`,
           severity:
             reconciled.rolesUpdated > 0 ||
             reconciled.customersUpdated > 0 ||
             reconciled.suppliersUpdated > 0 ||
             reconciled.productsUpdated > 0 ||
-            reconciled.ordersUpdated > 0
+            reconciled.ordersUpdated > 0 ||
+            reconciled.warehouseStocksSynced > 0
               ? 'warning'
               : 'info',
           requestId,

@@ -1,6 +1,7 @@
 import 'server-only';
 import { Schema, type Connection, type Model } from 'mongoose';
 import { buildSlugIndex, mapToRecord } from './Post';
+import { sharedModel3DSchema, type ProductModel3DEntry } from './sharedSchemas';
 
 export type StaticPageTemplate = 'standard' | 'landing' | 'policy' | 'contact';
 export type StaticPageStatus = 'published' | 'draft';
@@ -13,6 +14,7 @@ export interface StaticPageDoc {
   seoTitle: Map<string, string>;
   seoDescription: Map<string, string>;
   seoKeywords?: string[];
+  model3d?: ProductModel3DEntry | null;
   template: StaticPageTemplate;
   status: StaticPageStatus;
   editorPreference: 'tiptap' | 'tinymce';
@@ -40,6 +42,10 @@ const staticPageSchema = new Schema<StaticPageDoc>(
     seoTitle: { type: Map, of: String, default: {} },
     seoDescription: { type: Map, of: String, default: {} },
     seoKeywords: { type: [String], default: [] },
+    model3d: {
+      type: sharedModel3DSchema,
+      default: null,
+    },
     template: {
       type: String,
       enum: ['standard', 'landing', 'policy', 'contact'],
@@ -68,7 +74,9 @@ const staticPageSchema = new Schema<StaticPageDoc>(
   }
 );
 
-staticPageSchema.index({ 'slugIndex.locale': 1, 'slugIndex.value': 1 });
+staticPageSchema.index({ 'slugIndex.locale': 1, 'slugIndex.value': 1 }, { unique: true, sparse: true });
+staticPageSchema.index({ updatedAt: -1 });
+staticPageSchema.index({ status: 1, updatedAt: -1 });
 
 export function getStaticPageModel(conn: Connection): Model<StaticPageDoc> {
   return (
@@ -93,6 +101,7 @@ export function serializeStaticPage(
     seoTitle: mapToRecord(doc.seoTitle),
     seoDescription: mapToRecord(doc.seoDescription),
     seoKeywords: Array.isArray(doc.seoKeywords) ? doc.seoKeywords : [],
+    model3d: doc.model3d ?? null,
     template: doc.template ?? 'standard',
     status: doc.status ?? 'draft',
     editorPreference: doc.editorPreference ?? 'tiptap',

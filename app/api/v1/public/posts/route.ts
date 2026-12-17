@@ -129,6 +129,17 @@ export async function GET(req: NextRequest) {
                 : '',
           gallery: Array.isArray(doc.gallery) ? doc.gallery : [],
           format: doc.format ?? 'standard',
+          model3d: doc.model3d
+            ? {
+                url: doc.model3d.url,
+                format: doc.model3d.format,
+                posterUrl: doc.model3d.posterUrl,
+                ...(doc.model3d.usdzUrl ? { usdzUrl: doc.model3d.usdzUrl } : {}),
+                autoRotate: Boolean(doc.model3d.autoRotate),
+                cameraControls: doc.model3d.cameraControls !== false,
+                autoPlayAnimation: Boolean(doc.model3d.autoPlayAnimation),
+              }
+            : null,
           tags: Array.isArray(doc.tags) ? doc.tags : [],
           category: typeof doc.category === 'string' ? doc.category : '',
           author: typeof doc.author === 'string' ? doc.author : '',

@@ -1,9 +1,8 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import {
-  Barcode,
   Box,
   Edit3,
   FileText,
@@ -14,9 +13,12 @@ import {
   Loader2,
   Package,
   PackagePlus,
+  QrCode,
   SlidersHorizontal,
   Truck,
+  Warehouse,
 } from 'lucide-react';
+import { apiFetch } from '@/lib/apiClient';
 import { cn } from '@/lib/utils';
 import { resolveLocalized } from '@/lib/i18n/messages';
 import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
@@ -43,12 +45,47 @@ const LazyModel3DPreview = dynamic(() => import('@/components/tm-ui/Model3DPrevi
 
 type PreviewTabId = 'overview' | 'variants' | 'specs' | 'description';
 
+interface WarehouseStockSummary {
+  id: string;
+  code: string;
+  name: string;
+  isDefault: boolean;
+  active: boolean;
+  totalStock: number;
+}
+
+interface VariantWarehouseBreakdown {
+  sku: string;
+  barcode: string;
+  label: string;
+  price: number;
+  stock: number;
+  byWarehouse: Record<string, number>;
+}
+
+interface ProductWarehouseStockPayload {
+  connected: boolean;
+  defaultWarehouseId?: string;
+  productTotalStock: number;
+  productByWarehouse: Record<string, number>;
+  warehouses: WarehouseStockSummary[];
+  variants: VariantWarehouseBreakdown[];
+}
+
+export interface ProductQrOpenContext {
+  product: ProductItem;
+  variantSku?: string | null;
+  warehouseLabel?: string | null;
+  warehouseStockBySku?: Record<string, number> | null;
+}
+
 interface ProductPreviewSlideoverProps {
   product: ProductItem | null;
   statusLabel: string;
+  dbConnected?: boolean;
   navigation?: SlideoverRecordNav;
   onClose: () => void;
-  onBarcode: (product: ProductItem) => void;
+  onBarcode: (product: ProductItem, ctx?: Omit<ProductQrOpenContext, 'product'>) => void;
   onAdjustStock: (product: ProductItem) => void;
   onManageVariants?: (product: ProductItem) => void;
   onEdit: (product: ProductItem) => void;
@@ -57,6 +94,7 @@ interface ProductPreviewSlideoverProps {
 export function ProductPreviewSlideover({
   product,
   statusLabel,
+  dbConnected = false,
   navigation,
   onClose,
   onBarcode,
@@ -70,9 +108,84 @@ export function ProductPreviewSlideover({
   const [descLocale, setDescLocale] = useState<'vi' | 'en'>(locale === 'en' ? 'en' : 'vi');
   const [inspectedVariant, setInspectedVariant] = useState<ProductVariantItem | null>(null);
 
+  // Per-warehouse stock breakdown state
+  const [warehouseData, setWarehouseData] = useState<ProductWarehouseStockPayload | null>(null);
+  const [loadingWarehouses, setLoadingWarehouses] = useState(false);
+  const [selectedWarehouseId, setSelectedWarehouseId] = useState<string>('all');
+
+  const productId = product?.id ?? null;
+
+  // Reset per-product transient state whenever switching records via Prev/Next
+  useEffect(() => {
+    setInspectedVariant(null);
+    setViewMode('gallery');
+    setSelectedWarehouseId('all');
+    setWarehouseData(null);
+  }, [productId]);
+
+  // Fetch per-warehouse variant stock matrix for the active product
+  useEffect(() => {
+    if (!productId || !dbConnected) return;
+    let cancelled = false;
+    setLoadingWarehouses(true);
+    apiFetch(`/api/products/${encodeURIComponent(productId)}/warehouse-stock`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data && Array.isArray(data.warehouses)) {
+          setWarehouseData(data as ProductWarehouseStockPayload);
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setLoadingWarehouses(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [productId, dbConnected]);
+
   const variants = useMemo(() => product?.variants ?? [], [product?.variants]);
   const options = useMemo(() => product?.options ?? [], [product?.options]);
   const attributes = useMemo(() => product?.attributes ?? [], [product?.attributes]);
+
+  const warehouses = useMemo(
+    () => warehouseData?.warehouses ?? [],
+    [warehouseData?.warehouses]
+  );
+
+  const variantByWarehouseMap = useMemo(() => {
+    const map = new Map<string, Record<string, number>>();
+    for (const row of warehouseData?.variants ?? []) {
+      map.set(row.sku.toUpperCase(), row.byWarehouse);
+    }
+    return map;
+  }, [warehouseData?.variants]);
+
+  const selectedWarehouse = useMemo(
+    () => warehouses.find((w) => w.id === selectedWarehouseId) ?? null,
+    [warehouses, selectedWarehouseId]
+  );
+
+  const buildQrContext = (variantSku?: string | null): Omit<ProductQrOpenContext, 'product'> => {
+    if (!selectedWarehouse) {
+      return { variantSku: variantSku ?? null };
+    }
+    const stockBySku: Record<string, number> = {};
+    if (variants.length > 0) {
+      for (const v of variants) {
+        const dist = variantByWarehouseMap.get(v.sku.toUpperCase());
+        stockBySku[v.sku.toUpperCase()] = dist?.[selectedWarehouse.id] ?? 0;
+      }
+    } else if (product) {
+      stockBySku[product.sku.toUpperCase()] =
+        warehouseData?.productByWarehouse?.[selectedWarehouse.id] ?? 0;
+    }
+    return {
+      variantSku: variantSku ?? null,
+      warehouseLabel: `${selectedWarehouse.code} · ${selectedWarehouse.name}`,
+      warehouseStockBySku: stockBySku,
+    };
+  };
 
   const priceDisplay = useMemo(() => {
     if (!product) return '—';
@@ -115,6 +228,7 @@ export function ProductPreviewSlideover({
     setViewMode('gallery');
     setActiveTab('overview');
     setInspectedVariant(null);
+    setSelectedWarehouseId('all');
     onClose();
   };
 
@@ -124,6 +238,16 @@ export function ProductPreviewSlideover({
   const productSlug = product
     ? resolveLocalized(product.slug, locale, defaultContentLocale)
     : '';
+
+  const getVariantDisplayStock = (v: ProductVariantItem): number => {
+    const dist = variantByWarehouseMap.get(v.sku.toUpperCase());
+    if (!dist) return v.stock;
+    if (selectedWarehouseId === 'all') {
+      const sum = Object.values(dist).reduce((s, n) => s + n, 0);
+      return Math.max(v.stock, sum);
+    }
+    return dist[selectedWarehouseId] ?? 0;
+  };
 
   return (
     <>
@@ -145,10 +269,10 @@ export function ProductPreviewSlideover({
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => onBarcode(product)}
+                onClick={() => onBarcode(product, buildQrContext(null))}
               >
-                <Barcode className="h-3.5 w-3.5" />
-                <span>{t('actionBarcodeLabel')}</span>
+                <QrCode className="h-3.5 w-3.5" />
+                <span>{t('actionQrLabel')}</span>
               </Button>
               {onManageVariants && (
                 <Button
@@ -287,6 +411,56 @@ export function ProductPreviewSlideover({
               </div>
             </div>
 
+            {/* Warehouse Stock Breakdown Card */}
+            {(loadingWarehouses || warehouses.length > 0) && (
+              <div className="rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/30 p-3">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-200">
+                    <Warehouse className="h-3.5 w-3.5 text-indigo-500" />
+                    <span>{t('prodWarehouseStockHeading')}</span>
+                  </div>
+                  {loadingWarehouses && (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-400" />
+                  )}
+                </div>
+                {warehouses.length > 0 && (
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {warehouses.map((wh) => (
+                      <button
+                        key={wh.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedWarehouseId(wh.id);
+                          if (variants.length > 0) setActiveTab('variants');
+                        }}
+                        className="flex items-center justify-between gap-2 rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-solid)] px-3 py-2 text-left text-xs transition-colors hover:border-indigo-500/40"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate font-medium text-slate-900 dark:text-slate-100">
+                            {wh.name}
+                          </p>
+                          <p className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                            {wh.code}
+                            {wh.isDefault ? ` · ${t('prodWarehouseDefaultTag')}` : ''}
+                          </p>
+                        </div>
+                        <span
+                          className={cn(
+                            'shrink-0 font-mono text-xs font-medium tabular-nums',
+                            wh.totalStock === 0
+                              ? 'text-rose-500 dark:text-rose-400'
+                              : 'text-emerald-600 dark:text-emerald-400'
+                          )}
+                        >
+                          {wh.totalStock} {product.uom || ''}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="divide-y divide-[var(--tm-hairline)] rounded-lg border border-[var(--tm-hairline)] px-3.5 text-xs">
               <div className="flex items-center justify-between gap-3 py-2">
                 <span className="text-slate-500 dark:text-slate-400">{t('fieldSku')}</span>
@@ -358,6 +532,52 @@ export function ProductPreviewSlideover({
 
         {product && activeTab === 'variants' && (
           <div className="space-y-4">
+            {/* Warehouse Filter Bar for Variants */}
+            {(loadingWarehouses || warehouses.length > 0) && (
+              <div className="space-y-2 rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/35 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-200">
+                    <Warehouse className="h-3.5 w-3.5 text-indigo-500" />
+                    <span>{t('prodWarehouseFilterLabel')}</span>
+                  </span>
+                  {loadingWarehouses && (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-400" />
+                  )}
+                </div>
+                {warehouses.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={selectedWarehouseId === 'all' ? 'default' : 'outline'}
+                      className="h-7 rounded-md px-2.5 text-xs font-normal"
+                      onClick={() => setSelectedWarehouseId('all')}
+                    >
+                      <span>{t('prodWarehouseAllLabel')}</span>
+                      <span className="ml-1 font-mono text-[11px] opacity-80">
+                        ({warehouseData?.productTotalStock ?? product.stock})
+                      </span>
+                    </Button>
+                    {warehouses.map((wh) => (
+                      <Button
+                        key={wh.id}
+                        type="button"
+                        size="sm"
+                        variant={selectedWarehouseId === wh.id ? 'default' : 'outline'}
+                        className="h-7 rounded-md px-2.5 text-xs font-normal"
+                        onClick={() => setSelectedWarehouseId(wh.id)}
+                      >
+                        <span>{wh.name}</span>
+                        <span className="ml-1 font-mono text-[11px] opacity-80">
+                          ({wh.totalStock})
+                        </span>
+                      </Button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             {options.length > 0 && (
               <div className="rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/35 p-3">
                 <div className="mb-2 flex items-center justify-between gap-2">
@@ -413,54 +633,97 @@ export function ProductPreviewSlideover({
               </div>
             ) : (
               <div className="divide-y divide-[var(--tm-hairline)] rounded-lg border border-[var(--tm-hairline)]">
-                {variants.map((v) => (
-                  <button
-                    key={v.sku}
-                    type="button"
-                    onClick={() => setInspectedVariant(v)}
-                    className="flex w-full items-center gap-3 px-3 py-2.5 text-left text-xs transition-colors hover:bg-slate-50 dark:hover:bg-white/[0.03]"
-                  >
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-md border border-[var(--tm-hairline)] bg-slate-100 dark:bg-white/[0.05]">
-                      <SmartImage
-                        src={v.thumbnail || product.thumbnail}
-                        alt={v.label}
-                        preset="xs"
-                        fit="cover"
-                        containerClassName="h-full w-full"
-                        fallbackIcon={<ImageIcon className="h-3.5 w-3.5 text-slate-400" />}
-                      />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate font-medium text-slate-900 dark:text-slate-100">
-                        {v.label}
-                      </p>
-                      <div className="flex items-center gap-1">
-                        <p className="truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                          {v.sku}
-                          {v.attributes.length > 0
-                            ? ` · ${v.attributes.map((a) => `${a.k}: ${a.v}`).join(' / ')}`
-                            : ''}
-                        </p>
-                        <CopyButton value={v.sku} label={t('fieldSku')} />
-                      </div>
-                    </div>
-                    <div className="shrink-0 text-right font-mono tabular-nums">
-                      <p className="font-medium text-slate-900 dark:text-slate-100">
-                        {formatVnd(v.price, locale)}
-                      </p>
-                      <p
-                        className={cn(
-                          'text-[11px]',
-                          v.stock === 0
-                            ? 'text-rose-500 dark:text-rose-400'
-                            : 'text-slate-500 dark:text-slate-400'
-                        )}
+                {variants.map((v, vIdx) => {
+                  const displayStock = getVariantDisplayStock(v);
+                  const whDist = variantByWarehouseMap.get(v.sku.toUpperCase());
+
+                  return (
+                    <div
+                      key={`${v.sku}-${vIdx}`}
+                      className="flex items-center gap-2.5 px-3 py-2.5 text-xs transition-colors hover:bg-slate-50 dark:hover:bg-white/[0.03]"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setInspectedVariant(v)}
+                        className="flex min-w-0 flex-1 items-center gap-3 text-left"
                       >
-                        {t('colStock')}: {v.stock}
-                      </p>
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-md border border-[var(--tm-hairline)] bg-slate-100 dark:bg-white/[0.05]">
+                          <SmartImage
+                            src={v.thumbnail || product.thumbnail}
+                            alt={v.label}
+                            preset="xs"
+                            fit="cover"
+                            containerClassName="h-full w-full"
+                            fallbackIcon={<ImageIcon className="h-3.5 w-3.5 text-slate-400" />}
+                          />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-medium text-slate-900 dark:text-slate-100">
+                            {v.label}
+                          </p>
+                          <div className="flex items-center gap-1">
+                            <p className="truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                              {v.sku}
+                              {v.attributes.length > 0
+                                ? ` · ${v.attributes.map((a) => `${a.k}: ${a.v}`).join(' / ')}`
+                                : ''}
+                            </p>
+                            <CopyButton value={v.sku} label={t('fieldSku')} />
+                          </div>
+                          {selectedWarehouseId === 'all' && warehouses.length > 0 && whDist && (
+                            <div className="mt-1 flex flex-wrap gap-1">
+                              {warehouses.map((wh) => {
+                                const qty = whDist[wh.id] ?? 0;
+                                return (
+                                  <span
+                                    key={wh.id}
+                                    className={cn(
+                                      'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10px] tabular-nums',
+                                      qty > 0
+                                        ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                        : 'border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] text-slate-400'
+                                    )}
+                                  >
+                                    <span>{wh.code}:</span>
+                                    <strong>{qty}</strong>
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                        <div className="shrink-0 text-right font-mono tabular-nums">
+                          <p className="font-medium text-slate-900 dark:text-slate-100">
+                            {formatVnd(v.price, locale)}
+                          </p>
+                          <p
+                            className={cn(
+                              'text-[11px]',
+                              displayStock === 0
+                                ? 'text-rose-500 dark:text-rose-400'
+                                : 'text-slate-500 dark:text-slate-400'
+                            )}
+                          >
+                            {selectedWarehouse
+                              ? `${selectedWarehouse.code}: ${displayStock}`
+                              : `${t('colStock')}: ${displayStock}`}
+                          </p>
+                        </div>
+                      </button>
+
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        title={t('actionQrLabel')}
+                        className="h-7 w-7 shrink-0 rounded-md p-0"
+                        onClick={() => onBarcode(product, buildQrContext(v.sku))}
+                      >
+                        <QrCode className="h-3.5 w-3.5" />
+                      </Button>
                     </div>
-                  </button>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -591,7 +854,7 @@ export function ProductPreviewSlideover({
         )}
       </ResponsiveSlideover>
 
-      {/* Focused Modal for inspecting an individual Variant */}
+      {/* Focused Modal for inspecting an individual Variant + Per-Warehouse Stock + QR */}
       <ResponsiveModal
         open={Boolean(inspectedVariant)}
         onClose={() => setInspectedVariant(null)}
@@ -601,18 +864,35 @@ export function ProductPreviewSlideover({
         size="sm"
         footer={
           product &&
-          onManageVariants && (
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => {
-                setInspectedVariant(null);
-                onManageVariants(product);
-              }}
-            >
-              <Edit3 className="h-3.5 w-3.5" />
-              <span>{t('prodManageVariantsAction')}</span>
-            </Button>
+          inspectedVariant && (
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  const targetSku = inspectedVariant.sku;
+                  setInspectedVariant(null);
+                  onBarcode(product, buildQrContext(targetSku));
+                }}
+              >
+                <QrCode className="h-3.5 w-3.5" />
+                <span>{t('actionQrLabel')}</span>
+              </Button>
+              {onManageVariants && (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    setInspectedVariant(null);
+                    onManageVariants(product);
+                  }}
+                >
+                  <Edit3 className="h-3.5 w-3.5" />
+                  <span>{t('prodManageVariantsAction')}</span>
+                </Button>
+              )}
+            </div>
           )
         }
       >
@@ -651,6 +931,40 @@ export function ProductPreviewSlideover({
               </div>
             </div>
 
+            {/* Per-warehouse breakdown inside Variant Modal */}
+            {warehouses.length > 0 && (
+              <div className="rounded-md border border-[var(--tm-hairline)]">
+                <div className="flex items-center gap-1.5 border-b border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 px-3 py-1.5 font-medium text-slate-700 dark:text-slate-200">
+                  <Warehouse className="h-3.5 w-3.5 text-indigo-500" />
+                  <span>{t('prodWarehouseStockHeading')}</span>
+                </div>
+                <div className="divide-y divide-[var(--tm-hairline)] px-3">
+                  {warehouses.map((wh) => {
+                    const whQty =
+                      variantByWarehouseMap.get(inspectedVariant.sku.toUpperCase())?.[wh.id] ?? 0;
+                    return (
+                      <div key={wh.id} className="flex items-center justify-between gap-2 py-2">
+                        <span className="truncate text-slate-600 dark:text-slate-300">
+                          {wh.name}{' '}
+                          <span className="font-mono text-[10px] text-slate-400">({wh.code})</span>
+                        </span>
+                        <span
+                          className={cn(
+                            'font-mono font-medium tabular-nums',
+                            whQty > 0
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-slate-400'
+                          )}
+                        >
+                          {whQty} {product.uom || ''}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <div className="divide-y divide-[var(--tm-hairline)] rounded-md border border-[var(--tm-hairline)] px-3">
               <div className="flex items-center justify-between gap-2 py-2">
                 <span className="text-slate-500">{t('fieldSku')}</span>
@@ -670,8 +984,8 @@ export function ProductPreviewSlideover({
                   />
                 </div>
               )}
-              {inspectedVariant.attributes.map((attr) => (
-                <div key={`${attr.k}-${attr.v}`} className="flex justify-between gap-2 py-2">
+              {inspectedVariant.attributes.map((attr, aIdx) => (
+                <div key={`${attr.k}-${attr.v}-${aIdx}`} className="flex justify-between gap-2 py-2">
                   <span className="text-slate-500">{attr.k}</span>
                   <span className="font-medium text-slate-900 dark:text-slate-100">{attr.v}</span>
                 </div>

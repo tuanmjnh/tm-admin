@@ -75,6 +75,7 @@ export function ImportDataModal({
   const [text, setText] = useState('');
   const [format, setFormat] = useState<DataFormatKey>('csv');
   const [mode, setMode] = useState<DataImportMode>('skip');
+  const [selectedSheet, setSelectedSheet] = useState<string>('');
   const [preview, setPreview] = useState<DataImportPreview | null>(null);
   const [result, setResult] = useState<DataImportResult | null>(null);
   const [error, setError] = useState('');
@@ -87,6 +88,7 @@ export function ImportDataModal({
     setText('');
     setFormat('csv');
     setMode('skip');
+    setSelectedSheet('');
     setPreview(null);
     setResult(null);
     setError('');
@@ -96,6 +98,7 @@ export function ImportDataModal({
   }, [open, entity?.key]);
 
   const resetPreview = useCallback(() => {
+    setSelectedSheet('');
     setPreview(null);
     setResult(null);
     setError('');
@@ -124,12 +127,13 @@ export function ImportDataModal({
     }
   };
 
-  const handlePreview = async () => {
+  const handlePreview = async (sheetOverride?: string) => {
     if (!entity || loadingPreview) return;
     if (!text.trim()) {
       setError(t('dataImportNoData'));
       return;
     }
+    const targetSheet = sheetOverride !== undefined ? sheetOverride : selectedSheet;
     setLoadingPreview(true);
     setError('');
     setResult(null);
@@ -137,7 +141,12 @@ export function ImportDataModal({
       const res = await apiFetch('/api/data/import/preview', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ entity: entity.key, format, text }),
+        body: JSON.stringify({
+          entity: entity.key,
+          format,
+          text,
+          ...(targetSheet ? { sheetName: targetSheet } : {}),
+        }),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
@@ -145,7 +154,11 @@ export function ImportDataModal({
         setError(data?.error || t('dataRequestFailed'));
         return;
       }
-      setPreview(data as DataImportPreview);
+      const nextPreview = data as DataImportPreview;
+      setPreview(nextPreview);
+      if (nextPreview.activeSheet) {
+        setSelectedSheet(nextPreview.activeSheet);
+      }
     } catch {
       setPreview(null);
       setError(t('dataRequestFailed'));
@@ -166,7 +179,13 @@ export function ImportDataModal({
       const res = await apiFetch('/api/data/import/commit', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ entity: entity.key, format, text, mode }),
+        body: JSON.stringify({
+          entity: entity.key,
+          format,
+          text,
+          mode,
+          ...(selectedSheet ? { sheetName: selectedSheet } : {}),
+        }),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
@@ -342,6 +361,31 @@ export function ImportDataModal({
 
         {preview && (
           <div className="space-y-3 rounded-xl border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] p-3">
+            {format === 'xlsx' && preview.sheets && preview.sheets.length > 1 && !result && (
+              <div className="space-y-1.5 rounded-lg border border-indigo-500/20 bg-indigo-500/5 p-2.5">
+                <label className="text-xs font-medium text-indigo-700 dark:text-indigo-300">
+                  {t('dataImportSheetSelectLabel')} ({preview.sheets.length} sheets)
+                </label>
+                <AppSelect
+                  value={selectedSheet || preview.activeSheet || ''}
+                  onValueChange={(val) => {
+                    setSelectedSheet(val);
+                    void handlePreview(val);
+                  }}
+                  disabled={loadingPreview || committing}
+                >
+                  <option value="__all__">
+                    {t('dataImportSheetAllOption')} ({preview.sheets.reduce((s, x) => s + x.rowCount, 0)})
+                  </option>
+                  {preview.sheets.map((s) => (
+                    <option key={s.name} value={s.name}>
+                      {s.name} ({s.rowCount})
+                    </option>
+                  ))}
+                </AppSelect>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center gap-2">
               <StatusBadge
                 label={`${t('dataImportRows')}: ${preview.totalRows}`}
@@ -391,11 +435,11 @@ export function ImportDataModal({
                 <ul className="max-h-40 space-y-1 overflow-auto rounded-lg border border-amber-500/20 bg-amber-500/5 p-2">
                   {preview.errors.slice(0, 20).map((issue, index) => (
                     <li
-                      key={`${issue.row}-${index}`}
+                      key={`${issue.sheet ?? ''}-${issue.row}-${index}`}
                       className="flex gap-2 text-[11px] text-slate-700 dark:text-slate-300"
                     >
                       <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-700 dark:text-amber-300">
-                        #{issue.row}
+                        {issue.sheet ? `${issue.sheet} #${issue.row}` : `#${issue.row}`}
                       </span>
                       <span>{issue.message}</span>
                     </li>

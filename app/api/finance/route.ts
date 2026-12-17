@@ -13,6 +13,7 @@ import {
   parseListQuery,
   pickAllowedParam,
 } from '@/server/api/listQuery';
+import { generateNextSequentialCode } from '@/server/services/codeGenerator';
 import { createFinanceTxSchema } from '@/server/validation/schemas';
 
 export const runtime = 'nodejs';
@@ -155,10 +156,12 @@ export async function POST(req: NextRequest) {
 
   try {
     const FinanceTx = getFinanceTransactionModel(conn);
-    const prefix = parsed.data.type === 'income' ? 'PT' : 'PC';
-    const txCode = `${prefix}-${new Date().getFullYear().toString().slice(-2)}${String(
-      new Date().getMonth() + 1
-    ).padStart(2, '0')}-${String(Math.floor(1000 + Math.random() * 9000))}`;
+    const prefix = parsed.data.type === 'income' ? 'PT-' : 'PC-';
+    const txCode = await generateNextSequentialCode(conn, {
+      prefix,
+      collectionName: 'finance_transactions',
+      codeField: 'txCode',
+    });
 
     const created = await FinanceTx.create({
       txCode,

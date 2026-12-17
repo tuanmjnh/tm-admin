@@ -1,7 +1,7 @@
 import 'server-only';
 import type { Connection } from 'mongoose';
 import { invalidateCatalogCache } from '@/server/cache/catalogCache';
-import { FORMAT_META, parseImportText, serializeRows } from './format';
+import { FORMAT_META, parseImportBundle, serializeRows } from './format';
 import { getEntityAdapter } from './registry';
 import {
   ImportRowError,
@@ -13,6 +13,7 @@ import {
   type ImportMode,
   type ImportPreview,
   type NormalizedRow,
+  type SheetSummary,
 } from './types';
 
 export const MAX_IMPORT_ROWS = 5_000;
@@ -45,6 +46,10 @@ function mapRow(
 ): DataRow {
   const mapped: DataRow = {};
   for (const [key, value] of Object.entries(raw)) {
+    if (key === '_sheetName') {
+      mapped._sheetName = value;
+      continue;
+    }
     const canonical = columnMap.get(canonicalToken(key));
     if (canonical) mapped[canonical] = value;
   }
@@ -53,6 +58,7 @@ function mapRow(
 
 interface AnalyzedRow {
   rowNumber: number;
+  sheetName?: string;
   raw: DataRow;
   normalized?: NormalizedRow;
   error?: string;
@@ -63,27 +69,40 @@ interface Analysis {
   rows: AnalyzedRow[];
   errors: ImportIssue[];
   validCount: number;
+  sheets?: SheetSummary[];
+  activeSheet?: string;
 }
 
-async function analyze(entity: string, format: DataFormat, text: string): Promise<Analysis> {
+async function analyze(
+  entity: string,
+  format: DataFormat,
+  text: string,
+  options?: { sheetName?: string }
+): Promise<Analysis> {
   const adapter = getEntityAdapter(entity);
   if (!adapter) throw new ImportRowError(`Không hỗ trợ thực thể "${entity}"`);
 
-  let parsed;
+  const columnMap = buildColumnMap(adapter);
+  const knownColumnTokens = new Set<string>(columnMap.keys());
+
+  let bundle;
   try {
-    parsed = await parseImportText(format, text);
+    bundle = await parseImportBundle(format, text, {
+      sheetName: options?.sheetName,
+      knownColumnTokens,
+    });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Tệp không hợp lệ';
     throw new ImportRowError(`Không đọc được tệp ${format.toUpperCase()}: ${message}`);
   }
 
+  const parsed = bundle.rows;
   if (parsed.length > MAX_IMPORT_ROWS) {
     throw new ImportLimitError(
       `Tệp có ${parsed.length} dòng, vượt giới hạn ${MAX_IMPORT_ROWS} dòng cho nhập đồng bộ`
     );
   }
 
-  const columnMap = buildColumnMap(adapter);
   const rows: AnalyzedRow[] = [];
   const errors: ImportIssue[] = [];
   let validCount = 0;
@@ -92,16 +111,29 @@ async function analyze(entity: string, format: DataFormat, text: string): Promis
     const raw = mapRow(adapter, columnMap, entry.values);
     try {
       const normalized = adapter.normalize(raw);
-      rows.push({ rowNumber: entry.rowNumber, raw, normalized });
+      rows.push({ rowNumber: entry.rowNumber, sheetName: entry.sheetName, raw, normalized });
       validCount += 1;
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Dòng không hợp lệ';
-      rows.push({ rowNumber: entry.rowNumber, raw, error: message });
-      if (errors.length < MAX_ERRORS) errors.push({ row: entry.rowNumber, message });
+      rows.push({ rowNumber: entry.rowNumber, sheetName: entry.sheetName, raw, error: message });
+      if (errors.length < MAX_ERRORS) {
+        errors.push({
+          row: entry.rowNumber,
+          ...(entry.sheetName ? { sheet: entry.sheetName } : {}),
+          message,
+        });
+      }
     }
   }
 
-  return { adapter, rows, errors, validCount };
+  return {
+    adapter,
+    rows,
+    errors,
+    validCount,
+    sheets: bundle.sheets,
+    activeSheet: bundle.activeSheet,
+  };
 }
 
 function toPreview(analysis: Analysis, entity: string, format: DataFormat): ImportPreview {
@@ -116,15 +148,18 @@ function toPreview(analysis: Analysis, entity: string, format: DataFormat): Impo
       .filter((row) => row.normalized)
       .slice(0, 5)
       .map((row) => row.raw),
+    ...(analysis.sheets ? { sheets: analysis.sheets } : {}),
+    ...(analysis.activeSheet ? { activeSheet: analysis.activeSheet } : {}),
   };
 }
 
 export async function previewImport(
   entity: string,
   format: DataFormat,
-  text: string
+  text: string,
+  options?: { sheetName?: string }
 ): Promise<ImportPreview> {
-  const analysis = await analyze(entity, format, text);
+  const analysis = await analyze(entity, format, text, options);
   return toPreview(analysis, entity, format);
 }
 
@@ -141,9 +176,10 @@ export async function commitImport(
   entity: string,
   format: DataFormat,
   text: string,
-  mode: ImportMode
+  mode: ImportMode,
+  options?: { sheetName?: string }
 ): Promise<ImportCommitResult> {
-  const analysis = await analyze(entity, format, text);
+  const analysis = await analyze(entity, format, text, options);
   const preview = toPreview(analysis, entity, format);
   let created = 0;
   let updated = 0;

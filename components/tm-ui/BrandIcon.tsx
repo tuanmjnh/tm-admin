@@ -51,7 +51,7 @@ export function BrandIcon({
         decoding="async"
         fetchPriority={size === 'xl' || size === 'lg' ? 'high' : 'auto'}
         referrerPolicy="no-referrer"
-        className="h-full w-full object-cover select-none"
+        className="h-full w-full object-contain select-none"
       />
     </span>
   );

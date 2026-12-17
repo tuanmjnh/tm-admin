@@ -13,6 +13,7 @@ export type QuotationStatus =
 export interface QuotationLineDoc {
   productId: string;
   sku: string;
+  variantSku?: string;
   productName: string;
   uom: string;
   thumbnail: string;
@@ -33,6 +34,11 @@ export interface QuotationDoc {
   customerEmail: string;
   hubUserId: string;
   channel: 'admin' | 'portal';
+  orderType?: 'retail' | 'wholesale' | 'project_tender';
+  packageCode?: string;
+  investorName?: string;
+  receivingUnit?: string;
+  vatRate?: number;
   status: QuotationStatus;
   validUntil: Date | null;
   warehouseId: string;
@@ -61,6 +67,7 @@ const quotationLineSchema = new Schema<QuotationLineDoc>(
   {
     productId: { type: String, default: '' },
     sku: { type: String, default: '', trim: true },
+    variantSku: { type: String, default: '', trim: true, uppercase: true },
     productName: { type: String, required: true, trim: true },
     uom: { type: String, default: '', trim: true },
     thumbnail: { type: String, default: '', trim: true },
@@ -84,6 +91,15 @@ const quotationSchema = new Schema<QuotationDoc>(
     customerEmail: { type: String, default: '', trim: true, lowercase: true },
     hubUserId: { type: String, default: '', index: true },
     channel: { type: String, enum: ['admin', 'portal'], default: 'admin' },
+    orderType: {
+      type: String,
+      enum: ['retail', 'wholesale', 'project_tender'],
+      default: 'wholesale',
+    },
+    packageCode: { type: String, default: '', trim: true },
+    investorName: { type: String, default: '', trim: true },
+    receivingUnit: { type: String, default: '', trim: true },
+    vatRate: { type: Number, min: 0, max: 100, default: 0 },
     status: {
       type: String,
       enum: ['draft', 'sent', 'accepted', 'rejected', 'expired', 'converted'],
@@ -120,6 +136,9 @@ quotationSchema.index({ isDeleted: 1, createdAt: -1 });
 quotationSchema.index({ isDeleted: 1, status: 1, createdAt: -1 });
 quotationSchema.index({ status: 1, createdAt: -1 });
 quotationSchema.index({ customerEmail: 1, createdAt: -1 });
+quotationSchema.index({ warehouseId: 1, createdAt: -1 });
+quotationSchema.index({ validUntil: 1, status: 1 });
+quotationSchema.index({ packageCode: 1 }, { sparse: true });
 
 export function getQuotationModel(conn: Connection): Model<QuotationDoc> {
   return (
@@ -168,6 +187,7 @@ export function serializeQuotation(
     const base = {
       productId: String(it.productId ?? it.itemId ?? ''),
       sku: String(it.sku ?? ''),
+      variantSku: String(it.variantSku ?? ''),
       productName: extractLocalizedString(it.productName ?? it.itemName ?? it.title, 'vi', 'Sản phẩm'),
       uom: String(it.uom ?? ''),
       thumbnail: String(it.thumbnail ?? ''),
@@ -212,6 +232,17 @@ export function serializeQuotation(
     customerEmail: String(doc.customerEmail ?? ''),
     hubUserId: String(doc.hubUserId ?? ''),
     channel: doc.channel === 'portal' ? ('portal' as const) : ('admin' as const),
+    orderType:
+      doc.orderType === 'retail' || doc.orderType === 'project_tender'
+        ? doc.orderType
+        : ('wholesale' as const),
+    packageCode: String(doc.packageCode ?? ''),
+    investorName: String(doc.investorName ?? ''),
+    receivingUnit: String(doc.receivingUnit ?? ''),
+    vatRate:
+      typeof doc.vatRate === 'number' && Number.isFinite(doc.vatRate)
+        ? Math.min(100, Math.max(0, doc.vatRate))
+        : 0,
     status: normalizeStatus(doc.status),
     validUntil: resolvedValidUntil || null,
     validUntilLabel: formatDate(doc.validUntil),

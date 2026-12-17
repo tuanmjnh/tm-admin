@@ -8,6 +8,8 @@ import {
   type StockMovementDoc,
 } from '@/server/models/StockMovement';
 import { getWarehouseModel } from '@/server/models/Warehouse';
+import { getWarehouseStockModel } from '@/server/models/WarehouseStock';
+import { generateNextSequentialCode } from '@/server/services/codeGenerator';
 import { pushAdminNotification } from '@/server/services/notificationService';
 import {
   ServiceError,
@@ -24,6 +26,7 @@ export interface ResolvedWarehouse {
 export interface StockLineInput {
   productId?: string;
   sku?: string;
+  variantSku?: string;
   productName: string;
   quantity: number;
 }
@@ -31,9 +34,12 @@ export interface StockLineInput {
 export interface DeductedStockEntry {
   productId: string;
   sku: string;
+  variantSku: string;
   productName: string;
   quantity: number;
   balanceAfter: number;
+  warehouseId: string;
+  warehouseName: string;
 }
 
 export interface CreateStockMovementInput {
@@ -41,6 +47,7 @@ export interface CreateStockMovementInput {
   direction?: 'in' | 'out';
   productId: string;
   productSku?: string;
+  variantSku?: string;
   productName: string;
   warehouseId: string;
   warehouseName: string;
@@ -54,17 +61,23 @@ export interface CreateStockMovementInput {
   requestId: string;
 }
 
-function buildMovementCode(type: 'import' | 'export' | 'transfer' | 'adjust'): string {
+async function generateMovementCode(
+  conn: Connection,
+  type: 'import' | 'export' | 'transfer' | 'adjust'
+): Promise<string> {
   const prefix =
     type === 'import'
-      ? 'NK'
+      ? 'NK-'
       : type === 'export'
-        ? 'XK'
+        ? 'XK-'
         : type === 'transfer'
-          ? 'CK'
-          : 'KK';
-  const suffix = String(Date.now()).slice(-4);
-  return `${prefix}-2611-${suffix}`;
+          ? 'CK-'
+          : 'KK-';
+  return generateNextSequentialCode(conn, {
+    prefix,
+    collectionName: 'stock_movements',
+    codeField: 'movementCode',
+  });
 }
 
 export async function resolveWarehouse(
@@ -90,21 +103,420 @@ export async function resolveWarehouse(
   return { warehouseId, warehouseName: warehouseName || 'Kho chính' };
 }
 
+/**
+ * Resolves whether a stock mutation targets a specific variant (`variants[].sku`)
+ * or only the parent product.
+ */
+async function resolveTargetVariantSku(
+  conn: Connection,
+  productId: string,
+  requestedVariantSku?: string,
+  requestedSku?: string
+): Promise<{
+  productSku: string;
+  variantSku: string;
+  lowStockThreshold: number;
+  currentBalance: number;
+} | null> {
+  if (!Types.ObjectId.isValid(productId)) return null;
+  const Product = getProductModel(conn);
+  if (typeof Product.findById !== 'function') {
+    return {
+      productSku: (requestedSku ?? '').trim().toUpperCase(),
+      variantSku: (requestedVariantSku ?? '').trim().toUpperCase(),
+      lowStockThreshold: 10,
+      currentBalance: 0,
+    };
+  }
+  const prod = await Product.findById(productId)
+    .select('sku productType stock lowStockThreshold variants.sku')
+    .lean();
+  if (!prod) return null;
+
+  const parentSku = String(prod.sku ?? '').trim().toUpperCase();
+  const explicitVar = (requestedVariantSku ?? '').trim().toUpperCase();
+  const candidateSku = (requestedSku ?? '').trim().toUpperCase();
+  const variants = Array.isArray(prod.variants) ? prod.variants : [];
+
+  let matchedVariantSku = '';
+  if (explicitVar) {
+    const found = variants.find((v) => String(v.sku ?? '').trim().toUpperCase() === explicitVar);
+    if (found) matchedVariantSku = explicitVar;
+  } else if (prod.productType === 'variable' && candidateSku && candidateSku !== parentSku) {
+    const found = variants.find((v) => String(v.sku ?? '').trim().toUpperCase() === candidateSku);
+    if (found) matchedVariantSku = candidateSku;
+  }
+
+  return {
+    productSku: parentSku,
+    variantSku: matchedVariantSku,
+    lowStockThreshold: Math.max(0, Number(prod.lowStockThreshold ?? 10) || 10),
+    currentBalance: Math.max(0, Number(prod.stock ?? 0) || 0),
+  };
+}
+
+/**
+ * Atomically adjusts `Product.stock` and, when `variantSku` is resolved on a variable product,
+ * atomically adjusts `variants.$.stock` in the exact same write operation.
+ */
+async function applyProductStockDelta(
+  conn: Connection,
+  params: {
+    productId: string;
+    sku?: string;
+    variantSku?: string;
+    delta: number;
+    insufficientMessage?: string;
+  }
+): Promise<{
+  updated: boolean;
+  balanceAfter: number;
+  sku: string;
+  variantSku: string;
+  lowStockThreshold: number;
+}> {
+  if (!Types.ObjectId.isValid(params.productId)) {
+    return {
+      updated: false,
+      balanceAfter: Math.max(0, params.delta),
+      sku: params.sku ?? '',
+      variantSku: (params.variantSku ?? '').trim().toUpperCase(),
+      lowStockThreshold: 10,
+    };
+  }
+
+  const Product = getProductModel(conn);
+  const resolved = await resolveTargetVariantSku(
+    conn,
+    params.productId,
+    params.variantSku,
+    params.sku
+  );
+  if (!resolved) {
+    return {
+      updated: false,
+      balanceAfter: Math.max(0, params.delta),
+      sku: params.sku ?? '',
+      variantSku: (params.variantSku ?? '').trim().toUpperCase(),
+      lowStockThreshold: 10,
+    };
+  }
+
+  if (params.delta === 0) {
+    return {
+      updated: false,
+      balanceAfter: resolved.currentBalance,
+      sku: params.sku || resolved.productSku,
+      variantSku: resolved.variantSku,
+      lowStockThreshold: resolved.lowStockThreshold,
+    };
+  }
+
+  const absDelta = Math.abs(params.delta);
+  const filter: Record<string, unknown> = { _id: params.productId };
+  const incDoc: Record<string, number> = { stock: params.delta };
+
+  if (resolved.variantSku) {
+    filter.variants = {
+      $elemMatch: {
+        sku: resolved.variantSku,
+        ...(params.delta < 0 ? { stock: { $gte: absDelta } } : {}),
+      },
+    };
+    if (params.delta < 0) {
+      filter.stock = { $gte: absDelta };
+    }
+    incDoc['variants.$.stock'] = params.delta;
+  } else if (params.delta < 0) {
+    filter.stock = { $gte: absDelta };
+  }
+
+  const updatedProduct =
+    typeof Product.findOneAndUpdate === 'function'
+      ? await Product.findOneAndUpdate(filter, { $inc: incDoc }, { new: true })
+      : typeof Product.findByIdAndUpdate === 'function'
+        ? await Product.findByIdAndUpdate(params.productId, { $inc: incDoc }, { new: true })
+        : null;
+
+  if (!updatedProduct) {
+    if (params.delta < 0) {
+      throw new ServiceError(
+        409,
+        params.insufficientMessage || 'Insufficient product inventory',
+        { code: 'INSUFFICIENT_STOCK' }
+      );
+    }
+    return {
+      updated: false,
+      balanceAfter: resolved.currentBalance,
+      sku: params.sku || resolved.productSku,
+      variantSku: resolved.variantSku,
+      lowStockThreshold: resolved.lowStockThreshold,
+    };
+  }
+
+  const nextStock = Math.max(0, updatedProduct.stock ?? 0);
+  if (nextStock === 0 && updatedProduct.status === 'active') {
+    updatedProduct.status = 'out_of_stock';
+    await updatedProduct.save();
+  } else if (nextStock > 0 && updatedProduct.status === 'out_of_stock') {
+    updatedProduct.status = 'active';
+    await updatedProduct.save();
+  }
+
+  return {
+    updated: true,
+    balanceAfter: nextStock,
+    sku: params.sku || updatedProduct.sku || resolved.productSku,
+    variantSku: resolved.variantSku,
+    lowStockThreshold: resolved.lowStockThreshold,
+  };
+}
+
+/**
+ * Updates materialized `warehouse_stocks` balance for `(productId, variantSku, warehouseId)`.
+ * Safely initializes legacy rows without violating non-negative constraints.
+ */
+async function upsertWarehouseStockDelta(
+  conn: Connection,
+  params: {
+    productId: string;
+    variantSku: string;
+    sku: string;
+    warehouseId: string;
+    warehouseName: string;
+    delta: number;
+    fallbackBalanceAfter?: number;
+    lowStockThreshold?: number;
+  }
+): Promise<void> {
+  if (!params.productId || !params.warehouseId || params.delta === 0) return;
+  const hasMongooseConn =
+    conn &&
+    (Boolean((conn as unknown as { models?: unknown }).models) ||
+      typeof (conn as unknown as { model?: unknown }).model === 'function');
+  if (!hasMongooseConn) return;
+
+  const WarehouseStock = getWarehouseStockModel(conn);
+  const variantSku = params.variantSku.trim().toUpperCase();
+  const sku = (variantSku || params.sku || '').trim().toUpperCase();
+  const filter = {
+    productId: params.productId,
+    variantSku,
+    warehouseId: params.warehouseId,
+  };
+
+  const existing = await WarehouseStock.findOne(filter).lean();
+  if (existing) {
+    const nextOnHand = Math.max(0, (Number(existing.onHand) || 0) + params.delta);
+    await WarehouseStock.updateOne(
+      { _id: existing._id },
+      {
+        $set: {
+          onHand: nextOnHand,
+          sku,
+          warehouseName: params.warehouseName || existing.warehouseName,
+          ...(params.lowStockThreshold !== undefined
+            ? { lowStockThreshold: params.lowStockThreshold }
+            : {}),
+        },
+      }
+    );
+    return;
+  }
+
+  const seedOnHand =
+    params.delta < 0 && typeof params.fallbackBalanceAfter === 'number'
+      ? Math.max(0, params.fallbackBalanceAfter)
+      : Math.max(0, params.delta);
+
+  await WarehouseStock.findOneAndUpdate(
+    filter,
+    {
+      $setOnInsert: {
+        onHand: seedOnHand,
+        reserved: 0,
+      },
+      $set: {
+        sku,
+        warehouseName: params.warehouseName,
+        lowStockThreshold: params.lowStockThreshold ?? 10,
+      },
+    },
+    { upsert: true }
+  );
+}
+
+/**
+ * Validates source warehouse balance when materialized `warehouse_stocks` records exist
+ * for the target `(productId, variantSku)` so multi-warehouse transfers or exports cannot
+ * create phantom stock in empty warehouses.
+ */
+export async function assertWarehouseStockAvailable(
+  conn: Connection,
+  params: {
+    productId: string;
+    variantSku: string;
+    sku: string;
+    warehouseId: string;
+    warehouseName: string;
+    requiredQty: number;
+  }
+): Promise<void> {
+  if (!params.productId || !params.warehouseId || params.requiredQty <= 0) return;
+  const hasMongooseConn =
+    conn &&
+    (Boolean((conn as unknown as { models?: unknown }).models) ||
+      typeof (conn as unknown as { model?: unknown }).model === 'function');
+  if (!hasMongooseConn) return;
+
+  const WarehouseStock = getWarehouseStockModel(conn);
+  if (typeof WarehouseStock.findOne !== 'function' || typeof WarehouseStock.find !== 'function') {
+    return;
+  }
+
+  const vSku = params.variantSku.trim().toUpperCase();
+  const label = vSku || params.sku || params.productId;
+  const existing = await WarehouseStock.findOne({
+    productId: params.productId,
+    variantSku: vSku,
+    warehouseId: params.warehouseId,
+  })
+    .select('onHand')
+    .lean();
+
+  if (existing) {
+    const avail = Math.max(0, Number(existing.onHand) || 0);
+    if (avail < params.requiredQty) {
+      throw new ServiceError(
+        409,
+        `Tồn kho tại "${params.warehouseName}" không đủ cho ${label} (còn ${avail}, cần ${params.requiredQty})`,
+        { code: 'INSUFFICIENT_WAREHOUSE_STOCK' }
+      );
+    }
+    return;
+  }
+
+  // If no row exists for this warehouse yet, check whether stock is already materialized elsewhere.
+  const otherRows = await WarehouseStock.find({
+    productId: params.productId,
+    variantSku: vSku,
+  })
+    .select('onHand')
+    .lean();
+
+  if (otherRows.length === 0) return;
+
+  const Warehouse = getWarehouseModel(conn);
+  const whDoc =
+    Types.ObjectId.isValid(params.warehouseId) && typeof Warehouse.findById === 'function'
+      ? await Warehouse.findById(params.warehouseId).select('isDefault').lean()
+      : null;
+
+  if (!whDoc?.isDefault) {
+    throw new ServiceError(
+      409,
+      `Tồn kho tại "${params.warehouseName}" không đủ cho ${label} (còn 0, cần ${params.requiredQty})`,
+      { code: 'INSUFFICIENT_WAREHOUSE_STOCK' }
+    );
+  }
+
+  // For default warehouse, check unallocated remainder against catalog stock
+  const Product = getProductModel(conn);
+  const prod =
+    Types.ObjectId.isValid(params.productId) && typeof Product.findById === 'function'
+      ? await Product.findById(params.productId).select('stock variants.sku variants.stock').lean()
+      : null;
+  if (!prod) return;
+  const matchedVariant = vSku
+    ? (prod.variants ?? []).find((v) => String(v.sku ?? '').trim().toUpperCase() === vSku)
+    : undefined;
+  const catalogStock = Math.max(0, Number(matchedVariant ? matchedVariant.stock : prod.stock) || 0);
+  const allocatedOther = otherRows.reduce((s, r) => s + Math.max(0, Number(r.onHand) || 0), 0);
+  const avail = Math.max(0, catalogStock - allocatedOther);
+  if (avail < params.requiredQty) {
+    throw new ServiceError(
+      409,
+      `Tồn kho tại "${params.warehouseName}" không đủ cho ${label} (còn ${avail}, cần ${params.requiredQty})`,
+      { code: 'INSUFFICIENT_WAREHOUSE_STOCK' }
+    );
+  }
+}
+
+/**
+ * Syncs `Product.lastImportPrice` (and fills empty `costPrice` / variant `costPrice`)
+ * when purchase order receipts enter stock with a positive unit cost.
+ */
+export async function syncProductImportCost(
+  conn: Connection,
+  params: {
+    productId?: string;
+    variantSku?: string;
+    unitCost: number;
+  }
+): Promise<void> {
+  if (!params.productId || !Types.ObjectId.isValid(params.productId) || params.unitCost <= 0) {
+    return;
+  }
+  const hasMongooseConn =
+    conn &&
+    (Boolean((conn as unknown as { models?: unknown }).models) ||
+      typeof (conn as unknown as { model?: unknown }).model === 'function');
+  if (!hasMongooseConn) return;
+
+  const Product = getProductModel(conn);
+  if (typeof Product.findById !== 'function' || typeof Product.updateOne !== 'function') return;
+
+  const prod = await Product.findById(params.productId)
+    .select('costPrice variants.sku variants.costPrice')
+    .lean();
+  if (!prod) return;
+
+  const roundedCost = Math.max(0, Math.round(params.unitCost));
+  const rootSet: Record<string, unknown> = { lastImportPrice: roundedCost };
+  if (!prod.costPrice || prod.costPrice <= 0) {
+    rootSet.costPrice = roundedCost;
+  }
+
+  const vSku = (params.variantSku ?? '').trim().toUpperCase();
+  if (vSku && Array.isArray(prod.variants)) {
+    const matchedVar = prod.variants.find(
+      (v) => String(v.sku ?? '').trim().toUpperCase() === vSku
+    );
+    if (matchedVar && (!matchedVar.costPrice || matchedVar.costPrice <= 0)) {
+      await Product.updateOne(
+        { _id: params.productId, 'variants.sku': vSku },
+        { $set: { ...rootSet, 'variants.$.costPrice': roundedCost } }
+      );
+      return;
+    }
+  }
+
+  await Product.updateOne({ _id: params.productId }, { $set: rootSet });
+}
+
 export async function rollbackDeductedStock(
   conn: Connection,
   deducted: DeductedStockEntry[]
 ): Promise<void> {
   if (deducted.length === 0) return;
-  const Product = getProductModel(conn);
   for (const prev of deducted) {
-    const restored = await Product.findByIdAndUpdate(
-      prev.productId,
-      { $inc: { stock: prev.quantity } },
-      { new: true }
-    ).catch(() => null);
-    if (restored && restored.stock > 0 && restored.status === 'out_of_stock') {
-      restored.status = 'active';
-      await restored.save().catch(() => {});
+    await applyProductStockDelta(conn, {
+      productId: prev.productId,
+      sku: prev.sku,
+      variantSku: prev.variantSku,
+      delta: prev.quantity,
+    }).catch(() => {});
+
+    if (prev.warehouseId) {
+      await upsertWarehouseStockDelta(conn, {
+        productId: prev.productId,
+        variantSku: prev.variantSku,
+        sku: prev.sku,
+        warehouseId: prev.warehouseId,
+        warehouseName: prev.warehouseName,
+        delta: prev.quantity,
+      }).catch(() => {});
     }
   }
   deducted.length = 0;
@@ -113,22 +525,29 @@ export async function rollbackDeductedStock(
 export async function deductStockBatch(
   conn: Connection,
   lines: StockLineInput[],
-  formatInsufficientError?: (line: StockLineInput) => string
+  formatInsufficientError?: (line: StockLineInput) => string,
+  warehouseOptions?: { warehouseId?: string; warehouseName?: string }
 ): Promise<DeductedStockEntry[]> {
-  const Product = getProductModel(conn);
   const deducted: DeductedStockEntry[] = [];
+  const { warehouseId, warehouseName } = await resolveWarehouse(conn, warehouseOptions);
 
   try {
     for (const line of lines) {
       if (!line.productId || !Types.ObjectId.isValid(line.productId) || line.quantity <= 0) {
         continue;
       }
-      const updatedProduct = await Product.findOneAndUpdate(
-        { _id: line.productId, stock: { $gte: line.quantity } },
-        { $inc: { stock: -line.quantity } },
-        { new: true }
-      );
-      if (!updatedProduct) {
+
+      const applied = await applyProductStockDelta(conn, {
+        productId: line.productId,
+        sku: line.sku,
+        variantSku: line.variantSku,
+        delta: -line.quantity,
+        insufficientMessage: formatInsufficientError
+          ? formatInsufficientError(line)
+          : undefined,
+      });
+
+      if (!applied.updated) {
         throw new ServiceError(
           409,
           formatInsufficientError
@@ -137,17 +556,28 @@ export async function deductStockBatch(
           { code: 'INSUFFICIENT_STOCK' }
         );
       }
+
+      await upsertWarehouseStockDelta(conn, {
+        productId: line.productId,
+        variantSku: applied.variantSku,
+        sku: applied.sku,
+        warehouseId,
+        warehouseName,
+        delta: -line.quantity,
+        fallbackBalanceAfter: applied.balanceAfter,
+        lowStockThreshold: applied.lowStockThreshold,
+      }).catch(() => {});
+
       deducted.push({
         productId: line.productId,
-        sku: line.sku || updatedProduct.sku || '',
+        sku: applied.sku,
+        variantSku: applied.variantSku,
         productName: line.productName,
         quantity: line.quantity,
-        balanceAfter: Math.max(0, updatedProduct.stock),
+        balanceAfter: applied.balanceAfter,
+        warehouseId,
+        warehouseName,
       });
-      if (updatedProduct.stock === 0 && updatedProduct.status === 'active') {
-        updatedProduct.status = 'out_of_stock';
-        await updatedProduct.save();
-      }
     }
     return deducted;
   } catch (err) {
@@ -167,19 +597,22 @@ export async function writeOrderExportMovements(
   }
 ): Promise<void> {
   if (params.deducted.length === 0) return;
-  const { warehouseId, warehouseName } = await resolveWarehouse(conn, {
+  const fallbackWarehouse = await resolveWarehouse(conn, {
     warehouseId: params.warehouseId,
   });
   const StockMovement = getStockMovementModel(conn);
+  const orderBody = params.orderCode.replace(/^[A-Z0-9]+-/, '');
+
   await StockMovement.insertMany(
     params.deducted.map((entry, idx) => ({
-      movementCode: `XK-${params.orderCode.replace(/^DH-/, '')}-${idx + 1}`,
+      movementCode: `XK-${orderBody}-${idx + 1}`,
       type: 'export' as const,
       productId: entry.productId,
-      productSku: entry.sku,
+      productSku: entry.variantSku || entry.sku,
+      variantSku: entry.variantSku,
       productName: entry.productName,
-      warehouseId,
-      warehouseName,
+      warehouseId: entry.warehouseId || fallbackWarehouse.warehouseId,
+      warehouseName: entry.warehouseName || fallbackWarehouse.warehouseName,
       quantityDelta: -entry.quantity,
       balanceAfter: entry.balanceAfter,
       referenceCode: params.orderCode,
@@ -196,6 +629,7 @@ export async function incrementStockAndLogMovement(
   params: {
     productId?: string;
     sku?: string;
+    variantSku?: string;
     productName: string;
     quantity: number;
     movementCode: string;
@@ -210,30 +644,37 @@ export async function incrementStockAndLogMovement(
   if (!params.productId || !Types.ObjectId.isValid(params.productId) || params.quantity <= 0) {
     return false;
   }
-  const Product = getProductModel(conn);
+
+  const applied = await applyProductStockDelta(conn, {
+    productId: params.productId,
+    sku: params.sku,
+    variantSku: params.variantSku,
+    delta: params.quantity,
+  });
+  if (!applied.updated) return false;
+
+  await upsertWarehouseStockDelta(conn, {
+    productId: params.productId,
+    variantSku: applied.variantSku,
+    sku: applied.sku,
+    warehouseId: params.warehouseId,
+    warehouseName: params.warehouseName,
+    delta: params.quantity,
+    lowStockThreshold: applied.lowStockThreshold,
+  }).catch(() => {});
+
   const StockMovement = getStockMovementModel(conn);
-  const updatedProduct = await Product.findByIdAndUpdate(
-    params.productId,
-    { $inc: { stock: params.quantity } },
-    { new: true }
-  );
-  if (!updatedProduct) return false;
-
-  if (updatedProduct.stock > 0 && updatedProduct.status === 'out_of_stock') {
-    updatedProduct.status = 'active';
-    await updatedProduct.save();
-  }
-
   const createMovement = StockMovement.create({
     movementCode: params.movementCode,
     type: 'import',
     productId: params.productId,
-    productSku: params.sku || updatedProduct.sku || '',
+    productSku: applied.variantSku || params.sku || applied.sku,
+    variantSku: applied.variantSku,
     productName: params.productName,
     warehouseId: params.warehouseId,
     warehouseName: params.warehouseName,
     quantityDelta: params.quantity,
-    balanceAfter: Math.max(0, updatedProduct.stock),
+    balanceAfter: applied.balanceAfter,
     referenceCode: params.referenceCode,
     note: params.note,
     actor: params.actor,
@@ -245,16 +686,15 @@ export async function incrementStockAndLogMovement(
     await createMovement;
   }
 
-  const nextBalance = Math.max(0, updatedProduct.stock ?? 0);
   emitRealtimeEvent({
     type: 'stock.updated',
     payload: {
       productId: params.productId,
-      sku: params.sku || updatedProduct.sku || '',
+      sku: applied.variantSku || applied.sku,
       productName: params.productName,
       quantityDelta: params.quantity,
-      balanceAfter: nextBalance,
-      outOfStock: nextBalance === 0,
+      balanceAfter: applied.balanceAfter,
+      outOfStock: applied.balanceAfter === 0,
       movementType: 'import',
       referenceCode: params.referenceCode,
     },
@@ -273,7 +713,6 @@ export async function createStockMovement(
     });
   }
 
-  const Product = getProductModel(conn);
   const StockMovement = getStockMovementModel(conn);
 
   const quantityDelta =
@@ -290,54 +729,60 @@ export async function createStockMovement(
   const stockChange = data.type === 'transfer' ? 0 : quantityDelta;
   const actorLabel = data.actor || resolveActorLabel(data.user);
   let appliedProductId: string | null = null;
+  let resolvedVariantSku = (data.variantSku ?? '').trim().toUpperCase();
+  let resolvedSku = (data.productSku ?? '').trim().toUpperCase();
+  let lowStockThreshold = 10;
 
   try {
     let balanceAfter = Math.max(0, quantityDelta);
+    const needsSourceCheck =
+      data.type === 'transfer' ||
+      data.type === 'export' ||
+      (data.type === 'adjust' && data.direction === 'out');
+
     if (Types.ObjectId.isValid(data.productId)) {
-      if (stockChange === 0) {
-        const existingProduct = await Product.findById(data.productId).lean();
-        if (existingProduct) {
-          balanceAfter = Math.max(0, existingProduct.stock ?? 0);
-        }
-      } else {
-        const filter: Record<string, unknown> = { _id: data.productId };
-        if (stockChange < 0) {
-          filter.stock = { $gte: Math.abs(stockChange) };
-        }
-        const updatedProduct = await Product.findOneAndUpdate(
-          filter,
-          { $inc: { stock: stockChange } },
-          { new: true }
+      if (needsSourceCheck) {
+        const targetVar = await resolveTargetVariantSku(
+          conn,
+          data.productId,
+          data.variantSku,
+          data.productSku
         );
-        if (!updatedProduct) {
-          const exists = await Product.exists({ _id: data.productId });
-          if (exists) {
-            throw new ServiceError(409, 'Insufficient stock available for this deduction', {
-              code: 'INSUFFICIENT_STOCK',
-            });
-          }
-        } else {
-          appliedProductId = data.productId;
-          balanceAfter = Math.max(0, updatedProduct.stock ?? 0);
-          if (balanceAfter === 0 && updatedProduct.status === 'active') {
-            updatedProduct.status = 'out_of_stock';
-            await updatedProduct.save();
-          } else if (balanceAfter > 0 && updatedProduct.status === 'out_of_stock') {
-            updatedProduct.status = 'active';
-            await updatedProduct.save();
-          }
-        }
+        await assertWarehouseStockAvailable(conn, {
+          productId: data.productId,
+          variantSku: targetVar?.variantSku ?? resolvedVariantSku,
+          sku: targetVar?.productSku || resolvedSku,
+          warehouseId: data.warehouseId,
+          warehouseName: data.warehouseName,
+          requiredQty: data.quantity,
+        });
+      }
+
+      const applied = await applyProductStockDelta(conn, {
+        productId: data.productId,
+        sku: data.productSku,
+        variantSku: data.variantSku,
+        delta: stockChange,
+        insufficientMessage: 'Insufficient stock available for this deduction',
+      });
+      balanceAfter = applied.balanceAfter;
+      resolvedVariantSku = applied.variantSku;
+      resolvedSku = applied.sku || resolvedSku;
+      lowStockThreshold = applied.lowStockThreshold;
+      if (applied.updated) {
+        appliedProductId = data.productId;
       }
     }
 
     if (data.type === 'transfer') {
-      const baseCode = buildMovementCode('transfer');
+      const baseCode = await generateMovementCode(conn, 'transfer');
       const [outEntry, inEntry] = await StockMovement.insertMany([
         {
           movementCode: `${baseCode}-OUT`,
           type: 'transfer',
           productId: data.productId,
-          productSku: data.productSku,
+          productSku: resolvedVariantSku || resolvedSku,
+          variantSku: resolvedVariantSku,
           productName: data.productName,
           warehouseId: data.warehouseId,
           warehouseName: data.warehouseName,
@@ -353,7 +798,8 @@ export async function createStockMovement(
           movementCode: `${baseCode}-IN`,
           type: 'transfer',
           productId: data.productId,
-          productSku: data.productSku,
+          productSku: resolvedVariantSku || resolvedSku,
+          variantSku: resolvedVariantSku,
           productName: data.productName,
           warehouseId: data.toWarehouseId,
           warehouseName: data.toWarehouseName || data.toWarehouseId,
@@ -367,11 +813,33 @@ export async function createStockMovement(
         },
       ]);
 
+      await Promise.all([
+        upsertWarehouseStockDelta(conn, {
+          productId: data.productId,
+          variantSku: resolvedVariantSku,
+          sku: resolvedSku,
+          warehouseId: data.warehouseId,
+          warehouseName: data.warehouseName,
+          delta: -data.quantity,
+          fallbackBalanceAfter: Math.max(0, balanceAfter - data.quantity),
+          lowStockThreshold,
+        }),
+        upsertWarehouseStockDelta(conn, {
+          productId: data.productId,
+          variantSku: resolvedVariantSku,
+          sku: resolvedSku,
+          warehouseId: data.toWarehouseId!,
+          warehouseName: data.toWarehouseName || data.toWarehouseId!,
+          delta: data.quantity,
+          lowStockThreshold,
+        }),
+      ]).catch(() => {});
+
       await recordAuditLog(conn, {
         user: toAuditActor(data.user),
         module: 'products',
         action: 'Điều chuyển kho',
-        summary: `${data.productSku || data.productName} (${data.warehouseName} → ${data.toWarehouseName || data.toWarehouseId}, SL ${data.quantity})`,
+        summary: `${resolvedVariantSku || resolvedSku || data.productName} (${data.warehouseName} → ${data.toWarehouseName || data.toWarehouseId}, SL ${data.quantity})`,
         targetCode: baseCode,
         severity: 'info',
         requestId: data.requestId,
@@ -393,11 +861,13 @@ export async function createStockMovement(
       };
     }
 
+    const movementCode = await generateMovementCode(conn, data.type);
     const created = await StockMovement.create({
-      movementCode: buildMovementCode(data.type),
+      movementCode,
       type: data.type,
       productId: data.productId,
-      productSku: data.productSku,
+      productSku: resolvedVariantSku || resolvedSku,
+      variantSku: resolvedVariantSku,
       productName: data.productName,
       warehouseId: data.warehouseId,
       warehouseName: data.warehouseName,
@@ -410,11 +880,22 @@ export async function createStockMovement(
       actor: actorLabel,
     });
 
+    await upsertWarehouseStockDelta(conn, {
+      productId: data.productId,
+      variantSku: resolvedVariantSku,
+      sku: resolvedSku,
+      warehouseId: data.warehouseId,
+      warehouseName: data.warehouseName,
+      delta: stockChange,
+      fallbackBalanceAfter: balanceAfter,
+      lowStockThreshold,
+    }).catch(() => {});
+
     await recordAuditLog(conn, {
       user: toAuditActor(data.user),
       module: 'products',
       action: 'Phiếu kho',
-      summary: `${created.movementCode} · ${data.type} ${data.productSku || data.productName} (${quantityDelta >= 0 ? `+${quantityDelta}` : quantityDelta})`,
+      summary: `${created.movementCode} · ${data.type} ${resolvedVariantSku || resolvedSku || data.productName} (${quantityDelta >= 0 ? `+${quantityDelta}` : quantityDelta})`,
       targetCode: created.movementCode,
       severity: 'info',
       requestId: data.requestId,
@@ -426,7 +907,7 @@ export async function createStockMovement(
         type: 'stock.updated',
         payload: {
           productId: appliedProductId,
-          sku: data.productSku ?? '',
+          sku: resolvedVariantSku || resolvedSku,
           productName: data.productName,
           quantityDelta,
           balanceAfter,
@@ -440,7 +921,7 @@ export async function createStockMovement(
           type: 'stock.out_of_stock',
           payload: {
             productId: appliedProductId,
-            sku: data.productSku ?? '',
+            sku: resolvedVariantSku || resolvedSku,
             productName: data.productName,
             balanceAfter: 0,
             referenceCode: data.referenceCode || created.movementCode,
@@ -448,7 +929,7 @@ export async function createStockMovement(
         });
         await pushAdminNotification(conn, {
           title: `Hết hàng tồn kho: ${data.productName}`,
-          message: `SKU ${data.productSku || appliedProductId} đã về 0 sau phiếu ${created.movementCode}.`,
+          message: `SKU ${resolvedVariantSku || resolvedSku || appliedProductId} đã về 0 sau phiếu ${created.movementCode}.`,
           category: 'inventory',
           severity: 'warning',
           actor: actorLabel,
@@ -464,9 +945,12 @@ export async function createStockMovement(
     };
   } catch (err) {
     if (appliedProductId && stockChange !== 0) {
-      await Product.findByIdAndUpdate(appliedProductId, { $inc: { stock: -stockChange } }).catch(
-        () => {}
-      );
+      await applyProductStockDelta(conn, {
+        productId: appliedProductId,
+        sku: resolvedSku,
+        variantSku: resolvedVariantSku,
+        delta: -stockChange,
+      }).catch(() => {});
     }
     throw err;
   }
@@ -475,6 +959,7 @@ export async function createStockMovement(
 export interface CreateStockMovementBatchLineInput {
   productId: string;
   productSku?: string;
+  variantSku?: string;
   productName: string;
   quantity: number;
   note?: string;
@@ -505,13 +990,23 @@ export async function createStockMovementBatch(
     });
   }
 
-  const Product = getProductModel(conn);
   const StockMovement = getStockMovementModel(conn);
   const actorLabel = data.actor?.trim() || resolveActorLabel(data.user);
-  const voucherCode = buildMovementCode(data.type);
+  const voucherCode = await generateMovementCode(conn, data.type);
   const refCode = data.referenceCode?.trim() || voucherCode;
 
-  const appliedChanges: Array<{ productId: string; delta: number }> = [];
+  const appliedChanges: Array<{
+    productId: string;
+    sku: string;
+    variantSku: string;
+    delta: number;
+    warehouseId: string;
+    warehouseName: string;
+    toWarehouseId?: string;
+    toWarehouseName?: string;
+    balanceAfter: number;
+    lowStockThreshold: number;
+  }> = [];
   const productUpdates: Array<{ productId: string; stock: number }> = [];
   const docsToInsert: Array<Record<string, unknown>> = [];
   const realtimePayloadQueue: Array<{
@@ -523,7 +1018,47 @@ export async function createStockMovementBatch(
     depleted: boolean;
   }> = [];
 
+  const needsBatchSourceCheck =
+    data.type === 'transfer' ||
+    data.type === 'export' ||
+    (data.type === 'adjust' && data.direction === 'out');
+
   try {
+    if (needsBatchSourceCheck) {
+      const cumulativeReq = new Map<
+        string,
+        { productId: string; variantSku: string; sku: string; qty: number }
+      >();
+      for (const line of data.items) {
+        if (!Types.ObjectId.isValid(line.productId)) continue;
+        const targetVar = await resolveTargetVariantSku(
+          conn,
+          line.productId,
+          line.variantSku,
+          line.productSku
+        );
+        const vSku = targetVar?.variantSku ?? (line.variantSku ?? '').trim().toUpperCase();
+        const sku = targetVar?.productSku || (line.productSku ?? '').trim().toUpperCase();
+        const key = `${line.productId}:${vSku}`;
+        const prev = cumulativeReq.get(key);
+        if (prev) {
+          prev.qty += line.quantity;
+        } else {
+          cumulativeReq.set(key, { productId: line.productId, variantSku: vSku, sku, qty: line.quantity });
+        }
+      }
+      for (const reqEntry of cumulativeReq.values()) {
+        await assertWarehouseStockAvailable(conn, {
+          productId: reqEntry.productId,
+          variantSku: reqEntry.variantSku,
+          sku: reqEntry.sku,
+          warehouseId: data.warehouseId,
+          warehouseName: data.warehouseName,
+          requiredQty: reqEntry.qty,
+        });
+      }
+    }
+
     for (let i = 0; i < data.items.length; i++) {
       const line = data.items[i];
       const quantityDelta =
@@ -539,46 +1074,42 @@ export async function createStockMovementBatch(
 
       const stockChange = data.type === 'transfer' ? 0 : quantityDelta;
       let balanceAfter = Math.max(0, quantityDelta);
+      let resolvedSku = (line.productSku ?? '').trim().toUpperCase();
+      let resolvedVariantSku = (line.variantSku ?? '').trim().toUpperCase();
+      let lowStockThreshold = 10;
 
       if (Types.ObjectId.isValid(line.productId)) {
-        if (stockChange === 0) {
-          const existingProduct = await Product.findById(line.productId).lean();
-          if (existingProduct) {
-            balanceAfter = Math.max(0, existingProduct.stock ?? 0);
-          }
-        } else {
-          const filter: Record<string, unknown> = { _id: line.productId };
-          if (stockChange < 0) {
-            filter.stock = { $gte: Math.abs(stockChange) };
-          }
-          const updatedProduct = await Product.findOneAndUpdate(
-            filter,
-            { $inc: { stock: stockChange } },
-            { new: true }
-          );
-          if (!updatedProduct) {
-            const exists = await Product.exists({ _id: line.productId });
-            if (exists) {
-              throw new ServiceError(
-                409,
-                `Không đủ tồn kho cho ${line.productSku || line.productName}`,
-                { code: 'INSUFFICIENT_STOCK' }
-              );
-            }
-          } else {
-            appliedChanges.push({ productId: line.productId, delta: stockChange });
-            balanceAfter = Math.max(0, updatedProduct.stock ?? 0);
+        const applied = await applyProductStockDelta(conn, {
+          productId: line.productId,
+          sku: line.productSku,
+          variantSku: line.variantSku,
+          delta: stockChange,
+          insufficientMessage: `Không đủ tồn kho cho ${line.variantSku || line.productSku || line.productName}`,
+        });
+
+        balanceAfter = applied.balanceAfter;
+        resolvedSku = applied.sku || resolvedSku;
+        resolvedVariantSku = applied.variantSku;
+        lowStockThreshold = applied.lowStockThreshold;
+
+        if (applied.updated || stockChange === 0) {
+          appliedChanges.push({
+            productId: line.productId,
+            sku: resolvedSku,
+            variantSku: resolvedVariantSku,
+            delta: stockChange,
+            warehouseId: data.warehouseId,
+            warehouseName: data.warehouseName,
+            toWarehouseId: data.toWarehouseId,
+            toWarehouseName: data.toWarehouseName,
+            balanceAfter,
+            lowStockThreshold,
+          });
+          if (applied.updated) {
             productUpdates.push({ productId: line.productId, stock: balanceAfter });
-            if (balanceAfter === 0 && updatedProduct.status === 'active') {
-              updatedProduct.status = 'out_of_stock';
-              await updatedProduct.save();
-            } else if (balanceAfter > 0 && updatedProduct.status === 'out_of_stock') {
-              updatedProduct.status = 'active';
-              await updatedProduct.save();
-            }
             realtimePayloadQueue.push({
               productId: line.productId,
-              sku: line.productSku || updatedProduct.sku || '',
+              sku: resolvedVariantSku || resolvedSku,
               productName: line.productName,
               quantityDelta,
               balanceAfter,
@@ -597,7 +1128,8 @@ export async function createStockMovementBatch(
             movementCode: `${voucherCode}${lineSuffix}-OUT`,
             type: 'transfer',
             productId: line.productId,
-            productSku: line.productSku ?? '',
+            productSku: resolvedVariantSku || resolvedSku,
+            variantSku: resolvedVariantSku,
             productName: line.productName,
             warehouseId: data.warehouseId,
             warehouseName: data.warehouseName,
@@ -615,7 +1147,8 @@ export async function createStockMovementBatch(
             movementCode: `${voucherCode}${lineSuffix}-IN`,
             type: 'transfer',
             productId: line.productId,
-            productSku: line.productSku ?? '',
+            productSku: resolvedVariantSku || resolvedSku,
+            variantSku: resolvedVariantSku,
             productName: line.productName,
             warehouseId: data.toWarehouseId ?? '',
             warehouseName: data.toWarehouseName || data.toWarehouseId || '',
@@ -633,7 +1166,8 @@ export async function createStockMovementBatch(
           movementCode: `${voucherCode}${lineSuffix}`,
           type: data.type,
           productId: line.productId,
-          productSku: line.productSku ?? '',
+          productSku: resolvedVariantSku || resolvedSku,
+          variantSku: resolvedVariantSku,
           productName: line.productName,
           warehouseId: data.warehouseId,
           warehouseName: data.warehouseName,
@@ -649,6 +1183,51 @@ export async function createStockMovementBatch(
     }
 
     const inserted = await StockMovement.insertMany(docsToInsert);
+
+    for (const ch of appliedChanges) {
+      if (data.type === 'transfer' && ch.toWarehouseId) {
+        const lineQty =
+          data.items.find(
+            (it) =>
+              it.productId === ch.productId &&
+              ((it.variantSku ?? '').trim().toUpperCase() === ch.variantSku || !ch.variantSku)
+          )?.quantity ?? 0;
+        if (lineQty > 0) {
+          await Promise.all([
+            upsertWarehouseStockDelta(conn, {
+              productId: ch.productId,
+              variantSku: ch.variantSku,
+              sku: ch.sku,
+              warehouseId: ch.warehouseId,
+              warehouseName: ch.warehouseName,
+              delta: -lineQty,
+              fallbackBalanceAfter: Math.max(0, ch.balanceAfter - lineQty),
+              lowStockThreshold: ch.lowStockThreshold,
+            }),
+            upsertWarehouseStockDelta(conn, {
+              productId: ch.productId,
+              variantSku: ch.variantSku,
+              sku: ch.sku,
+              warehouseId: ch.toWarehouseId,
+              warehouseName: ch.toWarehouseName || ch.toWarehouseId,
+              delta: lineQty,
+              lowStockThreshold: ch.lowStockThreshold,
+            }),
+          ]).catch(() => {});
+        }
+      } else if (ch.delta !== 0) {
+        await upsertWarehouseStockDelta(conn, {
+          productId: ch.productId,
+          variantSku: ch.variantSku,
+          sku: ch.sku,
+          warehouseId: ch.warehouseId,
+          warehouseName: ch.warehouseName,
+          delta: ch.delta,
+          fallbackBalanceAfter: ch.balanceAfter,
+          lowStockThreshold: ch.lowStockThreshold,
+        }).catch(() => {});
+      }
+    }
 
     const totalUnits = data.items.reduce((sum, l) => sum + l.quantity, 0);
     await recordAuditLog(conn, {
@@ -707,14 +1286,13 @@ export async function createStockMovementBatch(
     };
   } catch (err) {
     for (const applied of appliedChanges) {
-      const restored = await Product.findByIdAndUpdate(
-        applied.productId,
-        { $inc: { stock: -applied.delta } },
-        { new: true }
-      ).catch(() => null);
-      if (restored && restored.stock > 0 && restored.status === 'out_of_stock') {
-        restored.status = 'active';
-        await restored.save().catch(() => {});
+      if (applied.delta !== 0) {
+        await applyProductStockDelta(conn, {
+          productId: applied.productId,
+          sku: applied.sku,
+          variantSku: applied.variantSku,
+          delta: -applied.delta,
+        }).catch(() => {});
       }
     }
     throw err;

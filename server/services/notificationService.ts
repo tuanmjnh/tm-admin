@@ -20,15 +20,22 @@ function formatNotificationDateTime(d: Date | string | undefined): string {
 }
 
 export function serializeNotification(
-  doc: NotificationDoc & { _id: { toString: () => string } }
+  doc: NotificationDoc & { _id: { toString: () => string } },
+  viewerAccountId?: string
 ): NotificationEventPayload {
+  const isReadForViewer =
+    Boolean(doc.read) ||
+    (Boolean(viewerAccountId) &&
+      Array.isArray(doc.readByAccountIds) &&
+      doc.readByAccountIds.includes(viewerAccountId!));
+
   return {
     id: doc._id.toString(),
     title: doc.title,
     message: doc.message ?? '',
     category: doc.category,
     severity: doc.severity,
-    read: doc.read ?? false,
+    read: isReadForViewer,
     actor: doc.actor ?? 'Hệ thống',
     createdAt: formatNotificationDateTime(doc.createdAt),
   };
@@ -40,6 +47,7 @@ export interface CreateNotificationInput {
   category: NotificationCategory;
   severity: NotificationSeverity;
   actor?: string;
+  targetAccountIds?: string[];
 }
 
 export async function createNotificationAndBroadcast(
@@ -53,6 +61,8 @@ export async function createNotificationAndBroadcast(
     category: input.category,
     severity: input.severity,
     read: false,
+    readByAccountIds: [],
+    targetAccountIds: Array.isArray(input.targetAccountIds) ? input.targetAccountIds : [],
     actor: input.actor || 'Hệ thống',
   });
   const serialized = serializeNotification(
@@ -81,9 +91,20 @@ export async function pushAdminNotification(
   }
 }
 
-export async function markAllNotificationsRead(conn: Connection): Promise<void> {
+export async function markAllNotificationsRead(
+  conn: Connection,
+  accountId?: string
+): Promise<void> {
   const Notification = getNotificationModel(conn);
-  await Notification.updateMany({ read: false }, { $set: { read: true } });
+  if (accountId && accountId.trim()) {
+    const cleanAccountId = accountId.trim();
+    await Notification.updateMany(
+      { read: false, readByAccountIds: { $ne: cleanAccountId } },
+      { $addToSet: { readByAccountIds: cleanAccountId } }
+    );
+  } else {
+    await Notification.updateMany({ read: false }, { $set: { read: true } });
+  }
   emitRealtimeEvent({
     type: 'notification.read_all',
     payload: { timestamp: new Date().toISOString() },

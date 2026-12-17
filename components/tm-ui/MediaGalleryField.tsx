@@ -21,6 +21,7 @@ import type { MediaFolderKey } from '@/components/admin/types';
 export interface MediaGalleryFieldProps {
   thumbnail: string;
   onThumbnailChange: (url: string) => void;
+  thumbnailLabel?: string;
   gallery?: string[];
   onGalleryChange?: (urls: string[]) => void;
   /** Hide gallery section if only single thumbnail is needed */
@@ -33,6 +34,7 @@ export interface MediaGalleryFieldProps {
 export function MediaGalleryField({
   thumbnail,
   onThumbnailChange,
+  thumbnailLabel,
   gallery = [],
   onGalleryChange,
   showGallery = true,
@@ -78,7 +80,7 @@ export function MediaGalleryField({
       <div className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-            {t('prodThumbTitle')}
+            {thumbnailLabel || t('prodThumbTitle')}
           </span>
           <div className="flex items-center gap-1.5">
             <Button

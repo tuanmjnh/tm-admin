@@ -35,6 +35,7 @@ interface PriceHistoryPayload {
 interface PoLineDraft {
   id: string;
   productId: string;
+  variantSku: string;
   quantity: number;
   unitCost: number;
 }
@@ -87,11 +88,22 @@ export function PurchaseOrderFormWorkspace({
   const [lines, setLines] = useState<PoLineDraft[]>(() => {
     const first = products[0];
     if (!first) return [];
+    const firstVariant = first.variants?.[0];
     const defaultCost =
-      first.costPrice && first.costPrice > 0
-        ? first.costPrice
-        : Math.round(first.price * 0.65);
-    return [{ id: makePoLineId(), productId: first.id, quantity: 10, unitCost: defaultCost }];
+      firstVariant?.costPrice && firstVariant.costPrice > 0
+        ? firstVariant.costPrice
+        : first.costPrice && first.costPrice > 0
+          ? first.costPrice
+          : Math.round((firstVariant?.price || first.price) * 0.65);
+    return [
+      {
+        id: makePoLineId(),
+        productId: first.id,
+        variantSku: firstVariant?.sku ?? '',
+        quantity: 10,
+        unitCost: defaultCost,
+      },
+    ];
   });
 
   useEffect(() => {
@@ -130,16 +142,27 @@ export function PurchaseOrderFormWorkspace({
   const resolvedLines = useMemo(() => {
     return lines.map((line) => {
       const prod = productById.get(line.productId) ?? null;
+      const variants = prod?.variants ?? [];
+      const matchedVariant =
+        variants.length > 0
+          ? variants.find(
+              (v) => v.sku.toUpperCase() === (line.variantSku || '').trim().toUpperCase()
+            ) ?? variants[0]
+          : null;
+      const effectiveVariantSku = matchedVariant ? matchedVariant.sku.toUpperCase() : '';
       const qty = Math.max(1, Math.round(line.quantity || 1));
       const cost = Math.max(0, Math.round(line.unitCost || 0));
       const productName = prod
-        ? resolveLocalized(prod.name, locale, defaultContentLocale)
+        ? matchedVariant
+          ? `${resolveLocalized(prod.name, locale, defaultContentLocale)} (${matchedVariant.label})`
+          : resolveLocalized(prod.name, locale, defaultContentLocale)
         : '';
 
-      // Find cheapest historical price from ANOTHER supplier for this product/SKU
+      // Find cheapest historical price from ANOTHER supplier for this product/variant/SKU
       let cheaperOffer: SupplierPriceRecord | null = null;
       if (prod && cost > 0) {
         const candidates = [
+          ...(effectiveVariantSku ? (priceHistory.bySku[effectiveVariantSku] ?? []) : []),
           ...(priceHistory.byProductId[prod.id] ?? []),
           ...(prod.sku ? (priceHistory.bySku[prod.sku.toUpperCase()] ?? []) : []),
         ];
@@ -163,6 +186,8 @@ export function PurchaseOrderFormWorkspace({
       return {
         ...line,
         prod,
+        matchedVariant,
+        effectiveVariantSku,
         productName,
         quantity: qty,
         unitCost: cost,
@@ -192,13 +217,22 @@ export function PurchaseOrderFormWorkspace({
     const usedIds = new Set(lines.map((l) => l.productId));
     const nextProd = products.find((p) => !usedIds.has(p.id)) ?? products[0];
     if (!nextProd) return;
+    const nextVar = nextProd.variants?.[0];
     const defaultCost =
-      nextProd.costPrice && nextProd.costPrice > 0
-        ? nextProd.costPrice
-        : Math.round(nextProd.price * 0.65);
+      nextVar?.costPrice && nextVar.costPrice > 0
+        ? nextVar.costPrice
+        : nextProd.costPrice && nextProd.costPrice > 0
+          ? nextProd.costPrice
+          : Math.round((nextVar?.price || nextProd.price) * 0.65);
     setLines((prev) => [
       ...prev,
-      { id: makePoLineId(), productId: nextProd.id, quantity: 10, unitCost: defaultCost },
+      {
+        id: makePoLineId(),
+        productId: nextProd.id,
+        variantSku: nextVar?.sku ?? '',
+        quantity: 10,
+        unitCost: defaultCost,
+      },
     ]);
   };
 
@@ -209,14 +243,22 @@ export function PurchaseOrderFormWorkspace({
       .filter((l) => products.some((p) => p.id === l.productId))
       .map((l) => {
         const prod = productById.get(l.productId);
+        const variant =
+          prod?.variants?.find(
+            (v) => v.sku.toUpperCase() === (l.variantSku || l.sku || '').trim().toUpperCase()
+          ) ?? prod?.variants?.[0];
+        const cost =
+          variant?.costPrice && variant.costPrice > 0
+            ? variant.costPrice
+            : prod?.costPrice && prod.costPrice > 0
+              ? prod.costPrice
+              : Math.round(l.unitPrice * 0.7);
         return {
           id: makePoLineId(),
           productId: l.productId,
+          variantSku: variant?.sku ?? l.variantSku ?? '',
           quantity: Math.max(1, l.quantity),
-          unitCost:
-            prod?.costPrice && prod.costPrice > 0
-              ? prod.costPrice
-              : Math.round(l.unitPrice * 0.7),
+          unitCost: cost,
         };
       });
     if (mapped.length > 0) setLines(mapped);
@@ -243,6 +285,7 @@ export function PurchaseOrderFormWorkspace({
       items: validLines.map((l) => ({
         productId: l.prod!.id,
         sku: l.prod!.sku,
+        ...(l.effectiveVariantSku ? { variantSku: l.effectiveVariantSku } : {}),
         productName: l.productName,
         quantity: l.quantity,
         unitCost: l.unitCost,
@@ -291,6 +334,7 @@ export function PurchaseOrderFormWorkspace({
       items: validLines.map((l) => ({
         productId: l.prod!.id,
         sku: l.prod!.sku,
+        ...(l.effectiveVariantSku ? { variantSku: l.effectiveVariantSku } : {}),
         productName: l.productName,
         quantity: l.quantity,
         receivedQuantity: status === 'received' ? l.quantity : 0,
@@ -539,16 +583,24 @@ export function PurchaseOrderFormWorkspace({
                       value={line.productId}
                       onChange={(e) => {
                         const nextProd = productById.get(e.target.value);
+                        const nextVar = nextProd?.variants?.[0];
                         const nextCost =
-                          nextProd?.costPrice && nextProd.costPrice > 0
-                            ? nextProd.costPrice
-                            : nextProd
-                              ? Math.round(nextProd.price * 0.65)
-                              : line.unitCost;
+                          nextVar?.costPrice && nextVar.costPrice > 0
+                            ? nextVar.costPrice
+                            : nextProd?.costPrice && nextProd.costPrice > 0
+                              ? nextProd.costPrice
+                              : nextProd
+                                ? Math.round((nextVar?.price || nextProd.price) * 0.65)
+                                : line.unitCost;
                         setLines((prev) =>
                           prev.map((x) =>
                             x.id === line.id
-                              ? { ...x, productId: e.target.value, unitCost: nextCost }
+                              ? {
+                                  ...x,
+                                  productId: e.target.value,
+                                  variantSku: nextVar?.sku ?? '',
+                                  unitCost: nextCost,
+                                }
                               : x
                           )
                         );
@@ -561,6 +613,40 @@ export function PurchaseOrderFormWorkspace({
                         </option>
                       ))}
                     </AppSelect>
+                    {line.prod?.variants && line.prod.variants.length > 0 && (
+                      <div className="mt-1.5">
+                        <AppSelect
+                          value={line.effectiveVariantSku || line.prod.variants[0]?.sku || ''}
+                          onChange={(e) => {
+                            const nextSku = e.target.value;
+                            const nextVar = line.prod?.variants?.find(
+                              (v) => v.sku.toUpperCase() === nextSku.toUpperCase()
+                            );
+                            setLines((prev) =>
+                              prev.map((x) =>
+                                x.id === line.id
+                                  ? {
+                                      ...x,
+                                      variantSku: nextSku,
+                                      unitCost:
+                                        nextVar?.costPrice && nextVar.costPrice > 0
+                                          ? nextVar.costPrice
+                                          : x.unitCost,
+                                    }
+                                  : x
+                              )
+                            );
+                          }}
+                          className="h-8 text-[11px]"
+                        >
+                          {line.prod.variants.map((v) => (
+                            <option key={v.sku} value={v.sku}>
+                              {v.sku} · {v.label} ({formatVnd(v.costPrice || line.prod?.costPrice || 0, locale)})
+                            </option>
+                          ))}
+                        </AppSelect>
+                      </div>
+                    )}
                   </div>
 
                   <div className="sm:col-span-2">

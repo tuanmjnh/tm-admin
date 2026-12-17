@@ -44,7 +44,8 @@ export async function POST(req: NextRequest) {
       parsed.data.entity,
       parsed.data.format,
       parsed.data.text,
-      parsed.data.mode
+      parsed.data.mode,
+      { sheetName: parsed.data.sheetName }
     );
     await recordAuditLog(conn, {
       user: auth.user,

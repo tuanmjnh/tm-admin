@@ -89,6 +89,9 @@ export function InventoryView({
   const [balanceSummaries, setBalanceSummaries] = useState<WarehouseSummaryItem[]>([]);
   const [balanceItems, setBalanceItems] = useState<WarehouseProductBalanceItem[]>([]);
   const [loadingBalances, setLoadingBalances] = useState(false);
+  const [balanceWarehouseFilter, setBalanceWarehouseFilter] = useState<string>('all');
+  const [lowStockOnly, setLowStockOnly] = useState(false);
+  const [showVariantRows, setShowVariantRows] = useState(true);
 
   const fetchBalances = useCallback(async () => {
     setLoadingBalances(true);
@@ -130,6 +133,7 @@ export function InventoryView({
   const [voucherPrefill, setVoucherPrefill] = useState<{
     type?: StockMovementItem['type'];
     productId?: string;
+    variantSku?: string;
     warehouseId?: string;
   } | null>(null);
 
@@ -231,6 +235,7 @@ export function InventoryView({
       return (
         m.movementCode.toLowerCase().includes(q) ||
         m.productSku.toLowerCase().includes(q) ||
+        (m.variantSku && m.variantSku.toLowerCase().includes(q)) ||
         m.productName.toLowerCase().includes(q) ||
         m.warehouseName.toLowerCase().includes(q) ||
         m.referenceCode.toLowerCase().includes(q)
@@ -241,6 +246,7 @@ export function InventoryView({
   const openNewMovement = (prefill?: {
     type?: StockMovementItem['type'];
     productId?: string;
+    variantSku?: string;
     warehouseId?: string;
   }) => {
     setVoucherPrefill(prefill ?? {});
@@ -439,6 +445,7 @@ export function InventoryView({
         t('invColType'),
         t('invColProduct'),
         'SKU',
+        t('invColVariantSku'),
         t('invColWarehouse'),
         t('invColDelta'),
         t('invColBalance'),
@@ -450,6 +457,7 @@ export function InventoryView({
         typeMeta[m.type].text,
         m.productName,
         m.productSku,
+        m.variantSku || '',
         m.toWarehouseName ? `${m.warehouseName} → ${m.toWarehouseName}` : m.warehouseName,
         m.type === 'transfer' ? m.quantityDelta : m.quantityDelta > 0 ? `+${m.quantityDelta}` : m.quantityDelta,
         m.balanceAfter,
@@ -545,9 +553,14 @@ export function InventoryView({
           <div className="truncate font-medium text-slate-900 dark:text-slate-100">
             {item.productName}
           </div>
-          {item.productSku && (
-            <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-              {item.productSku}
+          {(item.productSku || item.variantSku) && (
+            <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+              {item.productSku && <span>{item.productSku}</span>}
+              {item.variantSku && (
+                <span className="rounded bg-indigo-500/10 px-1.5 py-0.5 text-[10px] text-indigo-600 dark:text-indigo-300">
+                  {item.variantSku}
+                </span>
+              )}
             </div>
           )}
         </div>
@@ -615,37 +628,125 @@ export function InventoryView({
     },
   ];
 
+  const productVariantLabelByKey = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of products) {
+      for (const v of p.variants ?? []) {
+        map.set(`${p.id}::${v.sku.toUpperCase()}`, v.label);
+      }
+    }
+    return map;
+  }, [products]);
+
   const filteredBalances = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return balanceItems;
-    return balanceItems.filter(
-      (b) => b.sku.toLowerCase().includes(q) || b.productName.toLowerCase().includes(q)
-    );
-  }, [balanceItems, search]);
+    return balanceItems.filter((b) => {
+      if (q) {
+        const varKeys = b.byVariantWarehouse ? Object.keys(b.byVariantWarehouse) : [];
+        const matchQ =
+          b.sku.toLowerCase().includes(q) ||
+          b.productName.toLowerCase().includes(q) ||
+          varKeys.some((vk) => vk.toLowerCase().includes(q));
+        if (!matchQ) return false;
+      }
+      if (balanceWarehouseFilter !== 'all') {
+        const whQty = b.byWarehouse[balanceWarehouseFilter] ?? 0;
+        if (lowStockOnly) {
+          if (whQty > b.lowStockThreshold) return false;
+        } else if (whQty <= 0) {
+          return false;
+        }
+      } else if (lowStockOnly && b.totalStock > b.lowStockThreshold) {
+        return false;
+      }
+      return true;
+    });
+  }, [balanceItems, search, balanceWarehouseFilter, lowStockOnly]);
 
-  const balanceGridItems = useMemo(
-    () => filteredBalances.map((b) => ({ ...b, id: b.productId })),
-    [filteredBalances]
+  type BalanceGridRow = WarehouseProductBalanceItem & {
+    id: string;
+    isVariantRow?: boolean;
+    variantSku?: string;
+    variantLabel?: string;
+    variantCount?: number;
+  };
+
+  const balanceGridItems: BalanceGridRow[] = useMemo(() => {
+    const rows: BalanceGridRow[] = [];
+    for (const b of filteredBalances) {
+      const variantEntries = b.byVariantWarehouse ? Object.entries(b.byVariantWarehouse) : [];
+      rows.push({
+        ...b,
+        id: b.productId,
+        variantCount: variantEntries.length,
+      });
+      if (showVariantRows && variantEntries.length > 0) {
+        for (const [vSku, vWhMap] of variantEntries) {
+          if (balanceWarehouseFilter !== 'all' && !lowStockOnly && (vWhMap[balanceWarehouseFilter] ?? 0) <= 0) {
+            continue;
+          }
+          const vTotal = Object.values(vWhMap).reduce((sum, n) => sum + (n || 0), 0);
+          rows.push({
+            ...b,
+            id: `${b.productId}::${vSku}`,
+            isVariantRow: true,
+            variantSku: vSku,
+            variantLabel: productVariantLabelByKey.get(`${b.productId}::${vSku}`) ?? vSku,
+            totalStock: vTotal,
+            byWarehouse: vWhMap,
+          });
+        }
+      }
+    }
+    return rows;
+  }, [filteredBalances, showVariantRows, balanceWarehouseFilter, lowStockOnly, productVariantLabelByKey]);
+
+  const visibleBalanceWarehouses = useMemo(
+    () =>
+      balanceWarehouseFilter === 'all'
+        ? warehouses.slice(0, 4)
+        : warehouses.filter((w) => w.id === balanceWarehouseFilter),
+    [warehouses, balanceWarehouseFilter]
   );
 
-  const balanceColumns: GridColumn<WarehouseProductBalanceItem & { id: string }>[] = useMemo(() => {
-    const baseCols: GridColumn<WarehouseProductBalanceItem & { id: string }>[] = [
+  const balanceColumns: GridColumn<BalanceGridRow>[] = useMemo(() => {
+    const baseCols: GridColumn<BalanceGridRow>[] = [
       {
         key: 'product',
         label: t('invColProduct'),
-        render: (item) => (
-          <div className="min-w-0">
-            <div className="truncate text-xs font-medium text-slate-900 dark:text-slate-100">
-              {item.productName}
+        render: (item) =>
+          item.isVariantRow ? (
+            <div className="min-w-0 pl-4">
+              <div className="flex items-center gap-1.5">
+                <span className="text-slate-400">↳</span>
+                <span className="rounded bg-indigo-500/10 px-1.5 py-0.5 font-mono text-[10px] text-indigo-600 dark:text-indigo-300">
+                  {item.variantSku}
+                </span>
+                <span className="truncate text-xs text-slate-700 dark:text-slate-300">
+                  {item.variantLabel}
+                </span>
+              </div>
             </div>
-            <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-              {item.sku}
+          ) : (
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="truncate text-xs font-medium text-slate-900 dark:text-slate-100">
+                  {item.productName}
+                </span>
+                {(item.variantCount ?? 0) > 0 && (
+                  <span className="shrink-0 rounded bg-slate-200/80 px-1.5 py-0.5 font-mono text-[10px] text-slate-600 dark:bg-white/10 dark:text-slate-300">
+                    {item.variantCount} {t('invVariantsBadge')}
+                  </span>
+                )}
+              </div>
+              <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                {item.sku}
+              </div>
             </div>
-          </div>
-        ),
+          ),
       },
-      ...warehouses.slice(0, 4).map(
-        (wh): GridColumn<WarehouseProductBalanceItem & { id: string }> => ({
+      ...visibleBalanceWarehouses.map(
+        (wh): GridColumn<BalanceGridRow> => ({
           key: `wh-${wh.id}`,
           label: wh.code,
           align: 'right',
@@ -657,7 +758,9 @@ export function InventoryView({
                 className={cn(
                   'font-mono text-xs tabular-nums',
                   qty > 0
-                    ? 'text-slate-900 dark:text-slate-100'
+                    ? item.isVariantRow
+                      ? 'text-slate-700 dark:text-slate-300'
+                      : 'text-slate-900 dark:text-slate-100'
                     : 'text-slate-400 dark:text-slate-600'
                 )}
               >
@@ -676,9 +779,11 @@ export function InventoryView({
           <span
             className={cn(
               'font-mono text-xs font-medium tabular-nums',
-              item.totalStock <= item.lowStockThreshold
-                ? 'text-amber-600 dark:text-amber-400'
-                : 'text-emerald-600 dark:text-emerald-400'
+              item.isVariantRow
+                ? 'text-indigo-600 dark:text-indigo-400'
+                : item.totalStock <= item.lowStockThreshold
+                  ? 'text-amber-600 dark:text-amber-400'
+                  : 'text-emerald-600 dark:text-emerald-400'
             )}
           >
             {item.totalStock}
@@ -687,7 +792,7 @@ export function InventoryView({
       },
     ];
     return baseCols;
-  }, [warehouses, t]);
+  }, [visibleBalanceWarehouses, t]);
 
   const activeTypeLabel =
     typeFilter === 'all' ? t('invTypeAll') : typeMeta[typeFilter].text;
@@ -700,6 +805,7 @@ export function InventoryView({
         dbConnected={dbConnected}
         initialType={voucherPrefill.type}
         initialProductId={voucherPrefill.productId}
+        initialVariantSku={voucherPrefill.variantSku}
         initialWarehouseId={voucherPrefill.warehouseId}
         onBack={() => setVoucherPrefill(null)}
         onSaved={handleVoucherSaved}
@@ -760,14 +866,52 @@ export function InventoryView({
           </div>
 
           {activeSubTab === 'balances' && (
-            <button
-              type="button"
-              onClick={() => void fetchBalances()}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200/90 bg-white/85 px-2.5 text-xs font-normal text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10"
-            >
-              <RefreshCw className={cn('h-3.5 w-3.5', loadingBalances && 'animate-spin')} />
-              <span>{t('actionRefresh')}</span>
-            </button>
+            <>
+              <AppSelect
+                value={balanceWarehouseFilter}
+                onChange={(e) => setBalanceWarehouseFilter(e.target.value)}
+                className="h-8 w-44 text-xs"
+              >
+                <option value="all">{t('invBalancesAllWarehouses')}</option>
+                {warehouses.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.code} · {w.name}
+                  </option>
+                ))}
+              </AppSelect>
+              <button
+                type="button"
+                onClick={() => setLowStockOnly((prev) => !prev)}
+                className={cn(
+                  'inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-normal transition-colors whitespace-nowrap',
+                  lowStockOnly
+                    ? 'border-amber-500/50 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                    : 'border-slate-200/90 bg-white/85 text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10'
+                )}
+              >
+                {t('invBalancesLowStockFilter')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowVariantRows((prev) => !prev)}
+                className={cn(
+                  'inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-normal transition-colors whitespace-nowrap',
+                  showVariantRows
+                    ? 'border-indigo-500/50 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300'
+                    : 'border-slate-200/90 bg-white/85 text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10'
+                )}
+              >
+                {t('invBalancesShowVariants')}
+              </button>
+              <button
+                type="button"
+                onClick={() => void fetchBalances()}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200/90 bg-white/85 px-2.5 text-xs font-normal text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10"
+              >
+                <RefreshCw className={cn('h-3.5 w-3.5', loadingBalances && 'animate-spin')} />
+                <span>{t('actionRefresh')}</span>
+              </button>
+            </>
           )}
 
           {activeSubTab === 'ledger' && (
@@ -796,7 +940,7 @@ export function InventoryView({
           {activeSubTab === 'ledger'
             ? `${paginatedMovements.total} ${t('recordsCount')}`
             : activeSubTab === 'balances'
-              ? `${balanceGridItems.length} / ${balanceItems.length} SKU`
+              ? `${filteredBalances.length} / ${balanceItems.length} SKU`
               : `${warehouses.length} ${t('invTabWarehouses').toLowerCase()}`}
         </span>
       }
@@ -892,6 +1036,12 @@ export function InventoryView({
                     <h3 className="mt-1 line-clamp-1 text-sm font-medium text-slate-900 dark:text-slate-100">
                       {item.productName}
                     </h3>
+                    {(item.productSku || item.variantSku) && (
+                      <p className="mt-0.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                        {item.productSku}
+                        {item.variantSku ? ` · ${item.variantSku}` : ''}
+                      </p>
+                    )}
                     <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
                       {item.warehouseName}
                       {item.toWarehouseName ? ` → ${item.toWarehouseName}` : ''}
@@ -922,41 +1072,57 @@ export function InventoryView({
           <div className="space-y-4">
             {balanceSummaries.length > 0 && (
               <BentoGrid>
-                {balanceSummaries.map((sum) => (
-                  <BentoCard key={sum.warehouseId} span={4} spanSm={3}>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-xs font-medium text-indigo-600 dark:text-indigo-400">
-                        {sum.warehouseCode}
-                      </span>
-                      {sum.isDefault && (
-                        <StatusBadge label={t('invWarehouseDefault')} tone="warning" />
-                      )}
-                    </div>
-                    <h3 className="mt-1 truncate text-xs font-medium text-slate-900 dark:text-white">
-                      {sum.warehouseName}
-                    </h3>
-                    <div className="mt-3 flex items-end justify-between border-t border-[var(--tm-hairline)] pt-2.5 text-xs">
-                      <div>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {t('invBalancesSummaryUnits')}
-                        </p>
-                        <p className="font-mono text-lg font-medium tabular-nums text-slate-900 dark:text-white">
-                          {sum.totalUnits.toLocaleString(locale === 'vi' ? 'vi-VN' : 'en-US')}
-                        </p>
-                      </div>
-                      <div className="text-right font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
-                        <div>
-                          {sum.skuCount} {t('invBalancesSummarySkus')}
-                        </div>
-                        {sum.lowStockCount > 0 && (
-                          <div className="text-amber-600 dark:text-amber-400">
-                            {sum.lowStockCount} {t('invBalancesSummaryLow')}
-                          </div>
+                {balanceSummaries.map((sum) => {
+                  const selected = balanceWarehouseFilter === sum.warehouseId;
+                  return (
+                    <BentoCard key={sum.warehouseId} span={4} spanSm={3}>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBalanceWarehouseFilter((prev) =>
+                            prev === sum.warehouseId ? 'all' : sum.warehouseId
+                          )
+                        }
+                        className={cn(
+                          'w-full text-left transition-opacity',
+                          balanceWarehouseFilter !== 'all' && !selected && 'opacity-65 hover:opacity-100'
                         )}
-                      </div>
-                    </div>
-                  </BentoCard>
-                ))}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-xs font-medium text-indigo-600 dark:text-indigo-400">
+                            {sum.warehouseCode}
+                          </span>
+                          {sum.isDefault && (
+                            <StatusBadge label={t('invWarehouseDefault')} tone="warning" />
+                          )}
+                        </div>
+                        <h3 className="mt-1 truncate text-xs font-medium text-slate-900 dark:text-white">
+                          {sum.warehouseName}
+                        </h3>
+                        <div className="mt-3 flex items-end justify-between border-t border-[var(--tm-hairline)] pt-2.5 text-xs">
+                          <div>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              {t('invBalancesSummaryUnits')}
+                            </p>
+                            <p className="font-mono text-lg font-medium tabular-nums text-slate-900 dark:text-white">
+                              {sum.totalUnits.toLocaleString(locale === 'vi' ? 'vi-VN' : 'en-US')}
+                            </p>
+                          </div>
+                          <div className="text-right font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                            <div>
+                              {sum.skuCount} {t('invBalancesSummarySkus')}
+                            </div>
+                            {sum.lowStockCount > 0 && (
+                              <div className="text-amber-600 dark:text-amber-400">
+                                {sum.lowStockCount} {t('invBalancesSummaryLow')}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </button>
+                    </BentoCard>
+                  );
+                })}
               </BentoGrid>
             )}
 
@@ -975,18 +1141,26 @@ export function InventoryView({
                     openNewMovement({
                       type: 'transfer',
                       productId: item.productId,
+                      variantSku: item.variantSku,
+                      warehouseId:
+                        balanceWarehouseFilter !== 'all' ? balanceWarehouseFilter : undefined,
                     }),
                 },
               ]}
               renderCard={(item, actionsMenu) => (
-                <article className="glass-panel flex h-full flex-col justify-between p-4 sm:p-5">
+                <article
+                  className={cn(
+                    'glass-panel flex h-full flex-col justify-between p-4 sm:p-5',
+                    item.isVariantRow && 'border-indigo-500/25 bg-indigo-500/[0.03]'
+                  )}
+                >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
                       <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                        {item.sku}
+                        {item.isVariantRow ? `${item.sku} → ${item.variantSku}` : item.sku}
                       </div>
                       <h3 className="mt-0.5 truncate text-xs font-medium text-slate-900 dark:text-slate-100">
-                        {item.productName}
+                        {item.isVariantRow ? `${item.productName} (${item.variantLabel})` : item.productName}
                       </h3>
                     </div>
                     <div className="shrink-0">{actionsMenu}</div>
@@ -1174,6 +1348,7 @@ export function InventoryView({
               <dt className="text-slate-500 dark:text-slate-400">SKU</dt>
               <dd className="font-mono text-slate-700 dark:text-slate-300">
                 {detailMovement.productSku || '—'}
+                {detailMovement.variantSku ? ` · ${detailMovement.variantSku}` : ''}
               </dd>
             </div>
             <div className="flex justify-between gap-4 border-b border-slate-200/70 pb-2.5 dark:border-white/[0.06]">
@@ -1445,7 +1620,7 @@ export function InventoryView({
                 customerPhone: printMovement.actor ? `${t('auditColActor')}: ${printMovement.actor}` : undefined,
                 items: [
                   {
-                    sku: printMovement.productSku || undefined,
+                    sku: printMovement.variantSku || printMovement.productSku || undefined,
                     productName: printMovement.productName,
                     quantity: Math.abs(printMovement.quantityDelta),
                     unitPrice: 0,

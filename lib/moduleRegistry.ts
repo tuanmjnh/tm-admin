@@ -64,7 +64,7 @@ export const MODULE_REGISTRY_CATALOG: readonly ModuleRegistryDefinition[] = [
     group: 'core',
     locked: true,
     defaultEnabled: true,
-    tabs: ['dashboard', 'notifications'],
+    tabs: ['dashboard', 'notifications', 'ai-chat'],
     apiModules: ['dashboard'],
     title: { vi: 'Tổng quan & Thông báo', en: 'Overview & Notifications' },
     description: {
@@ -268,6 +268,7 @@ export const MODULE_REGISTRY_BY_KEY: Record<RegistryModuleKey, ModuleRegistryDef
 export const TAB_TO_REGISTRY_MODULE: Record<NavTab, RegistryModuleKey> = {
   dashboard: 'dashboard',
   notifications: 'dashboard',
+  'ai-chat': 'dashboard',
   'company-config': 'settings',
   roles: 'settings',
   languages: 'settings',

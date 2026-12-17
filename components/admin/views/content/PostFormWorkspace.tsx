@@ -21,6 +21,7 @@ import type { LocalizedText } from '@/lib/i18n/messages';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { FormField, FormSection, FormWorkspace } from '@/components/tm-ui/FormWorkspace';
 import { MediaGalleryField } from '@/components/tm-ui/MediaGalleryField';
+import { Model3DFieldSection } from '@/components/tm-ui/Model3DFieldSection';
 import { RichTextEditor } from '@/components/tm-ui/RichTextEditor';
 import { StatusBadge } from '@/components/tm-ui/StatusBadge';
 import type { EditorEngine } from '@/components/tm-ui/types';
@@ -28,7 +29,7 @@ import { Button } from '@/components/ui/button';
 import { AppInput } from '@/components/ui/input';
 import { AppSelect } from '@/components/ui/select';
 import { AppTextarea } from '@/components/ui/textarea';
-import { slugifyText, type CategoryItem } from '../../types';
+import { slugifyText, type CategoryItem, type ProductModel3DItem } from '../../types';
 import type { ContentPost, PostFormatType } from '../PostsView';
 
 export interface PostFormSubmitPayload {
@@ -43,6 +44,7 @@ export interface PostFormSubmitPayload {
   thumbnail: string;
   gallery: string[];
   media: Array<{ type: 'video' | 'audio' | 'iframe'; url: string; title?: string }>;
+  model3d?: ProductModel3DItem | null;
   quote: { text: LocalizedText; author: string } | null;
   linkUrl: string;
   tags: string[];
@@ -117,6 +119,9 @@ export function PostFormWorkspace({
   );
   const [quoteAuthor, setQuoteAuthor] = useState<string>(initialPost?.quote?.author ?? '');
   const [linkUrl, setLinkUrl] = useState<string>(initialPost?.linkUrl ?? '');
+  const [model3d, setModel3d] = useState<ProductModel3DItem | null>(
+    () => initialPost?.model3d ?? null
+  );
 
   // Tags & SEO
   const [tags, setTags] = useState<string[]>(() =>
@@ -232,7 +237,7 @@ export function PostFormWorkspace({
       setEditLocale(targetLocale);
       markDirty();
       showToast(
-        res.engine === 'chrome'
+        res.source === 'chrome-local'
           ? t('aiTranslateDoneChrome').replace('{lang}', targetLocale.toUpperCase())
           : t('aiTranslateDoneServer').replace('{lang}', targetLocale.toUpperCase())
       );
@@ -270,6 +275,7 @@ export function PostFormWorkspace({
       thumbnail: thumbnail.trim(),
       gallery: gallery.filter(Boolean),
       media: media.filter((m) => m.url.trim()),
+      model3d: model3d?.url?.trim() ? model3d : null,
       quote: format === 'quote' || hasQuoteContent ? { text: quoteText, author: quoteAuthor.trim() } : null,
       linkUrl: linkUrl.trim(),
       tags,
@@ -298,6 +304,7 @@ export function PostFormWorkspace({
     { value: 'quote', label: t('postFormatQuote') },
     { value: 'link', label: t('postFormatLink') },
     { value: 'dynamic', label: t('postFormatDynamic') },
+    { value: '3d', label: t('postFormat3d') },
   ];
 
   return (
@@ -624,7 +631,7 @@ export function PostFormWorkspace({
             engine={editorEngine}
             onEngineChange={allowEditorSwitch ? (eng) => { setEditorEngine(eng); markDirty(); } : undefined}
             allowEngineSwitch={allowEditorSwitch}
-            minHeight={360}
+            minHeightClass="min-h-[360px]"
           />
         </FormField>
       </FormSection>
@@ -785,6 +792,22 @@ export function PostFormWorkspace({
           )}
         </FormSection>
       )}
+
+      {/* Interactive 3D Model Section */}
+      <FormSection
+        title={t('contentModel3dHeading')}
+        description={t('contentModel3dHint')}
+      >
+        <Model3DFieldSection
+          value={model3d}
+          onChange={(next) => {
+            setModel3d(next);
+            markDirty();
+          }}
+          fallbackPosterUrl={thumbnail}
+          defaultFolder="posts"
+        />
+      </FormSection>
 
       {/* SEO & Keywords */}
       <FormSection title={t('seoSectionTitle')} description={t('seoSectionDesc')}>

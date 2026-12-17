@@ -2,11 +2,26 @@ import 'server-only';
 import ExcelJS from 'exceljs';
 import { XMLParser } from 'fast-xml-parser';
 import JSZip from 'jszip';
-import type { DataFieldDef, DataFormat, DataRow } from './types';
+import type { DataFieldDef, DataFormat, DataRow, SheetSummary } from './types';
 
 export interface ParsedRow {
   rowNumber: number;
+  sheetName?: string;
   values: DataRow;
+}
+
+export interface ParseImportOptions {
+  fromZip?: boolean;
+  /** Specific XLSX sheet name, or '__all__' to merge all matching sheets */
+  sheetName?: string;
+  /** Optional known column tokens (normalized) to help auto-detect the header row & best sheet */
+  knownColumnTokens?: ReadonlySet<string>;
+}
+
+export interface ParsedImportBundle {
+  rows: ParsedRow[];
+  sheets?: SheetSummary[];
+  activeSheet?: string;
 }
 
 export interface FormatMeta {
@@ -219,33 +234,140 @@ function parseXmlRows(raw: string): ParsedRow[] {
     }));
 }
 
-async function parseXlsxRows(base64: string): Promise<ParsedRow[]> {
-  const workbook = new ExcelJS.Workbook();
-  const data = Buffer.from(base64, 'base64');
-  await workbook.xlsx.load(data as unknown as Parameters<typeof workbook.xlsx.load>[0]);
-  const sheet = workbook.worksheets[0];
-  if (!sheet) return [];
+function canonicalTokenForHeader(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+}
+
+function extractSheetRows(
+  sheet: ExcelJS.Worksheet,
+  knownColumnTokens?: ReadonlySet<string>
+): { rows: ParsedRow[]; headerScore: number } {
+  // Scan the first 10 non-empty rows to find the real header row (handles title/banner rows in Excel)
+  const maxScan = Math.min(10, sheet.rowCount);
+  let headerRowIdx = 1;
+  let bestScore = -1;
+
+  for (let r = 1; r <= maxScan; r += 1) {
+    const row = sheet.getRow(r);
+    let nonEmpty = 0;
+    let knownMatches = 0;
+    row.eachCell({ includeEmpty: false }, (cell) => {
+      const txt = String(cell.text ?? '').trim();
+      if (!txt) return;
+      nonEmpty += 1;
+      if (knownColumnTokens && knownColumnTokens.has(canonicalTokenForHeader(txt))) {
+        knownMatches += 1;
+      }
+    });
+    if (nonEmpty === 0) continue;
+    const score = knownColumnTokens && knownColumnTokens.size > 0
+      ? knownMatches * 100 + nonEmpty
+      : nonEmpty;
+    if (score > bestScore) {
+      bestScore = score;
+      headerRowIdx = r;
+    }
+  }
 
   const headers: string[] = [];
-  sheet.getRow(1).eachCell({ includeEmpty: true }, (cell, col) => {
+  sheet.getRow(headerRowIdx).eachCell({ includeEmpty: true }, (cell, col) => {
     headers[col] = normalizeHeader(String(cell.text ?? ''));
   });
 
   const rows: ParsedRow[] = [];
   sheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
-    if (rowNumber === 1) return;
+    if (rowNumber <= headerRowIdx) return;
     const values: DataRow = {};
     let hasValue = false;
     headers.forEach((header, col) => {
       if (!header) return;
       const cell = row.getCell(col);
-      const text = String(cell.text ?? '').trim();
+      const rawVal = cell.value;
+      let text = String(cell.text ?? '').trim();
+      if (!text && rawVal instanceof Date && !Number.isNaN(rawVal.getTime())) {
+        text = rawVal.toISOString().slice(0, 10);
+      }
       if (text) hasValue = true;
       values[header] = text;
     });
-    if (hasValue) rows.push({ rowNumber, values });
+    if (hasValue) {
+      values._sheetName = sheet.name;
+      rows.push({ rowNumber, sheetName: sheet.name, values });
+    }
   });
-  return rows;
+
+  const matchedHeaderCount =
+    knownColumnTokens && knownColumnTokens.size > 0
+      ? headers.filter((h) => h && knownColumnTokens.has(canonicalTokenForHeader(h))).length
+      : headers.filter(Boolean).length;
+
+  return { rows, headerScore: matchedHeaderCount };
+}
+
+async function parseXlsxBundle(
+  base64: string,
+  options?: ParseImportOptions
+): Promise<ParsedImportBundle> {
+  const workbook = new ExcelJS.Workbook();
+  const data = Buffer.from(base64, 'base64');
+  await workbook.xlsx.load(data as unknown as Parameters<typeof workbook.xlsx.load>[0]);
+
+  const nonEmptySheets = workbook.worksheets.filter((ws) => ws.rowCount > 0);
+  if (nonEmptySheets.length === 0) return { rows: [], sheets: [], activeSheet: '' };
+
+  const inspected = nonEmptySheets.map((ws) => {
+    const extracted = extractSheetRows(ws, options?.knownColumnTokens);
+    return {
+      name: ws.name,
+      rows: extracted.rows,
+      headerScore: extracted.headerScore,
+    };
+  });
+
+  const sheets: SheetSummary[] = inspected.map((s) => ({
+    name: s.name,
+    rowCount: s.rows.length,
+  }));
+
+  const requested = options?.sheetName?.trim();
+  if (requested === '__all__') {
+    const merged: ParsedRow[] = [];
+    for (const s of inspected) {
+      // Skip cover/summary tabs with zero matching headers when other sheets match
+      if (options?.knownColumnTokens && s.headerScore === 0 && inspected.some((x) => x.headerScore > 0)) {
+        continue;
+      }
+      merged.push(...s.rows);
+    }
+    return { rows: merged, sheets, activeSheet: '__all__' };
+  }
+
+  if (requested) {
+    const exact = inspected.find((s) => s.name === requested);
+    if (exact) {
+      return { rows: exact.rows, sheets, activeSheet: exact.name };
+    }
+  }
+
+  // Auto-pick the sheet with the highest matching column score (tie-break by row count)
+  const sorted = [...inspected].sort((a, b) => {
+    if (b.headerScore !== a.headerScore) return b.headerScore - a.headerScore;
+    return b.rows.length - a.rows.length;
+  });
+  const best = sorted[0];
+  return { rows: best.rows, sheets, activeSheet: best.name };
+}
+
+async function parseXlsxRows(
+  base64: string,
+  options?: ParseImportOptions
+): Promise<ParsedRow[]> {
+  const bundle = await parseXlsxBundle(base64, options);
+  return bundle.rows;
 }
 
 async function parseZipRows(base64: string): Promise<ParsedRow[]> {
@@ -305,10 +427,22 @@ async function parseZipRows(base64: string): Promise<ParsedRow[]> {
   return rows;
 }
 
+export async function parseImportBundle(
+  format: DataFormat,
+  raw: string,
+  options?: ParseImportOptions
+): Promise<ParsedImportBundle> {
+  if (format === 'xlsx') {
+    return parseXlsxBundle(raw, options);
+  }
+  const rows = await parseImportText(format, raw, options);
+  return { rows };
+}
+
 export async function parseImportText(
   format: DataFormat,
   raw: string,
-  _options?: { fromZip?: boolean }
+  options?: ParseImportOptions
 ): Promise<ParsedRow[]> {
   switch (format) {
     case 'csv':
@@ -320,7 +454,7 @@ export async function parseImportText(
     case 'xml':
       return parseXmlRows(raw);
     case 'xlsx':
-      return parseXlsxRows(raw);
+      return parseXlsxRows(raw, options);
     case 'zip':
       return parseZipRows(raw);
     default:

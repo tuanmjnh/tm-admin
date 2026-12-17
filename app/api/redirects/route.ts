@@ -164,6 +164,36 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Cycle check (up to 6 hops): verify that following existing active redirects from toPath never loops back to fromPath
+    let cursorPath = normalizeRedirectFromPath(toPath);
+    const visited = new Set<string>([fromPath.toLowerCase()]);
+    for (let hop = 0; hop < 6 && cursorPath && !cursorPath.startsWith('http'); hop++) {
+      if (visited.has(cursorPath.toLowerCase())) {
+        return NextResponse.json(
+          { error: 'Redirect loop detected: destination chains back to an earlier path' },
+          { status: 409, headers: baseHeaders }
+        );
+      }
+      visited.add(cursorPath.toLowerCase());
+      const nextRule = await ContentRedirect.findOne({
+        isDeleted: { $ne: true },
+        active: { $ne: false },
+        $or: [
+          { fromPath: cursorPath },
+          { from: cursorPath },
+          { source: cursorPath },
+          { oldPath: cursorPath },
+        ],
+      })
+        .select('toPath to target newPath')
+        .lean();
+      if (!nextRule) break;
+      const rawNext = String(
+        nextRule.toPath || nextRule.to || nextRule.target || nextRule.newPath || ''
+      );
+      cursorPath = rawNext.startsWith('http') ? rawNext : normalizeRedirectFromPath(rawNext);
+    }
+
     const created = await ContentRedirect.create({
       fromPath,
       toPath,

@@ -41,6 +41,7 @@ export const TAB_REQUIRED_CAPABILITY: Record<NavTab, string | null> = {
   notifications: null,
   audit: 'audit.view',
   roles: 'settings.view',
+  'ai-chat': null,
   'ai-providers': 'settings.view',
   'infra-providers': 'settings.view',
   'company-config': 'settings.view',

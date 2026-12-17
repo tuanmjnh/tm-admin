@@ -1,5 +1,6 @@
 import 'server-only';
 import { Schema, type Connection, type Model } from 'mongoose';
+import { sharedModel3DSchema, type ProductModel3DEntry } from './sharedSchemas';
 
 export interface SlugIndexEntry {
   locale: string;
@@ -13,7 +14,8 @@ export type PostFormat =
   | 'audio'
   | 'quote'
   | 'link'
-  | 'dynamic';
+  | 'dynamic'
+  | '3d';
 
 export interface PostMediaItem {
   type: 'video' | 'audio' | 'iframe';
@@ -37,6 +39,7 @@ export interface PostDoc {
   thumbnail: string;
   gallery: string[];
   media: PostMediaItem[];
+  model3d?: ProductModel3DEntry | null;
   quote?: PostQuoteData | null;
   linkUrl: string;
   tags: string[];
@@ -72,7 +75,7 @@ const postSchema = new Schema<PostDoc>(
     category: { type: String, required: true, default: 'Tin tức', index: true },
     format: {
       type: String,
-      enum: ['standard', 'gallery', 'video', 'audio', 'quote', 'link', 'dynamic'],
+      enum: ['standard', 'gallery', 'video', 'audio', 'quote', 'link', 'dynamic', '3d'],
       default: 'standard',
       index: true,
     },
@@ -90,6 +93,10 @@ const postSchema = new Schema<PostDoc>(
         ),
       ],
       default: [],
+    },
+    model3d: {
+      type: sharedModel3DSchema,
+      default: null,
     },
     quote: {
       type: new Schema(

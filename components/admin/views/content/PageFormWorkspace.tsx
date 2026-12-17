@@ -7,6 +7,7 @@ import { CHROME_AI_ERROR_KEY_MAP, translateCmsContentHybrid } from '@/lib/hybrid
 import type { LocalizedText } from '@/lib/i18n/messages';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { FormField, FormSection, FormWorkspace } from '@/components/tm-ui/FormWorkspace';
+import { Model3DFieldSection } from '@/components/tm-ui/Model3DFieldSection';
 import { RichTextEditor } from '@/components/tm-ui/RichTextEditor';
 import { StatusBadge } from '@/components/tm-ui/StatusBadge';
 import type { EditorEngine } from '@/components/tm-ui/types';
@@ -14,7 +15,7 @@ import { Button } from '@/components/ui/button';
 import { AppInput } from '@/components/ui/input';
 import { AppSelect } from '@/components/ui/select';
 import { AppTextarea } from '@/components/ui/textarea';
-import { slugifyText, type StaticPageItem } from '../../types';
+import { slugifyText, type ProductModel3DItem, type StaticPageItem } from '../../types';
 
 export interface PageFormSubmitPayload {
   title: LocalizedText;
@@ -26,6 +27,7 @@ export interface PageFormSubmitPayload {
   template: StaticPageItem['template'];
   status: StaticPageItem['status'];
   editorPreference: EditorEngine;
+  model3d?: ProductModel3DItem | null;
   showInSitemap: boolean;
 }
 
@@ -85,6 +87,9 @@ export function PageFormWorkspace({
   );
   const [showInSitemap, setShowInSitemap] = useState<boolean>(
     initialPage ? initialPage.showInSitemap : true
+  );
+  const [model3d, setModel3d] = useState<ProductModel3DItem | null>(
+    () => initialPage?.model3d ?? null
   );
 
   const [isTranslating, setIsTranslating] = useState(false);
@@ -157,7 +162,7 @@ export function PageFormWorkspace({
       setEditLocale(targetLocale);
       markDirty();
       showToast(
-        res.engine === 'chrome'
+        res.source === 'chrome-local'
           ? t('aiTranslateDoneChrome').replace('{lang}', targetLocale.toUpperCase())
           : t('aiTranslateDoneServer').replace('{lang}', targetLocale.toUpperCase())
       );
@@ -190,6 +195,7 @@ export function PageFormWorkspace({
       template,
       status,
       editorPreference: editorEngine,
+      model3d: model3d?.url?.trim() ? model3d : null,
       showInSitemap,
     });
   };
@@ -432,9 +438,24 @@ export function PageFormWorkspace({
             engine={editorEngine}
             onEngineChange={allowEditorSwitch ? (eng) => { setEditorEngine(eng); markDirty(); } : undefined}
             allowEngineSwitch={allowEditorSwitch}
-            minHeight={360}
+            minHeightClass="min-h-[360px]"
           />
         </FormField>
+      </FormSection>
+
+      {/* Interactive 3D Model Section */}
+      <FormSection
+        title={t('contentModel3dHeading')}
+        description={t('contentModel3dHint')}
+      >
+        <Model3DFieldSection
+          value={model3d}
+          onChange={(next) => {
+            setModel3d(next);
+            markDirty();
+          }}
+          defaultFolder="posts"
+        />
       </FormSection>
 
       {/* SEO & Keywords */}

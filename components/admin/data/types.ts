@@ -19,8 +19,14 @@ export interface DataEntitySummary {
 
 export type DataEntityTarget = Pick<DataEntitySummary, 'key' | 'title' | 'fields'>;
 
+export interface DataImportSheetSummary {
+  name: string;
+  rowCount: number;
+}
+
 export interface DataImportIssue {
   row: number;
+  sheet?: string;
   message: string;
 }
 
@@ -32,6 +38,8 @@ export interface DataImportPreview {
   invalidRows: number;
   errors: DataImportIssue[];
   sample: Array<Record<string, unknown>>;
+  sheets?: DataImportSheetSummary[];
+  activeSheet?: string;
 }
 
 export interface DataImportResult extends DataImportPreview {

@@ -298,6 +298,11 @@ test('Auth lifecycle: full login -> refresh rotation -> fail-closed DB error -> 
         },
       }),
     },
+    '@/server/models/UserSession': {
+      getUserSessionModel: () => ({
+        create: async (doc) => doc,
+      }),
+    },
     '@/server/models/Account': {
       getAccountModel: () => ({
         findOne: ({ $or }) => ({
@@ -937,14 +942,29 @@ test('R-04 reconcileAllCounters reconciles roles, customer totals, supplier debt
   ];
   const movements = [{ productId: 'p1', movementCode: 'NK-1', type: 'import', quantityDelta: 5 }];
 
+  const warehouses = [{ _id: 'wh1', name: 'Kho chinh', isDefault: true }];
+  const warehouseStocks = [];
+
   const makeModel = (rows) => ({
     find: () => ({
+      sort: () => ({ limit: () => ({ lean: async () => rows }) }),
       select: () => ({ lean: async () => rows }),
       lean: async () => rows,
     }),
     updateOne: async ({ _id }, { $set }) => {
       const target = rows.find((r) => r._id === _id);
       if (target) Object.assign(target, $set);
+    },
+    bulkWrite: async (ops) => {
+      for (const op of ops) {
+        if (op.updateOne) {
+          rows.push({
+            ...op.updateOne.filter,
+            ...(op.updateOne.update.$setOnInsert ?? {}),
+            ...(op.updateOne.update.$set ?? {}),
+          });
+        }
+      }
     },
   });
 
@@ -958,6 +978,8 @@ test('R-04 reconcileAllCounters reconciles roles, customer totals, supplier debt
     '@/server/models/FinanceTransaction': { getFinanceTransactionModel: () => makeModel(supplierPayments) },
     '@/server/models/Product': { getProductModel: () => makeModel(products) },
     '@/server/models/StockMovement': { getStockMovementModel: () => makeModel(movements) },
+    '@/server/models/Warehouse': { getWarehouseModel: () => makeModel(warehouses) },
+    '@/server/models/WarehouseStock': { getWarehouseStockModel: () => makeModel(warehouseStocks) },
   });
 
   const { reconcileAllCounters } = harness.withStubs((load) =>
@@ -976,10 +998,12 @@ test('R-04 reconcileAllCounters reconciles roles, customer totals, supplier debt
     productsDrifted: 1,
     productsUpdated: 0,
     stockLedgerDrifted: 1, // ledger=5 vs recomputed variant sum=7
+    warehouseStocksSynced: 1,
     ordersDrifted: 1,
     ordersUpdated: 0,
   });
   assert.equal(suppliers[0].debtBalance, 999999);
+  assert.equal(warehouseStocks.length, 0);
 
   // Apply pass repairs all drifted counters
   const applied = await reconcileAllCounters({}, { dryRun: false });
@@ -4359,8 +4383,729 @@ test('Legacy nuxt4-cms product/variant normalization, runtime hydration & senTua
   assert.equal(productsStore[1].compareAtPrice, 90000);
 });
 
+test('Goi 2: Loyalty points earn/redeem/rollback, cancellation reversal, quotation conversion & Customer 360 API', async () => {
+  const custId = '660000000000000000000701';
+  const prodId = '660000000000000000000702';
+  const quoteId = '660000000000000000000703';
+  const whId = '660000000000000000000704';
 
+  const customers = [
+    {
+      _id: custId,
+      customerCode: 'KH-701',
+      name: 'Cong ty Noi That ABC',
+      phone: '0909777888',
+      email: 'abc@example.com',
+      segment: 'wholesale',
+      loyaltyPoints: 200,
+      totalOrders: 0,
+      totalSpent: 0,
+      active: true,
+      createdAt: new Date(),
+    },
+  ];
+  const products = [
+    {
+      _id: prodId,
+      sku: 'SOFA-PRO',
+      name: { vi: 'Sofa go oc cho' },
+      stock: 10,
+      lowStockThreshold: 2,
+      status: 'active',
+      variants: [
+        { sku: 'SOFA-PRO-WAL', label: 'Walnut 2m4', price: 1500000, stock: 5 },
+      ],
+    },
+  ];
+  const orders = [];
+  const quotations = [
+    {
+      _id: quoteId,
+      quotationCode: 'BG-2612-0701',
+      title: 'Goi noi that phong khach',
+      customerId: custId,
+      customerName: 'Cong ty Noi That ABC',
+      customerPhone: '0909777888',
+      customerEmail: 'abc@example.com',
+      orderType: 'project_tender',
+      packageCode: 'GT-2026-701',
+      investorName: 'Ban QLDA Phuong 3',
+      receivingUnit: 'Nha van hoa',
+      vatRate: 8,
+      warehouseId: whId,
+      items: [
+        {
+          productId: prodId,
+          sku: 'SOFA-PRO',
+          variantSku: 'SOFA-PRO-WAL',
+          productName: 'Sofa go oc cho',
+          quantity: 2,
+          unitPrice: 1500000,
+          lineTotal: 3000000,
+        },
+      ],
+      subtotal: 3000000,
+      discount: 0,
+      shippingFee: 0,
+      total: 3240000,
+      status: 'accepted',
+      isDeleted: false,
+      createdAt: new Date(),
+    },
+  ];
 
+  const matchOr = (row, q) => {
+    if (!q) return true;
+    if (q.$or) return q.$or.some((sub) => matchOr(row, sub));
+    return Object.entries(q).every(([k, v]) => {
+      if (v && typeof v === 'object' && '$gte' in v) return Number(row[k] ?? 0) >= Number(v.$gte);
+      if (v && typeof v === 'object' && '$ne' in v) return row[k] !== v.$ne;
+      if (v && typeof v === 'object' && '$nin' in v) return !v.$nin.includes(row[k]);
+      return String(row[k]) === String(v);
+    });
+  };
 
+  let nextOrderFail = false;
+  const makeDocProxy = (row) => ({
+    ...row,
+    async save() {
+      const target = products.find((p) => String(p._id) === String(row._id));
+      if (target) Object.assign(target, this);
+    },
+    toObject() {
+      return { ...this };
+    },
+  });
 
+  const ProductModel = {
+    findOneAndUpdate: async (filter, { $inc }) => {
+      const target = products.find(
+        (p) => String(p._id) === String(filter._id) && (!filter.stock || p.stock >= filter.stock.$gte)
+      );
+      if (!target) return null;
+      target.stock += $inc.stock;
+      return makeDocProxy(target);
+    },
+    findByIdAndUpdate: async (id, { $inc }) => {
+      const target = products.find((p) => String(p._id) === String(id));
+      if (!target) return null;
+      target.stock += $inc.stock;
+      return makeDocProxy(target);
+    },
+  };
+
+  const CustomerModel = {
+    findById: (id) => ({
+      lean: async () => customers.find((c) => String(c._id) === String(id)) ?? null,
+    }),
+    findOne: (q) => ({
+      select: () => ({
+        lean: async () => customers.find((c) => matchOr(c, q)) ?? null,
+      }),
+    }),
+    findOneAndUpdate: (q, update) => {
+      const c = customers.find((row) => matchOr(row, q));
+      if (c) {
+        if (update.$inc) {
+          c.loyaltyPoints = (c.loyaltyPoints ?? 0) + (update.$inc.loyaltyPoints ?? 0);
+          c.totalOrders = (c.totalOrders ?? 0) + (update.$inc.totalOrders ?? 0);
+          c.totalSpent = (c.totalSpent ?? 0) + (update.$inc.totalSpent ?? 0);
+        }
+        if (update.$set) {
+          Object.assign(c, update.$set);
+        }
+      }
+      return {
+        lean: async () => c ?? null,
+      };
+    },
+  };
+
+  const OrderModel = {
+    find: (q) => ({
+      sort: () => ({
+        limit: () => ({
+          lean: async () => orders.filter((o) => matchOr(o, q)),
+        }),
+      }),
+    }),
+    findOne: (q) => ({ lean: async () => orders.find((o) => matchOr(o, q)) ?? null }),
+    findById: (id) => ({ lean: async () => orders.find((o) => String(o._id) === String(id)) ?? null }),
+    create: async (doc) => {
+      if (nextOrderFail) {
+        nextOrderFail = false;
+        throw new Error('Injected Order.create failure');
+      }
+      const saved = {
+        _id: `66000000000000000000075${orders.length + 1}`,
+        createdAt: new Date(),
+        ...doc,
+      };
+      orders.push(saved);
+      return makeDocProxy(saved);
+    },
+    findByIdAndUpdate: (id, { $set }) => ({
+      lean: async () => {
+        const found = orders.find((o) => String(o._id) === String(id));
+        if (!found) return null;
+        Object.assign(found, $set);
+        return found;
+      },
+    }),
+    aggregate: async () => {
+      const active = orders.filter((o) => o.status !== 'cancelled');
+      const totalSpent = active.reduce((s, o) => s + (o.total ?? 0), 0);
+      const paidTotal = active.reduce(
+        (s, o) => s + (o.paymentStatus === 'paid' ? o.total : (o.paidAmount ?? 0)),
+        0
+      );
+      const unpaidOrdersCount = active.filter(
+        (o) => o.paymentStatus === 'unpaid' || o.paymentStatus === 'partial'
+      ).length;
+      return [
+        {
+          _id: null,
+          totalOrdersCount: orders.length,
+          activeOrdersCount: active.length,
+          cancelledOrdersCount: orders.filter((o) => o.status === 'cancelled').length,
+          totalSpent,
+          paidTotal,
+          unpaidOrdersCount,
+          lastOrderAt: active[0]?.createdAt ?? null,
+        },
+      ];
+    },
+  };
+
+  const QuotationModel = {
+    find: (q) => ({
+      sort: () => ({
+        limit: () => ({
+          lean: async () => quotations.filter((qt) => matchOr(qt, q)),
+        }),
+      }),
+    }),
+    countDocuments: async (q) => quotations.filter((qt) => matchOr(qt, q)).length,
+    findOne: (q) => ({ lean: async () => quotations.find((row) => matchOr(row, q)) ?? null }),
+    findOneAndUpdate: (q, { $set }) => ({
+      lean: async () => {
+        const found = quotations.find((row) => matchOr(row, q));
+        if (!found) return null;
+        Object.assign(found, $set);
+        return found;
+      },
+    }),
+    findByIdAndUpdate: (id, { $set }) => ({
+      lean: async () => {
+        const found = quotations.find((row) => String(row._id) === String(id));
+        if (!found) return null;
+        Object.assign(found, $set);
+        return found;
+      },
+    }),
+  };
+
+  const harness = createTsHarness({
+    'next/server': makeFakeNextServer(),
+    '@/server/db/mongodb': { getMongoConnection: async () => ({ mock: true }) },
+    '@/server/auth/guard': {
+      requireWorkspacePermission: async () => ({
+        ok: true,
+        user: { id: 'admin-1', displayName: 'Admin', role: 'admin' },
+      }),
+    },
+    '@/server/models/Product': { getProductModel: () => ProductModel },
+    '@/server/models/Order': { getOrderModel: () => OrderModel },
+    '@/server/models/Customer': { getCustomerModel: () => CustomerModel },
+    '@/server/models/Quotation': {
+      getQuotationModel: () => QuotationModel,
+      serializeQuotation: (d) => ({
+        id: String(d._id),
+        quotationCode: d.quotationCode,
+        title: d.title,
+        status: d.status,
+        total: d.total,
+        convertedOrderCode: d.convertedOrderCode || '',
+        createdAt: '16/12/2026',
+      }),
+    },
+    '@/server/models/Warehouse': {
+      getWarehouseModel: () => ({
+        findOne: () => ({ lean: async () => ({ _id: whId, name: 'Kho trung tam' }) }),
+        findById: () => ({ lean: async () => ({ _id: whId, name: 'Kho trung tam' }) }),
+      }),
+    },
+    '@/server/models/StockMovement': {
+      getStockMovementModel: () => ({
+        insertMany: async () => [],
+        create: async (row) => row,
+      }),
+      serializeStockMovement: (d) => d,
+    },
+    '@/server/models/FinanceTransaction': {
+      getFinanceTransactionModel: () => ({
+        exists: async () => false,
+        create: async (row) => row,
+      }),
+    },
+    '@/server/models/AuditLog': {
+      getAuditLogModel: () => ({ create: async (r) => r }),
+    },
+    '@/server/audit/recordAudit': { recordAuditLog: async () => undefined },
+    '@/server/observability/logger': {
+      getRequestId: () => 'req-goi2',
+      logServerEvent: () => {},
+    },
+  });
+
+  const { orderService, quotationService, customerByIdRoute } = harness.withStubs((load) => ({
+    orderService: load('server/services/orderService.ts'),
+    quotationService: load('server/services/quotationService.ts'),
+    customerByIdRoute: load('app/api/customers/[id]/route.ts'),
+  }));
+
+  // 1. Rollback restores reserved loyalty points when Order.create fails
+  nextOrderFail = true;
+  await assert.rejects(() =>
+    orderService.createOrder(
+      {},
+      {
+        customerId: custId,
+        customerName: 'Cong ty Noi That ABC',
+        customerPhone: '0909777888',
+        channel: 'pos',
+        items: [
+          {
+            productId: prodId,
+            sku: 'SOFA-PRO',
+            variantSku: 'SOFA-PRO-WAL',
+            productName: 'Sofa go oc cho',
+            quantity: 1,
+            unitPrice: 1500000,
+          },
+        ],
+        discount: 0,
+        redeemPoints: 100,
+        paymentStatus: 'paid',
+        status: 'completed',
+        user: { displayName: 'Cashier' },
+        requestId: 'req-fail',
+      }
+    )
+  );
+  assert.equal(customers[0].loyaltyPoints, 200, 'reserved points must restore on failure');
+  assert.equal(products[0].stock, 10, 'stock must roll back on failure');
+
+  // 2. Redeem 100 pts (= 50,000 VND) on 1,500,000 VND -> total 1,450,000 -> earns floor(1,450,000 / 50,000) = 29 pts
+  const order1 = await orderService.createOrder(
+    {},
+    {
+      customerId: custId,
+      customerName: 'Cong ty Noi That ABC',
+      customerPhone: '0909777888',
+      channel: 'pos',
+      items: [
+        {
+          productId: prodId,
+          sku: 'SOFA-PRO',
+          variantSku: 'SOFA-PRO-WAL',
+          productName: 'Sofa go oc cho',
+          quantity: 1,
+          unitPrice: 1500000,
+        },
+      ],
+      discount: 0,
+      redeemPoints: 100,
+      paymentStatus: 'paid',
+      status: 'completed',
+      user: { displayName: 'Cashier' },
+      requestId: 'req-ok',
+    }
+  );
+  assert.equal(order1.item.discount, 50000);
+  assert.equal(order1.item.loyaltyPointsUsed, 100);
+  assert.equal(order1.item.loyaltyPointsEarned, 29);
+  assert.equal(order1.item.total, 1450000);
+  assert.equal(order1.item.items[0].variantSku, 'SOFA-PRO-WAL');
+  assert.equal(customers[0].loyaltyPoints, 129); // 200 - 100 + 29
+  assert.equal(customers[0].totalOrders, 1);
+  assert.equal(customers[0].totalSpent, 1450000);
+
+  // 3. Cancel order1 -> reverses totalOrders, totalSpent, and net loyalty points (129 + 100 - 29 = 200)
+  await orderService.updateOrder(
+    {},
+    {
+      id: order1.orderId,
+      patch: { status: 'cancelled' },
+      user: { displayName: 'Manager' },
+      requestId: 'req-cancel',
+    }
+  );
+  assert.equal(customers[0].loyaltyPoints, 200);
+  assert.equal(customers[0].totalOrders, 0);
+  assert.equal(customers[0].totalSpent, 0);
+
+  // 4. Convert quotation -> preserves variantSku, vatRate (8%), orderType, packageCode, warehouseId
+  const converted = await quotationService.convertQuotationToOrder(
+    {},
+    {
+      id: quoteId,
+      user: { displayName: 'Sales' },
+      requestId: 'req-convert',
+    }
+  );
+  assert.equal(converted.order.orderType, 'project_tender');
+  assert.equal(converted.order.packageCode, 'GT-2026-701');
+  assert.equal(converted.order.vatRate, 8);
+  assert.equal(converted.order.total, 3240000);
+  assert.equal(converted.order.items[0].variantSku, 'SOFA-PRO-WAL');
+
+  // 5. GET /api/customers/[id] Customer 360° summary + recentQuotations
+  const c360Res = await customerByIdRoute.GET(
+    makeFakeRequest({ method: 'GET', url: `http://localhost:3000/api/customers/${custId}` }),
+    { params: Promise.resolve({ id: custId }) }
+  );
+  assert.equal(c360Res.status, 200);
+  assert.equal(c360Res.body.recentQuotations.length, 1);
+  assert.equal(c360Res.body.summary.ordersCount, 1);
+  assert.equal(c360Res.body.summary.unpaidTotal, 3240000);
+  assert.equal(c360Res.body.summary.unpaidOrdersCount, 1);
+  assert.equal(c360Res.body.summary.quotationsCount, 1);
+  assert.equal(c360Res.body.summary.convertedQuotationsCount, 1);
+});
+
+test('Goi 3: warehouse stock guard, variant import cost sync, and server reports analytics', async () => {
+  const prodId = '660000000000000000000901';
+  const whMainId = '660000000000000000000911';
+  const whBranchId = '660000000000000000000912';
+
+  const warehouses = [
+    { _id: whMainId, code: 'WH001', name: 'Kho chinh', isDefault: true, active: true },
+    { _id: whBranchId, code: 'WH002', name: 'Kho chi nhanh', isDefault: false, active: true },
+  ];
+
+  const warehouseStocks = [
+    {
+      productId: prodId,
+      variantSku: 'TABLE-WAL',
+      sku: 'TABLE-01',
+      warehouseId: whMainId,
+      warehouseName: 'Kho chinh',
+      onHand: 6,
+    },
+    {
+      productId: prodId,
+      variantSku: 'TABLE-WAL',
+      sku: 'TABLE-01',
+      warehouseId: whBranchId,
+      warehouseName: 'Kho chi nhanh',
+      onHand: 2,
+    },
+  ];
+
+  const products = [
+    {
+      _id: prodId,
+      sku: 'TABLE-01',
+      name: { vi: 'Ban go oc cho' },
+      price: 5000000,
+      costPrice: 3000000,
+      lastImportPrice: 0,
+      stock: 10,
+      lowStockThreshold: 3,
+      status: 'active',
+      variants: [
+        { sku: 'TABLE-WAL', costPrice: 0, stock: 8 },
+        { sku: 'TABLE-OAK', costPrice: 2800000, stock: 2 },
+      ],
+    },
+  ];
+
+  const orders = [
+    {
+      _id: 'o-1',
+      orderCode: 'DH-301',
+      customerName: 'Khach le A',
+      channel: 'pos',
+      orderType: 'retail',
+      status: 'completed',
+      paymentStatus: 'paid',
+      subtotal: 10000000,
+      discount: 500000,
+      total: 9500000,
+      paidAmount: 9500000,
+      items: [{ productId: prodId, sku: 'TABLE-01', variantSku: 'TABLE-OAK', quantity: 2 }],
+      createdAt: new Date(),
+    },
+    {
+      _id: 'o-2',
+      orderCode: 'DH-302',
+      customerName: 'Du an B',
+      channel: 'wholesale',
+      orderType: 'project_tender',
+      status: 'confirmed',
+      paymentStatus: 'partial',
+      subtotal: 5000000,
+      discount: 0,
+      total: 5000000,
+      paidAmount: 2000000,
+      items: [{ productId: prodId, sku: 'TABLE-01', variantSku: 'TABLE-WAL', quantity: 1 }],
+      createdAt: new Date(),
+    },
+  ];
+
+  const financeTxs = [
+    { _id: 'tx-1', txCode: 'PT-1', type: 'income', amount: 9500000, paymentMethod: 'bank_transfer', status: 'completed', txDate: new Date() },
+    { _id: 'tx-2', txCode: 'PC-1', type: 'expense', amount: 1500000, paymentMethod: 'cash', status: 'completed', txDate: new Date() },
+    { _id: 'tx-3', txCode: 'PC-2', type: 'expense', category: 'Van chuyen', counterparty: 'Nha xe X', amount: 400000, paymentMethod: 'cash', status: 'pending', txDate: new Date() },
+  ];
+
+  const suppliers = [{ _id: 's-1', supplierCode: 'NCC-1', debtBalance: 1800000 }];
+  const purchaseOrders = [
+    { _id: 'po-1', total: 6000000, status: 'received', createdAt: new Date() },
+    { _id: 'po-2', total: 2400000, status: 'ordered', createdAt: new Date() },
+  ];
+  const staffRows = [{ _id: 'st-1', baseSalary: 13000000, allowance: 1000000, workDays: 26, status: 'active' }];
+
+  const matchRow = (row, q) => {
+    if (!q) return true;
+    return Object.entries(q).every(([k, v]) => {
+      if (v && typeof v === 'object') {
+        if ('$ne' in v) return row[k] !== v.$ne;
+        if ('$in' in v) return v.$in.includes(row[k]);
+        if ('$gt' in v) return Number(row[k] ?? 0) > Number(v.$gt);
+        if ('$gte' in v) return new Date(row[k]).getTime() >= new Date(v.$gte).getTime();
+      }
+      return String(row[k] ?? '') === String(v);
+    });
+  };
+
+  const makeChainModel = (rows) => ({
+    find: (q) => {
+      const matched = () => rows.filter((r) => matchRow(r, q));
+      return {
+        select: () => ({
+          sort: () => ({
+            limit: () => ({ lean: async () => matched() }),
+            lean: async () => matched(),
+          }),
+          lean: async () => matched(),
+        }),
+        sort: () => ({
+          limit: () => ({ lean: async () => matched() }),
+          lean: async () => matched(),
+        }),
+        lean: async () => matched(),
+      };
+    },
+    findOne: (q) => ({
+      select: () => ({
+        lean: async () => rows.find((r) => matchRow(r, q)) ?? null,
+      }),
+      lean: async () => rows.find((r) => matchRow(r, q)) ?? null,
+    }),
+    findById: (id) => ({
+      select: () => ({
+        lean: async () => rows.find((r) => String(r._id) === String(id)) ?? null,
+      }),
+      lean: async () => rows.find((r) => String(r._id) === String(id)) ?? null,
+    }),
+    updateOne: async (filter, { $set }) => {
+      const target = rows.find((r) => String(r._id) === String(filter._id));
+      if (!target) return;
+      for (const [k, v] of Object.entries($set)) {
+        if (k === 'variants.$.costPrice' && filter['variants.sku']) {
+          const matchedVar = target.variants.find((vr) => vr.sku === filter['variants.sku']);
+          if (matchedVar) matchedVar.costPrice = v;
+        } else {
+          target[k] = v;
+        }
+      }
+    },
+    countDocuments: async (q) => rows.filter((r) => matchRow(r, q)).length,
+  });
+
+  const harness = createTsHarness({
+    'server-only': {},
+    '@/server/models/Warehouse': { getWarehouseModel: () => makeChainModel(warehouses) },
+    '@/server/models/WarehouseStock': { getWarehouseStockModel: () => makeChainModel(warehouseStocks) },
+    '@/server/models/Product': { getProductModel: () => makeChainModel(products) },
+    '@/server/models/StockMovement': { getStockMovementModel: () => makeChainModel([]) },
+    '@/server/models/Order': { getOrderModel: () => makeChainModel(orders) },
+    '@/server/models/FinanceTransaction': { getFinanceTransactionModel: () => makeChainModel(financeTxs) },
+    '@/server/models/Supplier': { getSupplierModel: () => makeChainModel(suppliers) },
+    '@/server/models/PurchaseOrder': { getPurchaseOrderModel: () => makeChainModel(purchaseOrders) },
+    '@/server/models/Staff': { getStaffModel: () => makeChainModel(staffRows) },
+    '@/server/models/Customer': { getCustomerModel: () => makeChainModel([{ _id: 'c-1', isDeleted: false }]) },
+  });
+
+  const { inventoryService, analyticsService } = harness.withStubs((load) => ({
+    inventoryService: load('server/services/inventoryService.ts'),
+    analyticsService: load('server/services/analyticsService.ts'),
+  }));
+
+  const mockConn = { models: {} };
+
+  // 1. Warehouse stock guard rejects insufficient source warehouse quantity
+  await assert.rejects(
+    () =>
+      inventoryService.assertWarehouseStockAvailable(mockConn, {
+        productId: prodId,
+        variantSku: 'TABLE-WAL',
+        sku: 'TABLE-01',
+        warehouseId: whBranchId,
+        warehouseName: 'Kho chi nhanh',
+        requiredQty: 5,
+      }),
+    (err) => err?.status === 409 && err?.code === 'INSUFFICIENT_WAREHOUSE_STOCK'
+  );
+
+  // Resolves cleanly when source warehouse has enough onHand
+  await inventoryService.assertWarehouseStockAvailable(mockConn, {
+    productId: prodId,
+    variantSku: 'TABLE-WAL',
+    sku: 'TABLE-01',
+    warehouseId: whMainId,
+    warehouseName: 'Kho chinh',
+    requiredQty: 4,
+  });
+
+  // 2. syncProductImportCost updates lastImportPrice and fills zero variant costPrice
+  await inventoryService.syncProductImportCost(mockConn, {
+    productId: prodId,
+    variantSku: 'TABLE-WAL',
+    unitCost: 2950000,
+  });
+  assert.equal(products[0].lastImportPrice, 2950000);
+  assert.equal(products[0].costPrice, 3000000); // preserved because already > 0
+  assert.equal(products[0].variants[0].costPrice, 2950000); // filled because previously 0
+  assert.equal(products[0].variants[1].costPrice, 2800000); // untouched
+
+  // 3. Server reports analytics aggregation
+  const report = await analyticsService.getReportsAnalytics(mockConn, '30d');
+  assert.equal(report.connected, true);
+  assert.equal(report.range, '30d');
+  assert.equal(report.sales.netRevenue, 14500000);
+  // COGS: 2 * 2,800,000 (TABLE-OAK) + 1 * 2,950,000 (TABLE-WAL) = 8,550,000
+  assert.equal(report.sales.estimatedCogs, 8550000);
+  assert.equal(report.sales.estimatedGrossProfit, 5950000);
+  assert.equal(report.cashflow.totalIncome, 9500000);
+  assert.equal(report.cashflow.totalExpense, 1500000);
+  assert.equal(report.cashflow.netCashflow, 8000000);
+  assert.equal(report.cashflow.pendingExpense, 400000);
+  assert.equal(report.debts.receivablesTotal, 3000000);
+  assert.equal(report.debts.payablesTotal, 1800000);
+  assert.equal(report.debts.netDebtPosition, 1200000);
+  assert.equal(report.purchasing.poCount, 2);
+  assert.equal(report.purchasing.openPoCount, 1);
+  assert.equal(report.payroll.estimatedMonthlyPayroll, 14000000);
+  assert.equal(report.inventory.totalUnits, 10);
+  assert.equal(report.inventory.byWarehouse.length, 2);
+  // whMain has 6 allocated + 2 unallocated remainder = 8 units; whBranch has 2 units
+  const mainWhSummary = report.inventory.byWarehouse.find((w) => w.warehouseId === whMainId);
+  const branchWhSummary = report.inventory.byWarehouse.find((w) => w.warehouseId === whBranchId);
+  assert.equal(mainWhSummary.totalUnits, 8);
+  assert.equal(branchWhSummary.totalUnits, 2);
+});
+
+test('Multi-tenant pipeline: strict logo.svg -> logo.png priority, sharp icons/favicons, env layering & runtime resolution', async () => {
+  const os = await import('node:os');
+  const {
+    buildBrandSvg,
+    buildTenantProcessEnv,
+    generateTenantAssets,
+    renderFallbackBrandPng,
+    resolveTenantDirName,
+    resolveTenantSourceLogo,
+  } = await import('./lib/tenant-core.mjs');
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-tenant-test-'));
+  const tenantsBase = path.join(tmpRoot, 'public', 'tenants');
+
+  try {
+    // Prepare default tenant with logo.svg + logo.png
+    const defaultDir = path.join(tenantsBase, 'default');
+    fs.mkdirSync(defaultDir, { recursive: true });
+    fs.writeFileSync(path.join(defaultDir, 'brand.json'), JSON.stringify({ name: 'Default Brand', shortName: 'Default' }), 'utf8');
+    fs.writeFileSync(path.join(defaultDir, 'logo.svg'), buildBrandSvg({}), 'utf8');
+    fs.writeFileSync(path.join(defaultDir, 'logo.png'), renderFallbackBrandPng(128, {}), 'binary');
+
+    // Tenant A: PNG-only (no logo.svg) -> must resolve logo.png
+    const alphaDir = path.join(tenantsBase, 'alpha');
+    fs.mkdirSync(alphaDir, { recursive: true });
+    fs.writeFileSync(path.join(alphaDir, 'brand.json'), JSON.stringify({ name: 'Alpha Co', shortName: 'Alpha' }), 'utf8');
+    fs.writeFileSync(path.join(alphaDir, 'logo.png'), renderFallbackBrandPng(256, { accentRgb: [16, 185, 129] }));
+
+    const alphaSrc = resolveTenantSourceLogo(tmpRoot, 'alpha');
+    assert.equal(alphaSrc.filename, 'logo.png');
+    assert.equal(alphaSrc.kind, 'raster');
+
+    const alphaGen = await generateTenantAssets({ rootDir: tmpRoot, tenantCode: 'alpha', force: true });
+    assert.equal(alphaGen.sourceLogo, 'logo.png');
+    for (const f of [
+      'apple-touch-icon.png',
+      'pwa-192.png',
+      'pwa-384.png',
+      'pwa-512.png',
+      'pwa-maskable-192.png',
+      'pwa-maskable-512.png',
+      'favicon.ico',
+      'favicon.svg',
+    ]) {
+      assert.ok(fs.existsSync(path.join(alphaDir, f)), `alpha must generate ${f}`);
+    }
+    const pngHeader = fs.readFileSync(path.join(alphaDir, 'pwa-192.png')).subarray(0, 4);
+    assert.deepEqual([...pngHeader], [137, 80, 78, 71]);
+    const icoHeader = fs.readFileSync(path.join(alphaDir, 'favicon.ico')).subarray(0, 6);
+    assert.deepEqual([...icoHeader], [0, 0, 1, 0, 3, 0]);
+    const wrappedSvg = fs.readFileSync(path.join(alphaDir, 'favicon.svg'), 'utf8');
+    assert.ok(wrappedSvg.includes('data:image/png;base64,'), 'PNG source wraps into SVG favicon');
+
+    // Tenant B: has BOTH logo.png AND logo.svg -> must strictly prefer logo.svg
+    const betaDir = path.join(tenantsBase, 'beta');
+    fs.mkdirSync(betaDir, { recursive: true });
+    fs.writeFileSync(path.join(betaDir, 'logo.png'), renderFallbackBrandPng(256, {}));
+    const customSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="28" fill="#10b981"/></svg>';
+    fs.writeFileSync(path.join(betaDir, 'logo.svg'), customSvg, 'utf8');
+
+    const betaSrc = resolveTenantSourceLogo(tmpRoot, 'beta');
+    assert.equal(betaSrc.filename, 'logo.svg');
+    assert.equal(betaSrc.kind, 'svg');
+
+    const betaGen = await generateTenantAssets({ rootDir: tmpRoot, tenantCode: 'beta', force: true });
+    assert.equal(betaGen.sourceLogo, 'logo.svg');
+    assert.equal(fs.readFileSync(path.join(betaDir, 'favicon.svg'), 'utf8'), customSvg);
+
+    // Suffix resolution & env layering
+    assert.equal(resolveTenantDirName(tmpRoot, { TENANT_ID: 'alpha-admin' }).tenantCode, 'alpha');
+    fs.writeFileSync(path.join(tmpRoot, '.env'), 'MONGODB_DB_NAME=base_db\nSHARED_FLAG=1\n', 'utf8');
+    fs.writeFileSync(path.join(tmpRoot, '.env.alpha'), 'MONGODB_DB_NAME=tm_admin_alpha\n', 'utf8');
+    const builtEnv = buildTenantProcessEnv(tmpRoot, 'alpha', {});
+    assert.equal(builtEnv.env.TM_TENANT_CODE, 'alpha');
+    assert.equal(builtEnv.env.TENANT_ID, 'alpha');
+    assert.equal(builtEnv.env.MONGODB_DB_NAME, 'tm_admin_alpha');
+    assert.equal(builtEnv.env.SHARED_FLAG, '1');
+
+    // Runtime lib/tenantBranding.server.ts resolution checks
+    const harness = createTsHarness({ 'server-only': {} });
+    const brandingMod = harness.withStubs((load) => load('lib/tenantBranding.server.ts'));
+
+    // Reject traversal, allow TENANT_ID fallback
+    assert.deepEqual(brandingMod.resolveTenantCode('../etc/passwd'), { tenantCode: 'default', valid: false });
+    const alphaBranding = brandingMod.getTenantBranding('alpha-cms', tenantsBase);
+    assert.equal(alphaBranding.tenantCode, 'alpha');
+    assert.equal(alphaBranding.assets.logo, '/tenants/alpha/logo.png');
+    assert.equal(alphaBranding.brand.name, 'Alpha Co');
+
+    const betaBranding = brandingMod.getTenantBranding('beta', tenantsBase);
+    assert.equal(betaBranding.tenantCode, 'beta');
+    assert.equal(betaBranding.assets.logo, '/tenants/beta/logo.svg');
+
+    const betaFavicons = brandingMod.resolveTenantFavicons('beta', tenantsBase);
+    assert.equal(betaFavicons.faviconSvg, '/tenants/beta/favicon.svg');
+    assert.equal(betaFavicons.faviconIco, '/tenants/beta/favicon.ico');
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
 

@@ -4,6 +4,7 @@ import { Schema, type Connection, type Model } from 'mongoose';
 export interface OrderItemDoc {
   productId: string;
   sku: string;
+  variantSku?: string;
   productName: string;
   quantity: number;
   unitPrice: number;
@@ -48,6 +49,8 @@ export interface OrderDoc {
   items: OrderItemDoc[];
   subtotal: number;
   discount: number;
+  loyaltyPointsUsed?: number;
+  loyaltyPointsEarned?: number;
   total: number;
   paidAmount: number;
   paymentStatus: 'unpaid' | 'partial' | 'paid' | 'refunded';
@@ -62,6 +65,7 @@ const orderItemSchema = new Schema<OrderItemDoc>(
   {
     productId: { type: String, default: '' },
     sku: { type: String, default: '' },
+    variantSku: { type: String, default: '', trim: true, uppercase: true },
     productName: { type: String, required: true },
     quantity: { type: Number, required: true, min: 1 },
     unitPrice: { type: Number, required: true, min: 0 },
@@ -121,6 +125,8 @@ const orderSchema = new Schema<OrderDoc>(
     items: { type: [orderItemSchema], default: [] },
     subtotal: { type: Number, required: true, min: 0, default: 0 },
     discount: { type: Number, min: 0, default: 0 },
+    loyaltyPointsUsed: { type: Number, min: 0, default: 0 },
+    loyaltyPointsEarned: { type: Number, min: 0, default: 0 },
     total: { type: Number, required: true, min: 0, default: 0 },
     paidAmount: { type: Number, min: 0, default: 0 },
     paymentStatus: {
@@ -148,7 +154,10 @@ orderSchema.index({ createdAt: -1 });
 orderSchema.index({ status: 1, createdAt: -1 });
 orderSchema.index({ channel: 1, createdAt: -1 });
 orderSchema.index({ orderType: 1, createdAt: -1 });
+orderSchema.index({ warehouseId: 1, createdAt: -1 });
 orderSchema.index({ packageCode: 1 }, { sparse: true });
+orderSchema.index({ customerEmail: 1, createdAt: -1 });
+orderSchema.index({ 'items.productId': 1 });
 orderSchema.index({ paymentStatus: 1, createdAt: -1 });
 orderSchema.index({ customerPhone: 1 }, { sparse: true });
 orderSchema.index({ total: -1 });

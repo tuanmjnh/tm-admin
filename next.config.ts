@@ -5,7 +5,10 @@ const pkg = JSON.parse(
   fs.readFileSync(new URL("./package.json", import.meta.url), "utf8"),
 ) as { version?: string; license?: string };
 
+const customDistDir = process.env.NEXT_DIST_DIR?.trim();
+
 const nextConfig: NextConfig = {
+  ...(customDistDir ? { distDir: customDistDir } : {}),
   reactStrictMode: true,
   compress: true,
   poweredByHeader: false,
@@ -19,7 +22,19 @@ const nextConfig: NextConfig = {
     ignoreBuildErrors: false,
   },
   experimental: {
-    optimizePackageImports: ["lucide-react", "@dnd-kit/core", "@dnd-kit/sortable"],
+    optimizePackageImports: [
+      "lucide-react",
+      "@dnd-kit/core",
+      "@dnd-kit/sortable",
+      "motion",
+      "@radix-ui/react-dialog",
+      "@radix-ui/react-dropdown-menu",
+      "@radix-ui/react-popover",
+      "@radix-ui/react-select",
+      "@radix-ui/react-switch",
+      "@radix-ui/react-tabs",
+      "@radix-ui/react-tooltip",
+    ],
   },
   outputFileTracingIncludes: {
     "/privacy": ["./content/legal/**/*"],

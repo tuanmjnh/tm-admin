@@ -1031,9 +1031,16 @@ export function PurchasingView({
                     className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
                   >
                     <div className="min-w-0">
-                      <p className="truncate font-medium text-slate-900 dark:text-slate-100">
-                        {line.productName}
-                      </p>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="truncate font-medium text-slate-900 dark:text-slate-100">
+                          {line.productName}
+                        </p>
+                        {line.variantSku && (
+                          <span className="rounded bg-indigo-500/10 px-1.5 py-0.5 font-mono text-[10px] text-indigo-600 dark:text-indigo-300">
+                            {line.variantSku}
+                          </span>
+                        )}
+                      </div>
                       <p className="mt-0.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
                         {line.quantity} × {formatVnd(line.unitCost, locale)} ·{' '}
                         <span
@@ -1302,7 +1309,7 @@ export function PurchasingView({
                   customerPhone: matchedSup?.phone || undefined,
                   customerEmail: matchedSup?.email || undefined,
                   items: printPO.items.map((l) => ({
-                    sku: l.sku,
+                    sku: l.variantSku || l.sku,
                     productName: l.productName,
                     quantity: l.quantity,
                     unitPrice: l.unitCost,

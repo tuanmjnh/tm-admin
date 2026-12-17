@@ -136,7 +136,14 @@ export function PurchaseOrderReceiveModal({
 
     const matchedIdx = po.items.findIndex((line) => {
       const prod = line.productId ? productById.get(line.productId) : undefined;
+      const variantObj = line.variantSku
+        ? prod?.variants?.find(
+            (v) => v.sku.toLowerCase() === line.variantSku!.toLowerCase()
+          )
+        : undefined;
       return (
+        (line.variantSku && line.variantSku.toLowerCase() === code) ||
+        (variantObj?.barcode && variantObj.barcode.toLowerCase() === code) ||
         (line.sku && line.sku.toLowerCase() === code) ||
         (prod?.barcode && prod.barcode.toLowerCase() === code) ||
         (line.productId && line.productId.toLowerCase() === code)
@@ -149,6 +156,7 @@ export function PurchaseOrderReceiveModal({
     }
 
     const line = po.items[matchedIdx];
+    const lineLabel = line.variantSku || line.sku || line.productName;
     const remaining = Math.max(
       0,
       line.quantity - (line.receivedQuantity ?? 0) - (line.rejectedQuantity ?? 0)
@@ -159,7 +167,7 @@ export function PurchaseOrderReceiveModal({
     if (current.receiveQty >= maxReceivable) {
       setScanFeedback({
         tone: 'warn',
-        text: `${line.sku || line.productName}: ${t('poReceiveScanLimitReached')}`,
+        text: `${lineLabel}: ${t('poReceiveScanLimitReached')}`,
       });
       setScanInput('');
       return;
@@ -170,7 +178,7 @@ export function PurchaseOrderReceiveModal({
     );
     setScanFeedback({
       tone: 'ok',
-      text: `+1 ${line.sku || line.productName} (${current.receiveQty + 1}/${maxReceivable})`,
+      text: `+1 ${lineLabel} (${current.receiveQty + 1}/${maxReceivable})`,
     });
     setScanInput('');
     setFlashedIdx(matchedIdx);
@@ -414,10 +422,15 @@ export function PurchaseOrderReceiveModal({
                           <div className="font-medium text-slate-900 dark:text-slate-100">
                             {line.productName}
                           </div>
-                          <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                            {line.sku}
+                          <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                            <span>{line.sku}</span>
+                            {line.variantSku && (
+                              <span className="rounded bg-indigo-500/10 px-1.5 py-0.5 text-[10px] text-indigo-600 dark:text-indigo-300">
+                                {line.variantSku}
+                              </span>
+                            )}
                             {alreadyRejected > 0 && (
-                              <span className="ml-2 text-rose-600 dark:text-rose-400">
+                              <span className="ml-1 text-rose-600 dark:text-rose-400">
                                 ({t('poFieldRejectQty')}: {alreadyRejected})
                               </span>
                             )}

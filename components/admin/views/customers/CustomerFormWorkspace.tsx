@@ -393,7 +393,7 @@ export function CustomerFormWorkspace({
         <>
           <FormSection
             title={t('customerSectionStatus')}
-            icon={<Building2 className="h-3.5 w-3.5 text-slate-400" />}
+            icon={Building2}
           >
             <div className="flex items-center justify-between rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] px-3 py-2">
               <span className="text-xs text-slate-700 dark:text-slate-200">
@@ -459,7 +459,7 @@ export function CustomerFormWorkspace({
           {editing && (
             <FormSection
               title={t('customerSectionSummary')}
-              icon={<ShoppingBag className="h-3.5 w-3.5 text-slate-400" />}
+              icon={ShoppingBag}
             >
               <div className="grid grid-cols-2 gap-2.5">
                 <div className="rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] p-2.5">
@@ -521,7 +521,7 @@ export function CustomerFormWorkspace({
       <FormSection
         title={t('customerSectionProfile')}
         description={t('customerSectionProfileDesc')}
-        icon={<User className="h-3.5 w-3.5 text-slate-400" />}
+        icon={User}
       >
         <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
           <FormField label={t('fieldCustomerName')} required className="sm:col-span-2">
@@ -588,7 +588,7 @@ export function CustomerFormWorkspace({
       <FormSection
         title={`${t('customerSectionAddresses')} (${addresses.length})`}
         description={t('customerSectionAddressesDesc')}
-        icon={<MapPin className="h-3.5 w-3.5 text-slate-400" />}
+        icon={MapPin}
         action={
           <Button
             type="button"
@@ -737,7 +737,7 @@ export function CustomerFormWorkspace({
       <FormSection
         title={`${t('customerSectionBankAccounts')} (${bankAccounts.length})`}
         description={t('customerSectionBankAccountsDesc')}
-        icon={<CreditCard className="h-3.5 w-3.5 text-slate-400" />}
+        icon={CreditCard}
         action={
           <Button
             type="button"
@@ -846,7 +846,7 @@ export function CustomerFormWorkspace({
       {/* 4. Social Links */}
       <FormSection
         title={t('customerSectionSocial')}
-        icon={<Globe className="h-3.5 w-3.5 text-slate-400" />}
+        icon={Globe}
       >
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <FormField label="Facebook">

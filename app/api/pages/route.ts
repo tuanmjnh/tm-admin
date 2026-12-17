@@ -10,6 +10,8 @@ import {
 import { requireWorkspacePermission } from '@/server/auth/guard';
 import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
+import { validateAndPrepareProductModel3D } from '@/server/products/productModel3dHelper';
+import { collectContentMediaRefs, syncOwnerMediaUsages } from '@/server/media/usageService';
 import { createStaticPageSchema } from '@/server/validation/schemas';
 
 export const runtime = 'nodejs';
@@ -93,12 +95,34 @@ export async function POST(req: NextRequest) {
   }
 
   try {
+    let preparedModel3d = null;
+    if (parsed.data.model3d) {
+      const checked = await validateAndPrepareProductModel3D(conn, parsed.data.model3d);
+      if (!checked.ok) {
+        return NextResponse.json(
+          { error: checked.error },
+          { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
+        );
+      }
+      preparedModel3d = checked.model3d;
+    }
+
     const StaticPage = getStaticPageModel(conn);
     const created = await StaticPage.create({
       ...parsed.data,
+      model3d: preparedModel3d,
       body: sanitizeLocalizedHtmlMap(parsed.data.body),
       slugIndex: buildSlugIndex(parsed.data.slug),
     });
+    await syncOwnerMediaUsages(conn, {
+      ownerCollection: 'static_pages',
+      ownerId: created._id.toString(),
+      ownerLabel: parsed.data.title?.vi || parsed.data.title?.en || created._id.toString(),
+      refs: collectContentMediaRefs({
+        body: created.body,
+        model3d: preparedModel3d,
+      }),
+    }).catch(() => {});
     await recordAuditLog(conn, {
       user: auth.user,
       module: 'content',

@@ -2,6 +2,7 @@
 
 import { apiFetch } from '@/lib/apiClient';
 import React, { useCallback, useMemo, useState } from 'react';
+import dynamic from 'next/dynamic';
 import {
   ArrowRightCircle,
   ChevronDown,
@@ -27,10 +28,6 @@ import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
 import { SavedViewsBar } from '@/components/tm-ui/SavedViewsBar';
 import { ServerPaginationBar } from '@/components/tm-ui/ServerPaginationBar';
-import {
-  PrintableDocumentModal,
-  type PrintableDocumentData,
-} from '@/components/tm-ui/PrintableDocumentModal';
 import { ConfirmModal, ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import { StatusBadge } from '@/components/tm-ui/StatusBadge';
@@ -43,10 +40,18 @@ import {
   formatVnd,
   type CustomerItem,
   type OrderItem,
+  type OrderType,
   type ProductItem,
   type QuotationItem,
   type QuotationStatus,
+  type WarehouseItem,
 } from '../types';
+import type { CompanyFormData } from './SettingsView';
+
+const QuotationPrintStudioModal = dynamic(
+  () => import('./QuotationPrintStudioModal').then((m) => m.QuotationPrintStudioModal),
+  { ssr: false }
+);
 
 interface QuotationsViewProps {
   quotations: QuotationItem[];
@@ -55,6 +60,8 @@ interface QuotationsViewProps {
   products: ProductItem[];
   setProducts: React.Dispatch<React.SetStateAction<ProductItem[]>>;
   setOrders: React.Dispatch<React.SetStateAction<OrderItem[]>>;
+  warehouses?: WarehouseItem[];
+  companyForm?: CompanyFormData;
   dbConnected?: boolean;
   showToast: (msg: string) => void;
 }
@@ -62,6 +69,7 @@ interface QuotationsViewProps {
 interface DraftQuotationLine {
   productId: string;
   sku: string;
+  variantSku?: string;
   productName: string;
   quantity: number;
   unitPrice: number;
@@ -83,6 +91,8 @@ export function QuotationsView({
   products,
   setProducts,
   setOrders,
+  warehouses = [],
+  companyForm,
   dbConnected = false,
   showToast,
 }: QuotationsViewProps) {
@@ -133,6 +143,12 @@ export function QuotationsView({
   const [draftHubUserId, setDraftHubUserId] = useState('');
   const [draftStatus, setDraftStatus] = useState<Exclude<QuotationStatus, 'converted'>>('draft');
   const [draftValidUntil, setDraftValidUntil] = useState('');
+  const [draftOrderType, setDraftOrderType] = useState<OrderType>('wholesale');
+  const [draftPackageCode, setDraftPackageCode] = useState('');
+  const [draftInvestorName, setDraftInvestorName] = useState('');
+  const [draftReceivingUnit, setDraftReceivingUnit] = useState('');
+  const [draftVatRate, setDraftVatRate] = useState(0);
+  const [draftWarehouseId, setDraftWarehouseId] = useState('');
   const [draftDiscount, setDraftDiscount] = useState(0);
   const [draftShippingFee, setDraftShippingFee] = useState(0);
   const [draftNote, setDraftNote] = useState('');
@@ -168,6 +184,12 @@ export function QuotationsView({
     setDraftHubUserId('');
     setDraftStatus('draft');
     setDraftValidUntil(computeDefaultValidUntil(14));
+    setDraftOrderType('wholesale');
+    setDraftPackageCode('');
+    setDraftInvestorName('');
+    setDraftReceivingUnit('');
+    setDraftVatRate(0);
+    setDraftWarehouseId(warehouses.find((w) => w.isDefault)?.id || warehouses[0]?.id || '');
     setDraftDiscount(0);
     setDraftShippingFee(0);
     setDraftNote('');
@@ -179,6 +201,7 @@ export function QuotationsView({
             {
               productId: firstProd.id,
               sku: firstProd.sku,
+              variantSku: '',
               productName: resolveLocalized(firstProd.name, locale, defaultContentLocale),
               quantity: 1,
               unitPrice: firstProd.price,
@@ -203,6 +226,12 @@ export function QuotationsView({
     setDraftHubUserId(item.hubUserId || '');
     setDraftStatus(item.status);
     setDraftValidUntil(item.validUntil ? item.validUntil.slice(0, 10) : '');
+    setDraftOrderType(item.orderType ?? 'wholesale');
+    setDraftPackageCode(item.packageCode || '');
+    setDraftInvestorName(item.investorName || '');
+    setDraftReceivingUnit(item.receivingUnit || '');
+    setDraftVatRate(item.vatRate ?? 0);
+    setDraftWarehouseId(item.warehouseId || '');
     setDraftDiscount(item.discount || 0);
     setDraftShippingFee(item.shippingFee || 0);
     setDraftNote(item.note || '');
@@ -211,6 +240,7 @@ export function QuotationsView({
       item.items.map((l) => ({
         productId: l.productId || '',
         sku: l.sku || '',
+        variantSku: l.variantSku || '',
         productName: l.productName,
         quantity: Math.max(1, l.quantity),
         unitPrice: Math.max(0, l.unitPrice),
@@ -239,6 +269,7 @@ export function QuotationsView({
         {
           productId: firstProd.id,
           sku: firstProd.sku,
+          variantSku: '',
           productName: resolveLocalized(firstProd.name, locale, defaultContentLocale),
           quantity: 1,
           unitPrice: firstProd.price,
@@ -248,7 +279,15 @@ export function QuotationsView({
     } else {
       setDraftLines((prev) => [
         ...prev,
-        { productId: '', sku: '', productName: '', quantity: 1, unitPrice: 0, costPrice: 0 },
+        {
+          productId: '',
+          sku: '',
+          variantSku: '',
+          productName: '',
+          quantity: 1,
+          unitPrice: 0,
+          costPrice: 0,
+        },
       ]);
     }
   };
@@ -263,12 +302,25 @@ export function QuotationsView({
       0
     );
     const discount = Math.min(subtotal, Math.max(0, Math.round(draftDiscount)));
+    const taxableBase = Math.max(0, subtotal - discount);
+    const vatRate = Math.min(100, Math.max(0, Number(draftVatRate) || 0));
+    const vatAmount = vatRate > 0 ? Math.round((taxableBase * vatRate) / 100) : 0;
     const shippingFee = Math.max(0, Math.round(draftShippingFee));
-    const total = Math.max(0, subtotal - discount + shippingFee);
-    const estimatedProfit = Math.max(0, subtotal - discount) - estimatedCost;
+    const total = Math.max(0, taxableBase + vatAmount + shippingFee);
+    const estimatedProfit = taxableBase - estimatedCost;
     const marginPct = total > 0 ? Math.round((estimatedProfit / total) * 100) : 0;
-    return { subtotal, discount, shippingFee, total, estimatedCost, estimatedProfit, marginPct };
-  }, [draftLines, draftDiscount, draftShippingFee]);
+    return {
+      subtotal,
+      discount,
+      vatRate,
+      vatAmount,
+      shippingFee,
+      total,
+      estimatedCost,
+      estimatedProfit,
+      marginPct,
+    };
+  }, [draftLines, draftDiscount, draftVatRate, draftShippingFee]);
 
   const handleSave = async () => {
     if (!draftCustomerName.trim() || draftLines.length === 0 || saving) return;
@@ -277,6 +329,7 @@ export function QuotationsView({
       .map((l) => ({
         productId: l.productId,
         sku: l.sku.trim(),
+        variantSku: (l.variantSku || '').trim(),
         productName: l.productName.trim(),
         quantity: Math.max(1, Math.round(l.quantity)),
         unitPrice: Math.max(0, Math.round(l.unitPrice)),
@@ -294,6 +347,12 @@ export function QuotationsView({
       customerPhone: draftCustomerPhone.trim(),
       customerEmail: draftCustomerEmail.trim(),
       hubUserId: draftHubUserId.trim(),
+      orderType: draftOrderType,
+      packageCode: draftPackageCode.trim(),
+      investorName: draftInvestorName.trim(),
+      receivingUnit: draftReceivingUnit.trim(),
+      vatRate: Math.min(100, Math.max(0, Number(draftVatRate) || 0)),
+      warehouseId: draftWarehouseId.trim(),
       items: cleanedItems,
       discount: Math.max(0, Math.round(draftDiscount)),
       shippingFee: Math.max(0, Math.round(draftShippingFee)),
@@ -1061,16 +1120,72 @@ export function QuotationsView({
               </div>
             )}
 
+            {(detailItem.packageCode || detailItem.investorName || detailItem.receivingUnit || detailItem.orderType) && (
+              <div className="grid grid-cols-1 gap-2 rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 p-3 text-xs sm:grid-cols-2">
+                {detailItem.orderType && (
+                  <div>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {t('quotationFieldOrderType')}
+                    </span>
+                    <p className="mt-0.5 font-medium text-slate-900 dark:text-slate-100">
+                      {detailItem.orderType === 'project_tender'
+                        ? t('orderTypeProjectTender')
+                        : detailItem.orderType === 'retail'
+                          ? t('orderTypeRetail')
+                          : t('orderTypeWholesale')}
+                    </p>
+                  </div>
+                )}
+                {detailItem.packageCode && (
+                  <div>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {t('quotationFieldPackageCode')}
+                    </span>
+                    <p className="mt-0.5 font-mono font-medium text-indigo-600 dark:text-indigo-400">
+                      {detailItem.packageCode}
+                    </p>
+                  </div>
+                )}
+                {detailItem.investorName && (
+                  <div>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {t('quotationFieldInvestorName')}
+                    </span>
+                    <p className="mt-0.5 font-medium text-slate-900 dark:text-slate-100">
+                      {detailItem.investorName}
+                    </p>
+                  </div>
+                )}
+                {detailItem.receivingUnit && (
+                  <div>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {t('quotationFieldReceivingUnit')}
+                    </span>
+                    <p className="mt-0.5 font-medium text-slate-900 dark:text-slate-100">
+                      {detailItem.receivingUnit}
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="divide-y divide-[var(--tm-hairline)] rounded-lg border border-[var(--tm-hairline)]">
               {detailItem.items.map((line, idx) => (
                 <div
-                  key={`${line.sku}-${idx}`}
+                  key={`${line.sku}-${line.variantSku || 'base'}-${idx}`}
                   className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
                 >
                   <div className="min-w-0">
-                    <p className="truncate font-medium text-slate-900 dark:text-slate-100">
-                      {line.productName}
-                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="truncate font-medium text-slate-900 dark:text-slate-100">
+                        {line.productName}
+                      </p>
+                      {line.variantSku && (
+                        <span className="rounded border border-indigo-500/25 bg-indigo-500/10 px-1.5 py-0.5 font-mono text-[10px] text-indigo-600 dark:text-indigo-300">
+                          {line.variantSku}
+                        </span>
+                      )}
+                    </div>
                     <p className="mt-0.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
                       {line.sku ? `${line.sku} · ` : ''}
                       {line.quantity} × {formatVnd(line.unitPrice, locale)}
@@ -1095,6 +1210,23 @@ export function QuotationsView({
                   <span>{t('posDiscount')}</span>
                   <span className="font-mono tabular-nums">
                     -{formatVnd(detailItem.discount, locale)}
+                  </span>
+                </div>
+              )}
+              {(detailItem.vatRate ?? 0) > 0 && (
+                <div className="flex justify-between text-slate-500 dark:text-slate-400">
+                  <span>
+                    {t('quotationVatAmountLabel')} ({detailItem.vatRate}%)
+                  </span>
+                  <span className="font-mono tabular-nums">
+                    {formatVnd(
+                      Math.round(
+                        (Math.max(0, detailItem.subtotal - detailItem.discount) *
+                          (detailItem.vatRate ?? 0)) /
+                          100
+                      ),
+                      locale
+                    )}
                   </span>
                 </div>
               )}
@@ -1304,6 +1436,96 @@ export function QuotationsView({
             </label>
           </div>
 
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {t('quotationFieldOrderType')}
+              </span>
+              <AppSelect
+                value={draftOrderType}
+                onChange={(e) => setDraftOrderType(e.target.value as OrderType)}
+                className="mt-1.5"
+              >
+                <option value="retail">{t('orderTypeRetail')}</option>
+                <option value="wholesale">{t('orderTypeWholesale')}</option>
+                <option value="project_tender">{t('orderTypeProjectTender')}</option>
+              </AppSelect>
+            </label>
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {t('quotationFieldVatRate')}
+              </span>
+              <AppInput
+                type="number"
+                min={0}
+                max={100}
+                value={draftVatRate}
+                onChange={(e) =>
+                  setDraftVatRate(Math.min(100, Math.max(0, Number(e.target.value) || 0)))
+                }
+                className="mt-1.5 font-mono tabular-nums"
+              />
+            </label>
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {t('quotationFieldWarehouse')}
+              </span>
+              <AppSelect
+                value={draftWarehouseId}
+                onChange={(e) => setDraftWarehouseId(e.target.value)}
+                className="mt-1.5"
+              >
+                <option value="">--</option>
+                {warehouses.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.code} · {w.name}
+                  </option>
+                ))}
+              </AppSelect>
+            </label>
+          </div>
+
+          {draftOrderType === 'project_tender' && (
+            <div className="grid grid-cols-1 gap-3 rounded-lg border border-indigo-500/20 bg-indigo-500/5 p-3 sm:grid-cols-3">
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  {t('quotationFieldPackageCode')}
+                </span>
+                <AppInput
+                  type="text"
+                  maxLength={120}
+                  value={draftPackageCode}
+                  onChange={(e) => setDraftPackageCode(e.target.value)}
+                  className="mt-1.5 font-mono"
+                />
+              </label>
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  {t('quotationFieldInvestorName')}
+                </span>
+                <AppInput
+                  type="text"
+                  maxLength={180}
+                  value={draftInvestorName}
+                  onChange={(e) => setDraftInvestorName(e.target.value)}
+                  className="mt-1.5"
+                />
+              </label>
+              <label className="block">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  {t('quotationFieldReceivingUnit')}
+                </span>
+                <AppInput
+                  type="text"
+                  maxLength={180}
+                  value={draftReceivingUnit}
+                  onChange={(e) => setDraftReceivingUnit(e.target.value)}
+                  className="mt-1.5"
+                />
+              </label>
+            </div>
+          )}
+
           {/* Line items */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
@@ -1323,98 +1545,139 @@ export function QuotationsView({
             </div>
 
             <div className="space-y-2">
-              {draftLines.map((line, idx) => (
-                <div
-                  key={idx}
-                  className="grid grid-cols-12 items-center gap-2 rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] p-2"
-                >
-                  <div className="col-span-12 sm:col-span-5">
-                    <AppSelect
-                      value={line.productId}
-                      onChange={(e) => {
-                        const prod = products.find((p) => p.id === e.target.value);
-                        setDraftLines((prev) =>
-                          prev.map((x, i) =>
-                            i === idx
-                              ? prod
-                                ? {
-                                    ...x,
-                                    productId: prod.id,
-                                    sku: prod.sku,
-                                    productName: resolveLocalized(
-                                      prod.name,
-                                      locale,
-                                      defaultContentLocale
-                                    ),
-                                    unitPrice: prod.price,
-                                    costPrice: prod.costPrice ?? 0,
-                                  }
-                                : { ...x, productId: '' }
-                              : x
-                          )
-                        );
-                      }}
-                    >
-                      <option value="">-- Custom --</option>
-                      {products.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.sku} · {resolveLocalized(p.name, locale, defaultContentLocale)}
-                        </option>
-                      ))}
-                    </AppSelect>
-                  </div>
-
-                  <div className="col-span-4 sm:col-span-2">
-                    <AppInput
-                      type="number"
-                      min={1}
-                      value={line.quantity}
-                      onChange={(e) =>
-                        setDraftLines((prev) =>
-                          prev.map((x, i) =>
-                            i === idx
-                              ? { ...x, quantity: Math.max(1, Number(e.target.value) || 1) }
-                              : x
-                          )
-                        )
-                      }
-                      className="font-mono tabular-nums"
-                    />
-                  </div>
-
-                  <div className="col-span-6 sm:col-span-4">
-                    <AppInput
-                      type="number"
-                      min={0}
-                      value={line.unitPrice}
-                      onChange={(e) =>
-                        setDraftLines((prev) =>
-                          prev.map((x, i) =>
-                            i === idx
-                              ? { ...x, unitPrice: Math.max(0, Number(e.target.value) || 0) }
-                              : x
-                          )
-                        )
-                      }
-                      className="font-mono tabular-nums"
-                    />
-                  </div>
-
-                  <div className="col-span-2 flex justify-end sm:col-span-1">
-                    {draftLines.length > 1 && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => setDraftLines((prev) => prev.filter((_, i) => i !== idx))}
-                        className="h-8 w-8 rounded-md text-slate-400 hover:text-red-500"
+              {draftLines.map((line, idx) => {
+                const matchedProd = products.find((p) => p.id === line.productId);
+                const variants = matchedProd?.variants ?? [];
+                return (
+                  <div
+                    key={idx}
+                    className="grid grid-cols-12 items-center gap-2 rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] p-2"
+                  >
+                    <div className="col-span-12 space-y-1.5 sm:col-span-5">
+                      <AppSelect
+                        value={line.productId}
+                        onChange={(e) => {
+                          const prod = products.find((p) => p.id === e.target.value);
+                          setDraftLines((prev) =>
+                            prev.map((x, i) =>
+                              i === idx
+                                ? prod
+                                  ? {
+                                      ...x,
+                                      productId: prod.id,
+                                      sku: prod.sku,
+                                      variantSku: '',
+                                      productName: resolveLocalized(
+                                        prod.name,
+                                        locale,
+                                        defaultContentLocale
+                                      ),
+                                      unitPrice: prod.price,
+                                      costPrice: prod.costPrice ?? 0,
+                                    }
+                                  : { ...x, productId: '', variantSku: '' }
+                                : x
+                            )
+                          );
+                        }}
                       >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
-                    )}
+                        <option value="">-- Custom --</option>
+                        {products.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.sku} · {resolveLocalized(p.name, locale, defaultContentLocale)}
+                          </option>
+                        ))}
+                      </AppSelect>
+                      {variants.length > 0 && (
+                        <AppSelect
+                          value={line.variantSku || ''}
+                          onChange={(e) => {
+                            const vSku = e.target.value;
+                            const matchedVariant = variants.find((v) => v.sku === vSku);
+                            setDraftLines((prev) =>
+                              prev.map((x, i) =>
+                                i === idx
+                                  ? {
+                                      ...x,
+                                      variantSku: vSku,
+                                      unitPrice: matchedVariant
+                                        ? matchedVariant.price
+                                        : (matchedProd?.price ?? x.unitPrice),
+                                      costPrice: matchedVariant
+                                        ? (matchedVariant.costPrice ??
+                                            matchedProd?.costPrice ??
+                                            x.costPrice)
+                                        : (matchedProd?.costPrice ?? x.costPrice),
+                                    }
+                                  : x
+                              )
+                            );
+                          }}
+                        >
+                          <option value="">
+                            {t('colVariantSku')}: {t('orderSelectVariantNone')}
+                          </option>
+                          {variants.map((v) => (
+                            <option key={v.sku} value={v.sku}>
+                              {v.label || v.sku} ({v.sku}) · {formatVnd(v.price, locale)}
+                            </option>
+                          ))}
+                        </AppSelect>
+                      )}
+                    </div>
+
+                    <div className="col-span-4 sm:col-span-2">
+                      <AppInput
+                        type="number"
+                        min={1}
+                        value={line.quantity}
+                        onChange={(e) =>
+                          setDraftLines((prev) =>
+                            prev.map((x, i) =>
+                              i === idx
+                                ? { ...x, quantity: Math.max(1, Number(e.target.value) || 1) }
+                                : x
+                            )
+                          )
+                        }
+                        className="font-mono tabular-nums"
+                      />
+                    </div>
+
+                    <div className="col-span-6 sm:col-span-4">
+                      <AppInput
+                        type="number"
+                        min={0}
+                        value={line.unitPrice}
+                        onChange={(e) =>
+                          setDraftLines((prev) =>
+                            prev.map((x, i) =>
+                              i === idx
+                                ? { ...x, unitPrice: Math.max(0, Number(e.target.value) || 0) }
+                                : x
+                            )
+                          )
+                        }
+                        className="font-mono tabular-nums"
+                      />
+                    </div>
+
+                    <div className="col-span-2 flex justify-end sm:col-span-1">
+                      {draftLines.length > 1 && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => setDraftLines((prev) => prev.filter((_, i) => i !== idx))}
+                          className="h-8 w-8 rounded-md text-slate-400 hover:text-red-500"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 
@@ -1473,13 +1736,28 @@ export function QuotationsView({
           </div>
 
           {/* Live Financial Summary */}
-          <div className="grid grid-cols-2 gap-3 rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] p-3.5 text-xs sm:grid-cols-4">
+          <div
+            className={cn(
+              'grid grid-cols-2 gap-3 rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] p-3.5 text-xs',
+              draftSummary.vatAmount > 0 ? 'sm:grid-cols-5' : 'sm:grid-cols-4'
+            )}
+          >
             <div>
               <p className="text-slate-500 dark:text-slate-400">{t('orderSubtotal')}</p>
               <p className="mt-1 font-mono font-medium tabular-nums text-slate-900 dark:text-white">
                 {formatVnd(draftSummary.subtotal, locale)}
               </p>
             </div>
+            {draftSummary.vatAmount > 0 && (
+              <div>
+                <p className="text-slate-500 dark:text-slate-400">
+                  {t('quotationVatAmountLabel')} ({draftSummary.vatRate}%)
+                </p>
+                <p className="mt-1 font-mono font-medium tabular-nums text-slate-700 dark:text-slate-200">
+                  {formatVnd(draftSummary.vatAmount, locale)}
+                </p>
+              </div>
+            )}
             <div>
               <p className="text-slate-500 dark:text-slate-400">{t('quotationEstimatedCost')}</p>
               <p className="mt-1 font-mono font-medium tabular-nums text-slate-700 dark:text-slate-200">
@@ -1542,33 +1820,17 @@ export function QuotationsView({
         danger
       />
 
-      {/* Printable Quotation Modal */}
-      <PrintableDocumentModal
-        open={Boolean(printTarget)}
-        onClose={() => setPrintTarget(null)}
-        onPrintError={showToast}
-        documentData={
-          printTarget
-            ? ({
-                kind: 'quotation',
-                code: printTarget.quotationCode,
-                title: printTarget.title || undefined,
-                issuedAt: printTarget.createdAt,
-                validUntil: printTarget.validUntil || undefined,
-                statusText: getStatusMeta(printTarget.status).label,
-                customerName: printTarget.customerName,
-                customerPhone: printTarget.customerPhone || undefined,
-                customerEmail: printTarget.customerEmail || undefined,
-                items: printTarget.items,
-                subtotal: printTarget.subtotal,
-                discount: printTarget.discount,
-                shippingFee: printTarget.shippingFee,
-                total: printTarget.total,
-                note: printTarget.note || undefined,
-              } satisfies PrintableDocumentData)
-            : null
-        }
-      />
+      {/* Customizable Company Quotation Print Studio */}
+      {printTarget && (
+        <QuotationPrintStudioModal
+          open={Boolean(printTarget)}
+          onClose={() => setPrintTarget(null)}
+          quotation={printTarget}
+          statusLabel={getStatusMeta(printTarget.status).label}
+          company={companyForm}
+          showToast={showToast}
+        />
+      )}
     </Page>
   );
 }

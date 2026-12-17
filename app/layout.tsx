@@ -9,7 +9,7 @@ import { OfflineIndicator } from '@/components/tm-ui/PWAInstallButton';
 import { PwaServiceWorkerRegister } from '@/components/tm-ui/PwaServiceWorkerRegister';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { Toaster } from 'sonner';
-import { getTenantBranding } from '@/lib/tenantBranding.server';
+import { getTenantBranding, resolveTenantFavicons } from '@/lib/tenantBranding.server';
 
 function resolveMetadataBase(): URL {
   const raw = process.env.APP_URL?.trim();
@@ -25,8 +25,21 @@ function resolveMetadataBase(): URL {
 }
 
 export async function generateMetadata(): Promise<Metadata> {
-  const { brand, assets } = getTenantBranding();
+  const branding = getTenantBranding();
+  const { brand, assets, tenantCode } = branding;
+  const favicons = resolveTenantFavicons(tenantCode);
   const title = `${brand.name} — ${brand.tagline}`;
+
+  const iconList: Array<{ url: string; sizes?: string; type?: string }> = [
+    ...(favicons.faviconSvg
+      ? [{ url: favicons.faviconSvg, type: 'image/svg+xml' }]
+      : []),
+    ...(favicons.faviconIco
+      ? [{ url: favicons.faviconIco, sizes: 'any', type: 'image/x-icon' }]
+      : []),
+    { url: assets.pwa192, sizes: '192x192', type: 'image/png' },
+    { url: assets.pwa512, sizes: '512x512', type: 'image/png' },
+  ];
 
   return {
     metadataBase: resolveMetadataBase(),
@@ -50,11 +63,8 @@ export async function generateMetadata(): Promise<Metadata> {
       title: brand.shortName,
     },
     icons: {
-      icon: [
-        { url: assets.pwa192, sizes: '192x192', type: 'image/png' },
-        { url: assets.pwa512, sizes: '512x512', type: 'image/png' },
-      ],
-      shortcut: assets.pwa192,
+      icon: iconList,
+      shortcut: favicons.faviconIco || assets.pwa192,
       apple: [{ url: assets.appleTouchIcon, sizes: '180x180', type: 'image/png' }],
     },
   };

@@ -1,7 +1,9 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import {
+  Box,
   ChevronDown,
   Download,
   Edit3,
@@ -10,6 +12,7 @@ import {
   Filter,
   Globe,
   Image as ImageIcon,
+  Loader2,
   Plus,
   RefreshCw,
   Trash2,
@@ -33,8 +36,18 @@ import { SmartImage } from '@/components/tm-ui/SmartImage';
 import type { EditorEngine, GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import { useServerPaginatedResource } from '../useServerPaginatedResource';
 import { Button } from '@/components/ui/button';
-import type { AuditLogItem, CategoryItem } from '../types';
+import type { AuditLogItem, CategoryItem, ProductModel3DItem } from '../types';
 import { PostFormWorkspace, type PostFormSubmitPayload } from './content/PostFormWorkspace';
+
+const Model3DPreview = dynamic(() => import('@/components/tm-ui/Model3DPreview'), {
+  ssr: false,
+  loading: () => (
+    <div className="flex h-56 items-center justify-center rounded-xl border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] text-xs text-slate-400">
+      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+      Loading 3D...
+    </div>
+  ),
+});
 
 export type PostFormatType =
   | 'standard'
@@ -43,7 +56,8 @@ export type PostFormatType =
   | 'audio'
   | 'quote'
   | 'link'
-  | 'dynamic';
+  | 'dynamic'
+  | '3d';
 
 export interface ContentPost {
   id: string;
@@ -58,6 +72,7 @@ export interface ContentPost {
   thumbnail?: string;
   gallery?: string[];
   media?: Array<{ type: 'video' | 'audio' | 'iframe'; url: string; title?: string }>;
+  model3d?: ProductModel3DItem | null;
   quote?: { text?: LocalizedText; author?: string } | null;
   linkUrl?: string;
   tags?: string[];
@@ -160,6 +175,7 @@ export function PostsView({
       quote: t('postFormatQuote'),
       link: t('postFormatLink'),
       dynamic: t('postFormatDynamic'),
+      '3d': t('postFormat3d'),
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [locale]
@@ -504,8 +520,11 @@ export function PostsView({
       label: t('colFormat'),
       widthClass: 'w-28',
       render: (item) => (
-        <span className="text-xs text-slate-600 dark:text-slate-300">
-          {formatLabel[item.format ?? 'standard']}
+        <span className="inline-flex items-center gap-1 text-xs text-slate-600 dark:text-slate-300">
+          {(item.format === '3d' || Boolean(item.model3d?.url)) && (
+            <Box className="h-3 w-3 shrink-0 text-indigo-500" />
+          )}
+          <span>{formatLabel[item.format ?? 'standard']}</span>
         </span>
       ),
     },
@@ -1002,6 +1021,24 @@ export function PostsView({
                 })}
               </div>
             </div>
+
+            {previewPost.model3d?.url && (
+              <div>
+                <h4 className="mb-2 flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">
+                  <Box className="h-3.5 w-3.5 text-indigo-500" />
+                  <span>{t('contentModel3dHeading')}</span>
+                </h4>
+                <Model3DPreview
+                  url={previewPost.model3d.url}
+                  posterUrl={previewPost.model3d.posterUrl || previewPost.thumbnail}
+                  usdzUrl={previewPost.model3d.usdzUrl}
+                  autoRotate={previewPost.model3d.autoRotate}
+                  cameraControls={previewPost.model3d.cameraControls}
+                  autoPlayAnimation={previewPost.model3d.autoPlayAnimation}
+                  className="h-64 w-full"
+                />
+              </div>
+            )}
 
             <div>
               <h4 className="mb-2 text-xs font-medium text-slate-500 dark:text-slate-400">

@@ -124,6 +124,38 @@ export interface EditorTransformHybridResult {
   chromeErrorCode?: ChromeAIErrorCode;
 }
 
+export type EditorGenerateMode =
+  | 'article'
+  | 'outline'
+  | 'project_desc'
+  | 'product_desc'
+  | 'email_reply';
+
+export type EditorGenerateTone =
+  | 'professional'
+  | 'luxury'
+  | 'friendly'
+  | 'concise'
+  | 'seo';
+
+export interface EditorGenerateInput {
+  mode: EditorGenerateMode;
+  prompt: string;
+  contextTitle?: string;
+  tone?: EditorGenerateTone;
+  language?: 'vi' | 'en';
+}
+
+export interface EditorGenerateResult {
+  ok: boolean;
+  providerLabel?: string;
+  model?: string;
+  html?: string;
+  suggestedTitle?: string;
+  suggestedExcerpt?: string;
+  error?: string;
+}
+
 export interface CmsTranslateInput {
   sourceLocale: 'vi' | 'en';
   targetLocale: 'vi' | 'en';
@@ -723,5 +755,47 @@ export async function translateCmsContentHybrid(
     };
   } catch {
     return { ok: false, chromeErrorCode };
+  }
+}
+
+/**
+ * Generates new structured rich-text content (articles, outlines, architecture/interior project
+ * descriptions, product descriptions, or customer replies) via server-side `/api/ai/assist`.
+ */
+export async function generateRichTextWithAI(
+  input: EditorGenerateInput
+): Promise<EditorGenerateResult> {
+  try {
+    const res = await apiFetch('/api/ai/assist', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        task: 'editor_generate',
+        mode: input.mode,
+        prompt: input.prompt.trim().slice(0, 2000),
+        contextTitle: input.contextTitle?.trim().slice(0, 300) || '',
+        tone: input.tone ?? 'professional',
+        language: input.language ?? 'vi',
+      }),
+    });
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok || !payload?.data?.html) {
+      return {
+        ok: false,
+        error: typeof payload?.error === 'string' ? payload.error : undefined,
+      };
+    }
+    return {
+      ok: true,
+      providerLabel: typeof payload.providerKey === 'string' ? payload.providerKey : 'Server AI',
+      model: typeof payload.model === 'string' ? payload.model : '',
+      html: sanitizeRichHtml(String(payload.data.html)),
+      suggestedTitle:
+        typeof payload.data.suggestedTitle === 'string' ? payload.data.suggestedTitle : '',
+      suggestedExcerpt:
+        typeof payload.data.suggestedExcerpt === 'string' ? payload.data.suggestedExcerpt : '',
+    };
+  } catch {
+    return { ok: false };
   }
 }

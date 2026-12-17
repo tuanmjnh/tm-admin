@@ -17,7 +17,13 @@ import { recordPurchasePayableAndDebt } from '@/server/services/financeService';
 import {
   incrementStockAndLogMovement,
   resolveWarehouse,
+  syncProductImportCost,
 } from '@/server/services/inventoryService';
+import {
+  generateNextSequentialCode,
+  getConfiguredPrefixes,
+} from '@/server/services/codeGenerator';
+import { roundVnd } from '@/server/models/sharedSchemas';
 
 export function normalizePoStatus(
   rawStatus: unknown
@@ -40,6 +46,7 @@ export function serializePurchaseOrder(
   const rawItems = Array.isArray(raw.items) ? (raw.items as Array<Record<string, unknown>>) : [];
   const items = rawItems.map((it) => {
     const sku = String(it.sku ?? it.code ?? '');
+    const variantSku = String(it.variantSku ?? '').trim().toUpperCase();
     const productName = extractLocalizedString(
       it.productName ?? it.title ?? it.name,
       'vi',
@@ -66,6 +73,7 @@ export function serializePurchaseOrder(
     return {
       productId: String(it.productId ?? it.itemId ?? ''),
       sku,
+      variantSku,
       productName,
       quantity,
       receivedQuantity,
@@ -111,6 +119,7 @@ export function serializePurchaseOrder(
 interface ReceiptSideEffectsLine {
   productId?: string;
   sku?: string;
+  variantSku?: string;
   productName: string;
   quantity: number;
   unitCost: number;
@@ -138,7 +147,7 @@ async function applyPurchaseReceiptSideEffects(
     requestId: string;
   }
 ): Promise<number> {
-  const poCodeBody = params.poCode.replace(/^PN-/, '');
+  const poCodeBody = params.poCode.replace(/^[A-Z0-9]+-/, '');
   let receivedValue = 0;
 
   for (let i = 0; i < params.lines.length; i++) {
@@ -153,6 +162,7 @@ async function applyPurchaseReceiptSideEffects(
     await incrementStockAndLogMovement(conn, {
       productId: line.productId,
       sku: line.sku,
+      variantSku: line.variantSku,
       productName: line.productName,
       quantity: line.quantity,
       movementCode,
@@ -163,6 +173,14 @@ async function applyPurchaseReceiptSideEffects(
       actor: params.movementActor,
       swallowMovementError: true,
     });
+
+    if ((line.unitCost ?? 0) > 0 && line.productId) {
+      await syncProductImportCost(conn, {
+        productId: line.productId,
+        variantSku: line.variantSku,
+        unitCost: line.unitCost,
+      }).catch(() => {});
+    }
   }
 
   if (receivedValue > 0) {
@@ -213,6 +231,7 @@ export interface CreatePurchaseOrderInput {
   items: Array<{
     productId?: string;
     sku?: string;
+    variantSku?: string;
     productName: string;
     quantity: number;
     unitCost: number;
@@ -228,20 +247,28 @@ export async function createPurchaseOrder(
   const PurchaseOrder = getPurchaseOrderModel(conn);
   const isReceived = data.status === 'received';
 
-  const computedItems = data.items.map((line) => ({
-    productId: line.productId ?? '',
-    sku: line.sku ?? '',
-    productName: line.productName,
-    quantity: line.quantity,
-    receivedQuantity: isReceived ? line.quantity : 0,
-    unitCost: line.unitCost,
-    lineTotal: line.quantity * line.unitCost,
-  }));
+  const computedItems = data.items.map((line) => {
+    const unitCost = roundVnd(line.unitCost);
+    const quantity = Math.max(1, Math.round(line.quantity));
+    return {
+      productId: line.productId ?? '',
+      sku: line.sku ?? '',
+      variantSku: (line.variantSku ?? '').trim().toUpperCase(),
+      productName: line.productName,
+      quantity,
+      receivedQuantity: isReceived ? quantity : 0,
+      unitCost,
+      lineTotal: quantity * unitCost,
+    };
+  });
   const total = computedItems.reduce((sum, l) => sum + l.lineTotal, 0);
 
-  const poCode = `PN-${new Date().getFullYear().toString().slice(-2)}${String(
-    new Date().getMonth() + 1
-  ).padStart(2, '0')}-${String(Math.floor(1000 + Math.random() * 9000))}`;
+  const { purchasePrefix } = await getConfiguredPrefixes(conn);
+  const poCode = await generateNextSequentialCode(conn, {
+    prefix: purchasePrefix,
+    collectionName: 'purchase_orders',
+    codeField: 'poCode',
+  });
 
   const { warehouseId, warehouseName } = await resolveWarehouse(conn, {
     warehouseId: data.warehouseId,
@@ -316,11 +343,12 @@ export async function createPurchaseOrder(
       lines: computedItems.map((l) => ({
         productId: l.productId,
         sku: l.sku,
+        variantSku: l.variantSku,
         productName: l.productName,
         quantity: l.quantity,
         unitCost: l.unitCost,
       })),
-      txCode: `PC-${poCode.replace(/^PN-/, '')}`,
+      txCode: `PC-${poCode.replace(/^[A-Z0-9]+-/, '')}`,
       movementNoteBuilder: () => `Nhập kho theo phiếu mua ${poCode}`,
       financeNote: `Công nợ nhập hàng từ phiếu ${poCode}`,
       auditAction: 'po_received',
@@ -419,12 +447,13 @@ export async function updatePurchaseOrder(
       lines: items.map((line, idx) => ({
         productId: line.productId,
         sku: line.sku,
+        variantSku: line.variantSku,
         productName: line.productName,
         quantity: remainingPerLine[idx] ?? 0,
         unitCost: line.unitCost ?? 0,
       })),
       batchSuffix,
-      txCode: `PC-${poDoc.poCode.replace(/^PN-/, '')}-${batchSuffix}`,
+      txCode: `PC-${poDoc.poCode.replace(/^[A-Z0-9]+-/, '')}-${batchSuffix}`,
       movementNoteBuilder: () => `Nhập kho hoàn tất phiếu mua ${poDoc.poCode}`,
       financeNote: `Công nợ nhập hàng từ phiếu ${poDoc.poCode}`,
       auditAction: 'po_received',
@@ -512,6 +541,7 @@ export async function receivePurchaseOrderItems(
   const updatedItems = (existing.items ?? []).map((item) => ({
     productId: item.productId ?? '',
     sku: item.sku ?? '',
+    variantSku: (item.variantSku ?? '').trim().toUpperCase(),
     productName: item.productName,
     quantity: Math.max(1, Number(item.quantity ?? 1) || 1),
     receivedQuantity: Math.max(0, Number(item.receivedQuantity ?? 0) || 0),
@@ -551,6 +581,7 @@ export async function receivePurchaseOrderItems(
       appliedLines.push({
         productId: target.productId,
         sku: target.sku,
+        variantSku: target.variantSku,
         productName: target.productName,
         quantity: action.receiveQty,
         unitCost: target.unitCost,
@@ -600,7 +631,7 @@ export async function receivePurchaseOrderItems(
       warehouseName,
       lines: appliedLines,
       batchSuffix,
-      txCode: `PC-${existing.poCode.replace(/^PN-/, '')}-${batchSuffix}`,
+      txCode: `PC-${existing.poCode.replace(/^[A-Z0-9]+-/, '')}-${batchSuffix}`,
       movementNoteBuilder: () =>
         params.note ||
         `Nhập kho (${nextStatus === 'received' ? 'hoàn tất' : 'từng phần'}) phiếu ${existing.poCode}`,

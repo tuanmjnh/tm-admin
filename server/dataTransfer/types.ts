@@ -41,8 +41,14 @@ export interface EntityAdapter {
   ) => Promise<ImportOutcome>;
 }
 
+export interface SheetSummary {
+  name: string;
+  rowCount: number;
+}
+
 export interface ImportIssue {
   row: number;
+  sheet?: string;
   message: string;
 }
 
@@ -54,6 +60,8 @@ export interface ImportPreview {
   invalidRows: number;
   errors: ImportIssue[];
   sample: DataRow[];
+  sheets?: SheetSummary[];
+  activeSheet?: string;
 }
 
 export interface ImportCommitResult extends ImportPreview {

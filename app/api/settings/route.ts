@@ -9,6 +9,7 @@ import {
 import { getAuditLogModel } from '@/server/models/AuditLog';
 import { requireWorkspacePermission } from '@/server/auth/guard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
+import { collectCompanyMediaRefs, syncOwnerMediaUsages } from '@/server/media/usageService';
 import { updateSettingsSchema } from '@/server/validation/schemas';
 
 export const runtime = 'nodejs';
@@ -92,6 +93,12 @@ export async function PUT(req: NextRequest) {
       savedCompany = await saveCompatCompany(conn, parsed.data.company);
       if (savedCompany) {
         updatedScopes.push('Hồ sơ công ty');
+        await syncOwnerMediaUsages(conn, {
+          ownerCollection: 'companies',
+          ownerId: 'primary',
+          ownerLabel: savedCompany.brandName || savedCompany.companyName?.vi || 'Company Profile',
+          refs: collectCompanyMediaRefs(savedCompany),
+        }).catch(() => {});
       }
     }
 

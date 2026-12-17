@@ -304,7 +304,20 @@ export async function DELETE(
 
   try {
     const Dispatch = getDeliveryDispatchModel(conn);
-    const deleted = await Dispatch.findByIdAndDelete(id).lean();
+    const permanent = req.nextUrl.searchParams.get('permanent') === 'true';
+    const deleted = permanent
+      ? await Dispatch.findByIdAndDelete(id).lean()
+      : await Dispatch.findOneAndUpdate(
+          { _id: id, isDeleted: { $ne: true } },
+          {
+            $set: {
+              isDeleted: true,
+              deletedAt: new Date(),
+              deletedBy: auth.user.displayName || auth.user.email || '',
+            },
+          },
+          { new: true }
+        ).lean();
     if (!deleted) {
       return NextResponse.json({ error: 'Delivery dispatch not found' }, { status: 404, headers });
     }
@@ -312,14 +325,17 @@ export async function DELETE(
     await recordAuditLog(conn, {
       user: auth.user,
       module: 'orders',
-      action: 'Xóa phiếu phân giao nội bộ',
+      action: permanent ? 'Xóa vĩnh viễn phiếu phân giao nội bộ' : 'Chuyển phiếu phân giao vào thùng rác',
       summary: `${deleted.dispatchCode} · ${deleted.destinationName}`,
       targetCode: deleted.dispatchCode,
       severity: 'warning',
       requestId,
     });
 
-    return NextResponse.json({ connected: true, deleted: true, id }, { headers });
+    return NextResponse.json(
+      { connected: true, deleted: true, softDeleted: !permanent, id },
+      { headers }
+    );
   } catch (err) {
     logServerEvent('error', 'shipping.dispatches.delete_failed', requestId, {
       reason: err instanceof Error ? err.message : 'unknown',

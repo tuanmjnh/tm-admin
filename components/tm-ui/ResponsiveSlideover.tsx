@@ -28,6 +28,7 @@ interface ResponsiveSlideoverProps {
   onClose: () => void;
   title: string;
   description?: string;
+  subtitle?: string;
   icon?: React.ComponentType<{ className?: string }>;
   size?: 'sm' | 'md' | 'lg' | 'xl';
   tabs?: SlideoverTab[];
@@ -53,6 +54,7 @@ export function ResponsiveSlideover({
   onClose,
   title,
   description,
+  subtitle,
   icon: Icon,
   size = 'md',
   tabs,
@@ -148,9 +150,9 @@ export function ResponsiveSlideover({
                   <h2 className="font-display truncate text-sm font-medium tracking-tight text-slate-900 dark:text-slate-50 sm:text-base">
                     {title}
                   </h2>
-                  {description && (
+                  {(description || subtitle) && (
                     <p className="truncate text-xs text-slate-500 dark:text-slate-400">
-                      {description}
+                      {description || subtitle}
                     </p>
                   )}
                 </div>

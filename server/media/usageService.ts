@@ -311,3 +311,112 @@ export async function findOrphanMediaAssets(
     items,
   };
 }
+
+/**
+ * Extracts clean HTTP/HTTPS or relative image URLs from localized HTML content maps.
+ */
+export function extractInlineImageUrlsFromHtmlMap(
+  htmlMap: Record<string, string> | Map<string, string> | undefined | null
+): Array<{ locale: string; url: string }> {
+  if (!htmlMap) return [];
+  const entries =
+    htmlMap instanceof Map
+      ? Array.from(htmlMap.entries())
+      : Object.entries(htmlMap as Record<string, unknown>);
+  const out: Array<{ locale: string; url: string }> = [];
+  const imgSrcRegex = /<img\b[^>]*\bsrc=["']([^"']+)["']/gi;
+
+  for (const [locale, rawHtml] of entries) {
+    if (typeof rawHtml !== 'string' || !rawHtml) continue;
+    let match: RegExpExecArray | null;
+    imgSrcRegex.lastIndex = 0;
+    while ((match = imgSrcRegex.exec(rawHtml)) !== null) {
+      const url = match[1]?.trim();
+      if (!url || url.startsWith('data:') || url.startsWith('blob:')) continue;
+      out.push({ locale: String(locale), url });
+    }
+  }
+  return out;
+}
+
+export function collectContentMediaRefs(doc: {
+  thumbnail?: string;
+  gallery?: string[];
+  body?: Record<string, string> | Map<string, string> | null;
+  model3d?: {
+    url?: string;
+    posterUrl?: string;
+    usdzUrl?: string;
+    assetId?: string;
+    posterAssetId?: string;
+    usdzAssetId?: string;
+  } | null;
+}): MediaUsageRefInput[] {
+  const refs: MediaUsageRefInput[] = [];
+  if (doc.thumbnail) {
+    refs.push({ url: doc.thumbnail, fieldPath: 'thumbnail', role: 'primary' });
+  }
+  if (Array.isArray(doc.gallery)) {
+    doc.gallery.forEach((url, idx) => {
+      if (url) refs.push({ url, fieldPath: `gallery.${idx}`, role: 'gallery' });
+    });
+  }
+  const inlineImgs = extractInlineImageUrlsFromHtmlMap(doc.body);
+  inlineImgs.forEach((entry, idx) => {
+    refs.push({
+      url: entry.url,
+      fieldPath: `body.${entry.locale}.img.${idx}`,
+      role: 'inline',
+    });
+  });
+  if (doc.model3d) {
+    if (doc.model3d.url || doc.model3d.assetId) {
+      refs.push({
+        assetId: doc.model3d.assetId,
+        url: doc.model3d.url,
+        fieldPath: 'model3d.url',
+        role: 'primary',
+      });
+    }
+    if (doc.model3d.posterUrl || doc.model3d.posterAssetId) {
+      refs.push({
+        assetId: doc.model3d.posterAssetId,
+        url: doc.model3d.posterUrl,
+        fieldPath: 'model3d.posterUrl',
+        role: 'poster',
+      });
+    }
+    if (doc.model3d.usdzUrl || doc.model3d.usdzAssetId) {
+      refs.push({
+        assetId: doc.model3d.usdzAssetId,
+        url: doc.model3d.usdzUrl,
+        fieldPath: 'model3d.usdzUrl',
+        role: 'ar',
+      });
+    }
+  }
+  return refs;
+}
+
+export function collectCompanyMediaRefs(company: {
+  logo?: string;
+  favicon?: string;
+  coverImage?: string;
+  seoDefaults?: { ogImage?: string };
+}): MediaUsageRefInput[] {
+  const refs: MediaUsageRefInput[] = [];
+  if (company.logo) {
+    refs.push({ url: company.logo, fieldPath: 'logo', role: 'primary' });
+  }
+  if (company.favicon) {
+    refs.push({ url: company.favicon, fieldPath: 'favicon', role: 'primary' });
+  }
+  if (company.coverImage) {
+    refs.push({ url: company.coverImage, fieldPath: 'coverImage', role: 'gallery' });
+  }
+  if (company.seoDefaults?.ogImage) {
+    refs.push({ url: company.seoDefaults.ogImage, fieldPath: 'seoDefaults.ogImage', role: 'poster' });
+  }
+  return refs;
+}
+

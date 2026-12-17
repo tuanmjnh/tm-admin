@@ -66,10 +66,18 @@ export async function GET(req: NextRequest) {
       new Set(['info', 'warning', 'success'])
     );
     const readParam = searchParams.get('read');
+    const viewerAccountId = auth.user.id || auth.user.email || '';
     if (category) filter.category = category;
     if (severity) filter.severity = severity;
-    if (readParam === 'true') filter.read = true;
-    if (readParam === 'false') filter.read = false;
+    if (readParam === 'true') {
+      filter.$or = [{ read: true }, ...(viewerAccountId ? [{ readByAccountIds: viewerAccountId }] : [])];
+    }
+    if (readParam === 'false') {
+      filter.read = false;
+      if (viewerAccountId) {
+        filter.readByAccountIds = { $ne: viewerAccountId };
+      }
+    }
     applySearchFilter(filter, query.q, ['title', 'message', 'actor']);
 
     const Notification = getNotificationModel(conn);
@@ -86,7 +94,8 @@ export async function GET(req: NextRequest) {
         connected: true,
         items: docs.map((d) =>
           serializeNotification(
-            d as unknown as NotificationDoc & { _id: { toString: () => string } }
+            d as unknown as NotificationDoc & { _id: { toString: () => string } },
+            viewerAccountId
           )
         ),
         ...buildPaginationMeta(total, query.page, query.limit),
@@ -168,7 +177,7 @@ export async function PATCH(req: NextRequest) {
   }
 
   try {
-    await markAllNotificationsRead(conn);
+    await markAllNotificationsRead(conn, auth.user.id || auth.user.email);
     return NextResponse.json({ connected: true, markedAllRead: true }, { headers: baseHeaders });
   } catch (err) {
     logServerEvent('error', 'notifications.patch_failed', requestId, {

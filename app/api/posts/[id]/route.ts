@@ -6,6 +6,12 @@ import { buildSlugIndex, getPostModel, mapToRecord, type PostDoc } from '@/serve
 import { requireWorkspacePermission } from '@/server/auth/guard';
 import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
+import { validateAndPrepareProductModel3D } from '@/server/products/productModel3dHelper';
+import {
+  collectContentMediaRefs,
+  removeOwnerMediaUsages,
+  syncOwnerMediaUsages,
+} from '@/server/media/usageService';
 import { updatePostSchema } from '@/server/validation/schemas';
 
 export const runtime = 'nodejs';
@@ -98,6 +104,20 @@ export async function PATCH(
     if (parsed.data.thumbnail !== undefined) updateDoc.thumbnail = parsed.data.thumbnail;
     if (parsed.data.gallery !== undefined) updateDoc.gallery = parsed.data.gallery;
     if (parsed.data.media !== undefined) updateDoc.media = parsed.data.media;
+    if (parsed.data.model3d !== undefined) {
+      if (parsed.data.model3d === null) {
+        updateDoc.model3d = null;
+      } else {
+        const checked = await validateAndPrepareProductModel3D(conn, parsed.data.model3d);
+        if (!checked.ok) {
+          return NextResponse.json(
+            { error: checked.error },
+            { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
+          );
+        }
+        updateDoc.model3d = checked.model3d;
+      }
+    }
     if (parsed.data.quote !== undefined) updateDoc.quote = parsed.data.quote;
     if (parsed.data.linkUrl !== undefined) updateDoc.linkUrl = parsed.data.linkUrl;
     if (parsed.data.tags !== undefined) updateDoc.tags = parsed.data.tags;
@@ -121,6 +141,25 @@ export async function PATCH(
     }
 
     const doc = updated as unknown as PostDoc & { _id: { toString: () => string } };
+    if (
+      parsed.data.thumbnail !== undefined ||
+      parsed.data.gallery !== undefined ||
+      parsed.data.body !== undefined ||
+      parsed.data.model3d !== undefined
+    ) {
+      const titleMap = mapToRecord(doc.title);
+      await syncOwnerMediaUsages(conn, {
+        ownerCollection: 'posts',
+        ownerId: doc._id.toString(),
+        ownerLabel: titleMap.vi || titleMap.en || doc._id.toString(),
+        refs: collectContentMediaRefs({
+          thumbnail: doc.thumbnail ?? '',
+          gallery: Array.isArray(doc.gallery) ? doc.gallery : [],
+          body: doc.body,
+          model3d: doc.model3d ?? null,
+        }),
+      }).catch(() => {});
+    }
     await recordAuditLog(conn, {
       user: auth.user,
       module: 'content',
@@ -146,6 +185,7 @@ export async function PATCH(
           thumbnail: doc.thumbnail ?? '',
           gallery: Array.isArray(doc.gallery) ? doc.gallery : [],
           media: Array.isArray(doc.media) ? doc.media : [],
+          model3d: doc.model3d ?? null,
           quote: doc.quote
             ? { text: mapToRecord(doc.quote.text), author: doc.quote.author ?? '' }
             : null,
@@ -225,6 +265,9 @@ export async function DELETE(
         { error: 'Article not found' },
         { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
       );
+    }
+    if (permanent) {
+      await removeOwnerMediaUsages(conn, 'posts', id).catch(() => {});
     }
     await recordAuditLog(conn, {
       user: auth.user,

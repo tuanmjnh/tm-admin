@@ -1168,12 +1168,12 @@ export function ProductsView({
           open={Boolean(variantsTarget)}
           onClose={() => setVariantsTarget(null)}
           productName={resolveLocalized(variantsTarget.name, locale, defaultContentLocale)}
-          baseSku={variantsTarget.sku}
-          basePrice={variantsTarget.price}
-          baseCompareAtPrice={variantsTarget.compareAtPrice}
-          baseCostPrice={variantsTarget.costPrice}
-          baseStock={variantsTarget.stock}
-          baseThumbnail={variantsTarget.thumbnail}
+          baseSku={variantsTarget.sku ?? ''}
+          basePrice={variantsTarget.price ?? 0}
+          baseCompareAtPrice={variantsTarget.compareAtPrice ?? 0}
+          baseCostPrice={variantsTarget.costPrice ?? 0}
+          baseStock={variantsTarget.stock ?? 0}
+          baseThumbnail={variantsTarget.thumbnail ?? ''}
           productType={variantsTarget.productType ?? 'simple'}
           options={variantsTarget.options ?? []}
           variants={variantsTarget.variants ?? []}

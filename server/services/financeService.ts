@@ -17,6 +17,8 @@ import {
   toAuditActor,
   type ServiceActor,
 } from '@/server/services/errors';
+import { generateNextSequentialCode } from '@/server/services/codeGenerator';
+import { roundVnd } from '@/server/models/sharedSchemas';
 
 export function serializeFinanceTx(
   doc: FinanceTransactionDoc & { _id: { toString: () => string } }
@@ -50,7 +52,8 @@ export async function recordOrderIncomeVoucher(
     dedupeByReference?: boolean;
   }
 ): Promise<void> {
-  if (params.amount <= 0) return;
+  const roundedAmount = roundVnd(params.amount);
+  if (roundedAmount <= 0) return;
   const FinanceTx = getFinanceTransactionModel(conn);
   if (params.dedupeByReference) {
     const alreadyRecorded = await FinanceTx.exists({
@@ -63,7 +66,7 @@ export async function recordOrderIncomeVoucher(
     txCode: params.txCode,
     type: 'income',
     category: params.category,
-    amount: params.amount,
+    amount: roundedAmount,
     paymentMethod: params.paymentMethod ?? (params.channel === 'pos' ? 'cash' : 'bank_transfer'),
     referenceCode: params.orderCode,
     counterparty: params.customerName,
@@ -196,7 +199,6 @@ export async function recordDebtSettlement(
   }
 
   const FinanceTx = getFinanceTransactionModel(conn);
-  const suffix = `${String(Date.now()).slice(-5)}${String(Math.floor(10 + Math.random() * 89))}`;
 
   if (params.targetType === 'order') {
     const Order = getOrderModel(conn);
@@ -210,19 +212,20 @@ export async function recordDebtSettlement(
 
     const currentPaid =
       typeof order.paidAmount === 'number'
-        ? order.paidAmount
+        ? roundVnd(order.paidAmount)
         : order.paymentStatus === 'paid'
-          ? order.total
+          ? roundVnd(order.total)
           : 0;
-    const remaining = Math.max(0, (order.total ?? 0) - currentPaid);
+    const orderTotal = roundVnd(order.total);
+    const remaining = Math.max(0, orderTotal - currentPaid);
 
     if (remaining <= 0 || order.paymentStatus === 'paid') {
       throw new ServiceError(409, 'Order is already fully paid');
     }
 
-    const appliedAmount = Math.min(params.amount, remaining);
+    const appliedAmount = Math.min(roundVnd(params.amount), remaining);
     const nextPaidAmount = currentPaid + appliedAmount;
-    const nextPaymentStatus = nextPaidAmount >= order.total ? 'paid' : 'partial';
+    const nextPaymentStatus = nextPaidAmount >= orderTotal ? 'paid' : 'partial';
 
     const updatedOrder = await Order.findByIdAndUpdate(
       params.targetId,
@@ -230,8 +233,14 @@ export async function recordDebtSettlement(
       { new: true }
     ).lean();
 
+    const txCode = await generateNextSequentialCode(conn, {
+      prefix: 'PT-',
+      collectionName: 'finance_transactions',
+      codeField: 'txCode',
+    });
+
     const tx = await FinanceTx.create({
-      txCode: `PT-${suffix}`,
+      txCode,
       type: 'income',
       category: 'Thu công nợ đơn hàng',
       amount: appliedAmount,
@@ -281,7 +290,7 @@ export async function recordDebtSettlement(
     throw new ServiceError(409, 'Supplier has no outstanding debt');
   }
 
-  const appliedAmount = Math.min(params.amount, currentDebt);
+  const appliedAmount = Math.min(roundVnd(params.amount), currentDebt);
   const nextDebt = Math.max(0, currentDebt - appliedAmount);
 
   const updatedSupplier = await Supplier.findByIdAndUpdate(
@@ -290,8 +299,14 @@ export async function recordDebtSettlement(
     { new: true }
   ).lean();
 
+  const expenseTxCode = await generateNextSequentialCode(conn, {
+    prefix: 'PC-',
+    collectionName: 'finance_transactions',
+    codeField: 'txCode',
+  });
+
   const tx = await FinanceTx.create({
-    txCode: `PC-${suffix}`,
+    txCode: expenseTxCode,
     type: 'expense',
     category: 'Thanh toán công nợ NCC',
     amount: appliedAmount,

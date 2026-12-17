@@ -11,6 +11,8 @@ export interface NotificationDoc {
   category: NotificationCategory;
   severity: NotificationSeverity;
   read: boolean;
+  readByAccountIds?: string[];
+  targetAccountIds?: string[];
   actor: string;
   createdAt: Date;
   updatedAt: Date;
@@ -31,6 +33,8 @@ const notificationSchema = new Schema<NotificationDoc>(
       default: 'info',
     },
     read: { type: Boolean, default: false },
+    readByAccountIds: { type: [String], default: [] },
+    targetAccountIds: { type: [String], default: [] },
     actor: { type: String, default: 'Hệ thống', trim: true },
   },
   { timestamps: true, collection: 'notifications' }
@@ -38,6 +42,7 @@ const notificationSchema = new Schema<NotificationDoc>(
 
 notificationSchema.index({ createdAt: -1 });
 notificationSchema.index({ read: 1, createdAt: -1 });
+notificationSchema.index({ readByAccountIds: 1, createdAt: -1 });
 notificationSchema.index({ category: 1, createdAt: -1 });
 
 export function getNotificationModel(conn: Connection): Model<NotificationDoc> {

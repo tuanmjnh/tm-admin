@@ -398,6 +398,61 @@ export function InHouseDispatchPanel({ orders, staff, showToast }: InHouseDispat
     };
   };
 
+  const buildTripManifestPrintDoc = (
+    trip: DeliveryTripItem,
+    tripStops: DeliveryDispatchItem[]
+  ): PrintableDocumentData => {
+    const manifestItems = tripStops.flatMap((st, idx) =>
+      st.items.map((line) => ({
+        sku: `#${idx + 1} ${st.dispatchCode}${line.sku ? ` · ${line.sku}` : ''}`,
+        productName: `${st.destinationName}${st.recipientPhone ? ` (${st.recipientPhone})` : ''} — ${line.productName}${line.spec ? ` [${line.spec}]` : ''}`,
+        quantity: line.quantity,
+        unitPrice: 0,
+        lineTotal: 0,
+      }))
+    );
+
+    const stopSummaryLines = tripStops.map(
+      (st, idx) =>
+        `${idx + 1}. ${st.dispatchCode} · ${st.destinationName}${st.deliveryAddress ? ` (${st.deliveryAddress})` : ''} [${dispatchStatusMeta[st.status].text}]`
+    );
+    const metaLines: string[] = [
+      `${t('dispatchTripStopsCount')}: ${tripStops.length} (${trip.totalUnits} ${t('dispatchUnitsLabel')})`,
+      trip.installerNames.length > 0
+        ? `${t('dispatchFieldInstallers')}: ${trip.installerNames.join(', ')}`
+        : '',
+      ...stopSummaryLines,
+      trip.note,
+    ].filter(Boolean);
+
+    return {
+      kind: 'delivery_handover',
+      code: trip.tripCode,
+      title: `${t('dispatchTripManifestHeading')} — ${trip.title}`,
+      issuedAt: trip.scheduledDate,
+      statusText: tripStatusMeta[trip.status].text,
+      channelText: [timeSlotLabel[trip.timeSlot], trip.area].filter(Boolean).join(' · ') || undefined,
+      customerName: [trip.driverName, trip.vehicleLabel].filter(Boolean).join(' · ') || trip.title,
+      customerPhone: trip.driverPhone || undefined,
+      items:
+        manifestItems.length > 0
+          ? manifestItems
+          : [
+              {
+                sku: trip.tripCode,
+                productName: trip.title,
+                quantity: trip.totalUnits || 0,
+                unitPrice: 0,
+                lineTotal: 0,
+              },
+            ],
+      subtotal: 0,
+      total: 0,
+      hideMoneyColumns: true,
+      note: metaLines.join('\n'),
+    };
+  };
+
   const openCreateStop = () => {
     setEditingStop(null);
     setDraftOrderId('');
@@ -796,6 +851,31 @@ export function InHouseDispatchPanel({ orders, staff, showToast }: InHouseDispat
     }
   };
 
+  const handleQuickStopStatus = async (
+    item: DeliveryDispatchItem,
+    targetStatus: DeliveryDispatchStatus
+  ) => {
+    const res = await apiFetch(`/api/shipping/dispatches/${item.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        status: targetStatus,
+        logLocation: item.destinationName || item.area || '',
+        logDescription: '',
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showToast(data.error || t('errorGeneric'));
+      return;
+    }
+    if (data.item) {
+      setDispatches((prev) => prev.map((d) => (d.id === data.item.id ? data.item : d)));
+    }
+    showToast(t('dispatchToastStatusUpdated'));
+    await loadData();
+  };
+
   const handleConfirmDeleteTrip = async () => {
     if (!deleteTripTarget) return;
     const res = await apiFetch(`/api/shipping/trips/${deleteTripTarget.id}`, {
@@ -1099,33 +1179,62 @@ export function InHouseDispatchPanel({ orders, staff, showToast }: InHouseDispat
             loading={loading}
             emptyDescription={t('dispatchEmptyStops')}
             onRowClick={openInspectStop}
-            rowActions={(item) => [
-              {
-                id: 'inspect',
-                label: t('dispatchActionView'),
-                icon: Eye,
-                onSelect: () => openInspectStop(item),
-              },
-              {
-                id: 'print',
-                label: t('dispatchActionPrint'),
-                icon: Printer,
-                onSelect: () => setPrintDoc(buildHandoverPrintDoc(item)),
-              },
-              {
-                id: 'edit',
-                label: t('dispatchActionEdit'),
-                icon: Edit3,
-                onSelect: () => openEditStop(item),
-              },
-              {
-                id: 'delete',
-                label: t('dispatchActionDelete'),
-                icon: Trash2,
-                tone: 'danger',
-                onSelect: () => setDeleteStopTarget(item),
-              },
-            ]}
+            rowActions={(item) => {
+              const acts: PageAction[] = [
+                {
+                  id: 'inspect',
+                  label: t('dispatchActionView'),
+                  icon: Eye,
+                  onSelect: () => openInspectStop(item),
+                },
+              ];
+              if (
+                item.status === 'unscheduled' ||
+                item.status === 'scheduled' ||
+                item.status === 'rescheduled'
+              ) {
+                acts.push({
+                  id: 'quick-transit',
+                  label: t('dispatchQuickStartStop'),
+                  icon: Play,
+                  onSelect: () => void handleQuickStopStatus(item, 'in_transit'),
+                });
+              }
+              if (
+                item.status === 'scheduled' ||
+                item.status === 'in_transit' ||
+                item.status === 'rescheduled'
+              ) {
+                acts.push({
+                  id: 'quick-delivered',
+                  label: t('dispatchQuickDeliverStop'),
+                  icon: CheckCircle2,
+                  onSelect: () => void handleQuickStopStatus(item, 'delivered'),
+                });
+              }
+              acts.push(
+                {
+                  id: 'print',
+                  label: t('dispatchActionPrint'),
+                  icon: Printer,
+                  onSelect: () => setPrintDoc(buildHandoverPrintDoc(item)),
+                },
+                {
+                  id: 'edit',
+                  label: t('dispatchActionEdit'),
+                  icon: Edit3,
+                  onSelect: () => openEditStop(item),
+                },
+                {
+                  id: 'delete',
+                  label: t('dispatchActionDelete'),
+                  icon: Trash2,
+                  tone: 'danger',
+                  onSelect: () => setDeleteStopTarget(item),
+                }
+              );
+              return acts;
+            }}
             renderCard={(item, actionsMenu) => (
               <article className="glass-panel flex h-full flex-col justify-between p-4">
                 <div className="flex items-start justify-between gap-2">
@@ -1255,6 +1364,13 @@ export function InHouseDispatchPanel({ orders, staff, showToast }: InHouseDispat
                           )}
                           actions={[
                             {
+                              id: 'print-trip',
+                              label: t('dispatchPrintTripManifestBtn'),
+                              icon: Printer,
+                              onSelect: () =>
+                                setPrintDoc(buildTripManifestPrintDoc(trip, tripStops)),
+                            },
+                            {
                               id: 'edit-trip',
                               label: t('actionEdit'),
                               icon: Edit3,
@@ -1346,6 +1462,16 @@ export function InHouseDispatchPanel({ orders, staff, showToast }: InHouseDispat
                     </div>
 
                     <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-[var(--tm-hairline)] pt-2.5">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setPrintDoc(buildTripManifestPrintDoc(trip, tripStops))}
+                        className="gap-1.5"
+                      >
+                        <Printer className="h-3.5 w-3.5" />
+                        {t('dispatchPrintTripManifestBtn')}
+                      </Button>
                       {(trip.status === 'planned' || trip.status === 'dispatched') && (
                         <Button
                           type="button"

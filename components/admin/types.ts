@@ -105,6 +105,7 @@ export interface ProductItem {
 export interface OrderLineItem {
   productId: string;
   sku: string;
+  variantSku?: string;
   productName: string;
   quantity: number;
   unitPrice: number;
@@ -150,6 +151,8 @@ export interface OrderItem {
   items: OrderLineItem[];
   subtotal: number;
   discount: number;
+  loyaltyPointsUsed?: number;
+  loyaltyPointsEarned?: number;
   total: number;
   paidAmount?: number;
   paymentStatus: 'unpaid' | 'partial' | 'paid' | 'refunded';
@@ -161,6 +164,7 @@ export interface OrderItem {
 export interface QuotationLineItem {
   productId: string;
   sku: string;
+  variantSku?: string;
   productName: string;
   uom?: string;
   thumbnail?: string;
@@ -187,6 +191,12 @@ export interface QuotationItem {
   customerPhone: string;
   customerEmail: string;
   hubUserId?: string;
+  orderType?: OrderType;
+  packageCode?: string;
+  investorName?: string;
+  receivingUnit?: string;
+  vatRate?: number;
+  warehouseId?: string;
   items: QuotationLineItem[];
   subtotal: number;
   discount: number;
@@ -295,6 +305,7 @@ export interface SupplierItem {
 export interface PurchaseOrderLineItem {
   productId: string;
   sku: string;
+  variantSku?: string;
   productName: string;
   quantity: number;
   receivedQuantity?: number;
@@ -342,6 +353,7 @@ export interface WarehouseProductBalanceItem {
   lowStockThreshold: number;
   status: 'active' | 'draft' | 'out_of_stock';
   byWarehouse: Record<string, number>;
+  byVariantWarehouse?: Record<string, Record<string, number>>;
 }
 
 export interface FinanceTxItem {
@@ -518,7 +530,17 @@ export interface MenuNavItem {
 
 export interface AuditLogItem {
   id: string;
-  module: 'orders' | 'products' | 'finance' | 'content' | 'menus' | 'staff' | 'settings' | 'data';
+  module:
+    | 'orders'
+    | 'products'
+    | 'finance'
+    | 'content'
+    | 'menus'
+    | 'staff'
+    | 'accounts'
+    | 'inquiries'
+    | 'settings'
+    | 'data';
   action: string;
   summary: string;
   actor: string;
@@ -547,6 +569,7 @@ export interface StockMovementItem {
   type: 'import' | 'export' | 'transfer' | 'adjust';
   productId: string;
   productSku: string;
+  variantSku?: string;
   productName: string;
   warehouseId: string;
   warehouseName: string;
@@ -571,6 +594,7 @@ export interface StaticPageItem {
   template: 'standard' | 'landing' | 'policy' | 'contact';
   status: 'published' | 'draft';
   editorPreference: 'tiptap' | 'tinymce';
+  model3d?: ProductModel3DItem | null;
   showInSitemap: boolean;
   author: string;
   updatedAt: string;
@@ -929,6 +953,119 @@ export interface DashboardAnalyticsData {
     receivablesTotal: number;
     payablesTotal: number;
     activeShipments: number;
+  };
+}
+
+export type ReportsRangeKey = '7d' | '30d' | '90d' | 'this_month' | 'all';
+
+export interface ReportsAnalyticsData {
+  connected: boolean;
+  range: ReportsRangeKey;
+  fromIso: string | null;
+  toIso: string;
+  sales: {
+    grossRevenue: number;
+    discounts: number;
+    netRevenue: number;
+    ordersCount: number;
+    completedOrdersCount: number;
+    avgOrderValue: number;
+    estimatedCogs: number;
+    estimatedGrossProfit: number;
+    grossMarginPct: number;
+    byChannel: Array<{
+      channel: 'pos' | 'website' | 'wholesale';
+      count: number;
+      amount: number;
+      pct: number;
+    }>;
+    byOrderType: Array<{
+      orderType: 'retail' | 'wholesale' | 'project_tender';
+      count: number;
+      amount: number;
+      pct: number;
+    }>;
+  };
+  cashflow: {
+    totalIncome: number;
+    totalExpense: number;
+    netCashflow: number;
+    pendingIncome: number;
+    pendingExpense: number;
+    txCount: number;
+    byMethod: Array<{
+      method: 'cash' | 'bank_transfer' | 'card';
+      income: number;
+      expense: number;
+      count: number;
+    }>;
+  };
+  debts: {
+    receivablesTotal: number;
+    receivablesCount: number;
+    payablesTotal: number;
+    payablesCount: number;
+    netDebtPosition: number;
+    topReceivables: Array<{
+      id: string;
+      orderCode: string;
+      customerName: string;
+      remaining: number;
+      createdAt: string;
+    }>;
+    pendingExpenses: Array<{
+      id: string;
+      txCode: string;
+      category: string;
+      counterparty: string;
+      amount: number;
+      txDate: string;
+    }>;
+  };
+  inventory: {
+    totalSkus: number;
+    totalUnits: number;
+    retailValuation: number;
+    costValuation: number;
+    potentialProfit: number;
+    lowStockCount: number;
+    outOfStockCount: number;
+    byWarehouse: Array<{
+      warehouseId: string;
+      warehouseCode: string;
+      warehouseName: string;
+      isDefault: boolean;
+      skuCount: number;
+      totalUnits: number;
+      costValuation: number;
+      retailValuation: number;
+    }>;
+    topValuationProducts: Array<{
+      productId: string;
+      sku: string;
+      name: string;
+      stock: number;
+      lowStockThreshold: number;
+      price: number;
+      costPrice: number;
+      retailValuation: number;
+      costValuation: number;
+    }>;
+  };
+  purchasing: {
+    poCount: number;
+    totalOrderedValue: number;
+    receivedPoCount: number;
+    partialPoCount: number;
+    openPoCount: number;
+  };
+  payroll: {
+    activeStaffCount: number;
+    estimatedMonthlyPayroll: number;
+  };
+  counts: {
+    customersTotal: number;
+    stockMovementsInRange: number;
   };
 }
 

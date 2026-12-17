@@ -2,6 +2,7 @@ import 'server-only';
 import { Schema, type Connection, type Model } from 'mongoose';
 import { extractMediaGallery, extractMediaUrl } from '@/lib/mediaUrlExtract';
 import type { SlugIndexEntry } from './Post';
+import { sharedModel3DSchema, type ProductModel3DEntry } from './sharedSchemas';
 import { normalizeLocalizedRecord } from '@/server/db/legacyCompat';
 import {
   normalizeProductAttributes,
@@ -58,20 +59,7 @@ export interface ProductSeoEntry {
   keywords: string[];
 }
 
-export interface ProductModel3DEntry {
-  url: string;
-  format: 'glb' | 'gltf';
-  posterUrl: string;
-  usdzUrl?: string;
-  assetId?: string;
-  posterAssetId?: string;
-  usdzAssetId?: string;
-  autoRotate: boolean;
-  cameraControls: boolean;
-  autoPlayAnimation: boolean;
-  fileSizeBytes?: number;
-  checksum?: string;
-}
+export type { ProductModel3DEntry };
 
 export interface ProductDoc {
   sku: string;
@@ -181,24 +169,6 @@ const seoSchema = new Schema(
   { _id: false }
 );
 
-const productModel3DSchema = new Schema<ProductModel3DEntry>(
-  {
-    url: { type: String, required: true, trim: true },
-    format: { type: String, enum: ['glb', 'gltf'], required: true },
-    posterUrl: { type: String, required: true, trim: true },
-    usdzUrl: { type: String, default: undefined, trim: true },
-    assetId: { type: String, default: undefined, trim: true },
-    posterAssetId: { type: String, default: undefined, trim: true },
-    usdzAssetId: { type: String, default: undefined, trim: true },
-    autoRotate: { type: Boolean, default: false },
-    cameraControls: { type: Boolean, default: true },
-    autoPlayAnimation: { type: Boolean, default: false },
-    fileSizeBytes: { type: Number, min: 0, default: undefined },
-    checksum: { type: String, default: undefined, trim: true },
-  },
-  { _id: false }
-);
-
 const productSchema = new Schema<ProductDoc>(
   {
     sku: { type: String, required: true, unique: true, trim: true, uppercase: true },
@@ -238,7 +208,7 @@ const productSchema = new Schema<ProductDoc>(
     thumbnail: { type: String, default: '', trim: true },
     gallery: { type: [String], default: [] },
     prices: { type: [priceSchema], default: [] },
-    model3d: { type: productModel3DSchema, default: undefined },
+    model3d: { type: sharedModel3DSchema, default: undefined },
     tags: { type: [String], default: [] },
     attributes: { type: [attributeSchema], default: [] },
     options: { type: [optionSchema], default: [] },
@@ -273,6 +243,8 @@ productSchema.index({ status: 1, stock: 1 });
 productSchema.index({ price: 1 });
 productSchema.index({ stock: 1 });
 productSchema.index({ barcode: 1 }, { sparse: true });
+productSchema.index({ 'variants.sku': 1 }, { sparse: true });
+productSchema.index({ 'variants.barcode': 1 }, { sparse: true });
 
 export function getProductModel(conn: Connection): Model<ProductDoc> {
   return (

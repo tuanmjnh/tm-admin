@@ -1,13 +1,15 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Download,
   FileJson,
   FileSpreadsheet,
   Printer,
+  RefreshCw,
 } from 'lucide-react';
+import { apiFetch } from '@/lib/apiClient';
 import { cn } from '@/lib/utils';
 import { downloadCsv, downloadJson } from '@/lib/csvExport';
 import { resolveLocalized } from '@/lib/i18n/messages';
@@ -16,12 +18,16 @@ import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
 import type { PageAction } from '@/components/tm-ui/types';
+import { Button } from '@/components/ui/button';
+import { AppSelect } from '@/components/ui/select';
 import {
   computeMonthlyPayroll,
   type CustomerItem,
   type FinanceTxItem,
   type OrderItem,
   type ProductItem,
+  type ReportsAnalyticsData,
+  type ReportsRangeKey,
   type StaffItem,
   type StockMovementItem,
 } from '../types';
@@ -34,6 +40,7 @@ interface ReportsViewProps {
   staff: StaffItem[];
   stockMovements: StockMovementItem[];
   configForm: SystemConfigData;
+  dbConnected?: boolean;
   showToast: (msg: string) => void;
 }
 
@@ -45,26 +52,89 @@ export function ReportsView({
   staff,
   stockMovements,
   configForm,
+  dbConnected = false,
   showToast,
 }: ReportsViewProps) {
   const { locale, t, defaultContentLocale } = useI18n();
+  const [range, setRange] = useState<ReportsRangeKey>('30d');
+  const [reportData, setReportData] = useState<ReportsAnalyticsData | null>(null);
+  const [loadingReport, setLoadingReport] = useState(false);
 
+  const fetchReports = useCallback(
+    async (targetRange: ReportsRangeKey) => {
+      if (!dbConnected) return;
+      setLoadingReport(true);
+      try {
+        const res = await apiFetch(
+          `/api/analytics/reports?range=${encodeURIComponent(targetRange)}`
+        );
+        if (res.ok) {
+          const json = (await res.json()) as {
+            connected?: boolean;
+            data?: ReportsAnalyticsData | null;
+          };
+          if (json.connected && json.data) {
+            setReportData(json.data);
+          } else {
+            setReportData(null);
+          }
+        }
+      } catch {
+        // Keep local fallback
+      } finally {
+        setLoadingReport(false);
+      }
+    },
+    [dbConnected]
+  );
+
+  useEffect(() => {
+    if (!dbConnected) {
+      setReportData(null);
+      return;
+    }
+    void fetchReports(range);
+  }, [dbConnected, range, fetchReports]);
+
+  // Local fallbacks when offline or while initial server analytics loads
   const validOrders = useMemo(
     () => orders.filter((o) => o.status !== 'cancelled'),
     [orders]
   );
 
-  const netRevenue = useMemo(
+  const localNetRevenue = useMemo(
     () => validOrders.reduce((sum, o) => sum + o.total, 0),
     [validOrders]
   );
 
-  const totalDiscounts = useMemo(
+  const localTotalDiscounts = useMemo(
     () => validOrders.reduce((sum, o) => sum + o.discount, 0),
     [validOrders]
   );
 
-  const totalIncome = useMemo(
+  const localEstimatedCogs = useMemo(() => {
+    const prodCostMap = new Map(products.map((p) => [p.id, p]));
+    let cogs = 0;
+    for (const o of validOrders) {
+      for (const item of o.items) {
+        const prod = prodCostMap.get(item.productId);
+        if (!prod) continue;
+        const vSku = (item.variantSku ?? '').trim().toUpperCase();
+        const variant = vSku
+          ? prod.variants?.find((v) => v.sku.trim().toUpperCase() === vSku)
+          : undefined;
+        const unitCost =
+          (variant?.costPrice && variant.costPrice > 0 ? variant.costPrice : 0) ||
+          prod.costPrice ||
+          prod.lastImportPrice ||
+          0;
+        cogs += (item.quantity || 0) * unitCost;
+      }
+    }
+    return cogs;
+  }, [validOrders, products]);
+
+  const localTotalIncome = useMemo(
     () =>
       financeTxs
         .filter((tx) => tx.type === 'income' && tx.status === 'completed')
@@ -72,7 +142,7 @@ export function ReportsView({
     [financeTxs]
   );
 
-  const totalExpense = useMemo(
+  const localTotalExpense = useMemo(
     () =>
       financeTxs
         .filter((tx) => tx.type === 'expense' && tx.status === 'completed')
@@ -80,9 +150,7 @@ export function ReportsView({
     [financeTxs]
   );
 
-  const netCashflow = totalIncome - totalExpense;
-
-  const monthlyPayroll = useMemo(
+  const localMonthlyPayroll = useMemo(
     () =>
       staff
         .filter((s) => s.status !== 'inactive')
@@ -90,56 +158,220 @@ export function ReportsView({
     [staff]
   );
 
-  const inventoryValuation = useMemo(
+  const localInventoryValuation = useMemo(
     () => products.reduce((sum, p) => sum + p.stock * p.price, 0),
     [products]
   );
 
-  const unpaidOrders = useMemo(
-    () => validOrders.filter((o) => o.paymentStatus === 'unpaid' || o.paymentStatus === 'partial'),
+  const localCostValuation = useMemo(
+    () =>
+      products.reduce(
+        (sum, p) => sum + p.stock * (p.costPrice || p.lastImportPrice || 0),
+        0
+      ),
+    [products]
+  );
+
+  const localUnpaidOrders = useMemo(
+    () =>
+      validOrders.filter(
+        (o) => o.paymentStatus === 'unpaid' || o.paymentStatus === 'partial'
+      ),
     [validOrders]
   );
 
-  const unpaidTotal = useMemo(
+  const localUnpaidTotal = useMemo(
     () =>
-      unpaidOrders.reduce(
+      localUnpaidOrders.reduce(
         (sum, o) => sum + Math.max(0, o.total - (o.paidAmount ?? 0)),
         0
       ),
-    [unpaidOrders]
+    [localUnpaidOrders]
   );
 
-  const pendingExpenses = useMemo(
-    () => financeTxs.filter((tx) => tx.status === 'pending'),
+  const localPendingExpenses = useMemo(
+    () => financeTxs.filter((tx) => tx.status === 'pending' && tx.type === 'expense'),
     [financeTxs]
   );
 
+  const useServer = Boolean(dbConnected && reportData);
+
+  const netRevenue = useServer ? reportData!.sales.netRevenue : localNetRevenue;
+  const totalDiscounts = useServer ? reportData!.sales.discounts : localTotalDiscounts;
+  const ordersCount = useServer ? reportData!.sales.ordersCount : validOrders.length;
+  const estimatedCogs = useServer ? reportData!.sales.estimatedCogs : localEstimatedCogs;
+  const estimatedGrossProfit = useServer
+    ? reportData!.sales.estimatedGrossProfit
+    : localNetRevenue - localEstimatedCogs;
+  const grossMarginPct = useServer
+    ? reportData!.sales.grossMarginPct
+    : localNetRevenue > 0
+      ? Math.round(((localNetRevenue - localEstimatedCogs) / localNetRevenue) * 1000) / 10
+      : 0;
+
+  const totalIncome = useServer ? reportData!.cashflow.totalIncome : localTotalIncome;
+  const totalExpense = useServer ? reportData!.cashflow.totalExpense : localTotalExpense;
+  const netCashflow = useServer ? reportData!.cashflow.netCashflow : localTotalIncome - localTotalExpense;
+  const txCount = useServer ? reportData!.cashflow.txCount : financeTxs.length;
+
+  const monthlyPayroll = useServer
+    ? reportData!.payroll.estimatedMonthlyPayroll
+    : localMonthlyPayroll;
+
+  const inventoryValuation = useServer
+    ? reportData!.inventory.retailValuation
+    : localInventoryValuation;
+  const costValuation = useServer
+    ? reportData!.inventory.costValuation
+    : localCostValuation;
+  const inventorySkuCount = useServer
+    ? reportData!.inventory.totalSkus
+    : products.length;
+
+  const receivablesTotal = useServer
+    ? reportData!.debts.receivablesTotal
+    : localUnpaidTotal;
+  const receivablesCount = useServer
+    ? reportData!.debts.receivablesCount
+    : localUnpaidOrders.length;
+  const payablesTotal = useServer ? reportData!.debts.payablesTotal : 0;
+
   const channelStats = useMemo(() => {
-    const channels: Array<{ key: OrderItem['channel']; label: string; color: string }> = [
-      { key: 'pos', label: t('orderChannelPos'), color: 'bg-indigo-500' },
-      { key: 'website', label: t('orderChannelWebsite'), color: 'bg-emerald-500' },
-      { key: 'wholesale', label: t('orderChannelWholesale'), color: 'bg-amber-500' },
-    ];
-    return channels.map((ch) => {
-      const list = validOrders.filter((o) => o.channel === ch.key);
+    const meta: Record<OrderItem['channel'], { label: string; color: string }> = {
+      pos: { label: t('orderChannelPos'), color: 'bg-indigo-500' },
+      website: { label: t('orderChannelWebsite'), color: 'bg-emerald-500' },
+      wholesale: { label: t('orderChannelWholesale'), color: 'bg-amber-500' },
+    };
+    if (useServer) {
+      return reportData!.sales.byChannel.map((row) => ({
+        key: row.channel,
+        label: meta[row.channel].label,
+        color: meta[row.channel].color,
+        count: row.count,
+        amount: row.amount,
+        pct: row.pct,
+      }));
+    }
+    return (['pos', 'website', 'wholesale'] as const).map((key) => {
+      const list = validOrders.filter((o) => o.channel === key);
       const amount = list.reduce((sum, o) => sum + o.total, 0);
-      const pct = netRevenue > 0 ? Math.round((amount / netRevenue) * 100) : 0;
-      return { ...ch, count: list.length, amount, pct };
+      const pct = localNetRevenue > 0 ? Math.round((amount / localNetRevenue) * 100) : 0;
+      return {
+        key,
+        label: meta[key].label,
+        color: meta[key].color,
+        count: list.length,
+        amount,
+        pct,
+      };
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [validOrders, netRevenue, locale]);
+  }, [useServer, reportData, validOrders, localNetRevenue, locale]);
 
-  const productValuations = useMemo(
-    () =>
-      [...products]
-        .map((p) => ({
-          ...p,
+  const orderTypeStats = useMemo(() => {
+    const labels: Record<'retail' | 'wholesale' | 'project_tender', string> = {
+      retail: t('orderTypeRetail'),
+      wholesale: t('orderTypeWholesale'),
+      project_tender: t('orderTypeProjectTender'),
+    };
+    if (useServer) {
+      return reportData!.sales.byOrderType.map((row) => ({
+        ...row,
+        label: labels[row.orderType],
+      }));
+    }
+    return (['retail', 'wholesale', 'project_tender'] as const).map((orderType) => {
+      const list = validOrders.filter((o) => (o.orderType ?? 'retail') === orderType);
+      const amount = list.reduce((sum, o) => sum + o.total, 0);
+      const pct = localNetRevenue > 0 ? Math.round((amount / localNetRevenue) * 100) : 0;
+      return { orderType, label: labels[orderType], count: list.length, amount, pct };
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [useServer, reportData, validOrders, localNetRevenue, locale]);
+
+  const paymentMethodStats = useMemo(() => {
+    const labels: Record<'cash' | 'bank_transfer' | 'card', string> = {
+      cash: t('payMethodCash'),
+      bank_transfer: t('payMethodBank'),
+      card: t('payMethodCard'),
+    };
+    if (useServer) {
+      return reportData!.cashflow.byMethod.map((row) => ({
+        ...row,
+        label: labels[row.method],
+      }));
+    }
+    return (['cash', 'bank_transfer', 'card'] as const).map((method) => {
+      const list = financeTxs.filter(
+        (tx) => tx.status === 'completed' && tx.paymentMethod === method
+      );
+      const income = list
+        .filter((tx) => tx.type === 'income')
+        .reduce((s, tx) => s + tx.amount, 0);
+      const expense = list
+        .filter((tx) => tx.type === 'expense')
+        .reduce((s, tx) => s + tx.amount, 0);
+      return { method, label: labels[method], income, expense, count: list.length };
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [useServer, reportData, financeTxs, locale]);
+
+  const topReceivablesList = useMemo(() => {
+    if (useServer) return reportData!.debts.topReceivables;
+    return localUnpaidOrders.slice(0, 8).map((o) => ({
+      id: o.id,
+      orderCode: o.orderCode,
+      customerName: o.customerName,
+      remaining: Math.max(0, o.total - (o.paidAmount ?? 0)),
+      createdAt: o.createdAt,
+    }));
+  }, [useServer, reportData, localUnpaidOrders]);
+
+  const pendingExpensesList = useMemo(() => {
+    if (useServer) return reportData!.debts.pendingExpenses;
+    return localPendingExpenses.slice(0, 8).map((tx) => ({
+      id: tx.id,
+      txCode: tx.txCode,
+      category: tx.category,
+      counterparty: tx.counterparty,
+      amount: tx.amount,
+      txDate: tx.txDate,
+    }));
+  }, [useServer, reportData, localPendingExpenses]);
+
+  const productValuations = useMemo(() => {
+    if (useServer) {
+      return reportData!.inventory.topValuationProducts.map((p) => ({
+        id: p.productId,
+        sku: p.sku,
+        displayName: p.name,
+        categoryName: '',
+        price: p.price,
+        costPrice: p.costPrice,
+        stock: p.stock,
+        lowStockThreshold: p.lowStockThreshold,
+        valuation: p.retailValuation,
+        costValuation: p.costValuation,
+      }));
+    }
+    return [...products]
+      .map((p) => {
+        const costPrice = p.costPrice || p.lastImportPrice || 0;
+        return {
+          id: p.id,
+          sku: p.sku,
           displayName: resolveLocalized(p.name, locale, defaultContentLocale),
+          categoryName: p.categoryName,
+          price: p.price,
+          costPrice,
+          stock: p.stock,
+          lowStockThreshold: p.lowStockThreshold,
           valuation: p.stock * p.price,
-        }))
-        .sort((a, b) => b.valuation - a.valuation),
-    [products, locale, defaultContentLocale]
-  );
+          costValuation: p.stock * costPrice,
+        };
+      })
+      .sort((a, b) => b.valuation - a.valuation);
+  }, [useServer, reportData, products, locale, defaultContentLocale]);
 
   const exportSummaryCsv = () => {
     downloadCsv(
@@ -147,13 +379,17 @@ export function ReportsView({
       ['Metric', 'Value'],
       [
         [t('reportsKpiNetRevenue'), netRevenue],
+        [t('reportsPnlCogs'), estimatedCogs],
+        [t('reportsPnlGrossProfit'), estimatedGrossProfit],
         [t('reportsPnlDiscounts'), totalDiscounts],
         [t('reportsPnlIncome'), totalIncome],
         [t('reportsPnlExpense'), totalExpense],
         [t('reportsKpiNetCashflow'), netCashflow],
         [t('reportsPnlPayroll'), monthlyPayroll],
         [t('reportsKpiInventoryValue'), inventoryValuation],
-        [t('reportsKpiUnpaidOrders'), unpaidTotal],
+        [t('reportsPnlCostValuation'), costValuation],
+        [t('reportsKpiUnpaidOrders'), receivablesTotal],
+        [t('reportsPayableNetLabel'), payablesTotal],
       ]
     );
     showToast(t('toastCsvDownloaded'));
@@ -188,14 +424,17 @@ export function ReportsView({
     downloadCsv(
       'tm-admin-inventory-valuation.csv',
       ['SKU', t('colProduct'), t('colCategory'), t('colPrice'), t('colStock'), t('reportsKpiInventoryValue')],
-      productValuations.map((p) => [
-        p.sku,
-        p.displayName,
-        p.categoryName,
-        p.price,
-        p.stock,
-        p.valuation,
-      ])
+      products
+        .map((p) => ({
+          sku: p.sku,
+          displayName: resolveLocalized(p.name, locale, defaultContentLocale),
+          categoryName: p.categoryName,
+          price: p.price,
+          stock: p.stock,
+          valuation: p.stock * p.price,
+        }))
+        .sort((a, b) => b.valuation - a.valuation)
+        .map((p) => [p.sku, p.displayName, p.categoryName, p.price, p.stock, p.valuation])
     );
     showToast(t('toastCsvDownloaded'));
   };
@@ -257,7 +496,7 @@ export function ReportsView({
       stockMovements.map((m) => [
         m.movementCode,
         m.type,
-        m.productSku,
+        m.variantSku || m.productSku,
         m.productName,
         m.toWarehouseName ? `${m.warehouseName} → ${m.toWarehouseName}` : m.warehouseName,
         m.quantityDelta,
@@ -271,19 +510,26 @@ export function ReportsView({
   const exportSummaryJson = () => {
     downloadJson('tm-admin-executive-summary.json', {
       exportedAt: new Date().toISOString(),
+      range,
+      source: useServer ? 'mongodb-analytics' : 'client-state',
       currency: configForm.finance.baseCurrency,
       kpis: {
         netRevenue,
+        estimatedCogs,
+        estimatedGrossProfit,
+        grossMarginPct,
         totalDiscounts,
         totalIncome,
         totalExpense,
         netCashflow,
         monthlyPayroll,
         inventoryValuation,
-        unpaidTotal,
-        ordersCount: orders.length,
-        productsCount: products.length,
-        customersCount: customers.length,
+        costValuation,
+        receivablesTotal,
+        payablesTotal,
+        ordersCount,
+        productsCount: inventorySkuCount,
+        customersCount: reportData?.counts.customersTotal ?? customers.length,
       },
       channelStats: channelStats.map(({ key, label, count, amount, pct }) => ({
         channel: key,
@@ -292,6 +538,7 @@ export function ReportsView({
         amount,
         sharePct: pct,
       })),
+      byWarehouse: reportData?.inventory.byWarehouse ?? [],
     });
     showToast(t('toastJsonDownloaded'));
   };
@@ -311,6 +558,7 @@ export function ReportsView({
       exportedAt: new Date().toISOString(),
       total: products.length,
       totalValuation: inventoryValuation,
+      costValuation,
       items: products,
     });
     showToast(t('toastJsonDownloaded'));
@@ -383,7 +631,7 @@ export function ReportsView({
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [locale, netRevenue, netCashflow, inventoryValuation]
+    [locale, netRevenue, netCashflow, inventoryValuation, range, useServer]
   );
 
   const exportCatalog = [
@@ -397,7 +645,7 @@ export function ReportsView({
     {
       id: 'products',
       label: t('reportsExportProducts'),
-      count: `${products.length} SKU`,
+      count: `${inventorySkuCount} SKU`,
       onExportCsv: exportProductsCsv,
       onExportJson: exportProductsJson,
     },
@@ -411,7 +659,7 @@ export function ReportsView({
     {
       id: 'customers',
       label: t('reportsExportCustomers'),
-      count: `${customers.length} ${t('reportsItemsUnit')}`,
+      count: `${reportData?.counts.customersTotal ?? customers.length} ${t('reportsItemsUnit')}`,
       onExportCsv: exportCustomersCsv,
       onExportJson: exportCustomersJson,
     },
@@ -425,7 +673,7 @@ export function ReportsView({
     {
       id: 'ledger',
       label: t('reportsExportLedger'),
-      count: `${stockMovements.length} ${t('reportsItemsUnit')}`,
+      count: `${reportData?.counts.stockMovementsInRange ?? stockMovements.length} ${t('reportsItemsUnit')}`,
       onExportCsv: exportLedgerCsv,
       onExportJson: exportLedgerJson,
     },
@@ -436,6 +684,40 @@ export function ReportsView({
       title={t('reportsTitle')}
       subtitle={t('reportsSubtitle')}
       actions={pageActions}
+      filters={
+        <div className="flex flex-wrap items-center gap-2">
+          {useServer && (
+            <span className="inline-flex items-center rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+              {t('reportsServerLiveBadge')}
+            </span>
+          )}
+          <AppSelect
+            value={range}
+            onChange={(e) => setRange(e.target.value as ReportsRangeKey)}
+            className="h-8 w-40 rounded-md border border-slate-200 bg-white px-2.5 text-xs text-slate-900 dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+          >
+            <option value="7d">{t('reportsRange7d')}</option>
+            <option value="30d">{t('reportsRange30d')}</option>
+            <option value="90d">{t('reportsRange90d')}</option>
+            <option value="this_month">{t('reportsRangeThisMonth')}</option>
+            <option value="all">{t('reportsRangeAll')}</option>
+          </AppSelect>
+          {dbConnected && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={loadingReport}
+              onClick={() => void fetchReports(range)}
+              className="gap-1.5"
+            >
+              <RefreshCw className={cn('h-3.5 w-3.5', loadingReport && 'animate-spin')} />
+              <span>{t('actionRefresh')}</span>
+            </Button>
+          )}
+        </div>
+      }
+      loading={loadingReport}
     >
       <div className="space-y-4">
         {/* Executive KPI Bento Strip */}
@@ -448,7 +730,26 @@ export function ReportsView({
               {formatMoneyWithConfig(netRevenue, configForm)}
             </p>
             <p className="mt-1 font-mono text-[11px] tabular-nums text-slate-400">
-              {validOrders.length} {t('reportsOrdersUnit')}
+              {ordersCount} {t('reportsOrdersUnit')}
+            </p>
+          </BentoCard>
+
+          <BentoCard span={3} spanSm={3}>
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              {t('reportsKpiGrossProfit')}
+            </p>
+            <p
+              className={cn(
+                'font-display mt-2 text-2xl font-semibold tabular-nums',
+                estimatedGrossProfit >= 0
+                  ? 'text-indigo-600 dark:text-indigo-400'
+                  : 'text-rose-600 dark:text-rose-400'
+              )}
+            >
+              {formatMoneyWithConfig(estimatedGrossProfit, configForm)}
+            </p>
+            <p className="mt-1 font-mono text-[11px] tabular-nums text-slate-400">
+              {t('reportsKpiMarginPrefix')}: {grossMarginPct}%
             </p>
           </BentoCard>
 
@@ -467,7 +768,7 @@ export function ReportsView({
               {formatMoneyWithConfig(netCashflow, configForm)}
             </p>
             <p className="mt-1 font-mono text-[11px] tabular-nums text-slate-400">
-              {financeTxs.length} {t('reportsItemsUnit')}
+              {txCount} {t('reportsItemsUnit')}
             </p>
           </BentoCard>
 
@@ -475,35 +776,16 @@ export function ReportsView({
             <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
               {t('reportsKpiInventoryValue')}
             </p>
-            <p className="font-display mt-2 text-2xl font-semibold tabular-nums text-indigo-600 dark:text-indigo-400">
+            <p className="font-display mt-2 text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">
               {formatMoneyWithConfig(inventoryValuation, configForm)}
             </p>
             <p className="mt-1 font-mono text-[11px] tabular-nums text-slate-400">
-              {products.length} SKU
-            </p>
-          </BentoCard>
-
-          <BentoCard span={3} spanSm={3}>
-            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              {t('reportsKpiUnpaidOrders')}
-            </p>
-            <p
-              className={cn(
-                'font-display mt-2 text-2xl font-semibold tabular-nums',
-                unpaidTotal > 0
-                  ? 'text-amber-600 dark:text-amber-400'
-                  : 'text-emerald-600 dark:text-emerald-400'
-              )}
-            >
-              {formatMoneyWithConfig(unpaidTotal, configForm)}
-            </p>
-            <p className="mt-1 font-mono text-[11px] tabular-nums text-slate-400">
-              {unpaidOrders.length} {t('reportsOrdersUnit')}
+              {t('reportsPnlCostValuation')}: {formatMoneyWithConfig(costValuation, configForm)} · {inventorySkuCount} SKU
             </p>
           </BentoCard>
         </BentoGrid>
 
-        {/* Channel Mix & P&L Breakdown */}
+        {/* Channel & OrderType Mix + P&L Breakdown */}
         <BentoGrid>
           <BentoCard
             span={6}
@@ -534,6 +816,30 @@ export function ReportsView({
                   </div>
                 </div>
               ))}
+
+              <div className="border-t border-[var(--tm-hairline)] pt-3">
+                <p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  {t('reportsOrderTypeTitle')}
+                </p>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  {orderTypeStats.map((ot) => (
+                    <div
+                      key={ot.orderType}
+                      className="rounded-md border border-[var(--tm-hairline)] px-2.5 py-2 text-xs"
+                    >
+                      <div className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                        {ot.label}
+                      </div>
+                      <div className="mt-0.5 font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                        {formatMoneyWithConfig(ot.amount, configForm)}
+                      </div>
+                      <div className="font-mono text-[10px] tabular-nums text-slate-400">
+                        {ot.count} {t('reportsOrdersUnit')} · {ot.pct}%
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
           </BentoCard>
 
@@ -558,6 +864,18 @@ export function ReportsView({
                 </dd>
               </div>
               <div className="flex items-center justify-between py-2.5">
+                <dt className="text-slate-600 dark:text-slate-300">{t('reportsPnlCogs')}</dt>
+                <dd className="font-mono font-semibold tabular-nums text-slate-700 dark:text-slate-300">
+                  {formatMoneyWithConfig(estimatedCogs, configForm)}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between py-2.5">
+                <dt className="text-slate-600 dark:text-slate-300">{t('reportsPnlGrossProfit')}</dt>
+                <dd className="font-mono font-semibold tabular-nums text-indigo-600 dark:text-indigo-400">
+                  {formatMoneyWithConfig(estimatedGrossProfit, configForm)} ({grossMarginPct}%)
+                </dd>
+              </div>
+              <div className="flex items-center justify-between py-2.5">
                 <dt className="text-slate-600 dark:text-slate-300">{t('reportsPnlPayroll')}</dt>
                 <dd className="font-mono font-semibold tabular-nums text-slate-800 dark:text-slate-200">
                   {formatMoneyWithConfig(monthlyPayroll, configForm)}
@@ -573,6 +891,93 @@ export function ReportsView({
           </BentoCard>
         </BentoGrid>
 
+        {/* Payment Methods + Warehouse Valuation */}
+        <BentoGrid>
+          <BentoCard
+            span={6}
+            spanSm={6}
+            solid
+            title={t('reportsPayMethodTitle')}
+            subtitle={useServer ? `${t('reportsPoSummaryTitle')}: ${reportData!.purchasing.poCount}` : undefined}
+          >
+            <div className="space-y-3">
+              <div className="divide-y divide-slate-200/70 text-xs dark:divide-white/[0.06]">
+                {paymentMethodStats.map((pm) => (
+                  <div key={pm.method} className="flex items-center justify-between gap-2 py-2.5">
+                    <div className="min-w-0">
+                      <span className="font-medium text-slate-800 dark:text-slate-200">
+                        {pm.label}
+                      </span>
+                      <span className="ml-1.5 font-mono text-[11px] text-slate-400">
+                        ({pm.count})
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3 font-mono tabular-nums">
+                      <span className="text-emerald-600 dark:text-emerald-400">
+                        +{formatMoneyWithConfig(pm.income, configForm)}
+                      </span>
+                      <span className="text-rose-600 dark:text-rose-400">
+                        -{formatMoneyWithConfig(pm.expense, configForm)}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {useServer && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--tm-hairline)] bg-slate-50/70 px-3 py-2 text-xs dark:bg-white/[0.02]">
+                  <span className="text-slate-600 dark:text-slate-300">
+                    {t('reportsPoSummaryTitle')} ({reportData!.purchasing.poCount})
+                  </span>
+                  <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                    {formatMoneyWithConfig(reportData!.purchasing.totalOrderedValue, configForm)} ·{' '}
+                    <span className="text-amber-600 dark:text-amber-400">
+                      {reportData!.purchasing.openPoCount} {t('reportsOpenPoLabel')}
+                    </span>
+                  </span>
+                </div>
+              )}
+            </div>
+          </BentoCard>
+
+          <BentoCard
+            span={6}
+            spanSm={6}
+            solid
+            title={t('reportsWarehouseValTitle')}
+            subtitle={t('reportsWarehouseValSubtitle')}
+          >
+            {useServer && reportData!.inventory.byWarehouse.length > 0 ? (
+              <div className="divide-y divide-slate-200/70 text-xs dark:divide-white/[0.06]">
+                {reportData!.inventory.byWarehouse.map((wh) => (
+                  <div key={wh.warehouseId} className="flex items-center justify-between gap-3 py-2.5">
+                    <div className="min-w-0">
+                      <div className="truncate font-medium text-slate-900 dark:text-slate-100">
+                        {wh.warehouseName}
+                      </div>
+                      <div className="mt-0.5 font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                        {wh.warehouseCode} · {wh.skuCount} SKU · {wh.totalUnits} {t('colStock')}
+                      </div>
+                    </div>
+                    <div className="shrink-0 text-right font-mono tabular-nums">
+                      <div className="font-semibold text-slate-900 dark:text-white">
+                        {formatMoneyWithConfig(wh.retailValuation, configForm)}
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {t('reportsPnlCostValuation')}: {formatMoneyWithConfig(wh.costValuation, configForm)}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {t('reportsPnlCostValuation')}: {formatMoneyWithConfig(costValuation, configForm)} /{' '}
+                {formatMoneyWithConfig(inventoryValuation, configForm)}
+              </p>
+            )}
+          </BentoCard>
+        </BentoGrid>
+
         {/* Receivables & Top Inventory Valuation */}
         <BentoGrid>
           <BentoCard
@@ -583,13 +988,27 @@ export function ReportsView({
             title={t('reportsReceivablesTitle')}
             subtitle={t('reportsReceivablesSubtitle')}
           >
-            {unpaidOrders.length === 0 && pendingExpenses.length === 0 ? (
+            <div className="grid grid-cols-2 gap-2 border-b border-slate-200/70 px-4 py-2.5 text-xs dark:border-white/[0.06]">
+              <div>
+                <span className="text-slate-500 dark:text-slate-400">{t('reportsReceivableNetLabel')}</span>
+                <p className="font-mono font-semibold tabular-nums text-amber-600 dark:text-amber-400">
+                  {formatMoneyWithConfig(receivablesTotal, configForm)} ({receivablesCount})
+                </p>
+              </div>
+              <div>
+                <span className="text-slate-500 dark:text-slate-400">{t('reportsPayableNetLabel')}</span>
+                <p className="font-mono font-semibold tabular-nums text-rose-600 dark:text-rose-400">
+                  {formatMoneyWithConfig(payablesTotal, configForm)}
+                </p>
+              </div>
+            </div>
+            {topReceivablesList.length === 0 && pendingExpensesList.length === 0 ? (
               <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
                 {t('reportsReceivablesEmpty')}
               </div>
             ) : (
               <div className="divide-y divide-slate-200/70 dark:divide-white/[0.06]">
-                {unpaidOrders.map((o) => (
+                {topReceivablesList.map((o) => (
                   <div key={o.id} className="flex items-center justify-between gap-3 px-4 py-3 text-xs">
                     <div className="min-w-0">
                       <p className="font-medium text-slate-900 dark:text-slate-100">
@@ -603,11 +1022,11 @@ export function ReportsView({
                       </p>
                     </div>
                     <span className="shrink-0 font-mono font-semibold tabular-nums text-amber-600 dark:text-amber-400">
-                      {formatMoneyWithConfig(o.total, configForm)}
+                      {formatMoneyWithConfig(o.remaining, configForm)}
                     </span>
                   </div>
                 ))}
-                {pendingExpenses.map((tx) => (
+                {pendingExpensesList.map((tx) => (
                   <div key={tx.id} className="flex items-center justify-between gap-3 px-4 py-3 text-xs">
                     <div className="min-w-0">
                       <p className="font-medium text-slate-900 dark:text-slate-100">
@@ -638,7 +1057,7 @@ export function ReportsView({
             subtitle={t('reportsTopStockSubtitle')}
           >
             <div className="divide-y divide-slate-200/70 dark:divide-white/[0.06]">
-              {productValuations.slice(0, 5).map((p) => {
+              {productValuations.slice(0, 6).map((p) => {
                 const low = p.stock <= p.lowStockThreshold;
                 return (
                   <div key={p.id} className="flex items-center justify-between gap-3 px-4 py-3 text-xs">

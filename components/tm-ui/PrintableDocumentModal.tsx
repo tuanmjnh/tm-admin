@@ -15,7 +15,13 @@ import { ResponsiveModal } from './ResponsiveModal';
 import { Button } from '@/components/ui/button';
 
 export interface PrintableDocumentData {
-  kind: 'quotation' | 'order' | 'purchase_order' | 'stock_voucher' | 'delivery_handover';
+  kind:
+    | 'quotation'
+    | 'order'
+    | 'purchase_order'
+    | 'stock_voucher'
+    | 'delivery_handover'
+    | 'finance_voucher';
   code: string;
   title?: string;
   issuedAt: string;
@@ -69,7 +75,9 @@ export function PrintableDocumentModal({
                 ? t('docStockVoucherHeading')
                 : documentData.kind === 'delivery_handover'
                   ? t('docDeliveryHandoverHeading')
-                  : t('docOrderHeading'),
+                  : documentData.kind === 'finance_voucher'
+                    ? (documentData.title || t('docFinanceVoucherHeading'))
+                    : t('docOrderHeading'),
         dateLabel: t('docDateLabel'),
         validUntilLabel: documentData.validUntil ? t('docValidUntilLabel') : undefined,
         customerLabel:
@@ -79,13 +87,16 @@ export function PrintableDocumentModal({
               ? t('docWarehouseLabel')
               : documentData.kind === 'delivery_handover'
                 ? t('docRecipientLabel')
-                : t('docCustomerLabel'),
+                : documentData.kind === 'finance_voucher'
+                  ? t('docCounterpartyLabel')
+                  : t('docCustomerLabel'),
         statusLabel: t('colStatus'),
         paymentLabel: documentData.paymentText ? t('colPayment') : undefined,
         channelLabel: documentData.channelText
           ? documentData.kind === 'purchase_order' ||
             documentData.kind === 'stock_voucher' ||
-            documentData.kind === 'delivery_handover'
+            documentData.kind === 'delivery_handover' ||
+            documentData.kind === 'finance_voucher'
             ? t('invFieldRef')
             : t('colChannel')
           : undefined,
@@ -102,7 +113,9 @@ export function PrintableDocumentModal({
         signPreparedBy:
           documentData.kind === 'delivery_handover'
             ? t('docSignDeliverer')
-            : t('docSignPreparedBy'),
+            : documentData.kind === 'finance_voucher'
+              ? t('docSignCashier')
+              : t('docSignPreparedBy'),
         signCustomer:
           documentData.kind === 'purchase_order'
             ? t('docSignSupplier')
@@ -110,7 +123,9 @@ export function PrintableDocumentModal({
               ? t('docSignWarehouseKeeper')
               : documentData.kind === 'delivery_handover'
                 ? t('docSignRecipient')
-                : t('docSignCustomer'),
+                : documentData.kind === 'finance_voucher'
+                  ? t('docSignCounterparty')
+                  : t('docSignCustomer'),
         signHint: t('docSignHint'),
       },
     };

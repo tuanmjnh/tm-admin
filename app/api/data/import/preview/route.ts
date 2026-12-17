@@ -29,7 +29,9 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const preview = await previewImport(parsed.data.entity, parsed.data.format, parsed.data.text);
+    const preview = await previewImport(parsed.data.entity, parsed.data.format, parsed.data.text, {
+      sheetName: parsed.data.sheetName,
+    });
     return NextResponse.json({ connected: true, ...preview }, { headers: baseHeaders });
   } catch (err) {
     const status = err instanceof ImportLimitError ? 413 : 400;

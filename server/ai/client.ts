@@ -1,4 +1,5 @@
 import 'server-only';
+import { GoogleGenAI } from '@google/genai';
 import {
   AIClientError,
   assertSafeRemoteAiEndpoint,
@@ -214,9 +215,74 @@ export async function testAiProviderConnection(
   }
 }
 
+async function generateWithServerGeminiEnv(
+  request: Omit<ChatRequest, 'model'> & { model?: string }
+): Promise<{ providerKey: string; result: ChatResult } | null> {
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+  if (!apiKey) return null;
+
+  const model = 'gemini-4-hydrogen';
+  const ai = new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+
+  const systemParts: string[] = [];
+  const turns: Array<{ role: 'user' | 'model'; content: string }> = [];
+  for (const msg of request.messages) {
+    const text = typeof msg.content === 'string' ? msg.content.trim() : '';
+    if (!text) continue;
+    if (msg.role === 'system') {
+      systemParts.push(text);
+    } else if (msg.role === 'assistant') {
+      turns.push({ role: 'model', content: text });
+    } else {
+      turns.push({ role: 'user', content: text });
+    }
+  }
+
+  if (turns.length === 0) {
+    throw new Error('Empty prompt for AI generation.');
+  }
+
+  const input =
+    turns.length === 1 && turns[0].role === 'user' ? turns[0].content : turns;
+
+  const interaction = await ai.interactions.create({
+    model,
+    input,
+    ...(systemParts.length > 0 ? { system_instruction: systemParts.join('\n\n') } : {}),
+    generation_config: {
+      ...(typeof request.temperature === 'number' ? { temperature: request.temperature } : {}),
+      ...(typeof request.maxTokens === 'number' ? { max_output_tokens: request.maxTokens } : {}),
+    },
+    store: false,
+  });
+
+  const outputs = Array.isArray(interaction.outputs) ? interaction.outputs : [];
+  const content = outputs
+    .filter((o): o is { type: 'text'; text: string } => o.type === 'text' && typeof o.text === 'string')
+    .map((o) => o.text)
+    .join('')
+    .trim();
+
+  return {
+    providerKey: 'ai:gemini',
+    result: {
+      content,
+      model,
+    } as ChatResult,
+  };
+}
+
 /**
- * Runs a server-side chat completion against either a specific AI provider key
- * or the first enabled configured AI provider stored in MongoDB `provider_configs`.
+ * Runs a server-side chat completion against either a specific AI provider key,
+ * the first enabled configured AI provider stored in MongoDB `provider_configs`,
+ * or the server-side `GEMINI_API_KEY` via `@google/genai` Interactions API.
  */
 export async function generateChatWithConfiguredAI(
   request: Omit<ChatRequest, 'model'> & { model?: string },
@@ -238,6 +304,13 @@ export async function generateChatWithConfiguredAI(
       model: request.model || input.defaultModel,
     });
     return { providerKey: key, result };
+  }
+
+  if (!preferredProviderKey || preferredProviderKey === 'ai:gemini') {
+    const fallback = await generateWithServerGeminiEnv(request);
+    if (fallback) {
+      return fallback;
+    }
   }
 
   throw new Error('No enabled AI provider configured. Configure one in Settings -> AI Providers.');

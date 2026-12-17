@@ -1260,3 +1260,145 @@ An account with `role: 'customer'`/`'supplier'` and an empty `linkedEntityCode`,
 | `NODE_OPTIONS=--max-old-space-size=768 npx eslint lib/mapsEmbed.ts components/admin/views/CompanyLocationsCard.tsx lib/i18n/messages.ts` | 0 | **0 errors, 0 warnings** |
 | Live Next.js dev server (`:3000`) smoke check | 0 | Verified HTTP `200 OK` (`0` error signals) on `/api/health` (`database: "connected"`), `/settings`, and `/api/v1/public/bootstrap` |
 
+---
+
+## Entry 043 — 2026-12-15 — TypeScript/UI Fixes, Data Center Core Adapters + Multi-Sheet XLSX, 3D Content Models, AI Editor Generator & Internal AI Chat Workspace
+
+### Work done
+
+| Area / Files | Change |
+|---|---|
+| **7 TypeScript & UI Bug Fixes**: `server/models/AuditLog.ts`, `components/admin/types.ts`, `components/admin/views/AuditLogView.tsx`, `components/tm-ui/ResponsiveSlideover.tsx`, `components/tm-ui/MediaGalleryField.tsx`, `components/admin/views/content/PostFormWorkspace.tsx`, `components/admin/views/content/PageFormWorkspace.tsx`, `components/admin/views/customers/CustomerFormWorkspace.tsx`, `components/admin/views/orders/OrderFormWorkspace.tsx`, `components/admin/views/ProductsView.tsx`, `components/admin/views/FinanceView.tsx`, `server/services/orderService.ts` | Added `'accounts'` & `'inquiries'` (plus `'data'`) to `AuditModule` & `AuditLogView`; added `subtitle?: string` to `ResponsiveSlideover` and `thumbnailLabel?: string` to `MediaGalleryField`; fixed `res.source === 'chrome-local'` and `minHeightClass="min-h-[360px]"` in `PostFormWorkspace` / `PageFormWorkspace`; passed Lucide icon components instead of JSX elements to `FormSection` in `CustomerFormWorkspace` & `OrderFormWorkspace`; defaulted optional `variantsTarget` props in `ProductsView`; removed unreachable `'cancelled'` check in `FinanceView`; fixed `resolveWarehouse(conn, { warehouseId })` call in `orderService.ts` |
+| **Data Center Core Entities & Multi-Sheet XLSX**: `server/dataTransfer/adapters/{products,orders,deliveries,inventory}.ts`, `server/dataTransfer/{registry,types,format,engine}.ts`, `server/validation/schemas.ts`, `app/api/data/import/{preview,commit}/route.ts`, `components/admin/data/{types,ImportDataModal}.tsx` | Added 4 core adapters (`products`, `orders` retail + project/tender packages, `deliveries` multi-stop `DeliveryDispatch`/`DeliveryTrip`, `inventory` stock ledger & adjustments) bringing registry to 12 entities; upgraded XLSX parser (`parseImportBundle`) with header-row auto-detection, worksheet listing, auto-scoring best sheet, `'__all__'` multi-sheet merging with `_sheetName`, and interactive worksheet picker in `ImportDataModal` |
+| **3D Models for Posts & Static Pages**: `server/models/{Post,StaticPage}.ts`, `server/validation/schemas.ts`, `app/api/posts/{route,[id]/route}.ts`, `app/api/pages/{route,[id]/route}.ts`, `app/api/v1/public/posts/route.ts`, `components/tm-ui/Model3DFieldSection.tsx`, `components/admin/views/{PostsView,PagesView}.tsx`, `components/admin/views/content/{PostFormWorkspace,PageFormWorkspace}.tsx` | Added `'3d'` to `PostFormat` and `model3d` subdocuments validated via `validateAndPrepareProductModel3D` across Posts & Static Pages (with sanitized public projection omitting internal `assetId` fields), built reusable `Model3DFieldSection`, and wired live `Model3DPreview` in editors & slideover previews |
+| **AI Editor Content Generator & Internal AI Chat Workspace**: `server/ai/client.ts`, `app/api/ai/assist/route.ts`, `app/api/ai/chat/route.ts`, `lib/hybridAi.ts`, `components/tm-ui/RichTextEditor.tsx`, `components/admin/views/AiChatView.tsx`, `app/(admin)/ai/chat/page.tsx`, `lib/{adminRoutes,adminRbac,moduleRegistry}.ts`, `components/admin/AdminWorkspace.tsx` | Added server-side `@google/genai` (`ai.interactions.create`, `gemini-4-hydrogen`, `store: false`) fallback in `server/ai/client.ts`; added `editor_generate` task in `/api/ai/assist` and AI Content Generator panel in `RichTextEditor` (article, outline, project/product description, email reply, tone, append/replace, Undo); added internal staff `/ai/chat` workspace (`AiChatView`) backed by `POST /api/ai/chat` with RBAC-scoped live MongoDB context grounding, rate limiting, and safe React markdown rendering |
+| **Bilingual i18n**: `lib/i18n/messages.ts` | Added 61 paired `vi` & `en` keys (`3,027` keys per locale, `0` parity gaps, `0` missing `t()` references) |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `node scripts/check-client-boundary.mjs` | 0 | **170 files / 0 boundary violations** |
+| `npx tsx` i18n parity & missing-key audit | 0 | **3,027 `vi` / 3,027 `en` (`0` missing keys across touched views)** |
+| `NODE_OPTIONS="--conditions=react-server" npx tsx` multi-sheet XLSX & 12-adapter smoke test | 0 | **12 adapters verified; multi-sheet XLSX header detection & `'__all__'` merge passed** |
+| `NODE_OPTIONS=--max-old-space-size=768 npx eslint <44 touched files>` | 0 | **0 errors, 0 warnings** |
+| Live Next.js dev server (`:3000`) route & auth-guard checks | 0 | Verified `200 OK` on `/api/health`, `/data`, `/posts`, `/pages`, `/ai/chat` and fail-closed `401` on unauthenticated `/api/data/entities`, `POST /api/ai/assist`, and `POST /api/ai/chat` |
+
+---
+
+## Entry 044 — 2026-12-16 — Gói 1: Database P0 Standardization, Atomic Sequential Counters, Materialized `warehouse_stocks`, Schema Indexes & Media Usage Sync
+
+### Work done
+
+| Area / Files | Change |
+|---|---|
+| **Shared 3D Schema & VND Rounding**: `server/models/sharedSchemas.ts`, `server/models/{Product,Post,StaticPage}.ts` | Consolidated duplicate `model3d` sub-schemas across `Product`, `Post`, and `StaticPage` onto `sharedModel3DSchema` (`ProductModel3DEntry` re-exported from `Product.ts`), plus `roundVnd()` integer VND rounding helper |
+| **Atomic Sequential Code Generator**: `server/models/Counter.ts`, `server/services/codeGenerator.ts`, `server/services/{inventoryService,orderService,purchasingService,quotationService,financeService}.ts`, `app/api/finance/route.ts` | Added `counters` collection (`{ key, seq }`) and `generateNextSequentialCode()` using atomic `$inc`, safe seed above existing DB prefix maximums, `11000` collision retry, and `SystemConfig.finance` prefix resolution (`orderPrefix`, `purchasePrefix`, `financePrefix`); replaced hardcoded `-2611-` stock slip codes with atomic `NK-` / `XK-` / `CK-` / `KK-` and aligned `Order`, `PO`, `Quotation` (`BG-`), and `FinanceTransaction` (`PT-`/`PC-`) generators |
+| **Materialized Multi-Warehouse & Variant Stock (`warehouse_stocks`)**: `server/models/WarehouseStock.ts`, `server/services/inventoryService.ts`, `server/models/{Order,PurchaseOrder,StockMovement,Quotation}.ts`, `server/validation/schemas.ts`, `server/reconciliation/reconcileCounters.ts`, `app/api/inventory/balances/route.ts`, `app/api/products/[id]/warehouse-stock/route.ts` | Created `warehouse_stocks` model (unique `{ productId, variantSku, warehouseId }` + warehouse/product/SKU lookup indexes); added atomic `applyProductStockDelta` (simultaneous `$inc` on `Product.stock` and `variants.$.stock` with minimal mock fallback) and `upsertWarehouseStockDelta` across deduct/import/transfer/adjust/rollback; added `variantSku` and tender/VAT parity fields (`orderType`, `packageCode`, `investorName`, `receivingUnit`, `vatRate`) on `Quotation`; updated `reconcileCounters` (`customerId` priority match + legacy `Product.stock` guard + `warehouseStocksSynced` backfill) and warehouse balance APIs to prefer `warehouse_stocks` with ledger fallback |
+| **Indexes, Cycle Guard, Soft Delete, Per-User Notifications, Media Usage & Maintenance**: `server/models/{Product,StaticPage,FinanceTransaction,ContentRedirect,DeliveryDispatch,Notification}.ts`, `server/services/notificationService.ts`, `server/media/usageService.ts`, `app/api/redirects/route.ts`, `app/api/shipping/dispatches/{route,[id]/route}.ts`, `app/api/notifications/{route,[id]/route}.ts`, `app/api/posts/{route,[id]/route}.ts`, `app/api/pages/{route,[id]/route}.ts`, `app/api/settings/route.ts`, `app/api/system/maintenance/route.ts` | Added sparse variant SKU/barcode indexes (`Product`), unique sparse `{ 'slugIndex.locale': 1, 'slugIndex.value': 1 }` (`StaticPage`), finance reference/counterparty indexes (`FinanceTransaction`), active redirect index + 6-hop cycle guard (`409` on loop in `POST /api/redirects`), soft-delete fields & list filters on `DeliveryDispatch`, per-user `readByAccountIds`/`targetAccountIds` on `Notification` (`auth.user.id \|\| auth.user.email`), server HTML/gallery `syncOwnerMediaUsages` across posts (incl. `format='3d'`), pages, and `companies` settings, and updated `MAPPED_COLLECTION_NAMES` + `warehouseStocksSynced` audit stats in `/api/system/maintenance` |
+| **Unit Test Alignment**: `scripts/test-unit.mjs` | Updated Test 11 (`reconcileCounters`) with `Warehouse` & `WarehouseStock` mock stubs and verified `warehouseStocksSynced` assertion |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `node --test scripts/test-unit.mjs` | 1 (pre-existing Test 3) | **27/28 passed** — Tests 11, 13, 14, 26, 27, 28 **all pass** (only Test 3 `Auth lifecycle` fails on pre-existing `UserSession` stub mismatch from Đợt 4) |
+| `npm run check:boundary` | 0 | **173 files / 0 boundary violations** |
+| `npm run lint` (`eslint .`) | 0 | **0 errors, 0 warnings** across entire workspace |
+| `./node_modules/.bin/tsc --noEmit` (filtered for all Gói 1 files) | 0 | **0 TypeScript errors in any Gói 1 file** (pre-existing errors remain only in 12 untouched files from prior turns) |
+| Live Next.js dev server (`:3000`) smoke check | 0 | `/api/health` (`200 OK`, `database: "connected"`), fail-closed `401` on `/api/inventory/balances`, `/api/notifications`, `/api/redirects`, and `/api/shipping/dispatches` |
+
+---
+
+## Entry 045 — 2026-12-16 — Gói 2: Commerce, POS Variant/Warehouse & Loyalty, Quotations B2B/VAT & Customer 360°
+
+### Work done
+
+| Area / Files | Change |
+|---|---|
+| **Variant-Level Multi-Warehouse Stock API**: `app/api/inventory/balances/route.ts`, `components/admin/types.ts` | Upgraded `GET /api/inventory/balances` to query `Product.variants`, `WarehouseStock.variantSku`, and `StockMovement.variantSku`, returning `byVariantWarehouse: Record<string, Record<string, number>>` per product (with unallocated catalog variant stock reconciled to default warehouse) |
+| **Order Loyalty Points Earn/Redeem & Cancellation Sync**: `server/validation/schemas.ts`, `server/models/Order.ts`, `server/services/orderService.ts` | Added `redeemPoints` input schema + `loyaltyPointsUsed` / `loyaltyPointsEarned` fields on `Order`; atomically reserves and discounts `redeemPoints` (`500 ₫/pt`, clamped by available points and net subtotal), awards `floor(total / 50,000 ₫)` points alongside `{ totalOrders, totalSpent }`, rolls back reserved points on `createOrder` failure, and cleanly reverses `totalOrders`, `totalSpent`, and net loyalty points upon order cancellation |
+| **Customer 360° API & View**: `app/api/customers/[id]/route.ts`, `components/admin/views/CustomersView.tsx` | Enriched `GET /api/customers/[id]` with `recentQuotations` + MongoDB `Order.aggregate` financial `summary` (`ordersCount`, `paidTotal`, `unpaidTotal`, `unpaidOrdersCount`, `avgOrderValue`, `quotationsCount`, `convertedQuotationsCount`, `lastOrderAt`); upgraded Customer Detail Slideover with Customer 360° financial strip and linked Quotations tab |
+| **POS & Order Variant/Warehouse Upgrades**: `components/admin/AdminWorkspace.tsx`, `components/admin/views/PosView.tsx`, `components/admin/views/OrdersView.tsx`, `components/admin/views/orders/OrderFormWorkspace.tsx` | Wired `warehouses` & `setCustomers` into `PosView` and `warehouses` & `companyForm` into `QuotationsView`; added active Warehouse selector, live `byVariantWarehouse` stock display, `ResponsiveModal` variant selector, `productId::variantSku` cart keys, variant barcode matching, and Loyalty Points redeem/earn controls in POS; fixed `balData?.items` lookup and added `variantSku` dropdown + warehouse/variant stock guard in `OrderFormWorkspace` and `OrdersView` |
+| **B2B / Tender Quotations & Print Studio Sync**: `components/admin/views/QuotationsView.tsx`, `components/admin/views/QuotationPrintStudioModal.tsx`, `lib/i18n/messages.ts` | Added `variantSku` line selection (using `ProductVariantItem.label`), `orderType` (`retail`/`wholesale`/`project_tender`), tender metadata (`packageCode`, `investorName`, `receivingUnit`), `vatRate` live tax math, and target `warehouseId` to Quotation form & slideover; defaulted print VAT rate and rendered tender metadata + `variantSku` in `QuotationPrintStudioModal`; added full paired `vi`/`en` i18n keys (including `quotPrint*`) |
+| **Unit Test Coverage**: `scripts/test-unit.mjs` | Added `@/server/models/UserSession` stub in Test 3 (`Auth lifecycle`) and added **Test 29** covering Gói 2 loyalty earn/redeem/rollback, cancellation reversal, quotation conversion tender/variant preservation, and Customer 360° aggregation |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `node --test scripts/test-unit.mjs` | 0 | **29/29 passed** (`0 fail`, `0 skipped`, including Test 3 & new Test 29) |
+| `npm run check:boundary` | 0 | **173 files / 0 boundary violations** |
+| `npx eslint <16 Gói 2 files>` | 0 | **0 errors, 0 warnings** |
+| `./node_modules/.bin/tsc --noEmit` (filtered across all Gói 2 files & `QuotationPrintStudioModal.tsx`) | 0 | **0 TypeScript errors** (`ZERO_TS_ERRORS_GOI_2`) |
+| `npx tsx` i18n parity check (`lib/i18n/messages.ts`) | 0 | **100% `vi` / `en` key parity** (`0` missing keys) |
+| Live Next.js dev server (`:3000`) smoke check | 0 | Verified HTTP `200 OK` on `/api/health`, `/pos`, `/orders`, `/quotations`, `/customers` |
+
+---
+
+## Entry 046 — 2026-12-16 — Gói 3: Multi-Warehouse Variant Inventory, Purchasing Cost Sync, Trip Manifest Printing, Finance Vouchers & Server Reports Analytics
+
+### Work done
+
+| Area / Files | Change |
+|---|---|
+| **Warehouse & Variant Inventory Control**: `server/services/inventoryService.ts`, `components/admin/views/inventory/StockVoucherWorkspace.tsx`, `components/admin/views/InventoryView.tsx` | Added `assertWarehouseStockAvailable` enforcing source warehouse `onHand` balances on materialized `warehouse_stocks` transfers/exports (`409 INSUFFICIENT_WAREHOUSE_STOCK`); upgraded `StockVoucherWorkspace` with inline variant selector, `byVariantWarehouse` balance lookups, variant SKU/barcode scan matching, cumulative per-variant shortage detection, and `variantSku` batch ledger persistence; upgraded `InventoryView` with `variantSku` ledger/export/print badges, warehouse filter (`AppSelect` + clickable warehouse `BentoCard`), low-stock toggle, expandable `byVariantWarehouse` rows, and 1-click warehouse transfer prefill |
+| **Purchasing Variants & Import Cost Sync**: `server/services/purchasingService.ts`, `components/admin/views/purchasing/{PurchaseOrderFormWorkspace,PurchaseOrderReceiveModal}.tsx`, `components/admin/views/PurchasingView.tsx` | Added `syncProductImportCost` wired into `applyPurchaseReceiptSideEffects` updating `Product.lastImportPrice` and auto-filling zero `Product.costPrice` / `variants.$.costPrice`; upgraded `PurchaseOrderFormWorkspace` with `variantSku` selection, variant `costPrice` fallback, variant SKU cheaper-supplier alert lookup, linked-order `variantSku` carry-over, and enhanced `PurchaseOrderReceiveModal` barcode/variant SKU scanning + `PurchasingView` variant badges/print output |
+| **Delivery Trip Manifests & 1-Click Stop Progression**: `components/admin/views/InHouseDispatchPanel.tsx` | Added `buildTripManifestPrintDoc` aggregating all trip stops & item quantities into a printable `delivery_handover` trip manifest from both trip dropdown & card footer, plus 1-click `in_transit` / `delivered` stop status updates via `PATCH /api/shipping/dispatches/[id]` |
+| **Finance Cashbook Filters & Voucher Printing**: `lib/printDocument.ts`, `components/tm-ui/PrintableDocumentModal.tsx`, `components/admin/views/FinanceView.tsx` | Added `'finance_voucher'` document support in `PrintableDocumentModal` & `lib/printDocument.ts`; grouped `typeFilter`, `methodFilter`, and `statusFilter` in `FilterPopover` (`FinanceView.tsx`), added cashbook receipt/payment voucher print action, and added explicit Debts tab refresh button |
+| **Server-Backed Reports & P&L Analytics**: `components/admin/types.ts`, `server/services/analyticsService.ts`, `app/api/analytics/reports/route.ts`, `components/admin/views/ReportsView.tsx`, `components/admin/AdminWorkspace.tsx` | Built `getReportsAnalytics` + RBAC-guarded (`finance:view`) `GET /api/analytics/reports?range=7d|30d|90d|this_month|all` aggregating sales, order types (`retail`/`wholesale`/`project_tender`), estimated COGS & gross profit/margin, cashflow by payment method, outstanding receivables/payables, per-warehouse cost vs retail inventory valuation, PO pipeline summary, and payroll; wired `dbConnected` and upgraded `ReportsView` with live range switching & offline state fallback |
+| **Bilingual i18n & Unit Tests**: `lib/i18n/messages.ts`, `scripts/test-unit.mjs` | Added all 37 paired `vi`/`en` keys (`3,122` keys per locale, `0` gaps) and added **Test 30** covering `assertWarehouseStockAvailable` `409` guard, `syncProductImportCost`, and `getReportsAnalytics` aggregation |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `node --test scripts/test-unit.mjs` | 0 | **30/30 passed** (`0 fail`, `0 skipped`) |
+| `npm run check:boundary` | 0 | **173 files / 0 boundary violations** |
+| `npx eslint <17 Gói 3 files>` | 0 | **0 errors, 0 warnings** |
+| `./node_modules/.bin/tsc --noEmit` (filtered across all 17 Gói 3 files) | 0 | **0 TypeScript errors** (`ZERO_TSC_ERRORS_IN_GOI3_FILES`) |
+| `npx tsx` i18n parity check (`lib/i18n/messages.ts`) | 0 | **`3,122` `vi` / `3,122` `en` (`0` missing keys)** |
+| Live Next.js dev server (`:3000`) smoke check | 0 | `/api/health` (`200`), fail-closed `401` on `/api/analytics/reports` & `?range=7d`, and `200 OK` on `/inventory`, `/purchasing`, `/shipping`, `/finance`, `/reports` |
+
+---
+
+## Entry 047 — 2026-12-17 — Multi-Tenant Build Pipeline, Strict `logo.svg` -> `logo.png` Priority, `sharp` PWA/Favicon Suite & Updated `MULTI_TENANT.md`
+
+### Work done
+
+| Area / Files | Change |
+|---|---|
+| **Shared Multi-Tenant Core & Asset Pipeline**: `scripts/lib/tenant-core.mjs`, `scripts/generate-brand-icons.mjs` | Created shared multi-tenant helper supporting `TM_TENANT_CODE` / `TENANT_ID` suffix stripping (`-admin`/`-cms`/`-website`/`-web`), isolated `.env` -> `.env.local` -> `.env.<tenant>` env layering, `resolveTenantSourceLogo` with strict **`logo.svg` -> `logo.png`** (`.webp`/`.jpg`) default priority, `sharp` SVG-density-aware rasterization + pure-JS PNG fallback for `apple-touch-icon.png`, `pwa-192.png`, `pwa-384.png`, `pwa-512.png`, `pwa-maskable-192.png`, `pwa-maskable-512.png`, multi-size `favicon.ico` (`16`/`32`/`48`), and `favicon.svg` (verbatim SVG or PNG-wrapped `<svg>`), and generated missing `default` favicon/maskable assets |
+| **Tenant CLI & Multi-Tenant Runner**: `scripts/tenant-tools.mjs`, `scripts/run-tenant.mjs`, `package.json`, `next.config.ts`, `.gitignore`, `eslint.config.mjs`, `.env.example` | Added `tenant:list`, `tenant:new`, `tenant:assets`, `tenant:assets:all`, `tenant:prepare`, `dev:tenant`, `build:tenant`, `build:tenants:all` (isolated `.next-tenants/<tenantCode>` via `NEXT_DIST_DIR` + `build-summary.json`), and `start:tenant` scripts |
+| **Runtime Branding & Layout Metadata**: `lib/tenantBranding.server.ts`, `app/layout.tsx`, `components/tm-ui/BrandIcon.tsx` | Updated `getTenantBranding` & `resolveTenantCode` to support `TENANT_ID` alias, directory suffix fallback, `TM_BRAND_*` env overrides, and strict `logo.svg` -> `logo.png` resolution; added `resolveTenantFavicons` wired into `app/layout.tsx` `icons`; updated `BrandIcon` to `object-contain` for custom PNG/SVG tenant logos |
+| **Documentation & Tests**: `docs/MULTI_TENANT.md`, `scripts/test-unit.mjs` | Rewrote `docs/MULTI_TENANT.md` for `tm-admin` Next.js 15 App Router workflows and added **Test 31** verifying strict `logo.svg` > `logo.png` priority, `sharp` icon & multi-size `.ico`/`.svg` generation, env layering, suffix fallback, and path-traversal rejection |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `npm run tenant:prepare && npm run tenant:list` | 0 | `default` tenant prepared & `READY (9/9 assets)` using `logo.svg` |
+| `node --test scripts/test-unit.mjs` | 0 | **31/31 passed** (`0 fail`, `0 skipped`) |
+| `npm run check:boundary` | 0 | **173 files / 0 boundary violations** |
+| `./node_modules/.bin/tsc --noEmit` (filtered across modified TS files) & `npx eslint <9 modified/created files>` | 0 | **0 TypeScript errors** in modified files, **0 ESLint errors/warnings** |
+| `npm run build:tenants:all -- --dry-run` + Live `:3000` endpoints | 0 | Dry-run multi-tenant build plan succeeded; `/api/health`, `/api/v1/public/branding`, `/manifest.webmanifest`, `/tenants/default/{favicon.ico,favicon.svg,logo.svg}` all `200 OK` |
+
+---
+
+## Entry 048 — 2026-12-17 — Remove All Default Borders Across Admin Sidebar Menu
+
+### Work done
+
+| File | Change |
+|---|---|
+| `components/admin/AdminSidebarNav.tsx` | Removed default borders from expanded sidebar links, quick-filter container/input, rail flyout popover/links (replacing unlayered `.glass-panel` border with clean solid surface + shadow), and mobile navigation cards/filter while preserving soft active/hover backgrounds and keyboard focus rings |
+| `components/admin/AdminWorkspace.tsx` | Removed default `border-r`, `border-b`, `border-t`, and button `border` utilities across `<aside>` (expanded & rail modes), brand header, legal footers, rail search/legal icons, and mobile nav drawer dividers |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `npx eslint components/admin/AdminSidebarNav.tsx components/admin/AdminWorkspace.tsx` | 0 | **0 errors, 0 warnings** |
+| `npm run check:boundary` | 0 | **173 files / 0 boundary violations** |
+| `./node_modules/.bin/tsc --noEmit` (filtered for modified files) & live `:3000` `/` | 0 | **0 TypeScript errors** in modified files; HTTP `200 OK` |
+

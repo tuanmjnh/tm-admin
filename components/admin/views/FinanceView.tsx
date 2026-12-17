@@ -6,12 +6,12 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   CheckCircle2,
-  ChevronDown,
   CreditCard,
   Download,
   Edit3,
   FileJson,
-  Filter,
+  Printer,
+  RefreshCw,
   Trash2,
   Wallet,
 } from 'lucide-react';
@@ -19,10 +19,14 @@ import { cn } from '@/lib/utils';
 import { downloadCsv, downloadJson } from '@/lib/csvExport';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
 import { CopyableText } from '@/components/tm-ui/CopyButton';
-import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
+import { FilterPopover } from '@/components/tm-ui/FilterPopover';
 import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
+import {
+  PrintableDocumentModal,
+  type PrintableDocumentData,
+} from '@/components/tm-ui/PrintableDocumentModal';
 import { ConfirmModal, ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
@@ -62,7 +66,10 @@ export function FinanceView({
   const [subTab, setSubTab] = useState<'cashbook' | 'debts'>('cashbook');
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'income' | 'expense'>('all');
+  const [methodFilter, setMethodFilter] = useState<'all' | FinanceTxItem['paymentMethod']>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | FinanceTxItem['status']>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
+  const [printTx, setPrintTx] = useState<FinanceTxItem | null>(null);
 
   // Debts & partial payment state
   const [debts, setDebts] = useState<FinanceDebtsData | null>(null);
@@ -316,7 +323,10 @@ export function FinanceView({
     return { income, expense, net: income - expense, pendingCount };
   }, [transactions]);
 
-  const financeFilters = useMemo(() => ({ type: typeFilter }), [typeFilter]);
+  const financeFilters = useMemo(
+    () => ({ type: typeFilter, paymentMethod: methodFilter, status: statusFilter }),
+    [typeFilter, methodFilter, statusFilter]
+  );
   const paginatedFinance = useServerPaginatedResource<FinanceTxItem>({
     endpoint: '/api/finance',
     enabled: dbConnected && subTab === 'cashbook',
@@ -341,6 +351,8 @@ export function FinanceView({
     const q = search.trim().toLowerCase();
     return transactions.filter((tx) => {
       if (typeFilter !== 'all' && tx.type !== typeFilter) return false;
+      if (methodFilter !== 'all' && tx.paymentMethod !== methodFilter) return false;
+      if (statusFilter !== 'all' && tx.status !== statusFilter) return false;
       if (!q) return true;
       return (
         tx.txCode.toLowerCase().includes(q) ||
@@ -349,7 +361,7 @@ export function FinanceView({
         tx.referenceCode.toLowerCase().includes(q)
       );
     });
-  }, [dbConnected, paginatedFinance.items, transactions, search, typeFilter]);
+  }, [dbConnected, paginatedFinance.items, transactions, search, typeFilter, methodFilter, statusFilter]);
 
   const methodBreakdown = useMemo(() => {
     const map: Record<
@@ -361,7 +373,6 @@ export function FinanceView({
       card: { income: 0, expense: 0, count: 0 },
     };
     for (const tx of filtered) {
-      if (tx.status === 'cancelled') continue;
       const bucket = map[tx.paymentMethod] ?? map.cash;
       bucket.count += 1;
       if (tx.type === 'income') bucket.income += tx.amount;
@@ -434,15 +445,39 @@ export function FinanceView({
     [locale, filtered]
   );
 
-  const filterActions: PageAction[] = useMemo(
-    () => [
-      { id: 'all', label: t('filterAll'), onSelect: () => setTypeFilter('all') },
-      { id: 'income', label: t('txTypeIncome'), onSelect: () => setTypeFilter('income') },
-      { id: 'expense', label: t('txTypeExpense'), onSelect: () => setTypeFilter('expense') },
-    ],
+  const activeFilterCount =
+    (typeFilter !== 'all' ? 1 : 0) +
+    (methodFilter !== 'all' ? 1 : 0) +
+    (statusFilter !== 'all' ? 1 : 0);
+
+  const printDocData = useMemo<PrintableDocumentData | null>(() => {
+    if (!printTx) return null;
+    return {
+      kind: 'finance_voucher',
+      code: printTx.txCode,
+      title: printTx.type === 'income' ? t('txTypeIncome') : t('txTypeExpense'),
+      issuedAt: printTx.txDate,
+      statusText:
+        printTx.status === 'completed' ? t('txStatusCompleted') : t('txStatusPending'),
+      paymentText: methodLabel[printTx.paymentMethod],
+      channelText: printTx.referenceCode || undefined,
+      customerName: printTx.counterparty || '—',
+      items: [
+        {
+          productName: printTx.category,
+          sku: printTx.txCode,
+          quantity: 1,
+          unitPrice: printTx.amount,
+          lineTotal: printTx.amount,
+        },
+      ],
+      subtotal: printTx.amount,
+      total: printTx.amount,
+      hideMoneyColumns: true,
+      note: printTx.note || undefined,
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [locale]
-  );
+  }, [printTx, locale]);
 
   const columns: GridColumn<FinanceTxItem>[] = [
     {
@@ -536,13 +571,6 @@ export function FinanceView({
     },
   ];
 
-  const activeTypeLabel =
-    typeFilter === 'all'
-      ? t('filterAll')
-      : typeFilter === 'income'
-        ? t('txTypeIncome')
-        : t('txTypeExpense');
-
   return (
     <Page
       title={t('financeTitle')}
@@ -554,25 +582,67 @@ export function FinanceView({
       viewMode={viewMode}
       onViewModeChange={setViewMode}
       filters={
-        <DropdownMenu
-          actions={filterActions}
-          align="left"
-          sheetTitle={t('colTxType')}
-          widthClass="w-44"
-          trigger={({ toggle }) => (
-            <button
-              type="button"
-              onClick={toggle}
-              className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-200/90 bg-white/85 px-3 text-xs font-normal text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/10 sm:h-8 whitespace-nowrap shrink-0"
-            >
-              <Filter className="h-3.5 w-3.5 text-slate-400" />
-              <span>
-                {t('colTxType')}: {activeTypeLabel}
+        subTab === 'cashbook' ? (
+          <FilterPopover
+            popover
+            label={t('redirectsFilterLabel')}
+            resetLabel={t('resetFilters')}
+            activeCount={activeFilterCount}
+            onReset={() => {
+              setTypeFilter('all');
+              setMethodFilter('all');
+              setStatusFilter('all');
+            }}
+          >
+            <label className="block space-y-1">
+              <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                {t('colTxType')}
               </span>
-              <ChevronDown className="h-3 w-3 opacity-60" />
-            </button>
-          )}
-        />
+              <AppSelect
+                value={typeFilter}
+                onChange={(e) => setTypeFilter(e.target.value as 'all' | 'income' | 'expense')}
+                className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-900 dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+              >
+                <option value="all">{t('filterAll')}</option>
+                <option value="income">{t('txTypeIncome')}</option>
+                <option value="expense">{t('txTypeExpense')}</option>
+              </AppSelect>
+            </label>
+            <label className="block space-y-1">
+              <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                {t('colPaymentMethod')}
+              </span>
+              <AppSelect
+                value={methodFilter}
+                onChange={(e) =>
+                  setMethodFilter(e.target.value as 'all' | FinanceTxItem['paymentMethod'])
+                }
+                className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-900 dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+              >
+                <option value="all">{t('finFilterAllMethods')}</option>
+                <option value="cash">{t('payMethodCash')}</option>
+                <option value="bank_transfer">{t('payMethodBank')}</option>
+                <option value="card">{t('payMethodCard')}</option>
+              </AppSelect>
+            </label>
+            <label className="block space-y-1">
+              <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                {t('colStatus')}
+              </span>
+              <AppSelect
+                value={statusFilter}
+                onChange={(e) =>
+                  setStatusFilter(e.target.value as 'all' | FinanceTxItem['status'])
+                }
+                className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-900 dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+              >
+                <option value="all">{t('finFilterAllStatuses')}</option>
+                <option value="completed">{t('txStatusCompleted')}</option>
+                <option value="pending">{t('txStatusPending')}</option>
+              </AppSelect>
+            </label>
+          </FilterPopover>
+        ) : undefined
       }
       footerLeft={
         <span className="font-mono tabular-nums">
@@ -584,27 +654,42 @@ export function FinanceView({
       fill={subTab === 'cashbook'}
     >
       <div className="flex min-h-0 flex-1 flex-col gap-4">
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[var(--tm-hairline)] pb-2">
-          <Button
-            type="button"
-            size="sm"
-            variant={subTab === 'cashbook' ? 'default' : 'ghost'}
-            onClick={() => setSubTab('cashbook')}
-            className="gap-1.5"
-          >
-            <Wallet className="h-3.5 w-3.5" />
-            {t('financeTabCashbook')}
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant={subTab === 'debts' ? 'default' : 'ghost'}
-            onClick={() => setSubTab('debts')}
-            className="gap-1.5"
-          >
-            <CreditCard className="h-3.5 w-3.5" />
-            {t('financeTabDebts')}
-          </Button>
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--tm-hairline)] pb-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              type="button"
+              size="sm"
+              variant={subTab === 'cashbook' ? 'default' : 'ghost'}
+              onClick={() => setSubTab('cashbook')}
+              className="gap-1.5"
+            >
+              <Wallet className="h-3.5 w-3.5" />
+              {t('financeTabCashbook')}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={subTab === 'debts' ? 'default' : 'ghost'}
+              onClick={() => setSubTab('debts')}
+              className="gap-1.5"
+            >
+              <CreditCard className="h-3.5 w-3.5" />
+              {t('financeTabDebts')}
+            </Button>
+          </div>
+          {subTab === 'debts' && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={debtsLoading}
+              onClick={() => void loadDebts()}
+              className="gap-1.5"
+            >
+              <RefreshCw className={cn('h-3.5 w-3.5', debtsLoading && 'animate-spin')} />
+              <span>{t('actionRefresh')}</span>
+            </Button>
+          )}
         </div>
 
         {subTab === 'debts' ? (
@@ -844,6 +929,12 @@ export function FinanceView({
                 label: t('actionEdit'),
                 icon: Edit3,
                 onSelect: () => openEdit(item),
+              },
+              {
+                id: 'print',
+                label: t('finPrintVoucherAction'),
+                icon: Printer,
+                onSelect: () => setPrintTx(item),
               },
             ];
             if (item.status === 'pending') {
@@ -1130,6 +1221,12 @@ export function FinanceView({
         message={deleteTarget ? `${deleteTarget.txCode} · ${deleteTarget.category}` : ''}
         confirmLabel={t('deleteConfirmBtn')}
         danger
+      />
+      <PrintableDocumentModal
+        open={Boolean(printTx)}
+        onClose={() => setPrintTx(null)}
+        documentData={printDocData}
+        onPrintError={showToast}
       />
     </Page>
   );

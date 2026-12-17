@@ -8,10 +8,13 @@ import {
   type ServiceActor,
 } from '@/server/services/errors';
 import { createOrder } from '@/server/services/orderService';
+import { generateNextSequentialCode } from '@/server/services/codeGenerator';
+import { roundVnd } from '@/server/models/sharedSchemas';
 
 export interface QuotationLineInput {
   productId?: string;
   sku?: string;
+  variantSku?: string;
   productName: string;
   uom?: string;
   thumbnail?: string;
@@ -60,17 +63,20 @@ async function enrichQuotationItemsFromCatalog(
 
   return items.map((line) => {
     const catalog = line.productId ? productMap.get(line.productId) : undefined;
-    const costPrice = line.costPrice > 0 ? line.costPrice : (catalog?.costPrice ?? 0);
+    const costPrice = line.costPrice > 0 ? roundVnd(line.costPrice) : roundVnd(catalog?.costPrice ?? 0);
+    const unitPrice = roundVnd(line.unitPrice);
+    const quantity = Math.max(1, Math.round(line.quantity));
     return {
       productId: line.productId ?? '',
       sku: line.sku || catalog?.sku || '',
+      variantSku: (line.variantSku ?? '').trim().toUpperCase(),
       productName: line.productName,
       uom: line.uom || catalog?.uom || '',
       thumbnail: line.thumbnail || catalog?.thumbnail || '',
       costPrice,
-      unitPrice: line.unitPrice,
-      quantity: line.quantity,
-      lineTotal: line.quantity * line.unitPrice,
+      unitPrice,
+      quantity,
+      lineTotal: quantity * unitPrice,
       note: line.note ?? '',
     };
   });
@@ -79,17 +85,22 @@ async function enrichQuotationItemsFromCatalog(
 function computeQuotationTotals(
   items: Array<{ lineTotal: number; costPrice?: number; quantity: number }>,
   rawDiscount: number,
-  shippingFee: number
+  rawShippingFee: number,
+  rawVatRate = 0
 ) {
   const subtotal = items.reduce((sum, item) => sum + item.lineTotal, 0);
-  const discount = Math.min(rawDiscount, subtotal);
-  const total = Math.max(0, subtotal - discount + shippingFee);
+  const discount = Math.min(roundVnd(rawDiscount), subtotal);
+  const shippingFee = roundVnd(rawShippingFee);
+  const vatRate = Math.min(100, Math.max(0, Number(rawVatRate ?? 0) || 0));
+  const taxableBase = Math.max(0, subtotal - discount);
+  const vatAmount = vatRate > 0 ? Math.round((taxableBase * vatRate) / 100) : 0;
+  const total = Math.max(0, taxableBase + vatAmount + shippingFee);
   const estimatedCost = items.reduce(
-    (sum, item) => sum + (item.costPrice ?? 0) * item.quantity,
+    (sum, item) => sum + roundVnd(item.costPrice ?? 0) * item.quantity,
     0
   );
-  const estimatedProfit = total - estimatedCost;
-  return { subtotal, discount, shippingFee, total, estimatedCost, estimatedProfit };
+  const estimatedProfit = taxableBase - estimatedCost;
+  return { subtotal, discount, shippingFee, vatRate, total, estimatedCost, estimatedProfit };
 }
 
 export async function createQuotation(
@@ -103,6 +114,11 @@ export async function createQuotation(
       customerEmail: string;
       hubUserId?: string;
       channel: 'admin' | 'portal';
+      orderType?: 'retail' | 'wholesale' | 'project_tender';
+      packageCode?: string;
+      investorName?: string;
+      receivingUnit?: string;
+      vatRate?: number;
       status: 'draft' | 'sent' | 'accepted' | 'rejected' | 'expired' | 'converted';
       validUntil?: string | null;
       warehouseId?: string;
@@ -120,12 +136,18 @@ export async function createQuotation(
   const Quotation = getQuotationModel(conn);
   const data = params.data;
   const computedItems = await enrichQuotationItemsFromCatalog(conn, data.items);
-  const totals = computeQuotationTotals(computedItems, data.discount, data.shippingFee);
+  const totals = computeQuotationTotals(
+    computedItems,
+    data.discount,
+    data.shippingFee,
+    data.vatRate ?? 0
+  );
 
-  const now = new Date();
-  const code = `BG-${now.getFullYear().toString().slice(-2)}${String(
-    now.getMonth() + 1
-  ).padStart(2, '0')}-${String(Math.floor(1000 + Math.random() * 9000))}`;
+  const code = await generateNextSequentialCode(conn, {
+    prefix: 'BG-',
+    collectionName: 'quotations',
+    codeField: 'code',
+  });
   const actor = resolveActorLabel(params.user, 'Admin');
 
   let created;
@@ -140,6 +162,10 @@ export async function createQuotation(
       customerEmail: data.customerEmail.toLowerCase(),
       hubUserId: data.hubUserId,
       channel: data.channel,
+      orderType: data.orderType ?? 'wholesale',
+      packageCode: data.packageCode ?? '',
+      investorName: data.investorName ?? '',
+      receivingUnit: data.receivingUnit ?? '',
       status: data.status,
       validUntil: parseValidUntil(data.validUntil),
       warehouseId: data.warehouseId,
@@ -185,6 +211,11 @@ export async function updateQuotation(
       customerPhone?: string;
       customerEmail?: string;
       hubUserId?: string;
+      orderType?: 'retail' | 'wholesale' | 'project_tender';
+      packageCode?: string;
+      investorName?: string;
+      receivingUnit?: string;
+      vatRate?: number;
       status?: 'draft' | 'sent' | 'accepted' | 'rejected' | 'expired' | 'converted';
       validUntil?: string | null;
       warehouseId?: string;
@@ -220,6 +251,11 @@ export async function updateQuotation(
   if (data.customerPhone !== undefined) updateSet.customerPhone = data.customerPhone;
   if (data.customerEmail !== undefined) updateSet.customerEmail = data.customerEmail.toLowerCase();
   if (data.hubUserId !== undefined) updateSet.hubUserId = data.hubUserId;
+  if (data.orderType !== undefined) updateSet.orderType = data.orderType;
+  if (data.packageCode !== undefined) updateSet.packageCode = data.packageCode;
+  if (data.investorName !== undefined) updateSet.investorName = data.investorName;
+  if (data.receivingUnit !== undefined) updateSet.receivingUnit = data.receivingUnit;
+  if (data.vatRate !== undefined) updateSet.vatRate = data.vatRate;
   if (data.status !== undefined) updateSet.status = data.status;
   if (data.validUntil !== undefined) updateSet.validUntil = parseValidUntil(data.validUntil);
   if (data.warehouseId !== undefined) updateSet.warehouseId = data.warehouseId;
@@ -232,7 +268,10 @@ export async function updateQuotation(
   if (data.internalNote !== undefined) updateSet.internalNote = data.internalNote;
 
   const shouldRecomputeTotals =
-    data.items !== undefined || data.discount !== undefined || data.shippingFee !== undefined;
+    data.items !== undefined ||
+    data.discount !== undefined ||
+    data.shippingFee !== undefined ||
+    data.vatRate !== undefined;
 
   if (shouldRecomputeTotals) {
     const computedItems =
@@ -246,11 +285,14 @@ export async function updateQuotation(
     const rawDiscount = data.discount !== undefined ? data.discount : (existing.discount ?? 0);
     const shippingFee =
       data.shippingFee !== undefined ? data.shippingFee : (existing.shippingFee ?? 0);
-    const totals = computeQuotationTotals(computedItems, rawDiscount, shippingFee);
+    const vatRate =
+      data.vatRate !== undefined ? data.vatRate : (existing.vatRate ?? 0);
+    const totals = computeQuotationTotals(computedItems, rawDiscount, shippingFee, vatRate);
 
     updateSet.subtotal = totals.subtotal;
     updateSet.discount = totals.discount;
     updateSet.shippingFee = totals.shippingFee;
+    updateSet.vatRate = totals.vatRate;
     updateSet.total = totals.total;
     updateSet.estimatedCost = totals.estimatedCost;
     updateSet.estimatedProfit = totals.estimatedProfit;
@@ -326,6 +368,7 @@ export async function convertQuotationToOrder(
     const orderItems = (claimed.items ?? []).map((line) => ({
       productId: line.productId ?? '',
       sku: line.sku ?? '',
+      variantSku: line.variantSku ?? '',
       productName: line.productName,
       quantity: Math.max(1, line.quantity),
       unitPrice: Math.max(0, line.unitPrice),
@@ -336,12 +379,21 @@ export async function convertQuotationToOrder(
     }
 
     const actor = resolveActorLabel(params.user, 'Admin');
+    const resolvedOrderType =
+      claimed.orderType === 'retail' || claimed.orderType === 'project_tender'
+        ? claimed.orderType
+        : 'wholesale';
     const orderResult = await createOrder(conn, {
       customerId: claimed.customerId,
       customerName: claimed.customerName,
       customerPhone: claimed.customerPhone ?? '',
       customerEmail: claimed.customerEmail ?? '',
-      channel: 'wholesale',
+      channel: resolvedOrderType === 'retail' ? 'pos' : 'wholesale',
+      orderType: resolvedOrderType,
+      packageCode: claimed.packageCode ?? '',
+      investorName: claimed.investorName ?? '',
+      receivingUnit: claimed.receivingUnit ?? '',
+      vatRate: claimed.vatRate ?? 0,
       items: orderItems,
       discount: claimed.discount ?? 0,
       shippingFee: claimed.shippingFee ?? 0,

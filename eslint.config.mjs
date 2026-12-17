@@ -14,6 +14,7 @@ const eslintConfig = [
     ignores: [
       "nuxt4-cms-main/**",
       ".next/**",
+      ".next-tenants/**",
       ".open-next/**",
       ".wrangler/**",
       ".vercel/**",

@@ -1075,13 +1075,18 @@ export function OrdersView({
                       <p className="truncate font-medium text-slate-900 dark:text-slate-100">
                         {line.productName}
                       </p>
-                      <div className="mt-0.5 flex items-center gap-1 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
                         <CopyableText
-                          value={line.sku}
+                          value={line.variantSku || line.sku}
                           label={t('fieldSku')}
                           revealOnHover
                           textClassName="text-[11px]"
                         />
+                        {line.variantSku && (
+                          <span className="rounded bg-indigo-500/10 px-1.5 py-0.5 text-[10px] text-indigo-600 dark:text-indigo-300">
+                            {t('colVariantSku')}: {line.variantSku}
+                          </span>
+                        )}
                         <span>
                           · {line.quantity} × {formatVnd(line.unitPrice, locale)}
                         </span>

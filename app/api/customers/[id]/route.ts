@@ -3,6 +3,7 @@ import { Types } from 'mongoose';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { getCustomerModel, type CustomerDoc } from '@/server/models/Customer';
 import { getOrderModel, type OrderDoc } from '@/server/models/Order';
+import { getQuotationModel, serializeQuotation } from '@/server/models/Quotation';
 import { requireWorkspacePermission } from '@/server/auth/guard';
 import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
@@ -50,22 +51,125 @@ export async function GET(
     );
 
     const Order = getOrderModel(conn);
-    const matchConditions: Array<Record<string, unknown>> = [{ customerId: id }];
-    if (serialized.phone) matchConditions.push({ customerPhone: serialized.phone });
-    if (serialized.email) matchConditions.push({ customerEmail: serialized.email });
+    const Quotation = getQuotationModel(conn);
 
-    const orderDocs = await Order.find({ $or: matchConditions })
-      .sort({ createdAt: -1 })
-      .limit(20)
-      .lean();
+    const orderMatchConditions: Array<Record<string, unknown>> = [{ customerId: id }];
+    if (serialized.phone) orderMatchConditions.push({ customerPhone: serialized.phone });
+    if (serialized.email) orderMatchConditions.push({ customerEmail: serialized.email });
+
+    const quotationMatchConditions: Array<Record<string, unknown>> = [{ customerId: id }];
+    if (serialized.phone) quotationMatchConditions.push({ customerPhone: serialized.phone });
+    if (serialized.email) quotationMatchConditions.push({ customerEmail: serialized.email });
+
+    const [orderDocs, quotationDocs, orderAgg, totalQuotationsCount, convertedQuotationsCount] =
+      await Promise.all([
+        Order.find({ $or: orderMatchConditions }).sort({ createdAt: -1 }).limit(20).lean(),
+        Quotation.find({
+          isDeleted: { $ne: true },
+          $or: quotationMatchConditions,
+        })
+          .sort({ createdAt: -1 })
+          .limit(20)
+          .lean(),
+        Order.aggregate([
+          { $match: { $or: orderMatchConditions } },
+          {
+            $group: {
+              _id: null,
+              totalOrdersCount: { $sum: 1 },
+              activeOrdersCount: {
+                $sum: { $cond: [{ $ne: ['$status', 'cancelled'] }, 1, 0] },
+              },
+              cancelledOrdersCount: {
+                $sum: { $cond: [{ $eq: ['$status', 'cancelled'] }, 1, 0] },
+              },
+              totalSpent: {
+                $sum: {
+                  $cond: [{ $ne: ['$status', 'cancelled'] }, { $ifNull: ['$total', 0] }, 0],
+                },
+              },
+              paidTotal: {
+                $sum: {
+                  $cond: [
+                    { $ne: ['$status', 'cancelled'] },
+                    {
+                      $cond: [
+                        { $eq: ['$paymentStatus', 'paid'] },
+                        { $ifNull: ['$total', 0] },
+                        { $ifNull: ['$paidAmount', 0] },
+                      ],
+                    },
+                    0,
+                  ],
+                },
+              },
+              unpaidOrdersCount: {
+                $sum: {
+                  $cond: [
+                    {
+                      $and: [
+                        { $ne: ['$status', 'cancelled'] },
+                        { $in: ['$paymentStatus', ['unpaid', 'partial']] },
+                      ],
+                    },
+                    1,
+                    0,
+                  ],
+                },
+              },
+              lastOrderAt: { $max: '$createdAt' },
+            },
+          },
+        ]),
+        Quotation.countDocuments({
+          isDeleted: { $ne: true },
+          $or: quotationMatchConditions,
+        }),
+        Quotation.countDocuments({
+          isDeleted: { $ne: true },
+          status: 'converted',
+          $or: quotationMatchConditions,
+        }),
+      ]);
+
+    const aggRow = (orderAgg[0] ?? {}) as Record<string, unknown>;
+    const activeOrdersCount = Number(aggRow.activeOrdersCount ?? 0) || 0;
+    const totalSpentAgg = Math.max(0, Number(aggRow.totalSpent ?? 0) || 0);
+    const paidTotal = Math.min(totalSpentAgg, Math.max(0, Number(aggRow.paidTotal ?? 0) || 0));
+    const unpaidTotal = Math.max(0, totalSpentAgg - paidTotal);
+    const lastOrderAtRaw = aggRow.lastOrderAt;
+    const lastOrderAt =
+      lastOrderAtRaw instanceof Date
+        ? lastOrderAtRaw.toISOString()
+        : typeof lastOrderAtRaw === 'string'
+          ? lastOrderAtRaw
+          : null;
+
+    const recentOrders = orderDocs.map((o) =>
+      serializeOrder(o as unknown as OrderDoc & { _id: { toString: () => string } })
+    );
+    const recentQuotations = quotationDocs.map((q) =>
+      serializeQuotation(q as unknown as Record<string, unknown> & { _id: { toString: () => string } })
+    );
 
     return NextResponse.json(
       {
         connected: true,
         item: serialized,
-        recentOrders: orderDocs.map((o) =>
-          serializeOrder(o as unknown as OrderDoc & { _id: { toString: () => string } })
-        ),
+        recentOrders,
+        recentQuotations,
+        summary: {
+          ordersCount: activeOrdersCount,
+          cancelledOrdersCount: Number(aggRow.cancelledOrdersCount ?? 0) || 0,
+          totalSpent: totalSpentAgg,
+          paidTotal,
+          unpaidTotal,
+          unpaidOrdersCount: Number(aggRow.unpaidOrdersCount ?? 0) || 0,
+          avgOrderValue: activeOrdersCount > 0 ? Math.round(totalSpentAgg / activeOrdersCount) : 0,
+          quotationsCount: totalQuotationsCount,
+          convertedQuotationsCount,
+          lastOrderAt,
+        },
       },
       { headers }
     );

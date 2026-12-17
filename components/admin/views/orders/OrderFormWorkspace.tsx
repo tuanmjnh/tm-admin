@@ -40,6 +40,7 @@ import {
 
 interface DraftOrderLine {
   productId: string;
+  variantSku?: string;
   quantity: number;
   unitPrice: number;
 }
@@ -131,8 +132,13 @@ export function OrderFormWorkspace({
         const def = list.find((w) => w.isDefault) ?? list[0];
         if (def) setWarehouseId(def.warehouseId);
       }
-      if (Array.isArray(balData?.products)) {
-        setBalances(balData.products as WarehouseProductBalanceItem[]);
+      const balanceRows = Array.isArray(balData?.items)
+        ? balData.items
+        : Array.isArray(balData?.products)
+          ? balData.products
+          : [];
+      if (balanceRows.length > 0) {
+        setBalances(balanceRows as WarehouseProductBalanceItem[]);
       }
     });
     return () => {
@@ -156,10 +162,21 @@ export function OrderFormWorkspace({
     return map;
   }, [balances]);
 
-  const getAvailableStock = (productId: string, fallbackStock: number): number => {
+  const getAvailableStock = (
+    productId: string,
+    fallbackStock: number,
+    variantSku?: string
+  ): number => {
+    const normVar = (variantSku ?? '').trim().toUpperCase();
     if (warehouseId) {
       const entry = balanceByProductId.get(productId);
-      if (entry && entry.byWarehouse && typeof entry.byWarehouse[warehouseId] === 'number') {
+      if (normVar && entry?.byVariantWarehouse?.[normVar]) {
+        const varWh = entry.byVariantWarehouse[normVar];
+        if (typeof varWh[warehouseId] === 'number') {
+          return varWh[warehouseId];
+        }
+      }
+      if (!normVar && entry?.byWarehouse && typeof entry.byWarehouse[warehouseId] === 'number') {
         return entry.byWarehouse[warehouseId];
       }
     }
@@ -201,20 +218,28 @@ export function OrderFormWorkspace({
       .map((line, idx) => {
         const prod = products.find((p) => p.id === line.productId);
         if (!prod) return null;
+        const variant = line.variantSku
+          ? (prod.variants ?? []).find(
+              (v) => v.sku.trim().toUpperCase() === line.variantSku?.trim().toUpperCase()
+            )
+          : undefined;
         const qty = Math.max(1, Math.round(Number(line.quantity) || 1));
         const unitPrice = Math.max(0, Math.round(Number(line.unitPrice) || 0));
-        const availableStock = getAvailableStock(prod.id, prod.stock);
+        const fallbackStock = variant ? variant.stock : prod.stock;
+        const availableStock = getAvailableStock(prod.id, fallbackStock, variant?.sku);
+        const baseName = resolveLocalized(prod.name, locale, defaultContentLocale);
         return {
           index: idx,
           productId: prod.id,
           sku: prod.sku,
-          productName: resolveLocalized(prod.name, locale, defaultContentLocale),
+          variantSku: variant?.sku ?? '',
+          productName: variant?.label ? `${baseName} (${variant.label})` : baseName,
           quantity: qty,
           unitPrice,
           lineTotal: qty * unitPrice,
           availableStock,
-          totalStock: prod.stock,
-          insufficient: prod.stock < qty,
+          totalStock: fallbackStock,
+          insufficient: availableStock < qty,
         };
       })
       .filter((x): x is NonNullable<typeof x> => Boolean(x));
@@ -247,7 +272,16 @@ export function OrderFormWorkspace({
     );
     const pick = unused ?? products[0];
     if (!pick) return;
-    setDraftLines((prev) => [...prev, { productId: pick.id, quantity: 1, unitPrice: pick.price }]);
+    const defaultVar = pick.variants?.[0];
+    setDraftLines((prev) => [
+      ...prev,
+      {
+        productId: pick.id,
+        variantSku: defaultVar?.sku,
+        quantity: 1,
+        unitPrice: defaultVar?.price ?? pick.price,
+      },
+    ]);
   };
 
   const handleSave = async () => {
@@ -307,6 +341,7 @@ export function OrderFormWorkspace({
       items: resolvedLines.map((l) => ({
         productId: l.productId,
         sku: l.sku,
+        ...(l.variantSku ? { variantSku: l.variantSku } : {}),
         productName: l.productName,
         quantity: l.quantity,
         unitPrice: l.unitPrice,
@@ -419,7 +454,7 @@ export function OrderFormWorkspace({
         <>
           <FormSection
             title={t('orderSectionSummary')}
-            icon={<Receipt className="h-3.5 w-3.5 text-slate-400" />}
+            icon={Receipt}
           >
             <div className="grid grid-cols-1 gap-3">
               <FormField label={t('fieldDiscount')}>
@@ -543,7 +578,7 @@ export function OrderFormWorkspace({
       {/* 1. Customer & Classification */}
       <FormSection
         title={t('orderSectionCustomer')}
-        icon={<User className="h-3.5 w-3.5 text-slate-400" />}
+        icon={User}
       >
         {customers.length > 0 && (
           <FormField label={t('orderSelectCustomer')}>
@@ -677,7 +712,7 @@ export function OrderFormWorkspace({
       {/* 2. Delivery Mode & Shipping Address */}
       <FormSection
         title={t('orderSectionShipping')}
-        icon={<MapPin className="h-3.5 w-3.5 text-slate-400" />}
+        icon={MapPin}
         action={
           <div className="inline-flex items-center rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] p-0.5">
             <button
@@ -805,7 +840,7 @@ export function OrderFormWorkspace({
       {/* 3. Warehouse & Order Items */}
       <FormSection
         title={`${t('orderItemsList')} (${draftLines.length})`}
-        icon={<Package className="h-3.5 w-3.5 text-slate-400" />}
+        icon={Package}
         action={
           <Button
             type="button"
@@ -840,12 +875,23 @@ export function OrderFormWorkspace({
         <div className="space-y-2.5">
           {draftLines.map((line, idx) => {
             const prod = products.find((p) => p.id === line.productId);
-            const avail = prod ? getAvailableStock(prod.id, prod.stock) : 0;
-            const totalStock = prod?.stock ?? 0;
+            const variants = prod?.variants ?? [];
+            const activeVariant = line.variantSku
+              ? variants.find(
+                  (v) => v.sku.trim().toUpperCase() === line.variantSku?.trim().toUpperCase()
+                )
+              : undefined;
+            const avail = prod
+              ? getAvailableStock(
+                  prod.id,
+                  activeVariant ? activeVariant.stock : prod.stock,
+                  activeVariant?.sku
+                )
+              : 0;
             const lineTotal =
               Math.max(1, Math.round(Number(line.quantity) || 1)) *
               Math.max(0, Math.round(Number(line.unitPrice) || 0));
-            const low = totalStock < line.quantity;
+            const low = avail < line.quantity;
 
             return (
               <div
@@ -858,7 +904,7 @@ export function OrderFormWorkspace({
                 )}
               >
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12 sm:items-end">
-                  <div className="sm:col-span-6">
+                  <div className={variants.length > 0 ? 'sm:col-span-4' : 'sm:col-span-6'}>
                     <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
                       {t('colProduct')}
                     </label>
@@ -866,13 +912,15 @@ export function OrderFormWorkspace({
                       value={line.productId}
                       onChange={(e) => {
                         const nextProd = products.find((p) => p.id === e.target.value);
+                        const firstVar = nextProd?.variants?.[0];
                         setDraftLines((prev) =>
                           prev.map((x, i) =>
                             i === idx
                               ? {
                                   ...x,
                                   productId: e.target.value,
-                                  unitPrice: nextProd ? nextProd.price : x.unitPrice,
+                                  variantSku: firstVar?.sku,
+                                  unitPrice: firstVar?.price ?? (nextProd ? nextProd.price : x.unitPrice),
                                 }
                               : x
                           )
@@ -888,6 +936,40 @@ export function OrderFormWorkspace({
                       ))}
                     </AppSelect>
                   </div>
+
+                  {variants.length > 0 && (
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        {t('colVariantSku')}
+                      </label>
+                      <AppSelect
+                        value={line.variantSku ?? ''}
+                        onChange={(e) => {
+                          const nextSku = e.target.value;
+                          const matchedVar = variants.find((v) => v.sku === nextSku);
+                          setDraftLines((prev) =>
+                            prev.map((x, i) =>
+                              i === idx
+                                ? {
+                                    ...x,
+                                    variantSku: nextSku || undefined,
+                                    unitPrice: matchedVar ? matchedVar.price : prod?.price ?? x.unitPrice,
+                                  }
+                                : x
+                            )
+                          );
+                        }}
+                        className="mt-1"
+                      >
+                        <option value="">{t('orderSelectVariantNone')}</option>
+                        {variants.map((v) => (
+                          <option key={v.sku} value={v.sku}>
+                            {v.label || v.sku} ({getAvailableStock(prod!.id, v.stock, v.sku)})
+                          </option>
+                        ))}
+                      </AppSelect>
+                    </div>
+                  )}
 
                   <div className="sm:col-span-2">
                     <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
@@ -970,7 +1052,7 @@ export function OrderFormWorkspace({
       {/* 4. Payment & Note */}
       <FormSection
         title={t('orderSectionPayment')}
-        icon={<CreditCard className="h-3.5 w-3.5 text-slate-400" />}
+        icon={CreditCard}
       >
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
           {(

@@ -34,6 +34,7 @@ export interface StockVoucherWorkspaceProps {
   dbConnected: boolean;
   initialType?: StockMovementItem['type'];
   initialProductId?: string;
+  initialVariantSku?: string;
   initialWarehouseId?: string;
   onBack: () => void;
   onSaved: (result: {
@@ -48,6 +49,7 @@ export interface StockVoucherWorkspaceProps {
 interface VoucherLineDraft {
   id: string;
   productId: string;
+  variantSku: string;
   quantity: number;
   note: string;
 }
@@ -56,12 +58,24 @@ function makeLineId(): string {
   return `vl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
+function resolveInitialVariantSku(prod: ProductItem | undefined, preferred?: string): string {
+  if (!prod?.variants || prod.variants.length === 0) return '';
+  if (preferred) {
+    const matched = prod.variants.find(
+      (v) => v.sku.toUpperCase() === preferred.trim().toUpperCase()
+    );
+    if (matched) return matched.sku;
+  }
+  return prod.variants[0]?.sku ?? '';
+}
+
 export function StockVoucherWorkspace({
   products,
   warehouses,
   dbConnected,
   initialType = 'import',
   initialProductId,
+  initialVariantSku,
   initialWarehouseId,
   onBack,
   onSaved,
@@ -98,12 +112,24 @@ export function StockVoucherWorkspace({
   const [balancesByProduct, setBalancesByProduct] = useState<Record<string, Record<string, number>>>(
     {}
   );
+  const [balancesByVariant, setBalancesByVariant] = useState<
+    Record<string, Record<string, Record<string, number>>>
+  >({});
 
   const [lines, setLines] = useState<VoucherLineDraft[]>(() => {
-    const startProd = initialProductId || products[0]?.id || '';
-    return startProd
-      ? [{ id: makeLineId(), productId: startProd, quantity: 1, note: '' }]
-      : [];
+    const startProd =
+      (initialProductId ? products.find((p) => p.id === initialProductId) : undefined) ??
+      products[0];
+    if (!startProd) return [];
+    return [
+      {
+        id: makeLineId(),
+        productId: startProd.id,
+        variantSku: resolveInitialVariantSku(startProd, initialVariantSku),
+        quantity: 1,
+        note: '',
+      },
+    ];
   });
 
   useEffect(() => {
@@ -116,10 +142,15 @@ export function StockVoucherWorkspace({
           const data = await res.json();
           if (Array.isArray(data?.items)) {
             const map: Record<string, Record<string, number>> = {};
+            const varMap: Record<string, Record<string, Record<string, number>>> = {};
             for (const item of data.items as WarehouseProductBalanceItem[]) {
               map[item.productId] = item.byWarehouse ?? {};
+              if (item.byVariantWarehouse) {
+                varMap[item.productId] = item.byVariantWarehouse;
+              }
             }
             setBalancesByProduct(map);
+            setBalancesByVariant(varMap);
           }
         }
       } catch {
@@ -148,22 +179,49 @@ export function StockVoucherWorkspace({
 
   const isDeductingGlobal =
     mvType === 'export' || (mvType === 'adjust' && mvDirection === 'out');
+  const isDeductingSourceWh =
+    mvType === 'export' || mvType === 'transfer' || (mvType === 'adjust' && mvDirection === 'out');
 
   const resolvedLines = useMemo(() => {
-    // Track cumulative deduction per product for accurate projected stock
+    // Track cumulative deduction per product & per variant for accurate projected stock
     const qtyByProd = new Map<string, number>();
+    const qtyByVariantKey = new Map<string, number>();
     return lines.map((line) => {
       const prod = productById.get(line.productId) ?? null;
+      const variants = prod?.variants ?? [];
+      const matchedVariant =
+        variants.length > 0
+          ? variants.find(
+              (v) => v.sku.toUpperCase() === (line.variantSku || '').trim().toUpperCase()
+            ) ?? variants[0]
+          : null;
+      const effectiveVariantSku = matchedVariant ? matchedVariant.sku.toUpperCase() : '';
       const qty = Math.max(1, Math.round(line.quantity || 1));
-      const prevAccum = qtyByProd.get(line.productId) ?? 0;
-      qtyByProd.set(line.productId, prevAccum + qty);
+
+      const prevProdAccum = qtyByProd.get(line.productId) ?? 0;
+      qtyByProd.set(line.productId, prevProdAccum + qty);
+
+      const vKey = `${line.productId}::${effectiveVariantSku}`;
+      const prevVarAccum = qtyByVariantKey.get(vKey) ?? 0;
+      qtyByVariantKey.set(vKey, prevVarAccum + qty);
 
       const globalCurrent = prod?.stock ?? 0;
+      const variantCurrent = matchedVariant ? matchedVariant.stock : null;
+
       const whCurrent =
-        prod && warehouseId ? (balancesByProduct[prod.id]?.[warehouseId] ?? null) : null;
+        prod && warehouseId
+          ? effectiveVariantSku &&
+            balancesByVariant[prod.id]?.[effectiveVariantSku]?.[warehouseId] !== undefined
+            ? balancesByVariant[prod.id][effectiveVariantSku][warehouseId]
+            : (balancesByProduct[prod.id]?.[warehouseId] ?? null)
+          : null;
+
       const destWhCurrent =
         prod && mvType === 'transfer' && toWarehouseId
-          ? (balancesByProduct[prod.id]?.[toWarehouseId] ?? null)
+          ? effectiveVariantSku &&
+            balancesByVariant[prod.id]?.[effectiveVariantSku]?.[toWarehouseId] !== undefined
+            ? balancesByVariant[prod.id][effectiveVariantSku][toWarehouseId]
+            : (balancesByProduct[prod.id]?.[toWarehouseId] ?? null)
           : null;
 
       const deltaSign =
@@ -177,19 +235,37 @@ export function StockVoucherWorkspace({
                 : 1
               : 0;
 
-      const totalForProd = prevAccum + qty;
+      const totalForProd = prevProdAccum + qty;
+      const totalForKey = prevVarAccum + qty;
       const globalAfter = globalCurrent + deltaSign * totalForProd;
-      const insufficient = isDeductingGlobal && globalAfter < 0;
+      const variantAfter =
+        variantCurrent !== null ? variantCurrent + deltaSign * totalForKey : null;
+
+      const insufficientGlobal =
+        isDeductingGlobal &&
+        (globalAfter < 0 || (variantAfter !== null && variantAfter < 0));
+      const insufficientWarehouse =
+        isDeductingSourceWh && whCurrent !== null && whCurrent - totalForKey < 0;
+      const insufficient = insufficientGlobal || insufficientWarehouse;
 
       return {
         ...line,
         prod,
+        matchedVariant,
+        effectiveVariantSku,
         qty,
-        productName: prod ? resolveLocalized(prod.name, locale, defaultContentLocale) : '',
+        productName: prod
+          ? matchedVariant
+            ? `${resolveLocalized(prod.name, locale, defaultContentLocale)} (${matchedVariant.label})`
+            : resolveLocalized(prod.name, locale, defaultContentLocale)
+          : '',
         globalCurrent,
         globalAfter,
+        variantCurrent,
+        variantAfter,
         whCurrent,
         destWhCurrent,
+        insufficientWarehouse,
         insufficient,
       };
     });
@@ -199,9 +275,11 @@ export function StockVoucherWorkspace({
     warehouseId,
     toWarehouseId,
     balancesByProduct,
+    balancesByVariant,
     mvType,
     mvDirection,
     isDeductingGlobal,
+    isDeductingSourceWh,
     locale,
     defaultContentLocale,
   ]);
@@ -220,7 +298,16 @@ export function StockVoucherWorkspace({
     const usedIds = new Set(lines.map((l) => l.productId));
     const nextProd = products.find((p) => !usedIds.has(p.id)) ?? products[0];
     if (!nextProd) return;
-    setLines((prev) => [...prev, { id: makeLineId(), productId: nextProd.id, quantity: 1, note: '' }]);
+    setLines((prev) => [
+      ...prev,
+      {
+        id: makeLineId(),
+        productId: nextProd.id,
+        variantSku: nextProd.variants?.[0]?.sku ?? '',
+        quantity: 1,
+        note: '',
+      },
+    ]);
     setErrorMsg(null);
   };
 
@@ -229,23 +316,61 @@ export function StockVoucherWorkspace({
     const raw = scanInput.trim().toLowerCase();
     if (!raw) return;
 
-    const matched = products.find(
-      (p) =>
-        p.sku.toLowerCase() === raw ||
-        (p.barcode && p.barcode.toLowerCase() === raw) ||
-        resolveLocalized(p.name, locale, defaultContentLocale).toLowerCase().includes(raw)
-    );
+    // 1. Exact variant SKU / barcode match takes priority
+    let matched: ProductItem | undefined;
+    let matchedVarSku = '';
+    for (const p of products) {
+      const hit = p.variants?.find(
+        (v) =>
+          v.sku.toLowerCase() === raw ||
+          (v.barcode && v.barcode.toLowerCase() === raw)
+      );
+      if (hit) {
+        matched = p;
+        matchedVarSku = hit.sku;
+        break;
+      }
+    }
+
+    // 2. Fallback to parent product SKU / barcode / name or variant label
+    if (!matched) {
+      matched = products.find(
+        (p) =>
+          p.sku.toLowerCase() === raw ||
+          (p.barcode && p.barcode.toLowerCase() === raw) ||
+          resolveLocalized(p.name, locale, defaultContentLocale).toLowerCase().includes(raw) ||
+          Boolean(p.variants?.some((v) => v.label.toLowerCase().includes(raw)))
+      );
+      if (matched) {
+        const labelVar = matched.variants?.find((v) => v.label.toLowerCase().includes(raw));
+        matchedVarSku = labelVar?.sku ?? matched.variants?.[0]?.sku ?? '';
+      }
+    }
+
     if (!matched) {
       showToast(t('invVoucherScanNotFound'));
       return;
     }
 
     setLines((prev) => {
-      const existingIdx = prev.findIndex((l) => l.productId === matched.id);
+      const existingIdx = prev.findIndex(
+        (l) =>
+          l.productId === matched!.id &&
+          l.variantSku.toUpperCase() === matchedVarSku.toUpperCase()
+      );
       if (existingIdx >= 0) {
         return prev.map((l, i) => (i === existingIdx ? { ...l, quantity: l.quantity + 1 } : l));
       }
-      return [...prev, { id: makeLineId(), productId: matched.id, quantity: 1, note: '' }];
+      return [
+        ...prev,
+        {
+          id: makeLineId(),
+          productId: matched!.id,
+          variantSku: matchedVarSku,
+          quantity: 1,
+          note: '',
+        },
+      ];
     });
     setScanInput('');
     setErrorMsg(null);
@@ -258,7 +383,8 @@ export function StockVoucherWorkspace({
       return;
     }
     if (hasInsufficient) {
-      setErrorMsg(t('invErrorNegativeStock'));
+      const whIssue = resolvedLines.some((l) => l.insufficientWarehouse);
+      setErrorMsg(whIssue ? t('invErrorWarehouseStock') : t('invErrorNegativeStock'));
       return;
     }
 
@@ -277,6 +403,7 @@ export function StockVoucherWorkspace({
       items: validLines.map((l) => ({
         productId: l.prod!.id,
         productSku: l.prod!.sku,
+        ...(l.effectiveVariantSku ? { variantSku: l.effectiveVariantSku } : {}),
         productName: l.productName,
         quantity: l.qty,
         note: l.note.trim(),
@@ -352,6 +479,7 @@ export function StockVoucherWorkspace({
         type: mvType,
         productId: l.prod!.id,
         productSku: l.prod!.sku,
+        ...(l.effectiveVariantSku ? { variantSku: l.effectiveVariantSku } : {}),
         productName: l.productName,
         warehouseId: sourceWh.id,
         warehouseName: sourceWh.name,
@@ -657,8 +785,14 @@ export function StockVoucherWorkspace({
                       value={line.productId}
                       onChange={(e) => {
                         const nextId = e.target.value;
+                        const nextProd = productById.get(nextId);
+                        const nextVarSku = nextProd?.variants?.[0]?.sku ?? '';
                         setLines((prev) =>
-                          prev.map((x) => (x.id === line.id ? { ...x, productId: nextId } : x))
+                          prev.map((x) =>
+                            x.id === line.id
+                              ? { ...x, productId: nextId, variantSku: nextVarSku }
+                              : x
+                          )
                         );
                         setErrorMsg(null);
                       }}
@@ -670,6 +804,38 @@ export function StockVoucherWorkspace({
                         </option>
                       ))}
                     </AppSelect>
+                    {line.prod?.variants && line.prod.variants.length > 0 && (
+                      <div className="mt-1.5">
+                        <AppSelect
+                          value={line.effectiveVariantSku || line.prod.variants[0]?.sku || ''}
+                          onChange={(e) => {
+                            const nextVarSku = e.target.value;
+                            setLines((prev) =>
+                              prev.map((x) =>
+                                x.id === line.id ? { ...x, variantSku: nextVarSku } : x
+                              )
+                            );
+                            setErrorMsg(null);
+                          }}
+                          className="h-8 text-[11px]"
+                        >
+                          {line.prod.variants.map((v) => {
+                            const whBal =
+                              warehouseId &&
+                              balancesByVariant[line.prod!.id]?.[v.sku.toUpperCase()]?.[
+                                warehouseId
+                              ] !== undefined
+                                ? balancesByVariant[line.prod!.id][v.sku.toUpperCase()][warehouseId]
+                                : v.stock;
+                            return (
+                              <option key={v.sku} value={v.sku}>
+                                {v.sku} · {v.label} ({sourceWh?.code || t('invColBalance')}: {whBal})
+                              </option>
+                            );
+                          })}
+                        </AppSelect>
+                      </div>
+                    )}
                   </div>
 
                   <div className="sm:col-span-2">
@@ -729,15 +895,26 @@ export function StockVoucherWorkspace({
                 {line.prod && (
                   <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--tm-hairline)] pt-2 text-[11px]">
                     <div className="flex flex-wrap items-center gap-3 font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                      <span>SKU: {line.prod.sku}</span>
+                      <span>SKU: {line.effectiveVariantSku || line.prod.sku}</span>
                       {line.whCurrent !== null && (
-                        <span>
+                        <span
+                          className={cn(
+                            line.insufficientWarehouse && 'font-medium text-rose-600 dark:text-rose-400'
+                          )}
+                        >
                           {sourceWh?.code}:{' '}
-                          <strong className="font-medium text-slate-800 dark:text-slate-200">
+                          <strong
+                            className={cn(
+                              'font-medium',
+                              line.insufficientWarehouse
+                                ? 'text-rose-600 dark:text-rose-400'
+                                : 'text-slate-800 dark:text-slate-200'
+                            )}
+                          >
                             {line.whCurrent}
                           </strong>
-                          {mvType === 'transfer' && (
-                            <> → {Math.max(0, line.whCurrent - line.qty)}</>
+                          {isDeductingSourceWh && (
+                            <> → {line.whCurrent - line.qty}</>
                           )}
                         </span>
                       )}
@@ -749,9 +926,13 @@ export function StockVoucherWorkspace({
                     </div>
 
                     <div className="font-mono tabular-nums">
-                      {mvType === 'transfer' ? (
+                      {line.insufficientWarehouse ? (
+                        <span className="font-medium text-rose-600 dark:text-rose-400">
+                          {t('invErrorWarehouseStock')}
+                        </span>
+                      ) : mvType === 'transfer' ? (
                         <span className="text-slate-500 dark:text-slate-400">
-                          {t('invColTotalStock')}: {line.globalCurrent}
+                          {t('invColTotalStock')}: {line.variantCurrent ?? line.globalCurrent}
                         </span>
                       ) : (
                         <span
@@ -763,8 +944,8 @@ export function StockVoucherWorkspace({
                                 : 'text-emerald-600 dark:text-emerald-400'
                           )}
                         >
-                          {t('invVoucherStockProjection')}: {line.globalCurrent} →{' '}
-                          {line.globalAfter}
+                          {t('invVoucherStockProjection')}: {line.variantCurrent ?? line.globalCurrent}{' '}
+                          → {line.variantAfter ?? line.globalAfter}
                         </span>
                       )}
                     </div>

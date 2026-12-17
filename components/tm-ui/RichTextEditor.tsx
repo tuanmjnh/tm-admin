@@ -23,6 +23,7 @@ import {
   ListOrdered,
   Loader2,
   Minus,
+  PenLine,
   Plus,
   Quote,
   Redo2,
@@ -42,9 +43,15 @@ import { cn } from '@/lib/utils';
 import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
 import {
   CHROME_AI_ERROR_KEY_MAP,
+  generateRichTextWithAI,
   transformRichTextHybrid,
   type EditorAiAction,
+  type EditorGenerateMode,
+  type EditorGenerateTone,
 } from '@/lib/hybridAi';
+import { Button } from '@/components/ui/button';
+import { AppSelect } from '@/components/ui/select';
+import { AppTextarea } from '@/components/ui/textarea';
 import { DropdownMenu } from './DropdownMenu';
 import { useI18n } from './I18nProvider';
 import type { EditorEngine, PageAction } from './types';
@@ -122,12 +129,18 @@ export function RichTextEditor({
   const [internalEngine, setInternalEngine] = useState<EditorEngine>(defaultEngine);
   const [sourceMode, setSourceMode] = useState(false);
   const [slashMenuOpen, setSlashMenuOpen] = useState(false);
-  const [activePopover, setActivePopover] = useState<null | 'link' | 'image' | 'video' | 'gallery' | 'emoji'>(null);
+  const [activePopover, setActivePopover] = useState<
+    null | 'link' | 'image' | 'video' | 'gallery' | 'emoji' | 'ai_generate'
+  >(null);
   const [linkUrl, setLinkUrl] = useState('https://');
   const [imageUrl, setImageUrl] = useState('https://');
   const [imageAlt, setImageAlt] = useState('');
   const [videoUrl, setVideoUrl] = useState('');
   const [galleryUrls, setGalleryUrls] = useState('');
+  const [aiGenMode, setAiGenMode] = useState<EditorGenerateMode>('article');
+  const [aiGenTone, setAiGenTone] = useState<EditorGenerateTone>('professional');
+  const [aiGenInsertMode, setAiGenInsertMode] = useState<'replace' | 'append'>('append');
+  const [aiGenPrompt, setAiGenPrompt] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
   const [aiStatus, setAiStatus] = useState<{
     tone: 'success' | 'error';
@@ -267,8 +280,59 @@ export function RichTextEditor({
     setActivePopover(null);
   };
 
-  const togglePopover = (name: 'link' | 'image' | 'video' | 'gallery' | 'emoji') => {
+  const togglePopover = (
+    name: 'link' | 'image' | 'video' | 'gallery' | 'emoji' | 'ai_generate'
+  ) => {
     setActivePopover((prev) => (prev === name ? null : name));
+  };
+
+  const runAiGenerate = async () => {
+    if (aiBusy) return;
+    const promptText = aiGenPrompt.trim();
+    if (promptText.length < 2) {
+      const msg = t('editorAiGenPromptRequired');
+      setAiStatus({ tone: 'error', text: msg });
+      onAiNotice?.(msg);
+      return;
+    }
+
+    const previousHtml = value;
+    setAiBusy(true);
+    setAiStatus(null);
+    try {
+      const res = await generateRichTextWithAI({
+        mode: aiGenMode,
+        prompt: promptText,
+        tone: aiGenTone,
+        language: effectiveLang,
+      });
+      if (!res.ok || !res.html) {
+        const msg = res.error || t('editorAiFailed');
+        setAiStatus({ tone: 'error', text: msg });
+        onAiNotice?.(msg);
+        return;
+      }
+
+      const generated = sanitizeEditorHtml(res.html);
+      const nextHtml =
+        aiGenInsertMode === 'append' && stripTags(previousHtml)
+          ? sanitizeEditorHtml(`${previousHtml}\n${generated}`)
+          : generated;
+
+      lastExternalValue.current = nextHtml;
+      if (editableRef.current && !sourceMode) {
+        editableRef.current.innerHTML = nextHtml;
+      }
+      onChange(nextHtml);
+      const label = res.providerLabel || 'AI';
+      const msg = `${t('editorAiAppliedBy')} ${label}`;
+      setAiStatus({ tone: 'success', text: msg, undoHtml: previousHtml });
+      onAiNotice?.(msg);
+      setAiGenPrompt('');
+      setActivePopover(null);
+    } finally {
+      setAiBusy(false);
+    }
   };
 
   const runAiAction = async (action: EditorAiAction) => {
@@ -328,6 +392,13 @@ export function RichTextEditor({
 
   const aiMenuActions: PageAction[] = [
     {
+      id: 'ai-generate',
+      label: t('editorAiGenerateMenu'),
+      icon: PenLine,
+      disabled: aiBusy,
+      onSelect: () => setActivePopover('ai_generate'),
+    },
+    {
       id: 'ai-summarize',
       label: t('editorAiSummarize'),
       icon: FileText,
@@ -382,28 +453,45 @@ export function RichTextEditor({
 
         <div className="flex items-center gap-2">
           {enableAi && (
-            <DropdownMenu
-              actions={aiMenuActions}
-              align="right"
-              sheetTitle={t('editorAiTrigger')}
-              widthClass="w-56"
-              trigger={({ toggle }) => (
-                <button
-                  type="button"
-                  disabled={aiBusy}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={toggle}
-                  className="inline-flex h-7 items-center gap-1.5 rounded-md border border-indigo-200/80 bg-indigo-50/80 px-2.5 text-xs font-normal text-indigo-700 transition-colors hover:bg-indigo-100/80 disabled:opacity-60 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25 whitespace-nowrap shrink-0"
-                >
-                  {aiBusy ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Sparkles className="h-3.5 w-3.5" />
-                  )}
-                  <span>{aiBusy ? t('editorAiRunning') : t('editorAiTrigger')}</span>
-                </button>
-              )}
-            />
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={aiBusy}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => togglePopover('ai_generate')}
+                className={cn(
+                  'inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-normal transition-colors disabled:opacity-60 whitespace-nowrap shrink-0',
+                  activePopover === 'ai_generate'
+                    ? 'border-indigo-400 bg-indigo-600 text-white dark:border-indigo-400 dark:bg-indigo-500'
+                    : 'border-indigo-200/80 bg-white/90 text-indigo-700 hover:bg-indigo-50 dark:border-indigo-500/30 dark:bg-white/[0.04] dark:text-indigo-200 dark:hover:bg-indigo-500/15'
+                )}
+              >
+                <PenLine className="h-3.5 w-3.5" />
+                <span>{t('editorAiGenerateBtn')}</span>
+              </button>
+              <DropdownMenu
+                actions={aiMenuActions}
+                align="right"
+                sheetTitle={t('editorAiTrigger')}
+                widthClass="w-56"
+                trigger={({ toggle }) => (
+                  <button
+                    type="button"
+                    disabled={aiBusy}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={toggle}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-md border border-indigo-200/80 bg-indigo-50/80 px-2.5 text-xs font-normal text-indigo-700 transition-colors hover:bg-indigo-100/80 disabled:opacity-60 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25 whitespace-nowrap shrink-0"
+                  >
+                    {aiBusy ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-3.5 w-3.5" />
+                    )}
+                    <span>{aiBusy ? t('editorAiRunning') : t('editorAiTrigger')}</span>
+                  </button>
+                )}
+              />
+            </div>
           )}
 
           {allowEngineSwitch && (
@@ -834,6 +922,89 @@ export function RichTextEditor({
             >
               {t('editorInsertGalleryAction')}
             </button>
+          </div>
+        </div>
+      )}
+
+      {activePopover === 'ai_generate' && (
+        <div className="space-y-2.5 border-b border-indigo-200/70 bg-indigo-50/40 px-3 py-3 dark:border-indigo-500/20 dark:bg-indigo-500/[0.06]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-800 dark:text-indigo-200">
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>{t('editorAiGenerateHeading')}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setActivePopover(null)}
+              aria-label={t('close')}
+              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-slate-500 hover:bg-slate-200/70 dark:text-slate-400 dark:hover:bg-white/10"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <AppSelect
+              value={aiGenMode}
+              onChange={(e) => setAiGenMode(e.target.value as EditorGenerateMode)}
+              className="h-8 text-xs"
+            >
+              <option value="article">{t('editorAiGenModeArticle')}</option>
+              <option value="outline">{t('editorAiGenModeOutline')}</option>
+              <option value="project_desc">{t('editorAiGenModeProject')}</option>
+              <option value="product_desc">{t('editorAiGenModeProduct')}</option>
+              <option value="email_reply">{t('editorAiGenModeEmail')}</option>
+            </AppSelect>
+            <AppSelect
+              value={aiGenTone}
+              onChange={(e) => setAiGenTone(e.target.value as EditorGenerateTone)}
+              className="h-8 text-xs"
+            >
+              <option value="professional">{t('editorAiGenToneProfessional')}</option>
+              <option value="luxury">{t('editorAiGenToneLuxury')}</option>
+              <option value="seo">{t('editorAiGenToneSeo')}</option>
+              <option value="friendly">{t('editorAiGenToneFriendly')}</option>
+              <option value="concise">{t('editorAiGenToneConcise')}</option>
+            </AppSelect>
+            <AppSelect
+              value={aiGenInsertMode}
+              onChange={(e) => setAiGenInsertMode(e.target.value as 'replace' | 'append')}
+              className="h-8 text-xs"
+            >
+              <option value="append">{t('editorAiGenInsertAppend')}</option>
+              <option value="replace">{t('editorAiGenInsertReplace')}</option>
+            </AppSelect>
+          </div>
+          <AppTextarea
+            rows={2}
+            value={aiGenPrompt}
+            onChange={(e) => setAiGenPrompt(e.target.value)}
+            placeholder={t('editorAiGenPromptPlaceholder')}
+            showCount={false}
+            className="text-xs"
+          />
+          <div className="flex items-center justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setActivePopover(null)}
+              disabled={aiBusy}
+            >
+              {t('cancel')}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => void runAiGenerate()}
+              disabled={aiBusy || aiGenPrompt.trim().length < 2}
+            >
+              {aiBusy ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
+              <span>{aiBusy ? t('editorAiRunning') : t('editorAiGenerateRunBtn')}</span>
+            </Button>
           </div>
         </div>
       )}

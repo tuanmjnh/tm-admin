@@ -33,6 +33,8 @@ export function AuditLogView({ logs, dbConnected = false, showToast }: AuditLogV
     content: t('auditModContent'),
     menus: t('auditModMenus'),
     staff: t('auditModStaff'),
+    accounts: t('navAccounts'),
+    inquiries: t('navInquiries'),
     settings: t('auditModSettings'),
     data: t('auditModData'),
   };

@@ -34,8 +34,42 @@ export const postFormatSchema = z.enum([
   'quote',
   'link',
   'dynamic',
+  '3d',
 ]);
 export const editorEngineSchema = z.enum(['tiptap', 'tinymce']);
+
+const requiredSafeAssetUrlSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(2048)
+  .refine(
+    (val) =>
+      val.startsWith('https://') ||
+      val.startsWith('http://') ||
+      (val.startsWith('/') && !val.startsWith('//')),
+    'Invalid media URL'
+  );
+
+export const productModel3DFormatSchema = z.enum(['glb', 'gltf']);
+
+export const productModel3DSchema = z.object({
+  url: requiredSafeAssetUrlSchema,
+  format: productModel3DFormatSchema,
+  posterUrl: requiredSafeAssetUrlSchema,
+  usdzUrl: z
+    .union([requiredSafeAssetUrlSchema, z.literal(''), z.null()])
+    .optional()
+    .transform((v) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)),
+  assetId: z.string().trim().max(80).optional(),
+  posterAssetId: z.string().trim().max(80).optional(),
+  usdzAssetId: z.string().trim().max(80).optional(),
+  autoRotate: z.boolean().optional().default(false),
+  cameraControls: z.boolean().optional().default(true),
+  autoPlayAnimation: z.boolean().optional().default(false),
+  fileSizeBytes: z.number().int().min(0).max(500_000_000).optional(),
+  checksum: z.string().trim().max(128).optional(),
+});
 
 export const postMediaItemSchema = z.object({
   type: z.enum(['video', 'audio', 'iframe']),
@@ -53,6 +87,7 @@ export const createPostSchema = z.object({
   thumbnail: z.string().trim().max(1000).optional().default(''),
   gallery: z.array(z.string().trim().max(1000)).max(50).optional().default([]),
   media: z.array(postMediaItemSchema).max(20).optional().default([]),
+  model3d: productModel3DSchema.nullable().optional(),
   quote: z
     .object({
       text: localizedStringRecordSchema.optional().default({}),
@@ -323,39 +358,6 @@ export const productSeoSchema = z
   .optional()
   .default({ metaTitle: {}, metaDescription: {}, keywords: [] });
 
-const requiredSafeAssetUrlSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(2048)
-  .refine(
-    (val) =>
-      val.startsWith('https://') ||
-      val.startsWith('http://') ||
-      (val.startsWith('/') && !val.startsWith('//')),
-    'Invalid media URL'
-  );
-
-export const productModel3DFormatSchema = z.enum(['glb', 'gltf']);
-
-export const productModel3DSchema = z.object({
-  url: requiredSafeAssetUrlSchema,
-  format: productModel3DFormatSchema,
-  posterUrl: requiredSafeAssetUrlSchema,
-  usdzUrl: z
-    .union([requiredSafeAssetUrlSchema, z.literal(''), z.null()])
-    .optional()
-    .transform((v) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)),
-  assetId: z.string().trim().max(80).optional(),
-  posterAssetId: z.string().trim().max(80).optional(),
-  usdzAssetId: z.string().trim().max(80).optional(),
-  autoRotate: z.boolean().optional().default(false),
-  cameraControls: z.boolean().optional().default(true),
-  autoPlayAnimation: z.boolean().optional().default(false),
-  fileSizeBytes: z.number().int().min(0).max(500_000_000).optional(),
-  checksum: z.string().trim().max(128).optional(),
-});
-
 export const productShippingSchema = z.object({
   weight: z.number().min(0).max(10_000_000).optional().default(0),
   length: z.number().min(0).max(100_000).optional().default(0),
@@ -456,6 +458,7 @@ export const orderStatusSchema = z.enum([
 export const orderItemInputSchema = z.object({
   productId: z.string().trim().max(64).optional().default(''),
   sku: z.string().trim().max(64).optional().default(''),
+  variantSku: z.string().trim().max(64).optional().default(''),
   productName: z.string().trim().min(1).max(200),
   quantity: z.number().int().min(1).max(10_000),
   unitPrice: z.number().int().min(0).max(9_999_999_999),
@@ -506,6 +509,7 @@ export const createOrderSchema = z.object({
   paidAmount: z.number().int().min(0).max(9_999_999_999).optional(),
   items: z.array(orderItemInputSchema).min(1).max(100),
   discount: z.number().int().min(0).max(9_999_999_999).optional().default(0),
+  redeemPoints: z.number().int().min(0).max(10_000_000).optional().default(0),
   paymentStatus: orderPaymentStatusSchema.optional().default('unpaid'),
   status: orderStatusSchema.optional().default('pending'),
   note: z.string().trim().max(1000).optional().default(''),
@@ -700,6 +704,7 @@ export const dataExportSchema = dataEntitySchema.extend({
 export const dataImportPreviewSchema = dataEntitySchema.extend({
   format: dataFormatSchema,
   text: z.string().min(1).max(12_000_000),
+  sheetName: z.string().trim().max(120).optional(),
 });
 
 export const dataImportCommitSchema = dataImportPreviewSchema.extend({
@@ -718,6 +723,7 @@ export const quotationStatusSchema = z.enum([
 export const quotationItemInputSchema = z.object({
   productId: z.string().trim().max(64).optional().default(''),
   sku: z.string().trim().max(64).optional().default(''),
+  variantSku: z.string().trim().max(64).optional().default(''),
   productName: z.string().trim().min(1).max(200),
   uom: z.string().trim().max(40).optional().default(''),
   thumbnail: optionalSafeUrlSchema.optional().default(''),
@@ -735,6 +741,11 @@ export const createQuotationSchema = z.object({
   customerEmail: z.string().trim().max(180).optional().default(''),
   hubUserId: z.string().trim().max(120).optional().default(''),
   channel: z.enum(['admin', 'portal']).optional().default('admin'),
+  orderType: orderTypeSchema.optional().default('wholesale'),
+  packageCode: z.string().trim().max(80).optional().default(''),
+  investorName: z.string().trim().max(180).optional().default(''),
+  receivingUnit: z.string().trim().max(200).optional().default(''),
+  vatRate: z.number().min(0).max(100).optional().default(0),
   status: z.enum(['draft', 'sent', 'accepted', 'rejected', 'expired']).optional().default('draft'),
   validUntil: z.union([z.string().trim().max(40), z.null()]).optional().default(''),
   warehouseId: z.string().trim().max(64).optional().default(''),
@@ -754,6 +765,11 @@ export const updateQuotationSchema = z.object({
   customerPhone: z.string().trim().max(40).optional(),
   customerEmail: z.string().trim().max(180).optional(),
   hubUserId: z.string().trim().max(120).optional(),
+  orderType: orderTypeSchema.optional(),
+  packageCode: z.string().trim().max(80).optional(),
+  investorName: z.string().trim().max(180).optional(),
+  receivingUnit: z.string().trim().max(200).optional(),
+  vatRate: z.number().min(0).max(100).optional(),
   status: z.enum(['draft', 'sent', 'accepted', 'rejected', 'expired']).optional(),
   validUntil: z.union([z.string().trim().max(40), z.null()]).optional(),
   warehouseId: z.string().trim().max(64).optional(),
@@ -797,6 +813,7 @@ export const purchaseOrderStatusSchema = z.enum([
 export const purchaseOrderItemInputSchema = z.object({
   productId: z.string().trim().max(64).optional().default(''),
   sku: z.string().trim().max(64).optional().default(''),
+  variantSku: z.string().trim().max(64).optional().default(''),
   productName: z.string().trim().min(1).max(200),
   quantity: z.number().int().min(1).max(100_000),
   unitCost: z.number().int().min(0).max(9_999_999_999),
@@ -1080,6 +1097,7 @@ export const createStockMovementSchema = z.object({
   type: stockMovementTypeSchema,
   productId: z.string().trim().min(1).max(64),
   productSku: z.string().trim().max(64).optional().default(''),
+  variantSku: z.string().trim().max(64).optional().default(''),
   productName: z.string().trim().min(1).max(200),
   warehouseId: z.string().trim().min(1).max(64),
   warehouseName: z.string().trim().min(1).max(160),
@@ -1095,6 +1113,7 @@ export const createStockMovementSchema = z.object({
 export const createStockMovementBatchLineSchema = z.object({
   productId: z.string().trim().min(1).max(64),
   productSku: z.string().trim().max(64).optional().default(''),
+  variantSku: z.string().trim().max(64).optional().default(''),
   productName: z.string().trim().min(1).max(200),
   quantity: z.number().int().min(1).max(1_000_000),
   note: z.string().trim().max(400).optional().default(''),
@@ -1123,6 +1142,7 @@ export const createStaticPageSchema = z.object({
   seoTitle: localizedStringRecordSchema.optional().default({}),
   seoDescription: localizedStringRecordSchema.optional().default({}),
   seoKeywords: z.array(z.string().trim().max(80)).max(30).optional().default([]),
+  model3d: productModel3DSchema.nullable().optional(),
   template: staticPageTemplateSchema.optional().default('standard'),
   status: staticPageStatusSchema.optional().default('draft'),
   editorPreference: z.enum(['tiptap', 'tinymce']).optional().default('tiptap'),

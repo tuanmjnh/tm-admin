@@ -114,6 +114,7 @@ const contentRedirectSchema = new Schema<ContentRedirectDoc>(
 
 contentRedirectSchema.index({ active: 1, updatedAt: -1 });
 contentRedirectSchema.index({ active: 1, matchType: 1, fromPath: 1 });
+contentRedirectSchema.index({ fromPath: 1, matchType: 1, active: 1 });
 
 export function getContentRedirectModel(conn: Connection): Model<ContentRedirectDoc> {
   return (

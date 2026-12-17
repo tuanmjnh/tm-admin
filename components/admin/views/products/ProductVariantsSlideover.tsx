@@ -6,14 +6,18 @@ import {
   CheckCheck,
   Copy,
   Edit3,
+  Hash,
   Image as ImageIcon,
   Layers,
   Loader2,
   Package,
+  Percent,
   Plus,
+  RefreshCw,
   Sparkles,
   Tag,
   Trash2,
+  Wand2,
   X,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/apiClient';
@@ -26,6 +30,7 @@ import { SmartImage } from '@/components/tm-ui/SmartImage';
 import { StatusBadge } from '@/components/tm-ui/StatusBadge';
 import { Button } from '@/components/ui/button';
 import { AppInput } from '@/components/ui/input';
+import { AppSelect } from '@/components/ui/select';
 import {
   formatVnd,
   slugifyText,
@@ -39,6 +44,9 @@ interface GlobalOptionTemplate {
   code: string;
   values: Array<{ label: string; value?: string; color?: string } | string>;
 }
+
+type BulkToolMode = 'fixed' | 'adjust' | 'margin';
+type AdjustTargetField = 'price' | 'compareAtPrice' | 'costPrice';
 
 export interface ProductVariantsSlideoverProps {
   open: boolean;
@@ -61,6 +69,51 @@ export interface ProductVariantsSlideoverProps {
     variants: ProductVariantItem[];
   }) => void | Promise<void>;
   showToast: (msg: string) => void;
+}
+
+function roundToStep(value: number, step: number): number {
+  const safe = Math.max(0, value);
+  if (step <= 1) return Math.round(safe);
+  return Math.round(safe / step) * step;
+}
+
+function buildAutoVariantSku(
+  prefixSku: string,
+  attrs: Array<{ k: string; v: string }>,
+  fallbackIdx: number,
+  used: Set<string>
+): string {
+  const suffix = attrs
+    .map((a) => slugifyText(a.v).replace(/-/g, '').slice(0, 5).toUpperCase())
+    .filter(Boolean)
+    .join('-');
+  const base = `${prefixSku}-${suffix || `V${fallbackIdx + 1}`}`;
+  let candidate = base;
+  let n = 2;
+  while (used.has(candidate)) {
+    candidate = `${base}-${n}`;
+    n += 1;
+  }
+  used.add(candidate);
+  return candidate;
+}
+
+function buildDeterministicEan13(seedText: string): string {
+  // Prefix 893 (Vietnam GS1 range) + 9 deterministic digits + EAN-13 check digit
+  let hash = 2166136261;
+  for (let i = 0; i < seedText.length; i++) {
+    hash ^= seedText.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const body9 = String(Math.abs(hash) % 1_000_000_000).padStart(9, '0');
+  const first12 = `893${body9}`;
+  let sum = 0;
+  for (let i = 0; i < 12; i++) {
+    const digit = Number(first12[i]);
+    sum += i % 2 === 0 ? digit : digit * 3;
+  }
+  const check = (10 - (sum % 10)) % 10;
+  return `${first12}${check}`;
 }
 
 export function ProductVariantsSlideover({
@@ -87,15 +140,27 @@ export function ProductVariantsSlideover({
   const [draftOptions, setDraftOptions] = useState<ProductOptionItem[]>([]);
   const [draftVariants, setDraftVariants] = useState<ProductVariantItem[]>([]);
   const [optionValueInputs, setOptionValueInputs] = useState<Record<number, string>>({});
+  const [selectedIndices, setSelectedIndices] = useState<number[]>([]);
 
   // Global options catalog picker
   const [globalOptions, setGlobalOptions] = useState<GlobalOptionTemplate[]>([]);
   const [loadingGlobalOptions, setLoadingGlobalOptions] = useState(false);
 
-  // Bulk apply fields
+  // Quick bulk update state
+  const [bulkMode, setBulkMode] = useState<BulkToolMode>('fixed');
   const [bulkPrice, setBulkPrice] = useState('');
+  const [bulkComparePrice, setBulkComparePrice] = useState('');
   const [bulkCost, setBulkCost] = useState('');
   const [bulkStock, setBulkStock] = useState('');
+
+  // Quick price adjust (+/- % or +/- VND)
+  const [adjustField, setAdjustField] = useState<AdjustTargetField>('price');
+  const [adjustUnit, setAdjustUnit] = useState<'percent' | 'fixed'>('percent');
+  const [adjustValue, setAdjustValue] = useState('10');
+  const [adjustRoundStep, setAdjustRoundStep] = useState<number>(1000);
+
+  // Quick margin from cost
+  const [marginPercent, setMarginPercent] = useState('30');
 
   // Variant Detail Modal state (index === -1 means creating new custom variant)
   const [editingVariantIdx, setEditingVariantIdx] = useState<number | null>(null);
@@ -115,7 +180,10 @@ export function ProductVariantsSlideover({
       }))
     );
     setOptionValueInputs({});
+    setSelectedIndices([]);
+    setBulkMode('fixed');
     setBulkPrice('');
+    setBulkComparePrice('');
     setBulkCost('');
     setBulkStock('');
     setEditingVariantIdx(null);
@@ -156,6 +224,33 @@ export function ProductVariantsSlideover({
       ? formatVnd(min, locale)
       : `${formatVnd(min, locale)} – ${formatVnd(max, locale)}`;
   }, [draftVariants, basePrice, locale]);
+
+  const plannedComboCount = useMemo(() => {
+    const valid = draftOptions.filter((o) => o.title.trim() && o.values.some((v) => v.trim()));
+    if (valid.length === 0) return 0;
+    return valid.reduce(
+      (prod, opt) => prod * opt.values.map((v) => v.trim()).filter(Boolean).length,
+      1
+    );
+  }, [draftOptions]);
+
+  const selectedSet = useMemo(() => new Set(selectedIndices), [selectedIndices]);
+  const isTargeted = (idx: number) => selectedIndices.length === 0 || selectedSet.has(idx);
+  const targetedCount = selectedIndices.length > 0 ? selectedIndices.length : draftVariants.length;
+
+  const toggleSelectIndex = (idx: number) => {
+    setSelectedIndices((prev) =>
+      prev.includes(idx) ? prev.filter((i) => i !== idx) : [...prev, idx]
+    );
+  };
+
+  const toggleSelectAll = () => {
+    if (selectedIndices.length === draftVariants.length) {
+      setSelectedIndices([]);
+    } else {
+      setSelectedIndices(draftVariants.map((_, i) => i));
+    }
+  };
 
   const addOptionValues = (optIdx: number, rawInput: string) => {
     const tokens = rawInput
@@ -204,7 +299,12 @@ export function ProductVariantsSlideover({
     ]);
   };
 
-  const handleGenerateMatrix = () => {
+  /**
+   * Generates/syncs all variant combinations from options.
+   * mode === 'replace': aligns variant list strictly to options matrix (preserving matched rows' data).
+   * mode === 'merge': appends missing combinations while retaining any extra custom variants.
+   */
+  const handleSyncMatrix = (mode: 'replace' | 'merge') => {
     const validOpts = draftOptions
       .map((o) => ({
         title: o.title.trim(),
@@ -224,27 +324,54 @@ export function ProductVariantsSlideover({
       for (const prefix of combos) {
         for (const val of opt.values) {
           next.push([...prefix, { k: opt.title, v: val }]);
+          if (next.length >= 120) break;
         }
+        if (next.length >= 120) break;
       }
       combos = next;
-      if (combos.length > 80) break;
     }
 
     const prefixSku = baseSku.trim().toUpperCase() || 'SKU';
-    const existingByLabel = new Map(draftVariants.map((v) => [v.label.toLowerCase(), v]));
+    const existingByLabel = new Map(
+      draftVariants.map((v) => [v.label.trim().toLowerCase(), v])
+    );
+    const existingByAttrKey = new Map(
+      draftVariants.map((v) => [
+        v.attributes
+          .map((a) => `${a.k.trim().toLowerCase()}=${a.v.trim().toLowerCase()}`)
+          .sort()
+          .join('|'),
+        v,
+      ])
+    );
 
-    const generated: ProductVariantItem[] = combos.slice(0, 80).map((attrs, idx) => {
+    const usedSkus = new Set<string>();
+    const matchedOldSkus = new Set<string>();
+
+    const synced: ProductVariantItem[] = combos.slice(0, 120).map((attrs, idx) => {
       const label = attrs.map((a) => a.v).join(' / ');
-      const existing = existingByLabel.get(label.toLowerCase());
+      const attrKey = attrs
+        .map((a) => `${a.k.trim().toLowerCase()}=${a.v.trim().toLowerCase()}`)
+        .sort()
+        .join('|');
+      const existing =
+        existingByAttrKey.get(attrKey) ?? existingByLabel.get(label.toLowerCase());
+
       if (existing) {
-        return { ...existing, attributes: attrs };
+        matchedOldSkus.add(existing.sku);
+        const keepSku = existing.sku.trim().toUpperCase();
+        usedSkus.add(keepSku);
+        return {
+          ...existing,
+          label,
+          attributes: attrs,
+          thumbnail: existing.thumbnail || baseThumbnail,
+        };
       }
-      const suffix = attrs
-        .map((a) => slugifyText(a.v).replace(/-/g, '').slice(0, 4).toUpperCase())
-        .filter(Boolean)
-        .join('-');
+
+      const sku = buildAutoVariantSku(prefixSku, attrs, idx, usedSkus);
       return {
-        sku: `${prefixSku}-${suffix || String(idx + 1)}`,
+        sku,
         barcode: '',
         label,
         attributes: attrs,
@@ -256,29 +383,155 @@ export function ProductVariantsSlideover({
       };
     });
 
+    const finalList =
+      mode === 'merge'
+        ? [
+            ...synced,
+            ...draftVariants.filter((v) => !matchedOldSkus.has(v.sku)),
+          ]
+        : synced;
+
     setDraftType('variable');
-    setDraftVariants(generated);
+    setDraftVariants(finalList);
+    setSelectedIndices([]);
     showToast(
-      `${t('prodGeneratedVariantsToastPrefix')} ${generated.length} ${t('prodGeneratedVariantsToastSuffix')}`
+      `${t('prodGeneratedVariantsToastPrefix')} ${finalList.length} ${t('prodGeneratedVariantsToastSuffix')}`
     );
   };
 
-  const handleBulkApply = () => {
+  const handleBulkFixedApply = () => {
     if (draftVariants.length === 0) return;
     const hasPrice = bulkPrice.trim() !== '' && Number.isFinite(Number(bulkPrice));
+    const hasCompare = bulkComparePrice.trim() !== '' && Number.isFinite(Number(bulkComparePrice));
     const hasCost = bulkCost.trim() !== '' && Number.isFinite(Number(bulkCost));
     const hasStock = bulkStock.trim() !== '' && Number.isFinite(Number(bulkStock));
-    if (!hasPrice && !hasCost && !hasStock) return;
+    if (!hasPrice && !hasCompare && !hasCost && !hasStock) return;
 
     setDraftVariants((prev) =>
-      prev.map((v) => ({
-        ...v,
-        ...(hasPrice ? { price: Math.max(0, Math.round(Number(bulkPrice))) } : {}),
-        ...(hasCost ? { costPrice: Math.max(0, Math.round(Number(bulkCost))) } : {}),
-        ...(hasStock ? { stock: Math.max(0, Math.round(Number(bulkStock))) } : {}),
-      }))
+      prev.map((v, idx) => {
+        if (!isTargeted(idx)) return v;
+        return {
+          ...v,
+          ...(hasPrice ? { price: Math.max(0, Math.round(Number(bulkPrice))) } : {}),
+          ...(hasCompare
+            ? { compareAtPrice: Math.max(0, Math.round(Number(bulkComparePrice))) }
+            : {}),
+          ...(hasCost ? { costPrice: Math.max(0, Math.round(Number(bulkCost))) } : {}),
+          ...(hasStock ? { stock: Math.max(0, Math.round(Number(bulkStock))) } : {}),
+        };
+      })
     );
     showToast(t('prodVariantBulkAppliedToast'));
+  };
+
+  const handleBulkAdjustPrice = (direction: 1 | -1) => {
+    if (draftVariants.length === 0) return;
+    const deltaNum = Number(adjustValue);
+    if (!Number.isFinite(deltaNum) || deltaNum <= 0) return;
+    const signed = deltaNum * direction;
+
+    setDraftVariants((prev) =>
+      prev.map((v, idx) => {
+        if (!isTargeted(idx)) return v;
+        const current = Number(v[adjustField]) || 0;
+        const rawNext =
+          adjustUnit === 'percent' ? current * (1 + signed / 100) : current + signed;
+        return {
+          ...v,
+          [adjustField]: roundToStep(rawNext, adjustRoundStep),
+        };
+      })
+    );
+    showToast(t('prodVariantBulkAppliedToast'));
+  };
+
+  const handleApplyMarginFromCost = () => {
+    if (draftVariants.length === 0) return;
+    const pct = Number(marginPercent);
+    if (!Number.isFinite(pct)) return;
+
+    setDraftVariants((prev) =>
+      prev.map((v, idx) => {
+        if (!isTargeted(idx)) return v;
+        const cost = Number(v.costPrice) || baseCostPrice || 0;
+        if (cost <= 0) return v;
+        const computed = roundToStep(cost * (1 + pct / 100), adjustRoundStep);
+        return { ...v, price: computed };
+      })
+    );
+    showToast(t('prodVariantBulkAppliedToast'));
+  };
+
+  const handleSyncFromParent = () => {
+    if (draftVariants.length === 0) return;
+    setDraftVariants((prev) =>
+      prev.map((v, idx) => {
+        if (!isTargeted(idx)) return v;
+        return {
+          ...v,
+          price: basePrice > 0 ? basePrice : v.price,
+          compareAtPrice: baseCompareAtPrice > 0 ? baseCompareAtPrice : v.compareAtPrice,
+          costPrice: baseCostPrice > 0 ? baseCostPrice : v.costPrice,
+          thumbnail: v.thumbnail || baseThumbnail,
+        };
+      })
+    );
+    showToast(t('prodVariantSyncedParentToast'));
+  };
+
+  const handleRegenerateAllSkus = () => {
+    if (draftVariants.length === 0) return;
+    const prefixSku = baseSku.trim().toUpperCase() || 'SKU';
+    const used = new Set<string>();
+    // Preserve untargeted SKUs first so there are no collisions
+    draftVariants.forEach((v, idx) => {
+      if (!isTargeted(idx) && v.sku.trim()) used.add(v.sku.trim().toUpperCase());
+    });
+    setDraftVariants((prev) =>
+      prev.map((v, idx) => {
+        if (!isTargeted(idx)) return v;
+        const attrs =
+          v.attributes.length > 0 ? v.attributes : [{ k: 'v', v: v.label || String(idx + 1) }];
+        return {
+          ...v,
+          sku: buildAutoVariantSku(prefixSku, attrs, idx, used),
+        };
+      })
+    );
+    showToast(t('prodVariantSkusRegeneratedToast'));
+  };
+
+  const handleGenerateBarcodes = () => {
+    if (draftVariants.length === 0) return;
+    setDraftVariants((prev) =>
+      prev.map((v, idx) => {
+        if (!isTargeted(idx)) return v;
+        if (v.barcode && v.barcode.trim()) return v;
+        return {
+          ...v,
+          barcode: buildDeterministicEan13(`${baseSku}-${v.sku}-${idx}`),
+        };
+      })
+    );
+    showToast(t('prodVariantBarcodesGeneratedToast'));
+  };
+
+  const handleSyncParentThumbnail = () => {
+    if (!baseThumbnail || draftVariants.length === 0) return;
+    setDraftVariants((prev) =>
+      prev.map((v, idx) => {
+        if (!isTargeted(idx)) return v;
+        return { ...v, thumbnail: baseThumbnail };
+      })
+    );
+    showToast(t('prodVariantImagesSyncedToast'));
+  };
+
+  const handleDeleteSelected = () => {
+    if (selectedIndices.length === 0) return;
+    setDraftVariants((prev) => prev.filter((_, idx) => !selectedSet.has(idx)));
+    setSelectedIndices([]);
+    showToast(t('prodVariantDeletedSelectedToast'));
   };
 
   const openVariantModal = (idx: number) => {
@@ -514,7 +767,7 @@ export function ProductVariantsSlideover({
 
           {draftType === 'variable' && (
             <>
-              {/* STEP 1: OPTIONS BUILDER */}
+              {/* STEP 1: OPTIONS BUILDER & SYNC ALL */}
               <div className="space-y-3 rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 p-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
@@ -522,6 +775,11 @@ export function ProductVariantsSlideover({
                     <h3 className="text-xs font-medium text-slate-900 dark:text-slate-100">
                       {t('prodOptionsTitle')}
                     </h3>
+                    {plannedComboCount > 0 && (
+                      <span className="rounded border border-indigo-500/25 bg-indigo-500/10 px-1.5 py-0.5 font-mono text-[10px] text-indigo-700 dark:text-indigo-300">
+                        {Math.min(plannedComboCount, 120)} {t('prodVariantsSuffix')}
+                      </span>
+                    )}
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Button
@@ -536,14 +794,29 @@ export function ProductVariantsSlideover({
                       <Plus className="h-3 w-3" />
                       <span>{t('prodAddOptionBtn')}</span>
                     </Button>
+                    {draftVariants.length > 0 && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 rounded-md text-xs font-normal"
+                        onClick={() => handleSyncMatrix('merge')}
+                      >
+                        <RefreshCw className="h-3 w-3" />
+                        <span>{t('prodVariantSyncMissingBtn')}</span>
+                      </Button>
+                    )}
                     <Button
                       type="button"
                       size="sm"
                       className="h-7 rounded-md text-xs font-normal"
-                      onClick={handleGenerateMatrix}
+                      onClick={() => handleSyncMatrix('replace')}
                     >
                       <Sparkles className="h-3 w-3" />
-                      <span>{t('prodGenerateVariantsBtn')}</span>
+                      <span>
+                        {t('prodGenerateVariantsBtn')}
+                        {plannedComboCount > 0 ? ` (${Math.min(plannedComboCount, 120)})` : ''}
+                      </span>
                     </Button>
                   </div>
                 </div>
@@ -581,7 +854,7 @@ export function ProductVariantsSlideover({
                     {draftOptions.map((opt, idx) => (
                       <div
                         key={idx}
-                        className="rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-solid)] p-3 space-y-2.5"
+                        className="space-y-2.5 rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-solid)] p-3"
                       >
                         <div className="flex items-center gap-2">
                           <AppInput
@@ -679,69 +952,279 @@ export function ProductVariantsSlideover({
                 )}
               </div>
 
-              {/* STEP 2: VARIANTS LIST & BULK APPLY */}
+              {/* STEP 2: VARIANTS LIST & QUICK BULK ACTIONS */}
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
+                    {draftVariants.length > 0 && (
+                      <input
+                        type="checkbox"
+                        checked={
+                          draftVariants.length > 0 &&
+                          selectedIndices.length === draftVariants.length
+                        }
+                        onChange={toggleSelectAll}
+                        aria-label={t('prodVariantSelectAll')}
+                        className="h-3.5 w-3.5 rounded border-slate-300 text-indigo-600"
+                      />
+                    )}
                     <Layers className="h-3.5 w-3.5 text-indigo-500" />
                     <h3 className="text-xs font-medium text-slate-900 dark:text-slate-100">
                       {t('prodVariantsListTitle')} ({draftVariants.length})
                     </h3>
+                    {selectedIndices.length > 0 && (
+                      <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[10px] text-indigo-700 dark:text-indigo-300">
+                        {t('prodVariantSelectedScope')}: {selectedIndices.length}
+                      </span>
+                    )}
                   </div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="h-7 rounded-md text-xs font-normal"
-                    onClick={() => openVariantModal(-1)}
-                  >
-                    <Plus className="h-3 w-3" />
-                    <span>{t('prodAddVariantBtn')}</span>
-                  </Button>
-                </div>
-
-                {draftVariants.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 p-2.5 text-xs">
-                    <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
-                      {t('prodVariantBulkFillLabel')}:
-                    </span>
-                    <AppInput
-                      type="number"
-                      min={0}
-                      showCount={false}
-                      value={bulkPrice}
-                      onChange={(e) => setBulkPrice(e.target.value)}
-                      placeholder={t('colPrice')}
-                      className="h-7 w-28 font-mono text-xs tabular-nums"
-                    />
-                    <AppInput
-                      type="number"
-                      min={0}
-                      showCount={false}
-                      value={bulkCost}
-                      onChange={(e) => setBulkCost(e.target.value)}
-                      placeholder={t('prodCostLabel')}
-                      className="h-7 w-28 font-mono text-xs tabular-nums"
-                    />
-                    <AppInput
-                      type="number"
-                      min={0}
-                      showCount={false}
-                      value={bulkStock}
-                      onChange={(e) => setBulkStock(e.target.value)}
-                      placeholder={t('colStock')}
-                      className="h-7 w-20 font-mono text-xs tabular-nums"
-                    />
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {selectedIndices.length > 0 && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 rounded-md text-xs font-normal text-rose-600 hover:text-rose-700"
+                        onClick={handleDeleteSelected}
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        <span>
+                          {t('actionDelete')} ({selectedIndices.length})
+                        </span>
+                      </Button>
+                    )}
                     <Button
                       type="button"
                       size="sm"
                       variant="outline"
                       className="h-7 rounded-md text-xs font-normal"
-                      onClick={handleBulkApply}
+                      onClick={() => openVariantModal(-1)}
                     >
-                      <CheckCheck className="h-3 w-3" />
-                      <span>{t('bulkApplyBtn')}</span>
+                      <Plus className="h-3 w-3" />
+                      <span>{t('prodAddVariantBtn')}</span>
                     </Button>
+                  </div>
+                </div>
+
+                {/* Quick Bulk Operations Studio */}
+                {draftVariants.length > 0 && (
+                  <div className="space-y-2.5 rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/45 p-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--tm-hairline)] pb-2">
+                      <div className="inline-flex rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-solid)] p-0.5">
+                        {(
+                          [
+                            { id: 'fixed', label: t('prodVariantBulkTabFixed') },
+                            { id: 'adjust', label: t('prodVariantBulkTabAdjust') },
+                            { id: 'margin', label: t('prodVariantBulkTabMargin') },
+                          ] as const
+                        ).map((tab) => (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => setBulkMode(tab.id)}
+                            className={cn(
+                              'h-6 rounded px-2 text-[11px] transition-colors',
+                              bulkMode === tab.id
+                                ? 'bg-indigo-600 text-white'
+                                : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                            )}
+                          >
+                            {tab.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      {/* 1-Click Quick Sync Utilities */}
+                      <div className="flex flex-wrap items-center gap-1">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-7 gap-1 rounded-md px-2 text-[11px] font-normal"
+                          onClick={handleSyncFromParent}
+                        >
+                          <RefreshCw className="h-3 w-3" />
+                          <span>{t('prodVariantSyncParentBtn')}</span>
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-7 gap-1 rounded-md px-2 text-[11px] font-normal"
+                          onClick={handleRegenerateAllSkus}
+                        >
+                          <Hash className="h-3 w-3" />
+                          <span>{t('prodVariantAutoSkuBtn')}</span>
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-7 gap-1 rounded-md px-2 text-[11px] font-normal"
+                          onClick={handleGenerateBarcodes}
+                        >
+                          <Barcode className="h-3 w-3" />
+                          <span>{t('prodVariantAutoBarcodeBtn')}</span>
+                        </Button>
+                        {baseThumbnail && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-7 gap-1 rounded-md px-2 text-[11px] font-normal"
+                            onClick={handleSyncParentThumbnail}
+                          >
+                            <ImageIcon className="h-3 w-3" />
+                            <span>{t('prodVariantSyncImageBtn')}</span>
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+
+                    {bulkMode === 'fixed' && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <AppInput
+                          type="number"
+                          min={0}
+                          showCount={false}
+                          value={bulkPrice}
+                          onChange={(e) => setBulkPrice(e.target.value)}
+                          placeholder={t('colPrice')}
+                          className="h-7 w-28 font-mono text-xs tabular-nums"
+                        />
+                        <AppInput
+                          type="number"
+                          min={0}
+                          showCount={false}
+                          value={bulkComparePrice}
+                          onChange={(e) => setBulkComparePrice(e.target.value)}
+                          placeholder={t('fieldComparePrice')}
+                          className="h-7 w-28 font-mono text-xs tabular-nums"
+                        />
+                        <AppInput
+                          type="number"
+                          min={0}
+                          showCount={false}
+                          value={bulkCost}
+                          onChange={(e) => setBulkCost(e.target.value)}
+                          placeholder={t('prodCostLabel')}
+                          className="h-7 w-28 font-mono text-xs tabular-nums"
+                        />
+                        <AppInput
+                          type="number"
+                          min={0}
+                          showCount={false}
+                          value={bulkStock}
+                          onChange={(e) => setBulkStock(e.target.value)}
+                          placeholder={t('colStock')}
+                          className="h-7 w-20 font-mono text-xs tabular-nums"
+                        />
+                        <Button
+                          type="button"
+                          size="sm"
+                          className="h-7 rounded-md text-xs font-normal"
+                          onClick={handleBulkFixedApply}
+                        >
+                          <CheckCheck className="h-3 w-3" />
+                          <span>
+                            {t('bulkApplyBtn')} ({targetedCount})
+                          </span>
+                        </Button>
+                      </div>
+                    )}
+
+                    {bulkMode === 'adjust' && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <AppSelect
+                          value={adjustField}
+                          onChange={(e) => setAdjustField(e.target.value as AdjustTargetField)}
+                          className="h-7 w-32 text-xs"
+                        >
+                          <option value="price">{t('colPrice')}</option>
+                          <option value="compareAtPrice">{t('fieldComparePrice')}</option>
+                          <option value="costPrice">{t('prodCostLabel')}</option>
+                        </AppSelect>
+                        <AppInput
+                          type="number"
+                          min={0}
+                          showCount={false}
+                          value={adjustValue}
+                          onChange={(e) => setAdjustValue(e.target.value)}
+                          className="h-7 w-24 font-mono text-xs tabular-nums"
+                        />
+                        <AppSelect
+                          value={adjustUnit}
+                          onChange={(e) => setAdjustUnit(e.target.value as 'percent' | 'fixed')}
+                          className="h-7 w-24 text-xs"
+                        >
+                          <option value="percent">%</option>
+                          <option value="fixed">VNĐ</option>
+                        </AppSelect>
+                        <AppSelect
+                          value={String(adjustRoundStep)}
+                          onChange={(e) => setAdjustRoundStep(Number(e.target.value) || 1)}
+                          className="h-7 w-32 text-xs"
+                        >
+                          <option value="1">{t('prodVariantRoundNone')}</option>
+                          <option value="1000">{t('prodVariantRound1k')}</option>
+                          <option value="10000">{t('prodVariantRound10k')}</option>
+                        </AppSelect>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-7 rounded-md text-xs font-normal text-emerald-700 dark:text-emerald-300"
+                          onClick={() => handleBulkAdjustPrice(1)}
+                        >
+                          <span>
+                            +{adjustValue}
+                            {adjustUnit === 'percent' ? '%' : 'đ'}
+                          </span>
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-7 rounded-md text-xs font-normal text-rose-600 dark:text-rose-400"
+                          onClick={() => handleBulkAdjustPrice(-1)}
+                        >
+                          <span>
+                            -{adjustValue}
+                            {adjustUnit === 'percent' ? '%' : 'đ'}
+                          </span>
+                        </Button>
+                      </div>
+                    )}
+
+                    {bulkMode === 'margin' && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1 text-[11px] text-slate-600 dark:text-slate-300">
+                          <Percent className="h-3 w-3 text-indigo-500" />
+                          <span>{t('prodVariantMarginFormulaHint')}:</span>
+                        </span>
+                        <AppInput
+                          type="number"
+                          min={0}
+                          max={500}
+                          showCount={false}
+                          value={marginPercent}
+                          onChange={(e) => setMarginPercent(e.target.value)}
+                          className="h-7 w-20 font-mono text-xs tabular-nums"
+                        />
+                        <span className="text-[11px] text-slate-500">%</span>
+                        <Button
+                          type="button"
+                          size="sm"
+                          className="h-7 rounded-md text-xs font-normal"
+                          onClick={handleApplyMarginFromCost}
+                        >
+                          <Wand2 className="h-3 w-3" />
+                          <span>
+                            {t('prodVariantCalcPriceBtn')} ({targetedCount})
+                          </span>
+                        </Button>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -754,139 +1237,192 @@ export function ProductVariantsSlideover({
                   </div>
                 ) : (
                   <div className="space-y-2">
-                    {draftVariants.map((v, idx) => (
-                      <div
-                        key={`${v.sku}-${idx}`}
-                        className="flex flex-col gap-3 rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-solid)] p-3 sm:flex-row sm:items-center sm:justify-between"
-                      >
-                        <div className="flex min-w-0 items-center gap-3">
-                          <button
-                            type="button"
-                            onClick={() => setMediaTarget(idx)}
-                            title={t('prodVariantColImage')}
-                            className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] transition-colors hover:border-indigo-500/50"
-                          >
-                            <SmartImage
-                              src={v.thumbnail}
-                              alt={v.label}
-                              preset="xs"
-                              fit="cover"
-                              containerClassName="h-full w-full"
-                              fallbackIcon={<ImageIcon className="h-4 w-4 text-slate-400" />}
+                    {draftVariants.map((v, idx) => {
+                      const rowMargin =
+                        v.price > 0 && v.costPrice > 0
+                          ? Math.round(((v.price - v.costPrice) / v.price) * 100)
+                          : null;
+                      return (
+                        <div
+                          key={`${v.sku}-${idx}`}
+                          className={cn(
+                            'flex flex-col gap-3 rounded-md border bg-[var(--tm-surface-solid)] p-3 sm:flex-row sm:items-center sm:justify-between',
+                            selectedSet.has(idx)
+                              ? 'border-indigo-500/50 bg-indigo-500/[0.04]'
+                              : 'border-[var(--tm-hairline)]'
+                          )}
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <input
+                              type="checkbox"
+                              checked={selectedSet.has(idx)}
+                              onChange={() => toggleSelectIndex(idx)}
+                              aria-label={v.label}
+                              className="h-3.5 w-3.5 shrink-0 rounded border-slate-300 text-indigo-600"
                             />
-                          </button>
-                          <div className="min-w-0 space-y-1">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="truncate text-xs font-medium text-slate-900 dark:text-slate-100">
-                                {v.label}
-                              </span>
-                              <span className="rounded border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-slate-600 dark:text-slate-300">
-                                {v.sku}
-                              </span>
-                              {v.barcode && (
-                                <span className="inline-flex items-center gap-1 font-mono text-[10px] text-slate-400">
-                                  <Barcode className="h-3 w-3" />
-                                  {v.barcode}
+                            <button
+                              type="button"
+                              onClick={() => setMediaTarget(idx)}
+                              title={t('prodVariantColImage')}
+                              className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] transition-colors hover:border-indigo-500/50"
+                            >
+                              <SmartImage
+                                src={v.thumbnail}
+                                alt={v.label}
+                                preset="xs"
+                                fit="cover"
+                                containerClassName="h-full w-full"
+                                fallbackIcon={<ImageIcon className="h-4 w-4 text-slate-400" />}
+                              />
+                            </button>
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="truncate text-xs font-medium text-slate-900 dark:text-slate-100">
+                                  {v.label}
                                 </span>
+                                <span className="rounded border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-slate-600 dark:text-slate-300">
+                                  {v.sku}
+                                </span>
+                                {rowMargin !== null && (
+                                  <span
+                                    className={cn(
+                                      'rounded px-1.5 py-0.5 font-mono text-[10px] tabular-nums',
+                                      rowMargin >= 20
+                                        ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                        : rowMargin > 0
+                                          ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                                          : 'bg-rose-500/10 text-rose-600 dark:text-rose-400'
+                                    )}
+                                  >
+                                    {rowMargin}%
+                                  </span>
+                                )}
+                                {v.barcode && (
+                                  <span className="inline-flex items-center gap-1 font-mono text-[10px] text-slate-400">
+                                    <Barcode className="h-3 w-3" />
+                                    {v.barcode}
+                                  </span>
+                                )}
+                              </div>
+                              {v.attributes.length > 0 && (
+                                <div className="flex flex-wrap gap-1">
+                                  {v.attributes.map((a, aIdx) => (
+                                    <StatusBadge
+                                      key={`${a.k}-${aIdx}`}
+                                      label={`${a.k}: ${a.v}`}
+                                      tone="neutral"
+                                    />
+                                  ))}
+                                </div>
                               )}
                             </div>
-                            {v.attributes.length > 0 && (
-                              <div className="flex flex-wrap gap-1">
-                                {v.attributes.map((a, aIdx) => (
-                                  <StatusBadge
-                                    key={`${a.k}-${aIdx}`}
-                                    label={`${a.k}: ${a.v}`}
-                                    tone="neutral"
-                                  />
-                                ))}
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2.5 sm:justify-end">
+                            <div className="flex items-center gap-2">
+                              <div className="space-y-0.5">
+                                <span className="block text-[10px] text-slate-400">
+                                  {t('colPrice')}
+                                </span>
+                                <AppInput
+                                  type="number"
+                                  min={0}
+                                  showCount={false}
+                                  value={v.price}
+                                  onChange={(e) =>
+                                    setDraftVariants((prev) =>
+                                      prev.map((item, i) =>
+                                        i === idx
+                                          ? { ...item, price: Number(e.target.value) || 0 }
+                                          : item
+                                      )
+                                    )
+                                  }
+                                  className="h-7 w-24 font-mono text-xs tabular-nums"
+                                />
                               </div>
-                            )}
+                              <div className="space-y-0.5">
+                                <span className="block text-[10px] text-slate-400">
+                                  {t('prodCostLabel')}
+                                </span>
+                                <AppInput
+                                  type="number"
+                                  min={0}
+                                  showCount={false}
+                                  value={v.costPrice}
+                                  onChange={(e) =>
+                                    setDraftVariants((prev) =>
+                                      prev.map((item, i) =>
+                                        i === idx
+                                          ? { ...item, costPrice: Number(e.target.value) || 0 }
+                                          : item
+                                      )
+                                    )
+                                  }
+                                  className="h-7 w-24 font-mono text-xs tabular-nums"
+                                />
+                              </div>
+                              <div className="space-y-0.5">
+                                <span className="block text-[10px] text-slate-400">
+                                  {t('colStock')}
+                                </span>
+                                <AppInput
+                                  type="number"
+                                  min={0}
+                                  showCount={false}
+                                  value={v.stock}
+                                  onChange={(e) =>
+                                    setDraftVariants((prev) =>
+                                      prev.map((item, i) =>
+                                        i === idx
+                                          ? { ...item, stock: Number(e.target.value) || 0 }
+                                          : item
+                                      )
+                                    )
+                                  }
+                                  className="h-7 w-16 font-mono text-xs tabular-nums"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                title={t('actionEdit')}
+                                className="h-7 w-7 rounded-md p-0"
+                                onClick={() => openVariantModal(idx)}
+                              >
+                                <Edit3 className="h-3.5 w-3.5" />
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                title={t('actionDuplicate')}
+                                className="h-7 w-7 rounded-md p-0"
+                                onClick={() => handleDuplicateVariant(idx)}
+                              >
+                                <Copy className="h-3.5 w-3.5" />
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                title={t('actionDelete')}
+                                className="h-7 w-7 rounded-md p-0 text-rose-500 hover:text-rose-600"
+                                onClick={() =>
+                                  setDraftVariants((prev) => prev.filter((_, i) => i !== idx))
+                                }
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            </div>
                           </div>
                         </div>
-
-                        <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-end">
-                          <div className="flex items-center gap-2">
-                            <div className="space-y-0.5">
-                              <span className="block text-[10px] text-slate-400">
-                                {t('colPrice')}
-                              </span>
-                              <AppInput
-                                type="number"
-                                min={0}
-                                showCount={false}
-                                value={v.price}
-                                onChange={(e) =>
-                                  setDraftVariants((prev) =>
-                                    prev.map((item, i) =>
-                                      i === idx
-                                        ? { ...item, price: Number(e.target.value) || 0 }
-                                        : item
-                                    )
-                                  )
-                                }
-                                className="h-7 w-28 font-mono text-xs tabular-nums"
-                              />
-                            </div>
-                            <div className="space-y-0.5">
-                              <span className="block text-[10px] text-slate-400">
-                                {t('colStock')}
-                              </span>
-                              <AppInput
-                                type="number"
-                                min={0}
-                                showCount={false}
-                                value={v.stock}
-                                onChange={(e) =>
-                                  setDraftVariants((prev) =>
-                                    prev.map((item, i) =>
-                                      i === idx
-                                        ? { ...item, stock: Number(e.target.value) || 0 }
-                                        : item
-                                    )
-                                  )
-                                }
-                                className="h-7 w-16 font-mono text-xs tabular-nums"
-                              />
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-1">
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              title={t('actionEdit')}
-                              className="h-7 w-7 rounded-md p-0"
-                              onClick={() => openVariantModal(idx)}
-                            >
-                              <Edit3 className="h-3.5 w-3.5" />
-                            </Button>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              title={t('actionDuplicate')}
-                              className="h-7 w-7 rounded-md p-0"
-                              onClick={() => handleDuplicateVariant(idx)}
-                            >
-                              <Copy className="h-3.5 w-3.5" />
-                            </Button>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              title={t('actionDelete')}
-                              className="h-7 w-7 rounded-md p-0 text-rose-500 hover:text-rose-600"
-                              onClick={() =>
-                                setDraftVariants((prev) => prev.filter((_, i) => i !== idx))
-                              }
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </Button>
-                          </div>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>

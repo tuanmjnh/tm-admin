@@ -31,6 +31,7 @@ import { Page } from '@/components/tm-ui/Page';
 import { ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import type { PageAction } from '@/components/tm-ui/types';
+import { Button } from '@/components/ui/button';
 import {
   computeVoucherDiscount,
   type CategoryItem,
@@ -38,14 +39,23 @@ import {
   type FinanceTxItem,
   type OrderItem,
   type ProductItem,
+  type ProductVariantItem,
   type PromotionItem,
+  type WarehouseItem,
+  type WarehouseProductBalanceItem,
 } from '../types';
 import { AppSelect } from '@/components/ui/select';
 import { AppInput } from '@/components/ui/input';
 
+const LOYALTY_EARN_VND_PER_POINT = 50_000;
+const LOYALTY_REDEEM_VND_PER_POINT = 500;
+
 interface CartLine {
+  lineKey: string;
   productId: string;
   sku: string;
+  variantSku?: string;
+  variantLabel?: string;
   name: string;
   unitPrice: number;
   maxStock: number;
@@ -59,9 +69,11 @@ interface HeldOrderEntry {
   label: string;
   createdAt: string;
   customerId: string;
+  warehouseId?: string;
   paymentMethod: PosPaymentMethod;
   selectedPromoId: string;
   discount: number;
+  redeemPoints?: number;
   cart: CartLine[];
 }
 
@@ -69,12 +81,22 @@ const HELD_ORDERS_STORAGE_KEY = 'tm-admin-pos-held-orders-v1';
 const EMPTY_HELD_ORDERS: HeldOrderEntry[] = [];
 
 function parseStoredHeldOrders(raw: unknown): HeldOrderEntry[] {
-  return Array.isArray(raw) ? (raw as HeldOrderEntry[]).slice(0, 10) : EMPTY_HELD_ORDERS;
+  if (!Array.isArray(raw)) return EMPTY_HELD_ORDERS;
+  return (raw as HeldOrderEntry[]).slice(0, 10).map((entry) => ({
+    ...entry,
+    cart: Array.isArray(entry.cart)
+      ? entry.cart.map((l) => ({
+          ...l,
+          lineKey: l.lineKey || (l.variantSku ? `${l.productId}::${l.variantSku}` : l.productId),
+        }))
+      : [],
+  }));
 }
 
 interface ReceiptData {
   orderCode: string;
   customerName: string;
+  warehouseName?: string;
   paymentMethod: PosPaymentMethod;
   splitBreakdown?: Array<{ label: string; amount: number }>;
   items: { sku: string; name: string; quantity: number; unitPrice: number; lineTotal: number }[];
@@ -82,6 +104,8 @@ interface ReceiptData {
   discount: number;
   tax: number;
   total: number;
+  loyaltyPointsEarned?: number;
+  loyaltyPointsUsed?: number;
   cashReceived: number;
   changeDue: number;
   createdAt: string;
@@ -92,6 +116,8 @@ interface PosViewProps {
   setProducts: React.Dispatch<React.SetStateAction<ProductItem[]>>;
   categories: CategoryItem[];
   customers: CustomerItem[];
+  setCustomers?: React.Dispatch<React.SetStateAction<CustomerItem[]>>;
+  warehouses?: WarehouseItem[];
   setOrders: React.Dispatch<React.SetStateAction<OrderItem[]>>;
   setFinanceTxs: React.Dispatch<React.SetStateAction<FinanceTxItem[]>>;
   companyBrandName: string;
@@ -109,6 +135,8 @@ export function PosView({
   setProducts,
   categories,
   customers,
+  setCustomers,
+  warehouses = [],
   setOrders,
   setFinanceTxs,
   companyBrandName,
@@ -127,6 +155,12 @@ export function PosView({
   const [cameraStatusMsg, setCameraStatusMsg] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [warehouseId, setWarehouseId] = useState<string>(() => {
+    const def = warehouses.find((w) => w.isDefault && w.active !== false) ?? warehouses[0];
+    return def?.id ?? '';
+  });
+  const [balanceItems, setBalanceItems] = useState<WarehouseProductBalanceItem[]>([]);
+  const [variantPickerProduct, setVariantPickerProduct] = useState<ProductItem | null>(null);
   const [cart, setCart] = useState<CartLine[]>([]);
   const [heldOrders, setHeldOrders] = useLocalStorageJson<HeldOrderEntry[]>(
     HELD_ORDERS_STORAGE_KEY,
@@ -137,6 +171,7 @@ export function PosView({
   const [paymentMethod, setPaymentMethod] = useState<PosPaymentMethod>('cash');
   const [selectedPromoId, setSelectedPromoId] = useState<string>('');
   const [discount, setDiscount] = useState<number>(0);
+  const [redeemPointsInput, setRedeemPointsInput] = useState<string>('');
   const [cashReceivedInput, setCashReceivedInput] = useState<string>('');
   const [splitCashInput, setSplitCashInput] = useState<string>('');
   const [splitBankInput, setSplitBankInput] = useState<string>('');
@@ -146,6 +181,74 @@ export function PosView({
   // Mobile cart slideover & receipt modal
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
   const [receipt, setReceipt] = useState<ReceiptData | null>(null);
+
+  const loadWarehouseBalances = useCallback(async () => {
+    if (!dbConnected) return;
+    try {
+      const res = await apiFetch('/api/inventory/balances?limit=1500');
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data?.items)) {
+        setBalanceItems(data.items as WarehouseProductBalanceItem[]);
+      }
+      if (!warehouseId && Array.isArray(data?.warehouses) && data.warehouses.length > 0) {
+        const list = data.warehouses as Array<{ id?: string; warehouseId?: string; isDefault?: boolean }>;
+        const def = list.find((w) => w.isDefault) ?? list[0];
+        const nextId = def?.id || def?.warehouseId || '';
+        if (nextId) setWarehouseId(nextId);
+      }
+    } catch {
+      // Soft fallback to catalog stock
+    }
+  }, [dbConnected, warehouseId]);
+
+  useEffect(() => {
+    if (!warehouseId && warehouses.length > 0) {
+      const def = warehouses.find((w) => w.isDefault && w.active !== false) ?? warehouses[0];
+      if (def) setWarehouseId(def.id);
+    }
+  }, [warehouses, warehouseId]);
+
+  useEffect(() => {
+    void loadWarehouseBalances();
+  }, [loadWarehouseBalances]);
+
+  const balanceByProductId = useMemo(() => {
+    const map = new Map<string, WarehouseProductBalanceItem>();
+    for (const row of balanceItems) map.set(row.productId, row);
+    return map;
+  }, [balanceItems]);
+
+  const activeWarehouses = useMemo(
+    () => warehouses.filter((w) => w.active !== false),
+    [warehouses]
+  );
+
+  const selectedWarehouse = useMemo(
+    () => activeWarehouses.find((w) => w.id === warehouseId) ?? activeWarehouses[0] ?? null,
+    [activeWarehouses, warehouseId]
+  );
+
+  const getProductStock = useCallback(
+    (product: ProductItem, variant?: ProductVariantItem): number => {
+      if (warehouseId) {
+        const entry = balanceByProductId.get(product.id);
+        if (variant) {
+          const vSku = variant.sku.trim().toUpperCase();
+          const vWh = entry?.byVariantWarehouse?.[vSku];
+          if (vWh && typeof vWh[warehouseId] === 'number') {
+            return vWh[warehouseId];
+          }
+          return variant.stock;
+        }
+        if (entry?.byWarehouse && typeof entry.byWarehouse[warehouseId] === 'number') {
+          return entry.byWarehouse[warehouseId];
+        }
+      }
+      return variant ? variant.stock : product.stock;
+    },
+    [balanceByProductId, warehouseId]
+  );
 
   const productCategories = useMemo(
     () => categories.filter((c) => c.type === 'product' && c.active),
@@ -158,60 +261,106 @@ export function PosView({
       if (categoryFilter !== 'all' && p.categoryId !== categoryFilter) return false;
       if (!q) return true;
       const names = Object.values(p.name).some((v) => v.toLowerCase().includes(q));
-      return names || p.sku.toLowerCase().includes(q) || p.categoryName.toLowerCase().includes(q);
+      const variantHit = (p.variants ?? []).some(
+        (v) =>
+          v.sku.toLowerCase().includes(q) ||
+          v.label.toLowerCase().includes(q) ||
+          (v.barcode ?? '').toLowerCase().includes(q)
+      );
+      return (
+        names ||
+        p.sku.toLowerCase().includes(q) ||
+        (p.barcode ?? '').toLowerCase().includes(q) ||
+        p.categoryName.toLowerCase().includes(q) ||
+        variantHit
+      );
     });
   }, [products, search, categoryFilter]);
 
   const addToCart = useCallback(
-    (product: ProductItem) => {
-      if (product.stock <= 0) {
+    (product: ProductItem, variant?: ProductVariantItem) => {
+      const variants = product.variants ?? [];
+      if (!variant && variants.length > 0) {
+        setVariantPickerProduct(product);
+        return;
+      }
+      const availStock = getProductStock(product, variant);
+      if (availStock <= 0) {
         showToast(t('toastInsufficientStock'));
         return;
       }
-      const displayName = resolveLocalized(product.name, locale, defaultContentLocale);
+      const baseName = resolveLocalized(product.name, locale, defaultContentLocale);
+      const lineKey = variant ? `${product.id}::${variant.sku.toUpperCase()}` : product.id;
+      const displayName = variant?.label ? `${baseName} (${variant.label})` : baseName;
+      const unitPrice = variant ? variant.price : product.price;
+      const sku = variant ? variant.sku : product.sku;
+
       setCart((prev) => {
-        const existing = prev.find((l) => l.productId === product.id);
+        const existing = prev.find((l) => l.lineKey === lineKey);
         if (existing) {
-          if (existing.quantity >= product.stock) {
+          if (existing.quantity >= availStock) {
             showToast(t('toastInsufficientStock'));
             return prev;
           }
           return prev.map((l) =>
-            l.productId === product.id ? { ...l, quantity: l.quantity + 1 } : l
+            l.lineKey === lineKey ? { ...l, quantity: l.quantity + 1, maxStock: availStock } : l
           );
         }
         return [
           ...prev,
           {
+            lineKey,
             productId: product.id,
-            sku: product.sku,
+            sku,
+            variantSku: variant?.sku.toUpperCase(),
+            variantLabel: variant?.label,
             name: displayName,
-            unitPrice: product.price,
-            maxStock: product.stock,
+            unitPrice,
+            maxStock: availStock,
             quantity: 1,
           },
         ];
       });
     },
-    [defaultContentLocale, locale, showToast, t]
+    [defaultContentLocale, getProductStock, locale, showToast, t]
   );
 
   const handleBarcodeLookup = useCallback(
     (rawCode: string): boolean => {
       const code = rawCode.trim().toLowerCase();
       if (!code) return false;
-      const exactSku = products.find((p) => p.sku.trim().toLowerCase() === code);
-      const exactName =
-        exactSku ??
+
+      // 1. Check exact match on product variant SKU or variant barcode first
+      for (const p of products) {
+        const matchedVariant = (p.variants ?? []).find(
+          (v) =>
+            v.sku.trim().toLowerCase() === code ||
+            (v.barcode ?? '').trim().toLowerCase() === code
+        );
+        if (matchedVariant) {
+          addToCart(p, matchedVariant);
+          showToast(`${t('posScanAdded')}: ${matchedVariant.sku}`);
+          setScanCode('');
+          return true;
+        }
+      }
+
+      // 2. Check exact match on parent SKU, barcode, or localized product name
+      const exactProduct =
+        products.find(
+          (p) =>
+            p.sku.trim().toLowerCase() === code ||
+            (p.barcode ?? '').trim().toLowerCase() === code
+        ) ??
         products.find((p) =>
           Object.values(p.name).some((v) => v.trim().toLowerCase() === code)
         );
-      if (!exactName) {
+      if (!exactProduct) {
         showToast(`${t('posScanNotFound')}: ${rawCode.trim()}`);
         return false;
       }
-      addToCart(exactName);
-      showToast(`${t('posScanAdded')}: ${exactName.sku}`);
+      addToCart(exactProduct);
+      showToast(`${t('posScanAdded')}: ${exactProduct.sku}`);
       setScanCode('');
       return true;
     },
@@ -300,11 +449,11 @@ export function PosView({
     };
   }, [cameraScanOpen, handleBarcodeLookup, t]);
 
-  const updateCartQty = (productId: string, delta: number) => {
+  const updateCartQty = (lineKey: string, delta: number) => {
     setCart((prev) =>
       prev
         .map((line) => {
-          if (line.productId !== productId) return line;
+          if (line.lineKey !== lineKey) return line;
           const next = line.quantity + delta;
           if (next <= 0) return null;
           if (next > line.maxStock) {
@@ -317,14 +466,15 @@ export function PosView({
     );
   };
 
-  const removeLine = (productId: string) => {
-    setCart((prev) => prev.filter((l) => l.productId !== productId));
+  const removeLine = (lineKey: string) => {
+    setCart((prev) => prev.filter((l) => l.lineKey !== lineKey));
   };
 
   const clearCart = () => {
     setCart([]);
     setSelectedPromoId('');
     setDiscount(0);
+    setRedeemPointsInput('');
     setCashReceivedInput('');
     setSplitCashInput('');
     setSplitBankInput('');
@@ -357,8 +507,29 @@ export function PosView({
     [selectedPromo, subtotal]
   );
 
-  const effectiveDiscount = selectedPromo ? promoDiscount : discount;
-  const clampedDiscount = Math.max(0, Math.min(subtotal, Math.round(effectiveDiscount)));
+  const selectedCustomer = useMemo(
+    () => customers.find((c) => c.id === customerId) ?? null,
+    [customers, customerId]
+  );
+
+  const baseDiscount = selectedPromo ? promoDiscount : discount;
+  const clampedBaseDiscount = Math.max(0, Math.min(subtotal, Math.round(baseDiscount)));
+  const maxRedeemablePoints = useMemo(() => {
+    if (!selectedCustomer) return 0;
+    const avail = Math.max(0, Math.round(selectedCustomer.loyaltyPoints ?? 0));
+    const maxBySub = Math.floor(
+      Math.max(0, subtotal - clampedBaseDiscount) / LOYALTY_REDEEM_VND_PER_POINT
+    );
+    return Math.min(avail, maxBySub);
+  }, [selectedCustomer, subtotal, clampedBaseDiscount]);
+
+  const clampedRedeemPoints = useMemo(() => {
+    const raw = Math.max(0, Math.round(Number(redeemPointsInput) || 0));
+    return Math.min(raw, maxRedeemablePoints);
+  }, [redeemPointsInput, maxRedeemablePoints]);
+
+  const loyaltyDiscount = clampedRedeemPoints * LOYALTY_REDEEM_VND_PER_POINT;
+  const clampedDiscount = Math.max(0, Math.min(subtotal, clampedBaseDiscount + loyaltyDiscount));
   const taxableBase = Math.max(0, subtotal - clampedDiscount);
 
   const taxAmount = useMemo(() => {
@@ -371,6 +542,9 @@ export function PosView({
   }, [taxableBase, configForm.finance.taxEnabled, configForm.finance.taxRate, configForm.finance.taxInclusive]);
 
   const grandTotal = configForm.finance.taxInclusive ? taxableBase : taxableBase + taxAmount;
+  const estimatedPointsEarned = selectedCustomer
+    ? Math.floor(grandTotal / LOYALTY_EARN_VND_PER_POINT)
+    : 0;
   const totalItemsCount = useMemo(() => cart.reduce((sum, l) => sum + l.quantity, 0), [cart]);
 
   const cashReceived = cashReceivedInput ? Number(cashReceivedInput) || 0 : grandTotal;
@@ -385,11 +559,6 @@ export function PosView({
       : paymentMethod === 'split'
         ? Math.max(0, splitPaidTotal - grandTotal)
         : 0;
-
-  const selectedCustomer = useMemo(
-    () => customers.find((c) => c.id === customerId) ?? null,
-    [customers, customerId]
-  );
 
   const handleHoldCurrentOrder = () => {
     if (cart.length === 0) return;
@@ -407,9 +576,11 @@ export function PosView({
       label: `${customerLabel} (${timeLabel})`,
       createdAt: timeLabel,
       customerId,
+      warehouseId,
       paymentMethod,
       selectedPromoId,
       discount,
+      redeemPoints: clampedRedeemPoints,
       cart,
     };
     setHeldOrders((prev) => [entry, ...prev].slice(0, 10));
@@ -433,9 +604,11 @@ export function PosView({
           label: `${customerLabel} (${timeLabel})`,
           createdAt: timeLabel,
           customerId,
+          warehouseId,
           paymentMethod,
           selectedPromoId,
           discount,
+          redeemPoints: clampedRedeemPoints,
           cart,
         },
         ...remaining,
@@ -443,9 +616,11 @@ export function PosView({
     });
     setCart(entry.cart);
     setCustomerId(entry.customerId || 'walk-in');
+    if (entry.warehouseId) setWarehouseId(entry.warehouseId);
     setPaymentMethod(entry.paymentMethod || 'cash');
     setSelectedPromoId(entry.selectedPromoId || '');
     setDiscount(entry.discount || 0);
+    setRedeemPointsInput(entry.redeemPoints ? String(entry.redeemPoints) : '');
     showToast(t('posToastHeldResumed'));
   };
 
@@ -508,17 +683,22 @@ export function PosView({
             'X-Idempotency-Key': idempotencyKey,
           },
           body: JSON.stringify({
+            customerId: selectedCustomer?.id ?? '',
             customerName,
             customerPhone,
             customerEmail: selectedCustomer?.email ?? '',
             channel: 'pos',
-            discount: clampedDiscount,
+            warehouseId: selectedWarehouse?.id ?? warehouseId ?? '',
+            warehouseName: selectedWarehouse?.name ?? '',
+            discount: clampedBaseDiscount,
+            redeemPoints: clampedRedeemPoints,
             note: selectedPromo
               ? `POS · ${paymentNote} · ${selectedPromo.code}`
               : `POS · ${paymentNote}`,
             items: cart.map((l) => ({
               productId: l.productId,
               sku: l.sku,
+              ...(l.variantSku ? { variantSku: l.variantSku } : {}),
               productName: l.name,
               quantity: l.quantity,
               unitPrice: l.unitPrice,
@@ -549,13 +729,17 @@ export function PosView({
     const finalOrder: OrderItem = createdOrder ?? {
       id: `ord-${Date.now()}`,
       orderCode: fallbackCode,
+      customerId: selectedCustomer?.id ?? '',
       customerName,
       customerPhone,
       customerEmail: selectedCustomer?.email ?? '',
       channel: 'pos',
+      warehouseId: selectedWarehouse?.id ?? warehouseId ?? '',
+      warehouseName: selectedWarehouse?.name ?? '',
       items: cart.map((l) => ({
         productId: l.productId,
         sku: l.sku,
+        ...(l.variantSku ? { variantSku: l.variantSku } : {}),
         productName: l.name,
         quantity: l.quantity,
         unitPrice: l.unitPrice,
@@ -563,6 +747,8 @@ export function PosView({
       })),
       subtotal,
       discount: clampedDiscount,
+      loyaltyPointsUsed: clampedRedeemPoints,
+      loyaltyPointsEarned: estimatedPointsEarned,
       total: grandTotal,
       status: 'completed',
       paymentStatus: 'paid',
@@ -577,19 +763,46 @@ export function PosView({
       onRedeemPromotion?.(selectedPromo);
     }
 
-    // Deduct stock locally so UI reflects immediately
+    // Update local customer loyalty points & spend summary immediately
+    if (selectedCustomer && setCustomers) {
+      const earned = finalOrder.loyaltyPointsEarned ?? estimatedPointsEarned;
+      const used = finalOrder.loyaltyPointsUsed ?? clampedRedeemPoints;
+      setCustomers((prev) =>
+        prev.map((c) =>
+          c.id === selectedCustomer.id
+            ? {
+                ...c,
+                totalOrders: (c.totalOrders ?? 0) + 1,
+                totalSpent: (c.totalSpent ?? 0) + finalOrder.total,
+                loyaltyPoints: Math.max(0, (c.loyaltyPoints ?? 0) - used + earned),
+              }
+            : c
+        )
+      );
+    }
+
+    // Deduct stock locally (parent + matching variant) and refresh multi-warehouse balances
     setProducts((prev) =>
       prev.map((p) => {
-        const line = cart.find((l) => l.productId === p.id);
-        if (!line) return p;
-        const nextStock = Math.max(0, p.stock - line.quantity);
+        const matchedLines = cart.filter((l) => l.productId === p.id);
+        if (matchedLines.length === 0) return p;
+        const totalQty = matchedLines.reduce((s, l) => s + l.quantity, 0);
+        const nextStock = Math.max(0, p.stock - totalQty);
+        const nextVariants = (p.variants ?? []).map((v) => {
+          const vQty = matchedLines
+            .filter((l) => l.variantSku && l.variantSku.toUpperCase() === v.sku.toUpperCase())
+            .reduce((s, l) => s + l.quantity, 0);
+          return vQty > 0 ? { ...v, stock: Math.max(0, v.stock - vQty) } : v;
+        });
         return {
           ...p,
           stock: nextStock,
+          ...(nextVariants.length > 0 ? { variants: nextVariants } : {}),
           status: nextStock === 0 ? 'out_of_stock' : p.status,
         };
       })
     );
+    void loadWarehouseBalances();
 
     // Record corresponding finance income transaction(s)
     const finPrefix = configForm.finance.financePrefix || 'TC-';
@@ -652,6 +865,7 @@ export function PosView({
     setReceipt({
       orderCode: finalOrder.orderCode,
       customerName,
+      warehouseName: selectedWarehouse?.name ?? undefined,
       paymentMethod,
       splitBreakdown: splitBreakdown?.map(({ label, amount }) => ({ label, amount })),
       items: cart.map((l) => ({
@@ -665,6 +879,8 @@ export function PosView({
       discount: clampedDiscount,
       tax: taxAmount,
       total: grandTotal,
+      loyaltyPointsUsed: finalOrder.loyaltyPointsUsed ?? clampedRedeemPoints,
+      loyaltyPointsEarned: finalOrder.loyaltyPointsEarned ?? estimatedPointsEarned,
       cashReceived: paymentMethod === 'split' ? splitCash : cashReceived,
       changeDue,
       createdAt: finalOrder.createdAt,
@@ -758,19 +974,20 @@ export function PosView({
       ) : (
         <div className="divide-y divide-slate-200/70 rounded-xl border border-slate-200/80 dark:divide-white/[0.06] dark:border-white/10">
           {cart.map((line) => (
-            <div key={line.productId} className="flex items-center justify-between gap-2.5 px-3 py-2.5">
+            <div key={line.lineKey} className="flex items-center justify-between gap-2.5 px-3 py-2.5">
               <div className="min-w-0 flex-1">
                 <p className="truncate text-xs font-medium text-slate-900 dark:text-slate-100">
                   {line.name}
                 </p>
                 <p className="mt-0.5 font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                  {line.variantSku ? `${line.variantSku} · ` : ''}
                   {formatMoneyWithConfig(line.unitPrice, configForm)} × {line.quantity}
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => updateCartQty(line.productId, -1)}
+                  onClick={() => updateCartQty(line.lineKey, -1)}
                   aria-label="Decrease"
                   className="flex h-10 w-10 items-center justify-center rounded-md border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/10"
                 >
@@ -781,7 +998,7 @@ export function PosView({
                 </span>
                 <button
                   type="button"
-                  onClick={() => updateCartQty(line.productId, 1)}
+                  onClick={() => updateCartQty(line.lineKey, 1)}
                   aria-label="Increase"
                   className="flex h-10 w-10 items-center justify-center rounded-md border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/10"
                 >
@@ -789,7 +1006,7 @@ export function PosView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => removeLine(line.productId)}
+                  onClick={() => removeLine(line.lineKey)}
                   aria-label={t('actionDelete')}
                   className="ml-0.5 flex h-10 w-10 items-center justify-center rounded-md text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
                 >
@@ -809,7 +1026,10 @@ export function PosView({
           </span>
           <AppSelect
             value={customerId}
-            onChange={(e) => setCustomerId(e.target.value)}
+            onChange={(e) => {
+              setCustomerId(e.target.value);
+              setRedeemPointsInput('');
+            }}
             className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0e1118] dark:text-slate-100"
           >
             <option value="walk-in">{t('posWalkInCustomer')}</option>
@@ -820,6 +1040,56 @@ export function PosView({
             ))}
           </AppSelect>
         </label>
+
+        {selectedCustomer && (
+          <div className="rounded-lg border border-amber-500/25 bg-amber-500/[0.06] p-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="font-medium text-slate-700 dark:text-slate-200">
+                  {t('fieldLoyaltyPoints')}:
+                </span>
+                <span className="font-mono font-semibold tabular-nums text-amber-600 dark:text-amber-400">
+                  {(selectedCustomer.loyaltyPoints ?? 0).toLocaleString(
+                    locale === 'vi' ? 'vi-VN' : 'en-US'
+                  )}{' '}
+                  {t('posLoyaltyPointsUnit')}
+                </span>
+              </div>
+              {maxRedeemablePoints > 0 && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setRedeemPointsInput(String(maxRedeemablePoints))}
+                  className="h-7 rounded-md text-[11px] font-normal"
+                >
+                  {t('posLoyaltyMaxBtn')} ({maxRedeemablePoints})
+                </Button>
+              )}
+            </div>
+            {(selectedCustomer.loyaltyPoints ?? 0) > 0 && (
+              <div className="mt-2 flex items-center gap-2">
+                <span className="shrink-0 text-[11px] text-slate-600 dark:text-slate-300">
+                  {t('posLoyaltyUsePoints')}:
+                </span>
+                <AppInput
+                  type="number"
+                  min={0}
+                  max={maxRedeemablePoints}
+                  value={redeemPointsInput}
+                  onChange={(e) => setRedeemPointsInput(e.target.value)}
+                  placeholder="0"
+                  className="h-8 w-28 font-mono text-xs tabular-nums"
+                />
+                {loyaltyDiscount > 0 && (
+                  <span className="font-mono text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                    -{formatMoneyWithConfig(loyaltyDiscount, configForm)}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         <div>
           <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
@@ -1040,6 +1310,14 @@ export function PosView({
             {formatMoneyWithConfig(grandTotal, configForm)}
           </span>
         </div>
+        {selectedCustomer && estimatedPointsEarned > 0 && (
+          <div className="flex items-center justify-between text-[11px] text-amber-600 dark:text-amber-400">
+            <span>{t('posLoyaltyEarnedPreview')}</span>
+            <span className="font-mono font-medium tabular-nums">
+              +{estimatedPointsEarned} {t('posLoyaltyPointsUnit')}
+            </span>
+          </div>
+        )}
         {((paymentMethod === 'cash' && changeDue > 0) ||
           (paymentMethod === 'split' && changeDue > 0)) && (
           <div className="flex items-center justify-between text-xs text-emerald-600 dark:text-emerald-400">
@@ -1088,19 +1366,35 @@ export function PosView({
       onSearchChange={setSearch}
       searchPlaceholder={t('posSearchPlaceholder')}
       filters={
-        <AppSelect
-          value={categoryFilter}
-          onChange={(e) => setCategoryFilter(e.target.value)}
-          aria-label={t('posCategoryFilter')}
-          className="h-8 w-[168px] rounded-md border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] px-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:text-slate-100"
-        >
-          <option value="all">{t('posAllCategories')}</option>
-          {productCategories.map((cat) => (
-            <option key={cat.id} value={cat.id}>
-              {resolveLocalized(cat.name, locale, defaultContentLocale)}
-            </option>
-          ))}
-        </AppSelect>
+        <div className="flex flex-wrap items-center gap-2">
+          {activeWarehouses.length > 0 && (
+            <AppSelect
+              value={warehouseId}
+              onChange={(e) => setWarehouseId(e.target.value)}
+              aria-label={t('posWarehouseLabel')}
+              className="h-8 w-[176px] rounded-md border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] px-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:text-slate-100"
+            >
+              {activeWarehouses.map((wh) => (
+                <option key={wh.id} value={wh.id}>
+                  {wh.code} · {wh.name}
+                </option>
+              ))}
+            </AppSelect>
+          )}
+          <AppSelect
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+            aria-label={t('posCategoryFilter')}
+            className="h-8 w-[168px] rounded-md border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] px-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:text-slate-100"
+          >
+            <option value="all">{t('posAllCategories')}</option>
+            {productCategories.map((cat) => (
+              <option key={cat.id} value={cat.id}>
+                {resolveLocalized(cat.name, locale, defaultContentLocale)}
+              </option>
+            ))}
+          </AppSelect>
+        </div>
       }
     >
       <BentoGrid>
@@ -1183,8 +1477,15 @@ export function PosView({
 
           <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2">
             {filteredProducts.map((product) => {
-              const inCart = cart.find((l) => l.productId === product.id);
-              const outOfStock = product.stock <= 0;
+              const variants = product.variants ?? [];
+              const inCartQty = cart
+                .filter((l) => l.productId === product.id)
+                .reduce((s, l) => s + l.quantity, 0);
+              const availStock =
+                variants.length > 0
+                  ? variants.reduce((s, v) => s + getProductStock(product, v), 0)
+                  : getProductStock(product);
+              const outOfStock = availStock <= 0;
               return (
                 <button
                   key={product.id}
@@ -1193,7 +1494,7 @@ export function PosView({
                   onClick={() => addToCart(product)}
                   className={cn(
                     'group relative flex flex-col justify-between rounded-xl border p-3.5 text-left transition-colors',
-                    inCart
+                    inCartQty > 0
                       ? 'border-indigo-500/70 bg-indigo-500/[0.06]'
                       : 'border-slate-200/80 bg-white/80 hover:border-indigo-500/40 dark:border-white/[0.08] dark:bg-white/[0.02] dark:hover:border-indigo-400/40',
                     outOfStock && 'cursor-not-allowed opacity-50'
@@ -1202,11 +1503,18 @@ export function PosView({
                   <div>
                     <div className="flex items-start justify-between gap-2">
                       <span className="font-mono text-[11px] text-slate-400">{product.sku}</span>
-                      {inCart && (
-                        <span className="font-mono text-xs font-semibold tabular-nums text-indigo-600 dark:text-indigo-400">
-                          ×{inCart.quantity}
-                        </span>
-                      )}
+                      <div className="flex items-center gap-1.5">
+                        {variants.length > 0 && (
+                          <span className="rounded bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-medium text-indigo-600 dark:text-indigo-300">
+                            {variants.length} {t('posVariantCountHint')}
+                          </span>
+                        )}
+                        {inCartQty > 0 && (
+                          <span className="font-mono text-xs font-semibold tabular-nums text-indigo-600 dark:text-indigo-400">
+                            ×{inCartQty}
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <h3 className="mt-1 line-clamp-2 text-[13px] font-medium text-slate-900 dark:text-slate-100">
                       {resolveLocalized(product.name, locale, defaultContentLocale)}
@@ -1222,12 +1530,12 @@ export function PosView({
                         'font-mono text-[11px] tabular-nums',
                         outOfStock
                           ? 'text-rose-500'
-                          : product.stock <= product.lowStockThreshold
+                          : availStock <= product.lowStockThreshold
                             ? 'text-amber-600 dark:text-amber-400'
                             : 'text-slate-500 dark:text-slate-400'
                       )}
                     >
-                      {outOfStock ? t('posOutOfStock') : `${t('posStockLeft')}: ${product.stock}`}
+                      {outOfStock ? t('posOutOfStock') : `${t('posStockLeft')}: ${availStock}`}
                     </span>
                   </div>
                 </button>
@@ -1485,6 +1793,69 @@ export function PosView({
             <p className="border-t border-dashed border-slate-300 pt-2 text-center text-[10px] text-slate-500 dark:border-white/15">
               {t('posReceiptThankYou')}
             </p>
+          </div>
+        )}
+      </ResponsiveModal>
+
+      {/* Variant Picker Modal for Variable Products */}
+      <ResponsiveModal
+        open={Boolean(variantPickerProduct)}
+        onClose={() => setVariantPickerProduct(null)}
+        title={t('posSelectVariantTitle')}
+        description={
+          variantPickerProduct
+            ? `${variantPickerProduct.sku} · ${resolveLocalized(variantPickerProduct.name, locale, defaultContentLocale)}`
+            : undefined
+        }
+        size="sm"
+      >
+        {variantPickerProduct && (
+          <div className="space-y-2">
+            {(variantPickerProduct.variants ?? []).map((v) => {
+              const vStock = getProductStock(variantPickerProduct, v);
+              const disabled = vStock <= 0;
+              return (
+                <button
+                  key={v.sku}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => {
+                    addToCart(variantPickerProduct, v);
+                    setVariantPickerProduct(null);
+                  }}
+                  className={cn(
+                    'flex w-full items-center justify-between gap-3 rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 p-3 text-left transition-colors',
+                    disabled
+                      ? 'cursor-not-allowed opacity-50'
+                      : 'hover:border-indigo-500/50 hover:bg-indigo-500/[0.05]'
+                  )}
+                >
+                  <div className="min-w-0">
+                    <div className="font-mono text-xs font-medium text-indigo-600 dark:text-indigo-400">
+                      {v.sku}
+                    </div>
+                    <p className="mt-0.5 truncate text-xs font-medium text-slate-900 dark:text-slate-100">
+                      {v.label ||
+                        v.attributes.map((a) => `${a.k}: ${a.v}`).join(' · ') ||
+                        v.sku}
+                    </p>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <p className="font-mono text-xs font-semibold tabular-nums text-slate-900 dark:text-white">
+                      {formatMoneyWithConfig(v.price, configForm)}
+                    </p>
+                    <p
+                      className={cn(
+                        'mt-0.5 font-mono text-[11px] tabular-nums',
+                        disabled ? 'text-rose-500' : 'text-slate-500 dark:text-slate-400'
+                      )}
+                    >
+                      {disabled ? t('posOutOfStock') : `${t('posStockLeft')}: ${vStock}`}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         )}
       </ResponsiveModal>

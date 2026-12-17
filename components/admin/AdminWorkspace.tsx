@@ -46,6 +46,7 @@ import {
   ShieldCheck,
   ShoppingBag,
   SlidersHorizontal,
+  Sparkles,
   Store,
   Tag,
   Truck,
@@ -235,6 +236,10 @@ const DataCenterView = dynamic(
   () => import('./views/DataCenterView').then((m) => m.DataCenterView),
   { ssr: false, loading: loadingView }
 );
+const AiChatView = dynamic(
+  () => import('./views/AiChatView').then((m) => m.AiChatView),
+  { ssr: false, loading: loadingView }
+);
 const PromotionsView = dynamic(
   () => import('./views/PromotionsView').then((m) => m.PromotionsView),
   { ssr: false, loading: loadingView }
@@ -288,10 +293,17 @@ const COMMAND_PALETTE_ENDPOINTS = [
 
 const TAB_ENDPOINTS: Record<NavTab, readonly string[]> = {
   dashboard: ['/api/posts', '/api/products', '/api/orders', '/api/customers', '/api/categories'],
-  pos: ['/api/products', '/api/categories', '/api/customers', '/api/promotions', '/api/orders'],
+  pos: [
+    '/api/products',
+    '/api/categories',
+    '/api/customers',
+    '/api/promotions',
+    '/api/orders',
+    '/api/warehouses',
+  ],
   orders: ['/api/orders', '/api/products'],
   shipping: ['/api/orders'],
-  quotations: ['/api/quotations', '/api/customers', '/api/products'],
+  quotations: ['/api/quotations', '/api/customers', '/api/products', '/api/warehouses'],
   products: ['/api/products', '/api/categories'],
   pricing: ['/api/pricing/configs', '/api/products'],
   attributes: ['/api/attributes'],
@@ -323,6 +335,7 @@ const TAB_ENDPOINTS: Record<NavTab, readonly string[]> = {
   media: ['/api/media'],
   content: ['/api/posts', '/api/categories'],
   'company-config': ['/api/settings'],
+  'ai-chat': [],
   'ai-providers': [],
   'infra-providers': [],
   languages: ['/api/posts'],
@@ -984,6 +997,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
       label: t('navDomainContent'),
       icon: FileText,
       items: [
+        { id: 'ai-chat', label: t('navAiChat'), icon: Sparkles },
         { id: 'content', label: t('navContent'), icon: FileText },
         { id: 'pages', label: t('navPages'), icon: BookOpen },
         { id: 'content-categories', label: t('navContentCategories'), icon: FolderTree },
@@ -1165,6 +1179,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
     notifications: t('notificationsSubtitle'),
     audit: t('auditSubtitle'),
     roles: t('rolesSubtitle'),
+    'ai-chat': t('navSubAiChat'),
     'ai-providers': t('navSubAiProviders'),
     'infra-providers': t('navSubInfraProviders'),
     'company-config': t('navSubSettings'),
@@ -1300,13 +1315,13 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
       {effectiveSidebarMode !== 'hidden' && (
         <aside
           className={cn(
-            'relative z-20 hidden h-full min-h-0 shrink-0 flex-col overflow-hidden border-r border-[var(--tm-hairline)] bg-white/75 backdrop-blur-md transition-[width] duration-200 dark:bg-[#0e1117]/80 md:flex',
+            'relative z-20 hidden h-full min-h-0 shrink-0 flex-col overflow-hidden bg-white/75 backdrop-blur-md transition-[width] duration-200 dark:bg-[#0e1117]/80 md:flex',
             effectiveSidebarMode === 'rail' ? 'w-[64px]' : 'w-[64px] lg:w-[244px]'
           )}
         >
           <div
             className={cn(
-              'flex h-14 shrink-0 items-center border-b border-slate-200/70 dark:border-white/[0.07]',
+              'flex h-14 shrink-0 items-center',
               effectiveSidebarMode === 'rail'
                 ? 'justify-center px-2'
                 : 'justify-center px-2 lg:justify-between lg:px-3.5'
@@ -1373,7 +1388,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                 }}
               />
 
-              <div className="shrink-0 space-y-1 border-t border-[var(--tm-hairline)] px-3 py-2.5 text-center">
+              <div className="shrink-0 space-y-1 px-3 py-2.5 text-center">
                 <div className="flex items-center justify-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
                   <Link
                     href="/privacy"
@@ -1407,7 +1422,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                   onClick={() => setCmdOpen(true)}
                   title={`${t('cmdTitle')} (⌘K)`}
                   aria-label={t('cmdTitle')}
-                  className="mb-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-subtle)]/70 text-slate-500 transition-colors hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                  className="mb-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-[var(--tm-surface-subtle)]/70 text-slate-500 transition-colors hover:bg-slate-200/60 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.08] dark:hover:text-white"
                 >
                   <Search className="h-4 w-4" />
                 </button>
@@ -1454,14 +1469,14 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
               </nav>
 
               <TooltipProvider delayDuration={150}>
-                <div className="mt-2 flex w-full shrink-0 flex-col items-center gap-1.5 border-t border-[var(--tm-hairline)] px-1 pt-2.5">
+                <div className="mt-2 flex w-full shrink-0 flex-col items-center gap-1.5 px-1 pt-2.5">
                   <div className="flex items-center justify-center gap-1">
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <Link
                           href="/privacy"
                           aria-label={t('legalPrivacyTitle')}
-                          className="flex h-7 w-[26px] items-center justify-center rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/50 text-slate-500 transition-colors hover:border-[var(--tm-hairline-strong)] hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                          className="flex h-7 w-[26px] items-center justify-center rounded-md bg-[var(--tm-surface-subtle)]/50 text-slate-500 transition-colors hover:bg-slate-200/60 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.08] dark:hover:text-white"
                         >
                           <ShieldCheck className="h-3.5 w-3.5" />
                         </Link>
@@ -1473,7 +1488,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                         <Link
                           href="/terms"
                           aria-label={t('legalTermsTitle')}
-                          className="flex h-7 w-[26px] items-center justify-center rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/50 text-slate-500 transition-colors hover:border-[var(--tm-hairline-strong)] hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                          className="flex h-7 w-[26px] items-center justify-center rounded-md bg-[var(--tm-surface-subtle)]/50 text-slate-500 transition-colors hover:bg-slate-200/60 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.08] dark:hover:text-white"
                         >
                           <Scale className="h-3.5 w-3.5" />
                         </Link>
@@ -1548,10 +1563,10 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: 28 }}
                   transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-                  className="relative z-10 flex max-h-[82dvh] w-full flex-col rounded-t-2xl border-t border-[var(--tm-hairline-strong)] bg-white shadow-2xl dark:bg-[#10131a]"
+                  className="relative z-10 flex max-h-[82dvh] w-full flex-col rounded-t-2xl bg-white shadow-2xl dark:bg-[#10131a]"
                 >
                   <div className="mx-auto mt-2.5 mb-1 h-1 w-10 shrink-0 rounded-full bg-slate-300 dark:bg-white/15" />
-                  <div className="flex shrink-0 items-center justify-between border-b border-[var(--tm-hairline)] px-4 py-2.5">
+                  <div className="flex shrink-0 items-center justify-between px-4 py-2.5">
                     <div className="min-w-0">
                       <p className="font-display truncate text-sm font-medium text-slate-900 dark:text-white">
                         {t('mobileNavTitle')}
@@ -1574,7 +1589,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                       onSelectItem={() => setMobileMenuOpen(false)}
                     />
 
-                    <div className="space-y-1.5 border-t border-[var(--tm-hairline)] pt-3 text-center">
+                    <div className="space-y-1.5 pt-3 text-center">
                       <div className="flex items-center justify-center gap-3 text-[11px] text-slate-500 dark:text-slate-400">
                         <Link
                           href="/privacy"
@@ -1604,7 +1619,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
 
                   <footer
                     className={cn(
-                      'flex shrink-0 items-center justify-between gap-2 border-t border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/60 px-3 py-2.5 pb-safe',
+                      'flex shrink-0 items-center justify-between gap-2 bg-[var(--tm-surface-subtle)]/60 px-3 py-2.5 pb-safe',
                       isRightHand ? 'flex-row-reverse' : 'flex-row'
                     )}
                   >
@@ -1900,6 +1915,8 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
             setProducts={setProducts}
             categories={categories}
             customers={customers}
+            setCustomers={setCustomers}
+            warehouses={warehouses}
             setOrders={setOrders}
             setFinanceTxs={setFinanceTxs}
             companyBrandName={companyForm.brandName}
@@ -1953,6 +1970,8 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
             products={products}
             setProducts={setProducts}
             setOrders={setOrders}
+            warehouses={warehouses}
+            companyForm={companyForm}
             dbConnected={dbConnected}
             showToast={showToast}
           />
@@ -1982,6 +2001,9 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
 
         {/* TAB: DATA CENTER */}
         {activeTab === 'data-center' && <DataCenterView showToast={showToast} />}
+
+        {/* TAB: INTERNAL AI CHAT */}
+        {activeTab === 'ai-chat' && <AiChatView showToast={showToast} />}
 
         {/* TAB: WAREHOUSES & STOCK LEDGER */}
         {activeTab === 'inventory' && (
@@ -2093,6 +2115,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
             staff={staff}
             stockMovements={stockMovements}
             configForm={configForm}
+            dbConnected={dbConnected}
             showToast={showToast}
           />
         )}

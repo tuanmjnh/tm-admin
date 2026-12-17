@@ -53,11 +53,15 @@ export async function PATCH(
 
   try {
     const Notification = getNotificationModel(conn);
-    const updated = await Notification.findByIdAndUpdate(
-      id,
-      { $set: { read: parsed.data.read } },
-      { new: true }
-    ).lean();
+    const viewerAccountId = auth.user.id || auth.user.email || '';
+    const updateOp =
+      parsed.data.read && viewerAccountId
+        ? { $addToSet: { readByAccountIds: viewerAccountId } }
+        : !parsed.data.read && viewerAccountId
+          ? { $set: { read: false }, $pull: { readByAccountIds: viewerAccountId } }
+          : { $set: { read: parsed.data.read } };
+
+    const updated = await Notification.findByIdAndUpdate(id, updateOp, { new: true }).lean();
     if (!updated) {
       return NextResponse.json(
         { error: 'Notification not found' },

@@ -27,6 +27,7 @@ export type NavTab =
   | 'notifications'
   | 'audit'
   | 'roles'
+  | 'ai-chat'
   | 'ai-providers'
   | 'infra-providers'
   | 'company-config'
@@ -61,6 +62,7 @@ export const ADMIN_TAB_TO_PATH: Record<NavTab, string> = {
   notifications: '/notifications',
   audit: '/audit',
   roles: '/roles',
+  'ai-chat': '/ai/chat',
   'ai-providers': '/ai-providers',
   'infra-providers': '/infra-providers',
   'company-config': '/settings',
@@ -72,6 +74,7 @@ export const PATH_ALIAS_REDIRECTS: Record<string, string> = {
   '/content': '/posts',
   '/categories': '/product-categories',
   '/company-config': '/settings',
+  '/ai-chat': '/ai/chat',
 };
 
 export const STAFF_RESTRICTED_TABS = new Set<NavTab>([

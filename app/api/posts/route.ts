@@ -13,6 +13,8 @@ import {
   pickAllowedParam,
   pickTrimmedParam,
 } from '@/server/api/listQuery';
+import { validateAndPrepareProductModel3D } from '@/server/products/productModel3dHelper';
+import { collectContentMediaRefs, syncOwnerMediaUsages } from '@/server/media/usageService';
 import { createPostSchema } from '@/server/validation/schemas';
 
 export const runtime = 'nodejs';
@@ -65,6 +67,7 @@ function serializePost(doc: PostDoc & { _id: { toString: () => string } }) {
     thumbnail,
     gallery,
     media: Array.isArray(doc.media) ? doc.media : [],
+    model3d: doc.model3d ?? null,
     quote: doc.quote
       ? { text: mapToRecord(doc.quote.text), author: doc.quote.author ?? '' }
       : null,
@@ -120,7 +123,7 @@ export async function GET(req: NextRequest) {
     const format = pickAllowedParam(
       searchParams,
       'format',
-      new Set(['standard', 'gallery', 'video', 'audio', 'quote', 'link', 'dynamic'])
+      new Set(['standard', 'gallery', 'video', 'audio', 'quote', 'link', 'dynamic', '3d'])
     );
     const category = pickTrimmedParam(searchParams, 'category', 64);
     if (status) filter.status = status;
@@ -198,6 +201,18 @@ export async function POST(req: NextRequest) {
   }
 
   try {
+    let preparedModel3d = null;
+    if (parsed.data.model3d) {
+      const checked = await validateAndPrepareProductModel3D(conn, parsed.data.model3d);
+      if (!checked.ok) {
+        return NextResponse.json(
+          { error: checked.error },
+          { status: 400, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
+        );
+      }
+      preparedModel3d = checked.model3d;
+    }
+
     const Post = getPostModel(conn);
     const created = await Post.create({
       title: parsed.data.title,
@@ -212,6 +227,7 @@ export async function POST(req: NextRequest) {
       thumbnail: parsed.data.thumbnail ?? '',
       gallery: parsed.data.gallery ?? [],
       media: parsed.data.media ?? [],
+      model3d: preparedModel3d,
       quote: parsed.data.quote ?? null,
       linkUrl: parsed.data.linkUrl ?? '',
       tags: parsed.data.tags ?? [],
@@ -221,6 +237,18 @@ export async function POST(req: NextRequest) {
       author: parsed.data.author,
       views: 0,
     });
+
+    await syncOwnerMediaUsages(conn, {
+      ownerCollection: 'posts',
+      ownerId: created._id.toString(),
+      ownerLabel: parsed.data.title?.vi || parsed.data.title?.en || created._id.toString(),
+      refs: collectContentMediaRefs({
+        thumbnail: parsed.data.thumbnail ?? '',
+        gallery: parsed.data.gallery ?? [],
+        body: created.body,
+        model3d: preparedModel3d,
+      }),
+    }).catch(() => {});
 
     await recordAuditLog(conn, {
       user: auth.user,

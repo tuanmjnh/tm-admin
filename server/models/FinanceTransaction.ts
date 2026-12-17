@@ -44,6 +44,8 @@ const financeTransactionSchema = new Schema<FinanceTransactionDoc>(
 financeTransactionSchema.index({ txDate: -1, createdAt: -1 });
 financeTransactionSchema.index({ type: 1, txDate: -1 });
 financeTransactionSchema.index({ status: 1, txDate: -1 });
+financeTransactionSchema.index({ referenceCode: 1 }, { sparse: true });
+financeTransactionSchema.index({ counterparty: 1, txDate: -1 });
 
 export function getFinanceTransactionModel(conn: Connection): Model<FinanceTransactionDoc> {
   return (

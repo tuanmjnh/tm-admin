@@ -3,6 +3,7 @@ package-lock.json
 bun.lock
 bun.lockb
 .next/
+.next-tenants/
 dist/
 .open-next/
 coverage/
