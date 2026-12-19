@@ -42,6 +42,11 @@ function toAccountDto(doc: AccountDoc & { _id: { toString: () => string } }) {
     roleCodes: Array.isArray(doc.roleCodes) ? doc.roleCodes : [],
     linkedEntityCode: doc.linkedEntityCode ?? '',
     active: Boolean(doc.active),
+    mfaEnabled: Boolean(doc.mfa?.enabled),
+    recoveryCodesRemaining: doc.mfa?.recoveryCodeHashes?.length ?? 0,
+    failedLoginAttempts: doc.failedLoginAttempts ?? 0,
+    lockedUntil: doc.lockedUntil ? new Date(doc.lockedUntil).toISOString() : null,
+    lockLevel: doc.lockLevel ?? 0,
     lastLoginAt: doc.lastLoginAt ? new Date(doc.lastLoginAt).toISOString() : null,
     createdAt: doc.createdAt ? new Date(doc.createdAt).toISOString() : new Date().toISOString(),
   };
@@ -67,7 +72,7 @@ export async function GET(req: NextRequest) {
   try {
     const Account = getAccountModel(conn);
     const docs = (await Account.find({})
-      .select('-passwordHash')
+      .select('-passwordHash -mfa.secretEnc -mfa.pendingSecretEnc')
       .sort({ createdAt: -1 })
       .lean()) as unknown as Array<AccountDoc & { _id: { toString: () => string } }>;
 

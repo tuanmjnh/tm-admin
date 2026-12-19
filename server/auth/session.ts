@@ -15,11 +15,28 @@ export interface SessionUser {
   email: string;
   username?: string;
   displayName: string;
+  avatar?: string;
+  phone?: string;
+  bio?: string;
   role: AccountRole;
   roleCodes: string[];
   linkedEntityCode: string;
   provider: 'local';
 }
+
+export type MfaChallengeMode = 'mfa_verify' | 'mfa_setup';
+
+interface MfaChallengePayload {
+  sub: string;
+  email: string;
+  role: AccountRole;
+  typ: MfaChallengeMode;
+  jti: string;
+  iat: number;
+  exp: number;
+}
+
+const MFA_CHALLENGE_TTL_SEC = 60 * 10; // 10 minutes
 
 interface TokenPayload {
   sub: string;
@@ -77,19 +94,27 @@ function pruneRevokedMemoryStore(): void {
  * Adapts a verified TM-Admin `SessionUser` into the canonical `@tuanmjnh/tm-auth`
  * `AuthSession` contract for cross-module interoperability.
  */
-export function toTmAuthSession(user: SessionUser | null, expiresAt?: string): AuthSession {
+export function toTmAuthSession(
+  user: SessionUser | null,
+  expiresAt?: string,
+  options?: { mfaEnabled?: boolean }
+): AuthSession {
   if (!user) return unauthenticatedSession(false);
   const authUser: TmAuthUser = {
     id: user.id,
     provider: 'local',
     email: user.email,
     name: user.displayName,
+    avatarUrl: user.avatar || undefined,
     claims: {
       role: user.role,
       roles: [user.role, ...user.roleCodes],
       roleCodes: user.roleCodes,
       linkedEntityCode: user.linkedEntityCode,
       username: user.username ?? '',
+      ...(typeof options?.mfaEnabled === 'boolean'
+        ? { mfaEnabled: options.mfaEnabled, totpEnabled: options.mfaEnabled }
+        : {}),
     },
   };
   return {
@@ -156,6 +181,8 @@ export function verifySessionToken(
     const nowSec = Math.floor(Date.now() / 1000);
     if (!parsed.exp || parsed.exp <= nowSec) return null;
     if (parsed.prv !== 'local') return null;
+    // Reject any MFA challenge token presented as a regular session token.
+    if ((parsed as unknown as { typ?: string }).typ) return null;
 
     const revoked = getRevokedStore();
     if (revoked.has(parsed.jti)) return null;
@@ -321,6 +348,69 @@ export function attachSessionCookie(
 export function clearSessionCookie(res: NextResponse, req?: NextRequest): NextResponse {
   res.cookies.set(SESSION_COOKIE_NAME, '', buildSessionCookieOptions(req, 0));
   return res;
+}
+
+export function signMfaChallengeToken(params: {
+  accountId: string;
+  email: string;
+  role: AccountRole;
+  mode: MfaChallengeMode;
+}): { token: string; expiresAt: string } {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const exp = nowSec + MFA_CHALLENGE_TTL_SEC;
+  const payload: MfaChallengePayload = {
+    sub: params.accountId,
+    email: params.email,
+    role: params.role,
+    typ: params.mode,
+    jti: crypto.randomBytes(12).toString('hex'),
+    iat: nowSec,
+    exp,
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', getSigningKey()).update(encoded).digest('base64url');
+  return {
+    token: `${encoded}.${sig}`,
+    expiresAt: new Date(exp * 1000).toISOString(),
+  };
+}
+
+export function verifyMfaChallengeToken(
+  token: string,
+  expectedMode: MfaChallengeMode
+): { accountId: string; email: string; role: AccountRole; mode: MfaChallengeMode; jti: string } | null {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  if (!encoded || !sig) return null;
+
+  const expectedSig = crypto
+    .createHmac('sha256', getSigningKey())
+    .update(encoded)
+    .digest('base64url');
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as MfaChallengePayload;
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (!parsed.exp || parsed.exp <= nowSec) return null;
+    if (parsed.typ !== expectedMode) return null;
+    if (!parsed.sub || !parsed.email || !parsed.jti) return null;
+    return {
+      accountId: parsed.sub,
+      email: parsed.email,
+      role: parsed.role,
+      mode: parsed.typ,
+      jti: parsed.jti,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export async function getAuthenticatedUserVerified(req: NextRequest): Promise<SessionUser | null> {

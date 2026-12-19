@@ -5,6 +5,7 @@ import type {
   DateTimeConfig,
   FinanceConfig,
   LocalizationConfig,
+  SecurityPolicyConfig,
 } from '@/lib/systemConfig';
 
 export interface SystemConfigDoc {
@@ -18,6 +19,7 @@ export interface SystemConfigDoc {
   localization: LocalizationConfig;
   dateTime: DateTimeConfig;
   finance: FinanceConfig;
+  securityPolicy?: SecurityPolicyConfig;
   updatedAt: Date;
 }
 
@@ -85,6 +87,15 @@ const systemConfigSchema = new Schema<SystemConfigDoc>(
       purchasePrefix: { type: String, default: 'PO-' },
       financePrefix: { type: String, default: 'TC-' },
       currencies: { type: [currencyRateSchema], default: [] },
+    },
+    securityPolicy: {
+      mfaEnforcement: {
+        type: String,
+        enum: ['off', 'privileged', 'all_staff'],
+        default: 'off',
+      },
+      maxFailedAttempts: { type: Number, min: 3, max: 15, default: 5 },
+      baseLockMinutes: { type: Number, min: 5, max: 120, default: 15 },
     },
   },
   {

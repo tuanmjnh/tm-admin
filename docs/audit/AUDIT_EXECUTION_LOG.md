@@ -1427,4 +1427,122 @@ An account with `role: 'customer'`/`'supplier'` and an empty `linkedEntityCode`,
 | `npx tsx` i18n parity check (`lib/i18n/messages.ts`) | 0 | **`3,177` `vi` / `3,177` `en` (`0` missing keys)** |
 | `npm run build` (`next build`) | 0 | **Production Next.js build succeeded** |
 
+---
+
+## Entry 050 — 2026-12-18 — S-01 Security Hardening: TOTP MFA, Escalating Account Lockout, Tenant MFA Policy & Dual-Control Approval Queue
+
+### Work done
+
+| Area / Files | Change |
+|---|---|
+| **Additive Schema & Policy Config**: `lib/systemConfig.ts`, `server/models/SystemConfig.ts`, `server/models/Account.ts`, `server/models/SecurityActionRequest.ts` | Added optional backwards-compatible `securityPolicy` (`mfaEnforcement: 'off' \| 'privileged' \| 'all_staff'`, `maxFailedAttempts`, `baseLockMinutes`), account `mfa` + lockout fields (`failedLoginAttempts`, `lockedUntil`, `lockLevel`, `lastFailedLoginAt`), and `security_action_requests` collection storing only pre-hashed `passwordHash` |
+| **Core Security Modules**: `server/auth/totp.ts`, `server/auth/securityPolicy.ts`, `server/auth/securityPolicyStore.ts`, `server/auth/securityActions.ts`, `server/auth/issueSession.ts`, `server/auth/session.ts`, `server/observability/logger.ts` | Implemented RFC 6238 TOTP (±1 drift, replay rejection), 8 SHA-256 hashed one-time recovery codes, AES-256-GCM secret encryption via `encryptProviderSecret`/`decryptProviderSecret`, escalating exponential lockout (15m → 30m → 60m, cap 24h), isolated 10-min MFA challenge tokens (rejected by `verifySessionToken`), dual-control approval evaluation (no self-approval, root-only for root targets/promotion), atomic execution with last-root/admin guards and session revocation |
+| **API Routes**: `app/api/auth/login/route.ts`, `app/api/auth/mfa/{verify,setup,confirm,disable,status}/route.ts`, `app/api/accounts/security-actions/route.ts`, `app/api/accounts/security-actions/[id]/decision/route.ts`, `app/api/settings/security-policy/route.ts`, `app/api/accounts/route.ts`, `app/api/accounts/[id]/route.ts` | Enforced lockout (`423 Locked` + `Retry-After`) and MFA challenge/setup flows on login; added self-enrollment/disable/status routes; added approval queue staging/decision routes with hash cleanup after password reset; stripped `passwordHash`, `mfa.secretEnc`, `mfa.pendingSecretEnc` from account queries |
+| **Frontend UI & Bilingual i18n**: `components/tm-ui/AuthProvider.tsx`, `components/auth/LoginView.tsx`, `components/admin/views/accounts/AccountSecurityCenter.tsx`, `components/admin/views/AccountsPanel.tsx`, `lib/i18n/messages.ts` | Added TOTP verification, recovery code login, forced QR enrollment, and recovery-code export screens to `LoginView`; built `Approval Queue` & `MFA & Policy` tabs + live before/after diff `StageSecurityActionSlideover` in `AccountsPanel`; added `MFA` & `Locked` badges in list/grid views; added 91 paired `vi`/`en` keys |
+| **Unit Tests**: `scripts/test-unit.mjs` | Added Tests 32 (TOTP, drift, replay rejection, recovery codes, encryption), 33 (lockout escalation, MFA role policy, challenge token isolation), and 34 (preview diffs, dual-control rules, execution & last-root guards) |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `./node_modules/.bin/next typegen && ./node_modules/.bin/tsc --noEmit` | 0 | **0 TypeScript errors** |
+| `npm run lint` (`eslint .`) | 0 | **0 errors, 0 warnings** |
+| `npm run check:boundary` | 0 | **0 client/server boundary violations** |
+| `npm test` (`node --test scripts/test-unit.mjs`) | 0 | **34/34 passed** (`0 fail`, `0 skipped`) |
+| i18n parity check (`lib/i18n/messages.ts`) | 0 | **`3,268` `vi` / `3,268` `en` (`0` missing keys)** |
+
+---
+
+## Entry 051 — 2026-12-18 — `@tuanmjnh/tm-auth` (`tm-platform`) TOTP Login Compatibility Alignment
+
+### Work done
+
+| Area / Files | Change |
+|---|---|
+| **Audit of `@tuanmjnh/tm-auth@0.1.0` (latest on npm)**: `node_modules/@tuanmjnh/tm-auth/*` | Confirmed `0.1.0` is the latest published version on npm; `AuthProvider` lacks a `verifyMfa`/`verifyTotp` method and `AuthSignInResult` lacks `mfaMode` (external `tuanmjnh/tm-platform` repo is not in this workspace). Added exact upstream upgrade spec at `docs/tm-admin-tm-site-20261209/TM-PLATFORM-TM-AUTH-TOTP-UPGRADE.md` |
+| **TM-Auth Contract Alignment in `tm-admin`**: `server/auth/session.ts`, `app/api/auth/login/route.ts`, `app/api/auth/mfa/verify/route.ts`, `app/api/auth/me/route.ts`, `app/api/auth/refresh/route.ts` | Extended `toTmAuthSession` to populate `claims.{mfaEnabled,totpEnabled}`; emitted `pendingChallengeToken` & `requiresTotp` from `/api/auth/login`; accepted `challengeToken`, `pendingChallengeToken`, and `pendingTotpToken` in `/api/auth/mfa/verify`; exposed `mfaEnabled`/`totpEnabled`/`session` in `/api/auth/me` and `/api/auth/refresh` (while stripping `-mfa.secretEnc -mfa.pendingSecretEnc -mfa.recoveryCodeHashes` on refresh query) |
+| **Unit Tests**: `scripts/test-unit.mjs` | Extended Test 33 to assert `toTmAuthSession` MFA claim propagation and unauthenticated fallback |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `./node_modules/.bin/tsc --noEmit` | 0 | **0 TypeScript errors** |
+| `npm run lint` (`eslint .`) | 0 | **0 errors, 0 warnings** |
+| `npm run check:boundary` | 0 | **174 files, 0 violations** |
+| `npm test` (`node --test scripts/test-unit.mjs`) | 0 | **34/34 passed** (`0 fail`) |
+| HTTP smoke (`GET /`, `/login`, `/api/auth/me`) | 0 | **200 OK** (returns `mfaEnabled`, `totpEnabled`, `session`) |
+
+---
+
+## Entry 052 — 2026-12-18 — `@tuanmjnh/tm-auth@0.2.0` Migration, Full WebAuthn Passkeys & Self-Service Profile Security UI
+
+### Work done
+
+| Area / Files | Change |
+|---|---|
+| **Shared Auth Library Upgrade**: `package.json`, `server/auth/totp.ts`, `app/api/auth/mfa/{verify,confirm,disable}/route.ts` | Upgraded `@tuanmjnh/tm-auth` to `0.2.0`; delegated TOTP secret generation, `otpauth://` URI building, verification (±1 drift & replay rejection), and recovery code hashing/consumption to `@tuanmjnh/tm-auth/totp` with backwards-compatible fallback for legacy `tm-admin:recovery-code:v1:` hashes; returned canonical `AuthErrorCode` values (`auth.mfa_invalid`, `auth.account_locked`, `auth.passkey_failed`). Note: `@tuanmjnh/tm-connectors` returned HTTP `404` on npm registry and was not yet published |
+| **WebAuthn Passkey Backend (`@simplewebauthn/server`)**: `server/models/{PasskeyCredential,PasskeyChallenge}.ts`, `server/auth/passkey.ts`, `app/api/auth/passkey/{route,[id]/route,register/start/route,register/finish/route,login/start/route,login/finish/route}.ts` | Added `passkey_credentials` and TTL-indexed `passkey_challenges` models; implemented safe RP ID/origin resolution, atomic single-use challenge consumption, owner-scoped list/delete, registration/authentication verification with counter updates, lockout enforcement, audit logging, and `PasskeyCredentialSummary` serialization stripping raw `publicKey` |
+| **Unified Profile & Security UI (All Roles) + Passkey Login**: `components/tm-ui/AuthProvider.tsx`, `components/auth/{LoginView,PasskeyManagerCard,ProfileSecuritySlideover}.tsx`, `components/admin/views/accounts/AccountSecurityCenter.tsx`, `components/admin/AdminWorkspace.tsx`, `components/portal/{CustomerPortal,SupplierPortal}.tsx`, `lib/i18n/messages.ts` | Added `signInWithPasskey` via `@simplewebauthn/browser` and Passkey button on `/login`; built reusable `PasskeyManagerCard` (rendered in both `AccountsPanel` and `ProfileSecuritySlideover`); added self-service `ProfileSecuritySlideover` for `root`, `admin`, `staff`, `customer`, and `supplier` via Admin avatar menu and Customer/Supplier portal headers; added 23 paired `vi`/`en` keys |
+| **Unit Tests**: `scripts/test-unit.mjs` | Updated Test 32 for async `@tuanmjnh/tm-auth/totp` + legacy recovery hash compatibility; added **Test 35** covering WebAuthn RP config, summary sanitization (`publicKey` omitted), label sanitization, and single-use challenge consumption |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `npm run check:boundary` | 0 | **176 files / 0 violations** |
+| `node --test scripts/test-unit.mjs` | 0 | **36/36 passed** (`0 fail`, `0 skipped`) |
+| `eslint` (25 touched files) | 0 | **0 errors, 0 warnings** |
+| i18n parity check (`lib/i18n/messages.ts`) | 0 | **`3,336` `vi` / `3,336` `en` (`0` missing keys)** |
+
+---
+
+## Entry 053 — 2026-12-18 — Full Self-Service Profile Security: Change Password, Rotate 2FA, Regenerate Recovery Codes & Device/Session Revocation
+
+### Work done
+
+| Area / Files | Change |
+|---|---|
+| **Device Label Helper**: `lib/deviceLabel.ts` | Added lightweight pure `parseUserAgentDevice()` parsing browser, OS, and device kind (`desktop` / `mobile` / `tablet`) |
+| **Self-Service Auth APIs**: `app/api/auth/password/route.ts`, `app/api/auth/mfa/recovery-codes/route.ts`, `app/api/auth/mfa/confirm/route.ts`, `app/api/auth/sessions/route.ts` | Added `POST /api/auth/password` (verifies current password + TOTP/recovery code if 2FA enabled, hashes via `scrypt`, clears lockout, optionally revokes other sessions); added `POST /api/auth/mfa/recovery-codes` (requires password + TOTP); hardened `POST /api/auth/mfa/confirm` to require `currentPassword` when rotating an already-active TOTP secret; added owner-scoped `GET/POST /api/auth/sessions` (`revoke_session`, `revoke_other_sessions`, `revoke_all_sessions`) |
+| **Tabbed Profile Security UI & i18n**: `components/auth/ProfileSecuritySlideover.tsx`, `lib/i18n/messages.ts` | Upgraded `ProfileSecuritySlideover` into 3 tabs (`Password`, `2FA & Passkeys`, `Sessions & Devices`) with active session counter badge, Change Password form, Change Authenticator QR rotation, Regenerate Recovery Codes, Passkey manager, and per-device/bulk session revocation with `ConfirmModal`; added 45 paired `vi`/`en` keys |
+| **Unit Tests**: `scripts/test-unit.mjs` | Added **Test 36** covering `parseUserAgentDevice` and `serializeUserSession` status/`isCurrent` flags |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `npm run check:boundary` | 0 | **176 files / 0 violations** |
+| `node --test scripts/test-unit.mjs` | 0 | **36/36 passed** (`0 fail`, `0 skipped`) |
+| `eslint` (25 touched files) | 0 | **0 errors, 0 warnings** |
+| i18n parity check (`lib/i18n/messages.ts`) | 0 | **`3,336` `vi` / `3,336` `en` (`0` missing keys)** |
+| `tsc --noEmit` | 0 | **0 TypeScript errors** |
+
+---
+
+## Entry 054 — 2026-12-18 — Self-Service Account Profile Updates & Media Library Avatar Picker
+
+### Work done
+
+| Area / Files | Change |
+|---|---|
+| **Additive Schema & Profile Validation**: `lib/profileValidation.ts`, `server/models/Account.ts`, `server/auth/session.ts`, `server/auth/issueSession.ts`, `app/api/auth/{me,refresh}/route.ts`, `components/tm-ui/AuthProvider.tsx` | Added optional `avatar`, `phone`, and `bio` fields to `Account` schema; added pure `isSafeAvatarUrl`, `normalizeAvatarUrl`, `isValidProfilePhone`, and `getInitials` helpers (blocking `javascript:`, `data:`, `vbscript:`, protocol-relative `//`, credentials, backslashes, and control chars); hydrated fresh profile fields in `/api/auth/me` and `/api/auth/refresh` without inflating HMAC session cookies; propagated `avatarUrl` in `toTmAuthSession`; added `updateUser()` helper on `AuthProvider` |
+| **Self-Service Profile & Avatar Upload APIs**: `app/api/auth/profile/route.ts`, `app/api/auth/avatar/route.ts` | Added `GET`/`PATCH /api/auth/profile` with `requireAuthenticatedUser`, CSRF origin check, rate limiting, `.strict()` Zod allowlist (zero mass assignment), duplicate username `409` handling, cache invalidation, and audit logging; added `POST /api/auth/avatar` for roles without `content:create` (image-only magic-byte verification rejecting SVG/HTML/JS, 2 MB cap, local storage) |
+| **MediaPickerModal Avatar, UserAvatar & Headers**: `components/auth/UserAvatar.tsx`, `components/auth/ProfileSecuritySlideover.tsx`, `components/admin/AdminWorkspace.tsx`, `components/portal/{CustomerPortal,SupplierPortal}.tsx`, `lib/i18n/messages.ts` | Added reusable `UserAvatar` backed by `SmartImage` with safe initials fallback; added default **`Profile`** tab in `ProfileSecuritySlideover` reusing `MediaPickerModal` (`resourceTypeFilter="image"`, `multiple={false}`) for users with `content:view` and direct image upload fallback for customer/supplier/restricted roles, plus editable `displayName`, `username`, `phone`, `bio`, read-only `email`, and optional URL paste; rendered `UserAvatar` in Admin, Customer, and Supplier headers; added 29 paired `vi`/`en` keys |
+| **Unit Tests**: `scripts/test-unit.mjs` | Added **Test 37** covering safe/unsafe avatar URLs, phone validation, initials, and `toTmAuthSession` `avatarUrl` mapping |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `npm run check:boundary` | 0 | **179 files / 0 violations** |
+| `node --test scripts/test-unit.mjs` | 0 | **37/37 passed** (`0 fail`, `0 skipped`) |
+| i18n parity check (`lib/i18n/messages.ts`) | 0 | **`3,365` `vi` / `3,365` `en` (`0` missing keys)** |
+| `tsc --noEmit` | 0 | **0 TypeScript errors** |
+| `eslint` (14 touched files) | 0 | **0 errors, 0 warnings** |
+| HTTP smoke (`GET /`, `/api/auth/me`, `/api/auth/totp`, `GET/PATCH /api/auth/profile`, `POST /api/auth/avatar`) | 0 | `200`, `200`, `404`, `401`, `401`, `401` |
+
+
+
+
 

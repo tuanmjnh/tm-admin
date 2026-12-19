@@ -42,6 +42,14 @@ export interface FinanceConfig {
   currencies: CurrencyRateItem[];
 }
 
+export type MfaEnforcementPolicy = 'off' | 'privileged' | 'all_staff';
+
+export interface SecurityPolicyConfig {
+  mfaEnforcement: MfaEnforcementPolicy;
+  maxFailedAttempts: number;
+  baseLockMinutes: number;
+}
+
 export interface SystemConfigData {
   defaultEditor: 'tiptap' | 'tinymce';
   allowEditorSwitch: boolean;
@@ -52,6 +60,7 @@ export interface SystemConfigData {
   localization: LocalizationConfig;
   dateTime: DateTimeConfig;
   finance: FinanceConfig;
+  securityPolicy?: SecurityPolicyConfig;
 }
 
 export const DEFAULT_CURRENCIES: CurrencyRateItem[] = [
@@ -169,6 +178,11 @@ export const DEFAULT_SYSTEM_CONFIG: SystemConfigData = {
     financePrefix: 'TC-',
     currencies: DEFAULT_CURRENCIES,
   },
+  securityPolicy: {
+    mfaEnforcement: 'off',
+    maxFailedAttempts: 5,
+    baseLockMinutes: 15,
+  },
 };
 
 export function mergeSystemConfig(partial?: Partial<SystemConfigData> | null): SystemConfigData {
@@ -201,6 +215,20 @@ export function mergeSystemConfig(partial?: Partial<SystemConfigData> | null): S
         Array.isArray(partial.finance?.currencies) && partial.finance.currencies.length > 0
           ? partial.finance.currencies
           : DEFAULT_SYSTEM_CONFIG.finance.currencies,
+    },
+    securityPolicy: {
+      mfaEnforcement:
+        partial.securityPolicy?.mfaEnforcement ??
+        DEFAULT_SYSTEM_CONFIG.securityPolicy?.mfaEnforcement ??
+        'off',
+      maxFailedAttempts:
+        typeof partial.securityPolicy?.maxFailedAttempts === 'number'
+          ? partial.securityPolicy.maxFailedAttempts
+          : DEFAULT_SYSTEM_CONFIG.securityPolicy?.maxFailedAttempts ?? 5,
+      baseLockMinutes:
+        typeof partial.securityPolicy?.baseLockMinutes === 'number'
+          ? partial.securityPolicy.baseLockMinutes
+          : DEFAULT_SYSTEM_CONFIG.securityPolicy?.baseLockMinutes ?? 15,
     },
   };
 }

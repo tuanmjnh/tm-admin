@@ -1,6 +1,11 @@
 'use client';
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import type {
+  AuthErrorCode,
+  MfaChallengeMode,
+  PasskeyStartResult,
+} from '@tuanmjnh/tm-auth';
 import { hasModuleAction } from '@/lib/adminRbac';
 import { setClientAuthToken } from '@/lib/apiClient';
 
@@ -11,6 +16,9 @@ export interface AuthUser {
   email: string;
   username?: string;
   displayName: string;
+  avatar?: string;
+  phone?: string;
+  bio?: string;
   role: ClientAccountRole;
   roleCodes?: string[];
   linkedEntityCode: string;
@@ -22,7 +30,12 @@ export type ClientPermissionMatrix = Record<string, string[]>;
 interface AuthResult {
   ok: boolean;
   homeRoute?: '/' | '/portal' | '/supplier';
+  mfaRequired?: boolean;
+  mfaMode?: MfaChallengeMode;
+  challengeToken?: string;
+  email?: string;
   error?: string;
+  errorCode?: AuthErrorCode;
 }
 
 interface AuthContextValue {
@@ -36,6 +49,18 @@ interface AuthContextValue {
   getAuthHeader: () => Record<string, string>;
   refreshStatus: () => Promise<void>;
   login: (identifier: string, password: string) => Promise<AuthResult>;
+  signInWithPasskey: (email?: string) => Promise<AuthResult>;
+  verifyMfa: (
+    challengeToken: string,
+    payload: { code?: string; recoveryCode?: string }
+  ) => Promise<AuthResult>;
+  completeSession: (data: {
+    token: string;
+    user: AuthUser;
+    permissions?: ClientPermissionMatrix;
+    homeRoute?: '/' | '/portal' | '/supplier';
+  }) => void;
+  updateUser: (patch: Partial<Pick<AuthUser, 'displayName' | 'username' | 'avatar' | 'phone' | 'bio'>>) => void;
   refreshSession: () => Promise<boolean>;
   logout: () => Promise<void>;
 }
@@ -150,6 +175,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [updateSessionToken]);
 
+  const completeSession = useCallback(
+    (data: {
+      token: string;
+      user: AuthUser;
+      permissions?: ClientPermissionMatrix;
+    }) => {
+      updateSessionToken(data.token);
+      setUser(data.user);
+      setPermissions(
+        data.permissions && typeof data.permissions === 'object' ? data.permissions : {}
+      );
+    },
+    [updateSessionToken]
+  );
+
   const login = useCallback(
     async (identifier: string, password: string): Promise<AuthResult> => {
       try {
@@ -160,6 +200,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           body: JSON.stringify({ identifier, password }),
         });
         const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+        if (res.ok && data?.ok && data.mfaRequired && typeof data.challengeToken === 'string') {
+          return {
+            ok: false,
+            mfaRequired: true,
+            mfaMode: data.mfaMode === 'setup' ? 'setup' : 'verify',
+            challengeToken: data.challengeToken,
+            email: typeof data.email === 'string' ? data.email : identifier,
+          };
+        }
         if (!res.ok || !data?.ok || !data.token || !data.user) {
           return {
             ok: false,
@@ -171,19 +220,143 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                   : 'Sign-in failed',
           };
         }
-        updateSessionToken(data.token as string);
-        setUser(data.user as AuthUser);
-        setPermissions(
-          data.permissions && typeof data.permissions === 'object'
-            ? (data.permissions as ClientPermissionMatrix)
-            : {}
-        );
+        completeSession({
+          token: data.token as string,
+          user: data.user as AuthUser,
+          permissions:
+            data.permissions && typeof data.permissions === 'object'
+              ? (data.permissions as ClientPermissionMatrix)
+              : {},
+        });
         return { ok: true, homeRoute: data.homeRoute as '/' | '/portal' | '/supplier' };
       } catch {
         return { ok: false, error: 'Unable to reach authentication service' };
       }
     },
-    [updateSessionToken]
+    [completeSession]
+  );
+
+  const verifyMfa = useCallback(
+    async (
+      challengeToken: string,
+      payload: { code?: string; recoveryCode?: string }
+    ): Promise<AuthResult> => {
+      try {
+        const res = await fetch('/api/auth/mfa/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ challengeToken, ...payload }),
+        });
+        const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+        if (!res.ok || !data?.ok || !data.token || !data.user) {
+          return {
+            ok: false,
+            error:
+              typeof data?.error === 'string' && data.error
+                ? data.error
+                : 'Invalid verification code',
+          };
+        }
+        completeSession({
+          token: data.token as string,
+          user: data.user as AuthUser,
+          permissions:
+            data.permissions && typeof data.permissions === 'object'
+              ? (data.permissions as ClientPermissionMatrix)
+              : {},
+        });
+        return { ok: true, homeRoute: data.homeRoute as '/' | '/portal' | '/supplier' };
+      } catch {
+        return { ok: false, error: 'Unable to reach authentication service' };
+      }
+    },
+    [completeSession]
+  );
+
+  const signInWithPasskey = useCallback(
+    async (email?: string): Promise<AuthResult> => {
+      try {
+        if (typeof window === 'undefined' || !window.PublicKeyCredential) {
+          return {
+            ok: false,
+            errorCode: 'auth.passkey_failed',
+            error: 'Passkeys are not supported in this browser.',
+          };
+        }
+        const { startAuthentication } = await import('@simplewebauthn/browser');
+        const startRes = await fetch('/api/auth/passkey/login/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify(email?.trim() ? { email: email.trim() } : {}),
+        });
+        const startData = (await startRes.json().catch(() => ({}))) as Partial<PasskeyStartResult> & {
+          ok?: boolean;
+          error?: string;
+          errorCode?: AuthErrorCode;
+        };
+        if (!startRes.ok || !startData.ok || !startData.challengeId || !startData.options) {
+          return {
+            ok: false,
+            errorCode: startData.errorCode ?? 'auth.passkey_failed',
+            error: startData.error || 'Unable to start passkey sign-in.',
+          };
+        }
+
+        const assertion = await startAuthentication({
+          optionsJSON: startData.options as unknown as Parameters<
+            typeof startAuthentication
+          >[0]['optionsJSON'],
+        });
+
+        const finishRes = await fetch('/api/auth/passkey/login/finish', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({
+            challengeId: startData.challengeId,
+            response: assertion,
+          }),
+        });
+        const data = (await finishRes.json().catch(() => ({}))) as Record<string, unknown>;
+        if (!finishRes.ok || !data?.ok || !data.token || !data.user) {
+          return {
+            ok: false,
+            errorCode: (data.errorCode as AuthErrorCode) ?? 'auth.passkey_failed',
+            error:
+              typeof data?.error === 'string' && data.error
+                ? data.error
+                : 'Passkey sign-in failed.',
+          };
+        }
+        completeSession({
+          token: data.token as string,
+          user: data.user as AuthUser,
+          permissions:
+            data.permissions && typeof data.permissions === 'object'
+              ? (data.permissions as ClientPermissionMatrix)
+              : {},
+        });
+        return { ok: true, homeRoute: data.homeRoute as '/' | '/portal' | '/supplier' };
+      } catch (err) {
+        const name = err instanceof Error ? err.name : '';
+        if (name === 'NotAllowedError' || name === 'SecurityError') {
+          return {
+            ok: false,
+            errorCode: 'auth.passkey_failed',
+            error:
+              'Passkey prompt was cancelled or blocked by this window. Try opening the app in its own tab.',
+          };
+        }
+        return {
+          ok: false,
+          errorCode: 'auth.passkey_failed',
+          error: 'Passkey sign-in failed.',
+        };
+      }
+    },
+    [completeSession]
   );
 
   const refreshSession = useCallback(async (): Promise<boolean> => {
@@ -248,6 +421,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [permissions, user]
   );
 
+  const updateUser = useCallback(
+    (patch: Partial<Pick<AuthUser, 'displayName' | 'username' | 'avatar' | 'phone' | 'bio'>>) => {
+      setUser((prev) => (prev ? { ...prev, ...patch } : prev));
+    },
+    []
+  );
+
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
@@ -260,6 +440,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       getAuthHeader,
       refreshStatus,
       login,
+      signInWithPasskey,
+      verifyMfa,
+      completeSession,
+      updateUser,
       refreshSession,
       logout,
     }),
@@ -273,6 +457,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       getAuthHeader,
       refreshStatus,
       login,
+      signInWithPasskey,
+      verifyMfa,
+      completeSession,
+      updateUser,
       refreshSession,
       logout,
     ]

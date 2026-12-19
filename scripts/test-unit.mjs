@@ -5109,3 +5109,583 @@ test('Multi-tenant pipeline: strict logo.svg -> logo.png priority, sharp icons/f
   }
 });
 
+test('32. S-01 TOTP MFA via @tuanmjnh/tm-auth/totp: drift, replay rejection, recovery codes, legacy fallback, and secret encryption', async () => {
+  const prevKey = process.env.PROVIDER_SECRET_KEY;
+  process.env.PROVIDER_SECRET_KEY = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+  try {
+    const harness = createTsHarness({ 'server-only': {} });
+    const totp = harness.withStubs((load) => load('server/auth/totp.ts'));
+    const runtime = harness.withStubs((load) => load('server/providers/runtime.ts'));
+
+    // Base32 encode/decode round-trip & secret generation
+    const secret = totp.generateTotpSecret(20);
+    assert.ok(/^[A-Z2-7]{32}$/.test(secret), `expected 32-char base32 secret, got ${secret}`);
+    const rawBytes = totp.decodeBase32(secret);
+    assert.equal(rawBytes.length, 20);
+    assert.equal(totp.encodeBase32(rawBytes), secret);
+
+    // otpauth URI includes issuer, encoded email, SHA1, 6 digits, 30s period
+    const uri = totp.buildOtpAuthUri({ secret, accountEmail: 'Admin@Example.vn', issuer: 'TM-Admin' });
+    assert.ok(uri.startsWith('otpauth://totp/TM-Admin%3Aadmin%40example.vn?'));
+    assert.ok(uri.includes(`secret=${secret}`));
+    assert.ok(uri.includes('digits=6'));
+    assert.ok(uri.includes('period=30'));
+
+    // TOTP verification: exact step, ±1 drift, reject ±3 drift, reject replay
+    const fixedMs = 1_700_000_000_000;
+    const cur = await totp.computeTotpCode(secret, fixedMs, 0);
+    const prev = await totp.computeTotpCode(secret, fixedMs, -1);
+    const far = await totp.computeTotpCode(secret, fixedMs, -3);
+
+    const exactCheck = await totp.verifyTotpCode(secret, cur.code, { unixTimeMs: fixedMs });
+    assert.equal(exactCheck.valid, true);
+    assert.equal(exactCheck.step, cur.step);
+
+    const driftCheck = await totp.verifyTotpCode(secret, prev.code, { unixTimeMs: fixedMs });
+    assert.equal(driftCheck.valid, true);
+    assert.equal(driftCheck.step, prev.step);
+
+    assert.equal((await totp.verifyTotpCode(secret, far.code, { unixTimeMs: fixedMs })).valid, false);
+    assert.equal((await totp.verifyTotpCode(secret, '12ab56', { unixTimeMs: fixedMs })).valid, false);
+
+    // Replay rejection when step <= lastUsedStep
+    const replay = await totp.verifyTotpCode(secret, cur.code, {
+      unixTimeMs: fixedMs,
+      lastUsedStep: cur.step,
+    });
+    assert.equal(replay.valid, false);
+    assert.equal(replay.replayed, true);
+
+    // Recovery codes via @tuanmjnh/tm-auth/totp: 8 unambiguous XXXXX-XXXXX codes, single-use consumption
+    const rc = await totp.generateRecoveryCodes();
+    assert.equal(rc.plainCodes.length, 8);
+    assert.equal(rc.hashes.length, 8);
+    assert.match(rc.plainCodes[0], /^[A-HJ-NP-Z2-9]{5}-[A-HJ-NP-Z2-9]{5}$/);
+
+    // Case- and hyphen-insensitive match consumes exactly one code
+    const loweredNoDash = rc.plainCodes[2].toLowerCase().replace('-', '');
+    const firstUse = await totp.consumeRecoveryCode(rc.hashes, loweredNoDash);
+    assert.equal(firstUse.valid, true);
+    assert.equal(firstUse.remainingHashes.length, 7);
+
+    // Reuse of same recovery code must fail
+    const secondUse = await totp.consumeRecoveryCode(firstUse.remainingHashes, rc.plainCodes[2]);
+    assert.equal(secondUse.valid, false);
+    assert.equal(secondUse.remainingHashes.length, 7);
+
+    // Legacy pre-0.2.0 recovery hash fallback stays valid
+    const legacyPlain = 'ABCD-EFGH';
+    const legacyHash = totp.hashLegacyRecoveryCode(legacyPlain);
+    const legacyUse = await totp.consumeRecoveryCode([legacyHash], 'abcd efgh');
+    assert.equal(legacyUse.valid, true);
+    assert.equal(legacyUse.remainingHashes.length, 0);
+
+    // Encrypted secret round-trip at rest
+    const encrypted = runtime.encryptProviderSecret(secret);
+    assert.ok(encrypted.startsWith('v2:') || encrypted.startsWith('v1:'));
+    assert.ok(!encrypted.includes(secret));
+    assert.equal(runtime.decryptProviderSecret(encrypted), secret);
+  } finally {
+    if (prevKey === undefined) delete process.env.PROVIDER_SECRET_KEY;
+    else process.env.PROVIDER_SECRET_KEY = prevKey;
+  }
+});
+
+test('33. S-01 escalating account lockout, MFA enforcement policy, and MFA challenge token isolation', () => {
+  const prevSecret = process.env.AUTH_SESSION_SECRET;
+  process.env.AUTH_SESSION_SECRET = 'unit-test-session-secret-that-is-over-32-chars-long!!';
+  try {
+    const harness = createTsHarness({ 'server-only': {} });
+    const policyMod = harness.withStubs((load) => load('server/auth/securityPolicy.ts'));
+    const sessionMod = harness.withStubs((load) => load('server/auth/session.ts'));
+
+    // Normalization clamping
+    const clamped = policyMod.normalizeSecurityPolicy({
+      mfaEnforcement: 'bogus',
+      maxFailedAttempts: 99,
+      baseLockMinutes: 1,
+    });
+    assert.deepEqual(clamped, {
+      mfaEnforcement: 'off',
+      maxFailedAttempts: 15,
+      baseLockMinutes: 5,
+    });
+
+    // Role enforcement matrix
+    assert.equal(policyMod.isMfaRequiredForRole('root', { mfaEnforcement: 'off', maxFailedAttempts: 5, baseLockMinutes: 15 }), false);
+    assert.equal(policyMod.isMfaRequiredForRole('root', { mfaEnforcement: 'privileged', maxFailedAttempts: 5, baseLockMinutes: 15 }), true);
+    assert.equal(policyMod.isMfaRequiredForRole('admin', { mfaEnforcement: 'privileged', maxFailedAttempts: 5, baseLockMinutes: 15 }), true);
+    assert.equal(policyMod.isMfaRequiredForRole('staff', { mfaEnforcement: 'privileged', maxFailedAttempts: 5, baseLockMinutes: 15 }), false);
+    assert.equal(policyMod.isMfaRequiredForRole('staff', { mfaEnforcement: 'all_staff', maxFailedAttempts: 5, baseLockMinutes: 15 }), true);
+    assert.equal(policyMod.isMfaRequiredForRole('customer', { mfaEnforcement: 'all_staff', maxFailedAttempts: 5, baseLockMinutes: 15 }), false);
+
+    // Escalating lockout backoff: 5 fails -> 15m -> 30m -> 60m -> capped at 24h
+    const policy = { mfaEnforcement: 'off', maxFailedAttempts: 5, baseLockMinutes: 15 };
+    const t0 = 1_700_000_000_000;
+    const f4 = policyMod.computeLockoutFailureState({ failedLoginAttempts: 3, lockLevel: 0 }, policy, t0);
+    assert.equal(f4.triggeredLock, false);
+    assert.equal(f4.failedLoginAttempts, 4);
+    assert.equal(f4.attemptsRemaining, 1);
+
+    const l1 = policyMod.computeLockoutFailureState({ failedLoginAttempts: 4, lockLevel: 0 }, policy, t0);
+    assert.equal(l1.triggeredLock, true);
+    assert.equal(l1.lockLevel, 1);
+    assert.equal(l1.lockDurationMinutes, 15);
+    assert.equal(policyMod.isAccountLocked({ lockedUntil: l1.lockedUntil }, t0 + 1000).locked, true);
+    assert.equal(policyMod.isAccountLocked({ lockedUntil: l1.lockedUntil }, t0 + 16 * 60_000).locked, false);
+
+    const l2 = policyMod.computeLockoutFailureState({ failedLoginAttempts: 4, lockLevel: 1 }, policy, t0);
+    assert.equal(l2.lockDurationMinutes, 30);
+    const l3 = policyMod.computeLockoutFailureState({ failedLoginAttempts: 4, lockLevel: 2 }, policy, t0);
+    assert.equal(l3.lockDurationMinutes, 60);
+    const lCap = policyMod.computeLockoutFailureState({ failedLoginAttempts: 4, lockLevel: 10 }, policy, t0);
+    assert.equal(lCap.lockDurationMinutes, 24 * 60);
+
+    assert.deepEqual(policyMod.getClearLockoutPatch(), {
+      failedLoginAttempts: 0,
+      lockLevel: 0,
+      lockedUntil: null,
+      lastFailedLoginAt: null,
+    });
+
+    // MFA challenge token strictly isolated from session tokens and mode mismatches
+    const verifyChallenge = sessionMod.signMfaChallengeToken({
+      accountId: 'acc1',
+      email: 'admin@example.vn',
+      role: 'admin',
+      mode: 'mfa_verify',
+    });
+    assert.equal(sessionMod.verifySessionToken(verifyChallenge.token), null, 'challenge token must not pass as session token');
+    assert.equal(sessionMod.verifyMfaChallengeToken(verifyChallenge.token, 'mfa_setup'), null, 'mfa_verify must not satisfy mfa_setup');
+    const verified = sessionMod.verifyMfaChallengeToken(verifyChallenge.token, 'mfa_verify');
+    assert.equal(verified?.accountId, 'acc1');
+    assert.equal(verified?.mode, 'mfa_verify');
+
+    // @tuanmjnh/tm-auth session adapter propagates MFA claims cleanly
+    const authSess = sessionMod.toTmAuthSession(
+      {
+        id: 'acc1',
+        email: 'admin@example.vn',
+        displayName: 'Admin',
+        role: 'admin',
+        roleCodes: [],
+        linkedEntityCode: '',
+        provider: 'local',
+      },
+      '2027-01-01T00:00:00.000Z',
+      { mfaEnabled: true }
+    );
+    assert.equal(authSess.user?.claims?.mfaEnabled, true);
+    assert.equal(authSess.user?.claims?.totpEnabled, true);
+    const anonSess = sessionMod.toTmAuthSession(null);
+    assert.equal(anonSess.state, 'unauthenticated');
+  } finally {
+    if (prevSecret === undefined) delete process.env.AUTH_SESSION_SECRET;
+    else process.env.AUTH_SESSION_SECRET = prevSecret;
+  }
+});
+
+test('34. S-01 dual-control security action approvals, preview diffs, and execution guards', async () => {
+  const auditCalls = [];
+  const revokedJtis = [];
+  let invalidated = 0;
+  let lastAccountUpdate = null;
+  let mockTarget = null;
+  let mockOtherCount = 1;
+  let mockSessions = [];
+
+  const mockAccountModel = {
+    findById: () => ({ lean: async () => mockTarget }),
+    countDocuments: async () => mockOtherCount,
+    updateOne: async (filter, update) => {
+      lastAccountUpdate = { filter, update };
+    },
+  };
+  const mockSessionModel = {
+    find: () => ({ select: () => ({ lean: async () => mockSessions }) }),
+    updateMany: async () => ({ modifiedCount: mockSessions.length }),
+  };
+
+  const harness = createTsHarness({
+    'server-only': {},
+    '@/server/audit/recordAudit': {
+      recordAuditLog: async (_conn, entry) => {
+        auditCalls.push(entry);
+      },
+    },
+    '@/server/auth/guard': {
+      invalidateWorkspaceAuthCache: () => {
+        invalidated += 1;
+      },
+    },
+    '@/server/auth/session': {
+      revokeJtiPersistent: async (jti, _exp, by, reason) => {
+        revokedJtis.push({ jti, by, reason });
+      },
+    },
+    '@/server/models/Account': {
+      getAccountModel: () => mockAccountModel,
+    },
+    '@/server/models/UserSession': {
+      getUserSessionModel: () => mockSessionModel,
+    },
+  });
+
+  const actions = harness.withStubs((load) => load('server/auth/securityActions.ts'));
+
+  // Preview diffs
+  const diffRole = actions.buildSecurityActionPreviewDiff(
+    'change_role',
+    { role: 'staff', roleCodes: ['sales'], mfa: { enabled: false } },
+    { role: 'admin', roleCodes: [], revokeSessions: true }
+  );
+  assert.equal(diffRole[0].before, 'staff');
+  assert.equal(diffRole[0].after, 'admin');
+
+  // Dual-control evaluation rules
+  const pendingStaffReq = {
+    status: 'pending',
+    targetRole: 'staff',
+    actionType: 'reset_password',
+    payload: {},
+    requestedBy: { id: 'admin-1' },
+  };
+  // Self-approval forbidden
+  const selfApprove = actions.evaluateSecurityActionApproval({ id: 'admin-1', role: 'admin' }, pendingStaffReq, 'approve');
+  assert.equal(selfApprove.allowed, false);
+  assert.equal(selfApprove.code, 'SELF_APPROVAL_FORBIDDEN');
+  // Another admin can approve
+  assert.equal(actions.evaluateSecurityActionApproval({ id: 'admin-2', role: 'admin' }, pendingStaffReq, 'approve').allowed, true);
+  // Staff cannot review
+  assert.equal(actions.evaluateSecurityActionApproval({ id: 'staff-1', role: 'staff' }, pendingStaffReq, 'approve').allowed, false);
+  // Requester can cancel own draft; unrelated admin cannot
+  assert.equal(actions.evaluateSecurityActionApproval({ id: 'admin-1', role: 'admin' }, pendingStaffReq, 'cancel').allowed, true);
+  assert.equal(actions.evaluateSecurityActionApproval({ id: 'admin-2', role: 'admin' }, pendingStaffReq, 'cancel').allowed, false);
+  assert.equal(actions.evaluateSecurityActionApproval({ id: 'root-1', role: 'root' }, pendingStaffReq, 'cancel').allowed, true);
+  // Non-root cannot approve actions affecting root role
+  const promoteRoot = { ...pendingStaffReq, actionType: 'change_role', payload: { role: 'root' } };
+  assert.equal(actions.evaluateSecurityActionApproval({ id: 'admin-2', role: 'admin' }, promoteRoot, 'approve').code, 'ROOT_REQUIRED');
+  assert.equal(actions.evaluateSecurityActionApproval({ id: 'root-1', role: 'root' }, promoteRoot, 'approve').allowed, true);
+
+  // Execute: reset_mfa clears MFA and revokes active sessions
+  mockTarget = { _id: { toString: () => 't1' }, email: 'u@x.vn', role: 'staff', active: true, linkedEntityCode: 'NV-1' };
+  mockSessions = [{ jti: 'jti-1', expiresAt: new Date(Date.now() + 60_000) }];
+  const reviewer = { id: 'admin-2', email: 'rev@x.vn', displayName: 'Rev', role: 'admin', roleCodes: [], linkedEntityCode: '', provider: 'local' };
+  const mfaRes = await actions.executeSecurityActionRequest(
+    {},
+    {
+      _id: { toString: () => 'req-1' },
+      actionType: 'reset_mfa',
+      targetAccountId: 't1',
+      payload: { revokeSessions: true },
+      requestedBy: { id: 'admin-1', email: 'req@x.vn', displayName: 'Req', role: 'admin' },
+    },
+    reviewer,
+    'rid-1'
+  );
+  assert.equal(mfaRes.ok, true);
+  assert.equal(mfaRes.revokedSessions, 1);
+  assert.equal(lastAccountUpdate.update.$set['mfa.enabled'], false);
+  assert.equal(revokedJtis.length, 1);
+  assert.equal(revokedJtis[0].jti, 'jti-1');
+  assert.ok(invalidated >= 1);
+  assert.equal(auditCalls.length, 1);
+
+  // Execute: cannot demote last active root account
+  mockTarget = { _id: { toString: () => 'r1' }, email: 'root@x.vn', role: 'root', active: true, linkedEntityCode: '' };
+  mockOtherCount = 0;
+  const demoteLastRoot = await actions.executeSecurityActionRequest(
+    {},
+    {
+      _id: { toString: () => 'req-2' },
+      actionType: 'change_role',
+      targetAccountId: 'r1',
+      payload: { role: 'staff', roleCodes: [] },
+      requestedBy: { id: 'root-2', email: 'r2@x.vn', displayName: 'R2', role: 'root' },
+    },
+    { ...reviewer, id: 'root-1', role: 'root' },
+    'rid-2'
+  );
+  assert.equal(demoteLastRoot.ok, false);
+  assert.equal(demoteLastRoot.status, 409);
+
+  // Execute: unlock_account clears lockout without revoking sessions
+  revokedJtis.length = 0;
+  mockTarget = { _id: { toString: () => 'u2' }, email: 'u2@x.vn', role: 'staff', active: true, linkedEntityCode: '' };
+  const unlockRes = await actions.executeSecurityActionRequest(
+    {},
+    {
+      _id: { toString: () => 'req-3' },
+      actionType: 'unlock_account',
+      targetAccountId: 'u2',
+      payload: { revokeSessions: true },
+      requestedBy: { id: 'admin-1', email: 'req@x.vn', displayName: 'Req', role: 'admin' },
+    },
+    reviewer,
+    'rid-3'
+  );
+  assert.equal(unlockRes.ok, true);
+  assert.equal(unlockRes.revokedSessions, 0);
+  assert.equal(lastAccountUpdate.update.$set.lockedUntil, null);
+  assert.equal(revokedJtis.length, 0);
+});
+
+test('35. WebAuthn Passkey RP resolution, summary sanitization, and single-use challenge lifecycle', async () => {
+  const challengeRows = [];
+  const mockChallengeModel = {
+    create: async (doc) => {
+      challengeRows.push({ ...doc });
+      return doc;
+    },
+    findOneAndUpdate: (filter, update) => ({
+      lean: async () => {
+        const hit = challengeRows.find(
+          (row) =>
+            row.challengeId === filter.challengeId &&
+            row.purpose === filter.purpose &&
+            row.usedAt === null &&
+            row.expiresAt > filter.expiresAt.$gt &&
+            (!filter.accountId || row.accountId === filter.accountId)
+        );
+        if (!hit) return null;
+        Object.assign(hit, update.$set);
+        return hit;
+      },
+    }),
+  };
+
+  const harness = createTsHarness({
+    'server-only': {},
+    '@/server/models/PasskeyChallenge': {
+      getPasskeyChallengeModel: () => mockChallengeModel,
+    },
+  });
+
+  const passkeyMod = harness.withStubs((load) => load('server/auth/passkey.ts'));
+
+  // 1. RP config strips ports and prefers forwarded HTTPS origin
+  const rp = passkeyMod.resolveWebAuthnRpConfig({
+    headers: new Headers({
+      'x-forwarded-host': 'admin.example.vn:443',
+      'x-forwarded-proto': 'https',
+    }),
+    nextUrl: new URL('http://localhost:3000/api/auth/passkey/login/start'),
+  });
+  assert.equal(rp.rpID, 'admin.example.vn');
+  assert.ok(rp.expectedOrigins.includes('https://admin.example.vn'));
+
+  // 2. toPasskeySummary conforms to @tuanmjnh/tm-auth and strips raw publicKey/aaguid
+  const summary = passkeyMod.toPasskeySummary({
+    _id: { toString: () => 'pk-1' },
+    credentialId: 'cred-abc',
+    publicKey: Buffer.from('secret-bytes'),
+    aaguid: '00000000-0000-0000-0000-000000000000',
+    name: 'MacBook Touch ID',
+    deviceType: 'multiDevice',
+    backedUp: true,
+    transports: ['internal'],
+    createdAt: new Date('2026-12-18T12:00:00Z'),
+    lastUsedAt: null,
+  });
+  assert.equal(summary.id, 'pk-1');
+  assert.equal(summary.credentialId, 'cred-abc');
+  assert.equal(summary.backedUp, true);
+  assert.equal('publicKey' in summary, false);
+  assert.equal('aaguid' in summary, false);
+
+  // 3. Label sanitization trims control characters & caps length
+  assert.equal(passkeyMod.sanitizePasskeyLabel('  \u0007My Key\n '), 'My Key');
+  assert.equal(passkeyMod.sanitizePasskeyLabel(''), 'Passkey');
+  assert.equal(passkeyMod.sanitizePasskeyLabel('x'.repeat(120)).length, 80);
+
+  // 4. Single-use atomic challenge consumption blocks replay & wrong account/purpose
+  const nowMs = 1_700_000_000_000;
+  const created = await passkeyMod.createPasskeyChallenge(
+    {},
+    { purpose: 'register', challenge: 'chal-xyz', accountId: 'acc-1', nowMs }
+  );
+  assert.equal(
+    await passkeyMod.consumePasskeyChallenge(
+      {},
+      { challengeId: created.challengeId, purpose: 'login', nowMs: nowMs + 1000 }
+    ),
+    null
+  );
+  assert.equal(
+    await passkeyMod.consumePasskeyChallenge(
+      {},
+      { challengeId: created.challengeId, purpose: 'register', accountId: 'acc-2', nowMs: nowMs + 1000 }
+    ),
+    null
+  );
+  const first = await passkeyMod.consumePasskeyChallenge(
+    {},
+    { challengeId: created.challengeId, purpose: 'register', accountId: 'acc-1', nowMs: nowMs + 1000 }
+  );
+  assert.equal(first?.challenge, 'chal-xyz');
+  // Second consume must fail (replay blocked)
+  assert.equal(
+    await passkeyMod.consumePasskeyChallenge(
+      {},
+      { challengeId: created.challengeId, purpose: 'register', accountId: 'acc-1', nowMs: nowMs + 2000 }
+    ),
+    null
+  );
+});
+
+test('36. Profile device label parsing and UserSession serialization flags', () => {
+  const harness = createTsHarness({ 'server-only': {} });
+  const deviceMod = harness.withStubs((load) => load('lib/deviceLabel.ts'));
+  const sessionModelMod = harness.withStubs((load) => load('server/models/UserSession.ts'));
+
+  assert.deepEqual(
+    deviceMod.parseUserAgentDevice(
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36'
+    ),
+    { kind: 'desktop', browser: 'Chrome', os: 'macOS', label: 'Chrome · macOS' }
+  );
+  assert.deepEqual(
+    deviceMod.parseUserAgentDevice(
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1'
+    ),
+    { kind: 'mobile', browser: 'Safari', os: 'iOS', label: 'Safari · iOS' }
+  );
+  assert.equal(
+    deviceMod.parseUserAgentDevice('Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1').kind,
+    'tablet'
+  );
+  assert.equal(deviceMod.parseUserAgentDevice('').label, 'Unknown device');
+
+  const future = new Date(Date.now() + 3_600_000);
+  const past = new Date(Date.now() - 3_600_000);
+  const active = sessionModelMod.serializeUserSession(
+    {
+      _id: { toString: () => 's1' },
+      jti: 'jti-active-1',
+      accountId: 'acc-1',
+      email: 'u@example.vn',
+      displayName: 'User',
+      role: 'staff',
+      userAgent: 'Mozilla/5.0 Chrome/131',
+      ip: '127.0.0.1',
+      revokedAt: null,
+      expiresAt: future,
+      createdAt: new Date(),
+    },
+    'jti-active-1'
+  );
+  assert.equal(active.status, 'active');
+  assert.equal(active.isCurrent, true);
+
+  const revoked = sessionModelMod.serializeUserSession(
+    {
+      _id: { toString: () => 's2' },
+      jti: 'jti-revoked-2',
+      accountId: 'acc-1',
+      email: 'u@example.vn',
+      displayName: 'User',
+      role: 'staff',
+      userAgent: '',
+      ip: '10.0.0.1',
+      revokedAt: new Date(),
+      expiresAt: future,
+      createdAt: new Date(),
+    },
+    'jti-active-1'
+  );
+  assert.equal(revoked.status, 'revoked');
+  assert.equal(revoked.isCurrent, false);
+
+  const expired = sessionModelMod.serializeUserSession(
+    {
+      _id: { toString: () => 's3' },
+      jti: 'jti-expired-3',
+      accountId: 'acc-1',
+      email: 'u@example.vn',
+      displayName: 'User',
+      role: 'staff',
+      userAgent: '',
+      ip: '',
+      revokedAt: null,
+      expiresAt: past,
+      createdAt: past,
+    },
+    'jti-active-1'
+  );
+  assert.equal(expired.status, 'expired');
+});
+
+// ---------------------------------------------------------------------------
+// Test 37: Self-service profile validation, avatar URL safety & tm-auth avatarUrl
+// ---------------------------------------------------------------------------
+test('37. profileValidation: safe avatar URLs, phone validation, initials & toTmAuthSession avatarUrl', () => {
+  const harness = createTsHarness({});
+  const profileMod = harness.withStubs((load) => load('lib/profileValidation.ts'));
+
+  // Safe avatar URLs allowed
+  assert.equal(profileMod.isSafeAvatarUrl(''), true);
+  assert.equal(profileMod.isSafeAvatarUrl('/api/media/file/general/2026-12/abc-avatar.webp'), true);
+  assert.equal(profileMod.isSafeAvatarUrl('https://cdn.example.com/u/avatar.png'), true);
+  assert.equal(profileMod.isSafeAvatarUrl('http://localhost:3000/img/a.jpg'), true);
+
+  // Unsafe avatar URLs blocked
+  assert.equal(profileMod.isSafeAvatarUrl('javascript:alert(1)'), false);
+  assert.equal(profileMod.isSafeAvatarUrl('data:image/svg+xml;base64,PHN2Zz4='), false);
+  assert.equal(profileMod.isSafeAvatarUrl('vbscript:msgbox(1)'), false);
+  assert.equal(profileMod.isSafeAvatarUrl('//evil.example.com/a.png'), false);
+  assert.equal(profileMod.isSafeAvatarUrl('https://user:pass@example.com/a.png'), false);
+  assert.equal(profileMod.isSafeAvatarUrl('/bad\\path.png'), false);
+  assert.equal(profileMod.isSafeAvatarUrl('https://example.com/\nfoo.png'), false);
+  assert.equal(profileMod.normalizeAvatarUrl('javascript:alert(1)'), '');
+  assert.equal(
+    profileMod.normalizeAvatarUrl('  https://cdn.example.com/me.webp  '),
+    'https://cdn.example.com/me.webp'
+  );
+
+  // Phone validation
+  assert.equal(profileMod.isValidProfilePhone(''), true);
+  assert.equal(profileMod.isValidProfilePhone('+84 912 345 678'), true);
+  assert.equal(profileMod.isValidProfilePhone('(028) 3822-1111'), true);
+  assert.equal(profileMod.isValidProfilePhone('12'), false);
+  assert.equal(profileMod.isValidProfilePhone('not-a-phone!'), false);
+
+  // Initials helper
+  assert.equal(profileMod.getInitials('Nguyen Van An', 'an@example.com'), 'NA');
+  assert.equal(profileMod.getInitials('Admin', 'admin@example.com'), 'AD');
+  assert.equal(profileMod.getInitials('', 'hello@example.com'), 'HE');
+  assert.equal(profileMod.getInitials('', ''), '');
+
+  // tm-auth session carries avatarUrl safely
+  const sessionHarness = createTsHarness({
+    'server-only': {},
+    '@/server/db/mongodb': { getMongoConnection: async () => null },
+    '@/server/models/RevokedSession': { getRevokedSessionModel: () => ({}) },
+  });
+  const sessionMod = sessionHarness.withStubs((load) => load('server/auth/session.ts'));
+  const tmSess = sessionMod.toTmAuthSession({
+    id: 'acc-99',
+    email: 'me@example.com',
+    displayName: 'Alex Nguyen',
+    avatar: '/api/media/file/general/2026-12/alex.png',
+    role: 'admin',
+    roleCodes: [],
+    linkedEntityCode: '',
+    provider: 'local',
+  });
+  assert.equal(tmSess.user?.avatarUrl, '/api/media/file/general/2026-12/alex.png');
+  const tmSessNoAvatar = sessionMod.toTmAuthSession({
+    id: 'acc-100',
+    email: 'me2@example.com',
+    displayName: 'No Pic',
+    avatar: '',
+    role: 'customer',
+    roleCodes: [],
+    linkedEntityCode: 'CUST-1',
+    provider: 'local',
+  });
+  assert.equal(tmSessNoAvatar.user?.avatarUrl, undefined);
+});
+
+
+
+

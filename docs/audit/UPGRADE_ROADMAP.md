@@ -131,7 +131,7 @@ Critical path inside `tm-admin`: **A2**, **A3**, and **A5** are completed (2026-
 
 | Finding | Severity | Where | Why it waits |
 |---|---|---|---|
-| `S-01` no MFA/lockout | High | `API_SECURITY_AUDIT.md` | Accepted interim risk (`A5-T5`); deferred to future identity phase |
+| `S-01` no MFA/lockout | High | `API_SECURITY_AUDIT.md` | **Done 2026-12-18 (Entry 050)** — TOTP MFA + recovery codes, escalating lockout, tenant MFA enforcement policy & dual-control approval queue |
 | `S-03` in-process rate limits | Medium | `API_SECURITY_AUDIT.md` | Accepted for single-instance Node deployment (`A5-T5`) |
 | `S-04` untrusted `x-forwarded-for` | Medium | `API_SECURITY_AUDIT.md` | Accepted behind edge reverse proxy (`A5-T5`) |
 | `S-05` token returned in the login body | Medium | `API_SECURITY_AUDIT.md` | Accepted for iframe preview compatibility + mitigated by CSP (`A5-T5`) |

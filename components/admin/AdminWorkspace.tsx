@@ -68,6 +68,8 @@ import {
 import { AppBackdrop } from '@/components/tm-ui/AppBackdrop';
 import { AppLoadingScreen } from '@/components/tm-ui/AppLoadingScreen';
 import { useAuth } from '@/components/tm-ui/AuthProvider';
+import { ProfileSecuritySlideover } from '@/components/auth/ProfileSecuritySlideover';
+import { UserAvatar } from '@/components/auth/UserAvatar';
 import {
   canAccessAdminTab,
   filterAdminNavGroups,
@@ -550,6 +552,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
   const [notiSlideoverOpen, setNotiSlideoverOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [quickSettingsOpen, setQuickSettingsOpen] = useState(false);
+  const [profileSecurityOpen, setProfileSecurityOpen] = useState(false);
   const [isLoadingList, setIsLoadingList] = useState(true);
   const [postCreateSignal, setPostCreateSignal] = useState(0);
   const [postPreviewRequest, setPostPreviewRequest] = useState<{
@@ -1797,6 +1800,12 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                 isAuthSignedIn && authUser
                   ? [
                       {
+                        id: 'account-security',
+                        label: t('profileSecurityMenuBtn'),
+                        icon: ShieldCheck,
+                        onSelect: () => setProfileSecurityOpen(true),
+                      },
+                      {
                         id: 'account-switch',
                         label: `${authUser.displayName} (${authUser.email})`,
                         icon: User,
@@ -1834,9 +1843,13 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                 >
                   {isAuthSignedIn && authUser ? (
                     <>
-                      <span className="font-display text-[11px] text-indigo-600 dark:text-indigo-400">
-                        {authUser.displayName.slice(0, 2).toUpperCase()}
-                      </span>
+                      <UserAvatar
+                        src={authUser.avatar}
+                        displayName={authUser.displayName}
+                        email={authUser.email}
+                        size="sm"
+                        className="h-full w-full border-0"
+                      />
                       <span
                         aria-hidden="true"
                         className="absolute right-0 bottom-0 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#0e1117]"
@@ -2398,6 +2411,15 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
           onClose={() => setQuickSettingsOpen(false)}
           onOpenLanguages={() => setActiveTab('languages')}
           onReloadData={() => loadFromServer(true)}
+          showToast={showToast}
+        />
+      )}
+
+      {/* SELF-SERVICE PROFILE, 2FA & PASSKEY SLIDEOVER (ALL ROLES) */}
+      {profileSecurityOpen && (
+        <ProfileSecuritySlideover
+          open={profileSecurityOpen}
+          onClose={() => setProfileSecurityOpen(false)}
           showToast={showToast}
         />
       )}

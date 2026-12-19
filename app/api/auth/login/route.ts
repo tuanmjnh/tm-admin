@@ -1,17 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { ensureEnvBootstrapAccounts } from '@/server/auth/bootstrap';
+import { finalizeAuthenticatedSession } from '@/server/auth/issueSession';
 import { dummyVerifyPassword, verifyPassword } from '@/server/auth/password';
 import {
-  attachSessionCookie,
-  signSessionToken,
-  type SessionUser,
-} from '@/server/auth/session';
+  computeLockoutFailureState,
+  isAccountLocked,
+  isMfaRequiredForRole,
+} from '@/server/auth/securityPolicy';
+import { loadSecurityPolicy } from '@/server/auth/securityPolicyStore';
+import { signMfaChallengeToken } from '@/server/auth/session';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { getAccountModel, type AccountDoc } from '@/server/models/Account';
-import { getUserSessionModel } from '@/server/models/UserSession';
 import { getRequestId, logServerEvent, recordAuthMetric } from '@/server/observability/logger';
-import { getHomeRouteForRole, resolveUserPermissions } from '@/server/policies/permissions';
 import { checkRateLimitAsync } from '@/server/security/rateLimit';
 
 export const runtime = 'nodejs';
@@ -28,7 +29,8 @@ const loginSchema = z
   });
 
 /**
- * Standalone MongoDB email/username + scrypt password authentication.
+ * Standalone MongoDB email/username + scrypt password authentication
+ * with escalating account lockout and TOTP MFA challenge enforcement.
  */
 export async function POST(req: NextRequest) {
   const requestId = getRequestId(req);
@@ -79,6 +81,7 @@ export async function POST(req: NextRequest) {
 
   try {
     await ensureEnvBootstrapAccounts(conn);
+    const securityPolicy = await loadSecurityPolicy(conn);
 
     const Account = getAccountModel(conn);
     const account = (await Account.findOne({
@@ -98,16 +101,79 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const lockState = isAccountLocked(account);
+    if (lockState.locked) {
+      const count = recordAuthMetric('login_locked');
+      logServerEvent('warn', 'auth.login.account_locked', requestId, {
+        accountId: account._id.toString(),
+        lockedUntil: lockState.lockedUntilIso,
+        retryAfterSec: lockState.retryAfterSec,
+        count,
+      });
+      return NextResponse.json(
+        {
+          error: 'Account is temporarily locked due to repeated failed attempts.',
+          code: 'ACCOUNT_LOCKED',
+          lockedUntil: lockState.lockedUntilIso,
+          retryAfterSec: lockState.retryAfterSec,
+          requestId,
+        },
+        {
+          status: 423,
+          headers: { ...baseHeaders, 'Retry-After': String(lockState.retryAfterSec) },
+        }
+      );
+    }
+
     const validPassword = await verifyPassword(password, account.passwordHash);
     if (!validPassword) {
+      const nextLock = computeLockoutFailureState(account, securityPolicy);
+      await Account.updateOne(
+        { _id: account._id },
+        {
+          $set: {
+            failedLoginAttempts: nextLock.failedLoginAttempts,
+            lockLevel: nextLock.lockLevel,
+            lockedUntil: nextLock.lockedUntil,
+            lastFailedLoginAt: new Date(),
+          },
+        }
+      ).catch(() => undefined);
+
+      if (nextLock.triggeredLock && nextLock.lockedUntil) {
+        const retryAfterSec = nextLock.lockDurationMinutes * 60;
+        const count = recordAuthMetric('login_locked');
+        logServerEvent('warn', 'auth.login.account_locked', requestId, {
+          accountId: account._id.toString(),
+          lockLevel: nextLock.lockLevel,
+          lockDurationMinutes: nextLock.lockDurationMinutes,
+          count,
+        });
+        return NextResponse.json(
+          {
+            error: `Account locked for ${nextLock.lockDurationMinutes} minutes after repeated failed attempts.`,
+            code: 'ACCOUNT_LOCKED',
+            lockedUntil: nextLock.lockedUntil.toISOString(),
+            retryAfterSec,
+            requestId,
+          },
+          { status: 423, headers: { ...baseHeaders, 'Retry-After': String(retryAfterSec) } }
+        );
+      }
+
       const count = recordAuthMetric('login_failed');
       logServerEvent('warn', 'auth.login.invalid_credentials', requestId, {
         reason: 'password_mismatch',
         accountId: account._id.toString(),
+        attemptsRemaining: nextLock.attemptsRemaining,
         count,
       });
       return NextResponse.json(
-        { error: 'Invalid email/username or password.', requestId },
+        {
+          error: 'Invalid email/username or password.',
+          attemptsRemaining: nextLock.attemptsRemaining,
+          requestId,
+        },
         { status: 401, headers: baseHeaders }
       );
     }
@@ -125,37 +191,73 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    await Account.updateOne({ _id: account._id }, { $set: { lastLoginAt: new Date() } }).catch(
-      () => undefined
-    );
+    const accountId = account._id.toString();
 
-    const user: SessionUser = {
-      id: account._id.toString(),
-      email: account.email,
-      username: account.username,
-      displayName: account.displayName,
-      role: account.role,
-      roleCodes: Array.isArray(account.roleCodes) ? account.roleCodes : [],
-      linkedEntityCode: account.linkedEntityCode ?? '',
-      provider: 'local',
-    };
+    if (account.mfa?.enabled) {
+      const challenge = signMfaChallengeToken({
+        accountId,
+        email: account.email,
+        role: account.role,
+        mode: 'mfa_verify',
+      });
+      const count = recordAuthMetric('login_mfa_challenge');
+      logServerEvent('info', 'auth.login.mfa_verify_required', requestId, {
+        accountId,
+        role: account.role,
+        count,
+      });
+      return NextResponse.json(
+        {
+          ok: true,
+          mfaRequired: true,
+          requiresTotp: true,
+          mfaMode: 'verify',
+          challengeToken: challenge.token,
+          pendingChallengeToken: challenge.token,
+          expiresAt: challenge.expiresAt,
+          email: account.email,
+          requestId,
+        },
+        { headers: baseHeaders }
+      );
+    }
 
-    const permissions = await resolveUserPermissions(user, conn);
-    const session = signSessionToken(user);
-    const userAgent = (req.headers.get('user-agent') || '').slice(0, 300);
-    const forwardedFor = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || '';
-    const clientIp = (forwardedFor || req.headers.get('x-real-ip') || '').slice(0, 80);
-    const UserSession = getUserSessionModel(conn);
-    await UserSession.create({
-      jti: session.jti,
-      accountId: user.id,
-      email: user.email,
-      displayName: user.displayName,
-      role: user.role,
-      userAgent,
-      ip: clientIp,
-      expiresAt: new Date(session.expiresAt),
-    }).catch(() => undefined);
+    if (isMfaRequiredForRole(account.role, securityPolicy)) {
+      const challenge = signMfaChallengeToken({
+        accountId,
+        email: account.email,
+        role: account.role,
+        mode: 'mfa_setup',
+      });
+      const count = recordAuthMetric('login_mfa_challenge');
+      logServerEvent('info', 'auth.login.mfa_setup_required', requestId, {
+        accountId,
+        role: account.role,
+        count,
+      });
+      return NextResponse.json(
+        {
+          ok: true,
+          mfaRequired: true,
+          requiresTotp: false,
+          mfaMode: 'setup',
+          challengeToken: challenge.token,
+          pendingChallengeToken: challenge.token,
+          expiresAt: challenge.expiresAt,
+          email: account.email,
+          requestId,
+        },
+        { headers: baseHeaders }
+      );
+    }
+
+    const { response, user } = await finalizeAuthenticatedSession({
+      conn,
+      account,
+      req,
+      requestId,
+      baseHeaders,
+    });
 
     const count = recordAuthMetric('login_success');
     logServerEvent('info', 'auth.login.succeeded', requestId, {
@@ -164,22 +266,7 @@ export async function POST(req: NextRequest) {
       count,
     });
 
-    return attachSessionCookie(
-      NextResponse.json(
-        {
-          ok: true,
-          user,
-          permissions,
-          homeRoute: getHomeRouteForRole(user.role),
-          token: session.token,
-          expiresAt: session.expiresAt,
-          requestId,
-        },
-        { headers: baseHeaders }
-      ),
-      session.token,
-      req
-    );
+    return response;
   } catch (err) {
     logServerEvent('error', 'auth.login.failed', requestId, {
       error: err instanceof Error ? err.message : 'unknown',
@@ -190,3 +277,4 @@ export async function POST(req: NextRequest) {
     );
   }
 }
+

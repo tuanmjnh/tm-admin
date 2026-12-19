@@ -26,6 +26,9 @@ export type AuthMetricKey =
   | 'login_success'
   | 'login_failed'
   | 'login_inactive'
+  | 'login_locked'
+  | 'login_mfa_challenge'
+  | 'login_mfa_failed'
   | 'login_rate_limited'
   | 'refresh_success'
   | 'refresh_failed'
@@ -41,6 +44,9 @@ function getAuthMetricsStore(): Record<AuthMetricKey, number> {
       login_success: 0,
       login_failed: 0,
       login_inactive: 0,
+      login_locked: 0,
+      login_mfa_challenge: 0,
+      login_mfa_failed: 0,
       login_rate_limited: 0,
       refresh_success: 0,
       refresh_failed: 0,

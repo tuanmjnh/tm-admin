@@ -6,6 +6,7 @@ import {
   extractBearerToken,
   revokeSessionTokenPersistent,
   signSessionToken,
+  toTmAuthSession,
   verifySessionTokenVerified,
   type SessionUser,
 } from '@/server/auth/session';
@@ -87,10 +88,11 @@ export async function POST(req: NextRequest) {
   }
 
   let nextUser: SessionUser;
+  let mfaEnabled = false;
   try {
     const Account = getAccountModel(conn);
     const doc = (await Account.findById(verified.user.id)
-      .select('-passwordHash')
+      .select('-passwordHash -mfa.secretEnc -mfa.pendingSecretEnc -mfa.recoveryCodeHashes')
       .lean()) as (AccountDoc & { _id: { toString: () => string } }) | null;
     if (!doc || !doc.active) {
       recordAuthMetric('refresh_failed');
@@ -103,11 +105,15 @@ export async function POST(req: NextRequest) {
         { status: 401, headers: baseHeaders }
       );
     }
+    mfaEnabled = Boolean(doc.mfa?.enabled);
     nextUser = {
       id: doc._id.toString(),
       email: doc.email,
       username: doc.username,
       displayName: doc.displayName,
+      avatar: doc.avatar ?? '',
+      phone: doc.phone ?? '',
+      bio: doc.bio ?? '',
       role: doc.role,
       roleCodes: Array.isArray(doc.roleCodes) ? doc.roleCodes : [],
       linkedEntityCode: doc.linkedEntityCode ?? '',
@@ -140,6 +146,9 @@ export async function POST(req: NextRequest) {
       {
         ok: true,
         user: nextUser,
+        mfaEnabled,
+        totpEnabled: mfaEnabled,
+        session: toTmAuthSession(nextUser, rotated.expiresAt, { mfaEnabled }),
         permissions,
         homeRoute: getHomeRouteForRole(nextUser.role),
         token: rotated.token,

@@ -6,14 +6,19 @@ import {
   Clock,
   Edit3,
   FileJson,
+  KeyRound,
   Loader2,
   Lock,
   LogOut,
   MonitorSmartphone,
   RefreshCw,
   Search,
+  ShieldCheck,
+  ShieldOff,
   Trash2,
+  Unlock,
   UserCheck,
+  UserCog,
   UserPlus,
   UserX,
 } from 'lucide-react';
@@ -35,6 +40,13 @@ import { Button } from '@/components/ui/button';
 import { AppSelect } from '@/components/ui/select';
 import { AppInput, AppPasswordInput } from '@/components/ui/input';
 
+import {
+  MyMfaAndPolicyPanel,
+  SecurityApprovalQueue,
+  StageSecurityActionSlideover,
+  type SecurityActionType,
+} from '@/components/admin/views/accounts/AccountSecurityCenter';
+
 export interface SystemAccountItem {
   id: string;
   email: string;
@@ -44,6 +56,11 @@ export interface SystemAccountItem {
   roleCodes?: string[];
   linkedEntityCode: string;
   active: boolean;
+  mfaEnabled?: boolean;
+  recoveryCodesRemaining?: number;
+  failedLoginAttempts?: number;
+  lockedUntil?: string | null;
+  lockLevel?: number;
   lastLoginAt: string | null;
   createdAt: string;
 }
@@ -85,6 +102,12 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
   const [search, setSearch] = useState<string>('');
   const [roleFilter, setRoleFilter] = useState<'all' | ClientAccountRole>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
+  const [activeTab, setActiveTab] = useState<'accounts' | 'approvals' | 'security'>('accounts');
+  const [pendingApprovalsCount, setPendingApprovalsCount] = useState<number>(0);
+  const [stageTarget, setStageTarget] = useState<{
+    account: SystemAccountItem;
+    actionType: SecurityActionType;
+  } | null>(null);
 
   // Slideover state for both Create and Edit
   const [formOpen, setFormOpen] = useState<boolean>(false);
@@ -226,9 +249,10 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
       setLoading(true);
       setLoadError('');
       try {
-        const [accRes, roleRes] = await Promise.all([
+        const [accRes, roleRes, pendingRes] = await Promise.all([
           apiFetch('/api/accounts', { cache: 'no-store' }),
           apiFetch('/api/roles', { cache: 'no-store' }).catch(() => null),
+          apiFetch('/api/accounts/security-actions?status=pending', { cache: 'no-store' }).catch(() => null),
         ]);
         const data = await accRes.json();
         if (cancelled) return;
@@ -247,6 +271,12 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
                 name: r.name,
               }))
             );
+          }
+        }
+        if (pendingRes && pendingRes.ok) {
+          const pData = await pendingRes.json();
+          if (!cancelled && typeof pData?.pendingCount === 'number') {
+            setPendingApprovalsCount(pData.pendingCount);
           }
         }
       } catch {
@@ -533,13 +563,20 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
       {
         key: 'status',
         label: t('accountsColStatus'),
-        render: (acc) => (
-          <StatusBadge
-            label={acc.active ? t('accountsStatusActive') : t('accountsStatusDisabled')}
-            tone={acc.active ? 'success' : 'danger'}
-            dot
-          />
-        ),
+        render: (acc) => {
+          const isLocked = Boolean(acc.lockedUntil && new Date(acc.lockedUntil).getTime() > Date.now());
+          return (
+            <div className="flex flex-wrap items-center gap-1">
+              <StatusBadge
+                label={acc.active ? t('accountsStatusActive') : t('accountsStatusDisabled')}
+                tone={acc.active ? 'success' : 'danger'}
+                dot
+              />
+              {acc.mfaEnabled && <StatusBadge label={t('secBadgeMfa')} tone="info" />}
+              {isLocked && <StatusBadge label={t('secBadgeLocked')} tone="warning" dot />}
+            </div>
+          );
+        },
       },
       {
         key: 'lastLoginAt',
@@ -560,6 +597,7 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
     (acc: SystemAccountItem): PageAction[] => {
       const isSelf = user?.id === acc.id;
       const lockedByRoot = acc.role === 'root' && !isRoot;
+      const isLocked = Boolean(acc.lockedUntil && new Date(acc.lockedUntil).getTime() > Date.now());
       const actions: PageAction[] = [
         {
           id: 'edit',
@@ -575,6 +613,42 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
           disabled: lockedByRoot,
           onSelect: () => openSessions(acc),
         },
+        {
+          id: 'stage-role',
+          label: t('secStageChangeRole'),
+          icon: UserCog,
+          disabled: lockedByRoot,
+          onSelect: () => setStageTarget({ account: acc, actionType: 'change_role' }),
+        },
+        {
+          id: 'stage-password',
+          label: t('secStageResetPassword'),
+          icon: KeyRound,
+          disabled: lockedByRoot,
+          onSelect: () => setStageTarget({ account: acc, actionType: 'reset_password' }),
+        },
+        ...(acc.mfaEnabled
+          ? [
+              {
+                id: 'stage-mfa',
+                label: t('secStageResetMfa'),
+                icon: ShieldOff,
+                disabled: lockedByRoot,
+                onSelect: () => setStageTarget({ account: acc, actionType: 'reset_mfa' as const }),
+              },
+            ]
+          : []),
+        ...(isLocked || (acc.failedLoginAttempts ?? 0) > 0
+          ? [
+              {
+                id: 'stage-unlock',
+                label: t('secStageUnlock'),
+                icon: Unlock,
+                disabled: lockedByRoot,
+                onSelect: () => setStageTarget({ account: acc, actionType: 'unlock_account' as const }),
+              },
+            ]
+          : []),
         {
           id: 'toggle',
           label: acc.active ? t('accountsStatusDisabled') : t('accountsStatusActive'),
@@ -626,6 +700,66 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
   return (
     <>
       <div className="space-y-3">
+        {/* Top Mode Tabs */}
+        <div className="flex flex-wrap items-center gap-1 rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] p-1 w-fit">
+          <button
+            type="button"
+            onClick={() => setActiveTab('accounts')}
+            className={cn(
+              'inline-flex h-7 items-center gap-1.5 rounded-[5px] px-3 text-xs font-normal transition-colors',
+              activeTab === 'accounts'
+                ? 'bg-[var(--tm-surface-solid)] text-slate-900 shadow-xs dark:bg-indigo-500/20 dark:text-indigo-200'
+                : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+            )}
+          >
+            <UserCheck className="h-3.5 w-3.5" />
+            <span>{t('secTabAccounts')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('approvals')}
+            className={cn(
+              'inline-flex h-7 items-center gap-1.5 rounded-[5px] px-3 text-xs font-normal transition-colors',
+              activeTab === 'approvals'
+                ? 'bg-[var(--tm-surface-solid)] text-slate-900 shadow-xs dark:bg-indigo-500/20 dark:text-indigo-200'
+                : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+            )}
+          >
+            <KeyRound className="h-3.5 w-3.5" />
+            <span>
+              {t('secTabApprovals')}
+              {pendingApprovalsCount > 0 ? ` (${pendingApprovalsCount})` : ''}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('security')}
+            className={cn(
+              'inline-flex h-7 items-center gap-1.5 rounded-[5px] px-3 text-xs font-normal transition-colors',
+              activeTab === 'security'
+                ? 'bg-[var(--tm-surface-solid)] text-slate-900 shadow-xs dark:bg-indigo-500/20 dark:text-indigo-200'
+                : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+            )}
+          >
+            <ShieldCheck className="h-3.5 w-3.5" />
+            <span>{t('secTabSecurity')}</span>
+          </button>
+        </div>
+
+        {activeTab === 'approvals' && (
+          <SecurityApprovalQueue
+            showToast={showToast}
+            onChanged={(count) => {
+              setPendingApprovalsCount(count);
+              void loadAccounts();
+            }}
+          />
+        )}
+
+        {activeTab === 'security' && <MyMfaAndPolicyPanel showToast={showToast} />}
+
+        {activeTab === 'accounts' && (
+          <>
         {/* Toolbar */}
         <div className="glass-panel surface-solid flex flex-col gap-3 p-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center gap-2">
@@ -759,6 +893,10 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
                     tone={acc.active ? 'success' : 'danger'}
                     dot
                   />
+                  {acc.mfaEnabled && <StatusBadge label={t('secBadgeMfa')} tone="info" />}
+                  {acc.lockedUntil && new Date(acc.lockedUntil).getTime() > Date.now() && (
+                    <StatusBadge label={t('secBadgeLocked')} tone="warning" dot />
+                  )}
                 </div>
 
                 <div className="flex items-center justify-between border-t border-[var(--tm-hairline)] pt-2.5 font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
@@ -784,6 +922,8 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
             loading: t('accountsLoading'),
           }}
         />
+          </>
+        )}
       </div>
 
       {/* CREATE / EDIT STANDALONE ACCOUNT SLIDEOVER */}
@@ -1109,6 +1249,18 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
         message={deleteTarget ? `${deleteTarget.displayName} (${deleteTarget.email})` : ''}
         confirmLabel={t('deleteConfirmBtn')}
         danger
+      />
+
+      <StageSecurityActionSlideover
+        open={Boolean(stageTarget)}
+        target={stageTarget?.account ?? null}
+        actionType={stageTarget?.actionType ?? 'unlock_account'}
+        onClose={() => setStageTarget(null)}
+        onStaged={() => {
+          setPendingApprovalsCount((c) => c + 1);
+          setActiveTab('approvals');
+        }}
+        showToast={showToast}
       />
     </>
   );
