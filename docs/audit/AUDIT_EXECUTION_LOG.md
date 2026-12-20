@@ -1879,3 +1879,58 @@ Even though all seed data templates are 100% hardcoded locally in `server/seed/`
 | `eslint components/tm-ui/ImageLightbox.tsx components/ui/tooltip.tsx` | 0 | **0 errors, 0 warnings** |
 | `npm run check:boundary` | 0 | **Passed** (`181` files, `0` violations) |
 | HTTP smoke (`/products`) | 0 | `HTTP 200` |
+
+---
+
+## Entry 069 — Update `@tuanmjnh/tm-utils@0.2.0` & `@tuanmjnh/tm-validators@0.4.1` and Delegate Google Maps Embed Helpers (`2026-12-20`)
+
+### Scope
+- Check all `@tuanmjnh/*` packages in `package.json` against the npm registry, upgrade newly published `tm-platform` releases, integrate shared helpers into `tm-admin`, and sync `docs/integration/tm-platform-packages.md`.
+
+### Changes made
+| Area / Files | Change |
+|---|---|
+| `package.json` | Upgraded `@tuanmjnh/tm-utils` from `^0.1.1` to `0.2.0` (domain enums/constants, Google Maps embed validation/parsing/legacy migration helpers, tree helpers) and `@tuanmjnh/tm-validators` from `^0.3.0` to `0.4.1` (new `./cms-schemas` subpath export with 54 Zod v4 CMS schemas). Confirmed all other 9 `@tuanmjnh/*` dependencies are already on their latest published versions. |
+| `lib/mapsEmbed.ts` | Replaced duplicate local Google Maps embed logic (~290 lines) by importing and re-exporting `isTrustedGoogleMapsEmbedUrl`, `extractGoogleMapsEmbedUrl`, `buildGoogleMapsSearchUrl`, `parseGoogleMapsEmbedMeta`, `buildGoogleMapsOpenUrl`, `migrateCompanyLegacyMapEmbed`, `GoogleMapsEmbedMeta`, and `MapEmbedExtractionResult` directly from `@tuanmjnh/tm-utils@0.2.0`. |
+| `docs/integration/tm-platform-packages.md` | Updated documented versions (`tm-data-contracts@0.3.0`, `tm-auth@0.2.0`, `tm-utils@0.2.0`, `tm-validators@0.4.1`) and noted the new `./cms-schemas` export and `lib/mapsEmbed.ts` delegation. |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `eslint lib/mapsEmbed.ts` | 0 | **0 errors, 0 warnings** |
+| `npm run check:boundary` | 0 | **Passed** (`0` violations) |
+| `node --test scripts/test-unit.mjs` | 0 | **41/41 passed** (`0` fail, `0` skipped), incl. Test 23 Google Maps Embed validation |
+| Smoke check (`tm-validators/cms-schemas` Zod v4 runtime) | 0 | `54` exports loaded; `createItemCategorySchema` parsed cleanly |
+
+---
+
+## Entry 070 — Remove Unused `@tuanmjnh/tm-validators` (`nuxt4-cms` schemas) & Fix GitHub CI `pnpm-lock.yaml` Drift (`2026-12-20`)
+
+### Scope
+- Keep only `tm-platform` updates actively needed by `tm-admin` (`@tuanmjnh/tm-utils@0.2.0` used by `lib/mapsEmbed.ts`), remove unused `@tuanmjnh/tm-validators` (whose `0.4.1` release added `nuxt4-cms`-oriented `./cms-schemas` with `0` imports in `tm-admin`), and fix GitHub Actions CI (`pnpm install --frozen-lockfile`) lockfile mismatch.
+
+### Root causes found for GitHub CI failure
+1. `pnpm-lock.yaml` was out of sync with `package.json`:
+   - Missing `@zxing/browser` (`^0.2.1`) and `@zxing/library` (`^0.23.0`)
+   - Mismatched `@tuanmjnh/tm-utils` (`package.json: 0.2.0` vs `pnpm-lock.yaml: ^0.1.1`)
+   - Mismatched `@tuanmjnh/tm-validators` (`package.json: 0.4.1` vs `pnpm-lock.yaml: ^0.3.0`)
+2. Running `pnpm install --frozen-lockfile` in `.github/workflows/ci.yml` fails immediately on any specifier mismatch or missing dependency in `pnpm-lock.yaml`.
+
+### Changes made
+| Area / Files | Change |
+|---|---|
+| `package.json` | Removed unused `@tuanmjnh/tm-validators` (`0` imports in codebase and `0` peer/runtime dependents across `@tuanmjnh/*`); kept `@tuanmjnh/tm-utils@0.2.0`. |
+| `pnpm-lock.yaml`, `bun.lock` | Regenerated `bun.lock` (`bun install --lockfile-only`) and `pnpm-lock.yaml` (`pnpm@10.34.10 install --lockfile-only --ignore-scripts`) so both match `package.json` exactly (including `@zxing/browser`, `@zxing/library`, and `@tuanmjnh/tm-utils@0.2.0`, without `@tuanmjnh/tm-validators`). |
+| `docs/integration/tm-platform-packages.md`, `README.md` | Removed `@tuanmjnh/tm-validators` references and documented intentional exclusion of `nuxt4-cms` `./cms-schemas`. |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `pnpm@10 install --frozen-lockfile --lockfile-only --ignore-scripts` | 0 | **Passed** (`pnpm-lock.yaml` synced with `package.json`) |
+| `next typegen` | 0 | **Passed** |
+| `eslint .` | 0 | **0 errors, 0 warnings** |
+| `npm run check:boundary` | 0 | **Passed** (`0` violations) |
+| `node --test scripts/test-unit.mjs` | 0 | **41/41 passed** (`0` fail, `0` skipped) |
+| `tsc --noEmit` | — | **Not completed in container** (container FS timeout during standalone `tsc --noEmit`; verify on GitHub Actions CI run) |
+
+

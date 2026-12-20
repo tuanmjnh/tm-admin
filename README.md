@@ -37,7 +37,7 @@ Hệ thống quản trị doanh nghiệp, thương mại đa kênh, nội dung �
 | --- | --- |
 | **Framework** | Next.js `15.4.9` (App Router, Node.js Runtime), React `19.2.1`, TypeScript `5.9` |
 | **Styling & UI** | Tailwind CSS v4, shadcn/ui (Radix UI Portals), `lucide-react`, `motion`, `sonner` |
-| **Database & Platform SDK** | MongoDB, Mongoose `^9.13.1`, `@tuanmjnh/tm-core`, `@tuanmjnh/tm-auth`, `@tuanmjnh/tm-mongo`, `@tuanmjnh/tm-ai-client`, `@tuanmjnh/tm-storage`, `@tuanmjnh/tm-validators`, `@tuanmjnh/tm-utils`, `@tuanmjnh/tm-types` |
+| **Database & Platform SDK** | MongoDB, Mongoose `^9.13.1`, `@tuanmjnh/tm-core`, `@tuanmjnh/tm-auth`, `@tuanmjnh/tm-mongo`, `@tuanmjnh/tm-ai-client`, `@tuanmjnh/tm-storage`, `@tuanmjnh/tm-utils`, `@tuanmjnh/tm-types` |
 | **Validation & Security** | Zod `^4.6.7`, `scrypt` + `timingSafeEqual`, AES-256-GCM encrypted provider secrets |
 | **Kiểm thử** | ESLint `9`, TypeScript strict check, Client/Server boundary check, Node Test Runner (`node --test`) |
 
