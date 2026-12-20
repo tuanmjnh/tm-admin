@@ -183,6 +183,7 @@ interface ConfirmModalProps {
   title: string;
   message: string;
   confirmLabel?: string;
+  loadingLabel?: string;
   cancelLabel?: string;
   danger?: boolean;
   variant?: ConfirmModalVariant;
@@ -239,6 +240,7 @@ export function ConfirmModal({
   title,
   message,
   confirmLabel,
+  loadingLabel,
   cancelLabel,
   danger = false,
   variant,
@@ -285,7 +287,9 @@ export function ConfirmModal({
             ) : (
               <IconComp className="h-3.5 w-3.5 shrink-0" />
             )}
-            <span>{confirmLabel ?? t('confirm')}</span>
+            <span>
+              {submitting ? (loadingLabel ?? confirmLabel ?? t('confirm')) : (confirmLabel ?? t('confirm'))}
+            </span>
           </Button>
         </>
       }

@@ -1,17 +1,20 @@
 import 'server-only';
 import type { Connection } from 'mongoose';
 import {
-  ALL_SEED_MODULE_IDS,
+  DEFAULT_SELECTED_MODULE_IDS,
+  PROTECTED_CORE_COLLECTIONS,
   SEED_MODULES,
   SEED_TAG,
   getSeedScaleDefinition,
   resolveSeedModuleOrder,
+  type GeneratedDemoAccountInfo,
   type SeedCollectionDelta,
   type SeedExecutionMode,
   type SeedInventoryItem,
   type SeedModuleId,
   type SeedModuleRunResult,
   type SeedPurgeReport,
+  type SeedReseedReport,
   type SeedRunOptions,
   type SeedRunReport,
 } from '@/lib/seedCatalog';
@@ -22,21 +25,26 @@ import {
   pickOne,
   randInt,
 } from './industryData';
+import {
+  buildRichProductMeta,
+  pickDemoImageForKeyword,
+  seedCatalogTaxonomy,
+  seedDeliveryDispatch,
+  seedMediaAndSeo,
+  seedOptInDemoAccounts,
+  seedShowcasePagesAndMenus,
+  seedWarehouseStocks,
+} from './extendedSeeders';
+import {
+  SHOWCASE_EXTENDED_CUSTOMERS,
+  SHOWCASE_STAFF_POOL,
+} from './showcaseData';
 
 /**
  * Hard security boundary: these collections are NEVER deleted by purge_seeded,
  * regardless of input parameters or document tags.
  */
-const NEVER_PURGE_COLLECTIONS = new Set([
-  'accounts',
-  'companies',
-  'system_configs',
-  'languages',
-  'roles',
-  'provider_configs',
-  'revoked_sessions',
-  'audit_logs',
-]);
+const NEVER_PURGE_COLLECTIONS = new Set<string>(PROTECTED_CORE_COLLECTIONS);
 
 type RawDb = NonNullable<Connection['db']>;
 
@@ -69,67 +77,289 @@ function createDelta(collection: string): SeedCollectionDelta {
   };
 }
 
-async function applySeedRecord(
-  db: RawDb,
-  collectionName: string,
-  filter: Record<string, unknown>,
-  doc: Record<string, unknown>,
-  mode: SeedExecutionMode,
-  delta: SeedCollectionDelta,
-  opts: {
-    moduleId: SeedModuleId;
-    industry: string;
-    protectedCore?: boolean;
+interface QueuedSeedItem {
+  filter: Record<string, unknown>;
+  filterKeys: string[];
+  keysSignature: string;
+  stampedDoc: Record<string, unknown>;
+  delta: SeedCollectionDelta;
+  protectedCore: boolean;
+}
+
+const READ_BATCH_CHUNK = 150;
+const WRITE_BATCH_CHUNK = 200;
+
+function getByDotPath(obj: Record<string, unknown>, dotPath: string): unknown {
+  if (Object.prototype.hasOwnProperty.call(obj, dotPath)) {
+    return obj[dotPath];
   }
-): Promise<void> {
-  delta.totalProcessed += 1;
-  const col = db.collection(collectionName);
-  const now = new Date();
+  const parts = dotPath.split('.');
+  let cur: unknown = obj;
+  for (const part of parts) {
+    if (cur === null || typeof cur !== 'object') return undefined;
+    cur = (cur as Record<string, unknown>)[part];
+  }
+  return cur;
+}
 
-  const stampedDoc: Record<string, unknown> = opts.protectedCore
-    ? { ...doc }
-    : {
-        ...doc,
-        _seedTag: SEED_TAG,
-        _seedModule: opts.moduleId,
-        _seedIndustry: opts.industry,
-      };
+function buildFilterKey(doc: Record<string, unknown>, keys: string[]): string {
+  return JSON.stringify(keys.map((k) => getByDotPath(doc, k) ?? null));
+}
 
-  const existing = await col.findOne(filter, { projection: { _id: 1, _seedTag: 1 } });
+function chunkArray<T>(arr: T[], size: number): T[][] {
+  if (arr.length <= size) return [arr];
+  const out: T[][] = [];
+  for (let i = 0; i < arr.length; i += size) {
+    out.push(arr.slice(i, i + size));
+  }
+  return out;
+}
 
-  if (mode === 'dry_run') {
-    if (!existing) {
-      delta.inserted += 1;
-    } else if (!opts.protectedCore && existing._seedTag === SEED_TAG) {
-      delta.skipped += 1;
-    } else {
-      delta.skipped += 1;
+function createSeedBatcher(db: RawDb, mode: SeedExecutionMode) {
+  const queues = new Map<string, QueuedSeedItem[]>();
+
+  const enqueue = async (
+    _db: RawDb,
+    collectionName: string,
+    filter: Record<string, unknown>,
+    doc: Record<string, unknown>,
+    _mode: SeedExecutionMode,
+    delta: SeedCollectionDelta,
+    opts: {
+      moduleId: SeedModuleId;
+      industry: string;
+      protectedCore?: boolean;
     }
-    return;
-  }
-
-  if (!existing) {
-    await col.insertOne({
-      ...stampedDoc,
-      createdAt: stampedDoc.createdAt ?? now,
-      updatedAt: stampedDoc.updatedAt ?? now,
+  ): Promise<void> => {
+    const stampedDoc: Record<string, unknown> = opts.protectedCore
+      ? { ...doc }
+      : {
+          ...doc,
+          _seedTag: SEED_TAG,
+          _seedModule: opts.moduleId,
+          _seedIndustry: opts.industry,
+        };
+    const filterKeys = Object.keys(filter).sort();
+    const keysSignature = filterKeys.join('|');
+    const list = queues.get(collectionName) ?? [];
+    list.push({
+      filter,
+      filterKeys,
+      keysSignature,
+      stampedDoc,
+      delta,
+      protectedCore: Boolean(opts.protectedCore),
     });
-    delta.inserted += 1;
-    return;
-  }
+    queues.set(collectionName, list);
+  };
 
-  if (mode === 'refresh_seeded' && !opts.protectedCore && existing._seedTag === SEED_TAG) {
-    const { createdAt: _ignoreCreatedAt, ...updatable } = stampedDoc;
-    void _ignoreCreatedAt;
-    await col.updateOne(
-      { _id: existing._id, _seedTag: SEED_TAG },
-      { $set: { ...updatable, updatedAt: now } }
+  const flushCollection = async (collectionName: string): Promise<void> => {
+    const items = queues.get(collectionName);
+    if (!items || items.length === 0) return;
+    queues.delete(collectionName);
+
+    const col = db.collection(collectionName);
+    const now = new Date();
+
+    // Group by filter key shape (usually 1 shape per collection) so $or queries stay minimal and exact.
+    const byShape = new Map<string, QueuedSeedItem[]>();
+    for (const item of items) {
+      const group = byShape.get(item.keysSignature) ?? [];
+      group.push(item);
+      byShape.set(item.keysSignature, group);
+    }
+
+    const toInsert: Array<{ doc: Record<string, unknown>; delta: SeedCollectionDelta }> = [];
+    const toUpdate: Array<{
+      _id: unknown;
+      set: Record<string, unknown>;
+      delta: SeedCollectionDelta;
+    }> = [];
+
+    await Promise.all(
+      Array.from(byShape.values()).map(async (groupItems) => {
+        const filterKeys = groupItems[0].filterKeys;
+        const projection: Record<string, 1> = { _id: 1, _seedTag: 1 };
+        for (const k of filterKeys) projection[k] = 1;
+
+        const uniqueFilters: Record<string, unknown>[] = [];
+        const seenFilterKeys = new Set<string>();
+        for (const item of groupItems) {
+          const fk = buildFilterKey(item.filter, filterKeys);
+          if (!seenFilterKeys.has(fk)) {
+            seenFilterKeys.add(fk);
+            uniqueFilters.push(item.filter);
+          }
+        }
+
+        const existingMap = new Map<string, Record<string, unknown>>();
+        if (uniqueFilters.length > 0) {
+          const chunks = chunkArray(uniqueFilters, READ_BATCH_CHUNK);
+          const fetchedChunks = await Promise.all(
+            chunks.map((chunk) =>
+              col
+                .find(chunk.length === 1 ? chunk[0] : { $or: chunk })
+                .project(projection)
+                .toArray()
+            )
+          );
+          for (const docs of fetchedChunks) {
+            for (const doc of docs) {
+              const fk = buildFilterKey(doc, filterKeys);
+              if (!existingMap.has(fk)) {
+                existingMap.set(fk, doc);
+              }
+            }
+          }
+        }
+
+        const queuedInsertKeys = new Set<string>();
+        for (const item of groupItems) {
+          item.delta.totalProcessed += 1;
+          const fk = buildFilterKey(item.filter, filterKeys);
+          const existing = existingMap.get(fk);
+
+          if (mode === 'dry_run') {
+            if (!existing && !queuedInsertKeys.has(fk)) {
+              queuedInsertKeys.add(fk);
+              item.delta.inserted += 1;
+            } else {
+              item.delta.skipped += 1;
+            }
+            continue;
+          }
+
+          if (!existing) {
+            if (queuedInsertKeys.has(fk)) {
+              item.delta.skipped += 1;
+              continue;
+            }
+            queuedInsertKeys.add(fk);
+            toInsert.push({
+              doc: {
+                ...item.stampedDoc,
+                createdAt: item.stampedDoc.createdAt ?? now,
+                updatedAt: item.stampedDoc.updatedAt ?? now,
+              },
+              delta: item.delta,
+            });
+            continue;
+          }
+
+          if (mode === 'refresh_seeded' && !item.protectedCore && existing._seedTag === SEED_TAG) {
+            const { createdAt: _ignoreCreatedAt, ...updatable } = item.stampedDoc;
+            void _ignoreCreatedAt;
+            toUpdate.push({
+              _id: existing._id,
+              set: { ...updatable, updatedAt: now },
+              delta: item.delta,
+            });
+            continue;
+          }
+
+          item.delta.skipped += 1;
+        }
+      })
     );
-    delta.updated += 1;
-    return;
-  }
 
-  delta.skipped += 1;
+    if (mode === 'dry_run') return;
+
+    // Execute writes in parallel chunks via insertMany / bulkWrite (falling back to insertOne/updateOne on minimal stubs).
+    const writeTasks: Array<Promise<void>> = [];
+
+    if (toInsert.length > 0) {
+      for (const chunk of chunkArray(toInsert, WRITE_BATCH_CHUNK)) {
+        writeTasks.push(
+          (async () => {
+            const docs = chunk.map((c) => c.doc);
+            if (typeof col.insertMany === 'function') {
+              try {
+                const res = await col.insertMany(docs, { ordered: false });
+                const insertedCount =
+                  typeof res.insertedCount === 'number' ? res.insertedCount : chunk.length;
+                if (insertedCount === chunk.length) {
+                  for (const c of chunk) c.delta.inserted += 1;
+                } else {
+                  let remaining = insertedCount;
+                  for (const c of chunk) {
+                    if (remaining > 0) {
+                      c.delta.inserted += 1;
+                      remaining -= 1;
+                    } else {
+                      c.delta.skipped += 1;
+                    }
+                  }
+                }
+              } catch (err) {
+                const bulkErr = err as {
+                  code?: number;
+                  insertedCount?: number;
+                  result?: { insertedCount?: number };
+                  writeErrors?: Array<{ index?: number; code?: number }>;
+                };
+                const errIndexes = new Set(
+                  (bulkErr.writeErrors ?? [])
+                    .filter((we) => we.code === 11000 && typeof we.index === 'number')
+                    .map((we) => we.index as number)
+                );
+                if (errIndexes.size > 0 || bulkErr.code === 11000) {
+                  chunk.forEach((c, idx) => {
+                    if (errIndexes.has(idx)) {
+                      c.delta.skipped += 1;
+                    } else {
+                      c.delta.inserted += 1;
+                    }
+                  });
+                } else {
+                  throw err;
+                }
+              }
+            } else {
+              await Promise.all(docs.map((doc) => col.insertOne(doc)));
+              for (const c of chunk) c.delta.inserted += 1;
+            }
+          })()
+        );
+      }
+    }
+
+    if (toUpdate.length > 0) {
+      for (const chunk of chunkArray(toUpdate, WRITE_BATCH_CHUNK)) {
+        writeTasks.push(
+          (async () => {
+            if (typeof col.bulkWrite === 'function') {
+              await col.bulkWrite(
+                chunk.map((u) => ({
+                  updateOne: {
+                    filter: { _id: u._id, _seedTag: SEED_TAG },
+                    update: { $set: u.set },
+                  },
+                })),
+                { ordered: false }
+              );
+            } else {
+              await Promise.all(
+                chunk.map((u) =>
+                  col.updateOne({ _id: u._id, _seedTag: SEED_TAG }, { $set: u.set })
+                )
+              );
+            }
+            for (const u of chunk) u.delta.updated += 1;
+          })()
+        );
+      }
+    }
+
+    await Promise.all(writeTasks);
+  };
+
+  const flush = async (...collectionNames: string[]): Promise<void> => {
+    const names =
+      collectionNames.length > 0 ? collectionNames : Array.from(queues.keys());
+    await Promise.all(names.map((name) => flushCollection(name)));
+  };
+
+  return { apply: enqueue, flush };
 }
 
 export async function getSeedInventory(conn: Connection): Promise<SeedInventoryItem[]> {
@@ -181,7 +411,7 @@ export async function runCustomSeed(
   const dateRangeDays = Math.min(90, Math.max(1, Math.floor(rawOptions.dateRangeDays || 14)));
   const seedNumber = Math.min(999_999, Math.max(1, Math.floor(rawOptions.seedNumber || 2026)));
   const selectedModules: SeedModuleId[] =
-    rawOptions.modules.length > 0 ? rawOptions.modules : [...ALL_SEED_MODULE_IDS];
+    rawOptions.modules.length > 0 ? rawOptions.modules : [...DEFAULT_SELECTED_MODULE_IDS];
   const resolvedModules = resolveSeedModuleOrder(
     selectedModules,
     rawOptions.autoResolveDependencies
@@ -195,12 +425,20 @@ export async function runCustomSeed(
   const year = now.getFullYear();
 
   const results: SeedModuleRunResult[] = [];
+  const generatedDemoAccounts: GeneratedDemoAccountInfo[] = [];
+  const batcher = createSeedBatcher(db, mode);
+  const applySeedRecord = batcher.apply;
 
   for (const moduleId of resolvedModules) {
     const modStart = Date.now();
     const deltas: SeedCollectionDelta[] = [];
 
     if (moduleId === 'core_system') {
+      const [companyCount, configCount] = await Promise.all([
+        db.collection('companies').countDocuments({}),
+        db.collection('system_configs').countDocuments({}),
+      ]);
+
       const langDelta = createDelta('languages');
       for (const lang of [
         { code: 'vi', name: 'Tiếng Việt', nativeName: 'Tiếng Việt', isDefault: true, enabled: true },
@@ -215,8 +453,7 @@ export async function runCustomSeed(
       deltas.push(langDelta);
 
       const compDelta = createDelta('companies');
-      const hasAnyCompany = (await db.collection('companies').countDocuments({})) > 0;
-      if (hasAnyCompany) {
+      if (companyCount > 0) {
         compDelta.totalProcessed = 1;
         compDelta.skipped = 1;
       } else {
@@ -226,13 +463,57 @@ export async function runCustomSeed(
           { key: 'primary' },
           {
             key: 'primary',
+            companyName: { vi: pack.legalName, en: brandName },
             brandName,
             legalName: pack.legalName,
             taxCode: '0316888999',
+            phone: pack.hotline,
             hotline: pack.hotline,
             email: pack.email,
             website: pack.website,
             address: pack.address,
+            about: {
+              vi: `${brandName} — hệ thống thương mại đa kênh, quản trị kho đa chi nhánh và CMS song ngữ.`,
+              en: `${brandName} — omnichannel commerce, multi-branch warehouse, and bilingual CMS platform.`,
+            },
+            addresses: [
+              {
+                id: 'hq-hcm',
+                label: { vi: 'Trụ sở chính TP.HCM', en: 'HCMC Headquarters' },
+                address: { vi: pack.address, en: pack.address },
+                fullAddress: { vi: pack.address, en: pack.address },
+                phone: pack.hotline,
+                email: pack.email,
+                mapEmbed: null,
+                isDefault: true,
+                isActive: true,
+                sortOrder: 0,
+              },
+              {
+                id: 'branch-hn',
+                label: { vi: 'Chi nhánh Hà Nội', en: 'Hanoi Branch' },
+                address: { vi: '115 Trần Duy Hưng, Cầu Giấy, Hà Nội', en: '115 Tran Duy Hung, Cau Giay, Hanoi' },
+                fullAddress: { vi: '115 Trần Duy Hưng, Cầu Giấy, Hà Nội', en: '115 Tran Duy Hung, Cau Giay, Hanoi' },
+                phone: '024 3788 5566',
+                email: 'hanoi@demo.local',
+                mapEmbed: null,
+                isDefault: false,
+                isActive: true,
+                sortOrder: 1,
+              },
+              {
+                id: 'branch-dn',
+                label: { vi: 'Chi nhánh Đà Nẵng', en: 'Da Nang Branch' },
+                address: { vi: '42 Nguyễn Văn Linh, Hải Châu, Đà Nẵng', en: '42 Nguyen Van Linh, Hai Chau, Da Nang' },
+                fullAddress: { vi: '42 Nguyễn Văn Linh, Hải Châu, Đà Nẵng', en: '42 Nguyen Van Linh, Hai Chau, Da Nang' },
+                phone: '0236 399 3003',
+                email: 'danang@demo.local',
+                mapEmbed: null,
+                isDefault: false,
+                isActive: true,
+                sortOrder: 2,
+              },
+            ],
             logoUrl: '/tenants/default/logo.svg',
           },
           mode,
@@ -243,8 +524,7 @@ export async function runCustomSeed(
       deltas.push(compDelta);
 
       const cfgDelta = createDelta('system_configs');
-      const hasAnyConfig = (await db.collection('system_configs').countDocuments({})) > 0;
-      if (hasAnyConfig) {
+      if (configCount > 0) {
         cfgDelta.totalProcessed = 1;
         cfgDelta.skipped = 1;
       } else {
@@ -382,6 +662,67 @@ export async function runCustomSeed(
             workspace_settings: ['view'],
           },
         },
+        {
+          code: 'content_approver',
+          name: 'Duyệt nội dung',
+          description: 'Kiểm duyệt và xuất bản bài viết, trang tĩnh, thông báo.',
+          isSystem: false,
+          memberCount: 1,
+          permissions: { content: ['view', 'edit', 'export'], workspace_settings: ['view'] },
+        },
+        {
+          code: 'content_editor',
+          name: 'Biên tập viên nội dung',
+          description: 'Quản lý biên tập, SEO, menu và thư viện media.',
+          isSystem: false,
+          memberCount: 1,
+          permissions: { content: ['view', 'create', 'edit'], workspace_settings: ['view'] },
+        },
+        {
+          code: 'content_writer',
+          name: 'Người viết nội dung',
+          description: 'Soạn thảo bài viết blog nháp và cập nhật nội dung cơ bản.',
+          isSystem: false,
+          memberCount: 1,
+          permissions: { content: ['view', 'create'] },
+        },
+        {
+          code: 'product_manager',
+          name: 'Quản lý sản phẩm',
+          description: 'Quản trị danh mục, thuộc tính, tùy chọn, biến thể và bảng giá SKU.',
+          isSystem: false,
+          memberCount: 1,
+          permissions: {
+            products: ['view', 'create', 'edit', 'export'],
+            inventory: ['view'],
+            promotions: ['view', 'create', 'edit'],
+            content: ['view', 'create'],
+          },
+        },
+        {
+          code: 'hr_manager',
+          name: 'Quản lý nhân sự',
+          description: 'Quản lý hồ sơ nhân viên, chấm công và đề xuất bảng lương.',
+          isSystem: false,
+          memberCount: 1,
+          permissions: { staff: ['view', 'create', 'edit', 'export'], workspace_settings: ['view'] },
+        },
+        {
+          code: 'customer',
+          name: 'Khách hàng (Portal)',
+          description: 'Cổng tự phục vụ xem đơn hàng, báo giá và tích điểm thành viên.',
+          isSystem: true,
+          memberCount: 0,
+          permissions: {},
+        },
+        {
+          code: 'supplier',
+          name: 'Nhà cung cấp (Portal)',
+          description: 'Cổng tự phục vụ theo dõi PO và đối chiếu công nợ.',
+          isSystem: true,
+          memberCount: 0,
+          permissions: {},
+        },
       ];
 
       for (const role of roles) {
@@ -392,12 +733,30 @@ export async function runCustomSeed(
         });
       }
       if (mode !== 'dry_run') {
+        await batcher.flush('roles');
         await db.collection('roles').updateOne(
           { code: 'admin' },
           { $set: { permissions: adminMatrix, updatedAt: now } }
         );
       }
       deltas.push(roleDelta);
+    }
+
+    if (moduleId === 'demo_accounts') {
+      const { delta, generated } = await seedOptInDemoAccounts(
+        db,
+        mode,
+        Boolean(rawOptions.includeDemoAccounts)
+      );
+      if (generated.length > 0) {
+        generatedDemoAccounts.push(...generated);
+      }
+      deltas.push(delta);
+    }
+
+    if (moduleId === 'catalog_taxonomy') {
+      const taxonomyDeltas = await seedCatalogTaxonomy(db, mode, industry, applySeedRecord);
+      deltas.push(...taxonomyDeltas);
     }
 
     if (moduleId === 'warehouses_suppliers') {
@@ -495,7 +854,14 @@ export async function runCustomSeed(
       }
       deltas.push(catDelta);
 
-      const dbCategories = await db.collection('categories').find({ type: 'product' }).toArray();
+      if (mode !== 'dry_run') {
+        await batcher.flush('categories');
+      }
+      const dbCategories = await db
+        .collection('categories')
+        .find({ type: 'product' })
+        .project({ _id: 1, 'slug.vi': 1 })
+        .toArray();
       const catIdBySlug = new Map<string, string>();
       for (const doc of dbCategories) {
         const viSlug = (doc.slug as Record<string, string> | undefined)?.vi;
@@ -536,15 +902,33 @@ export async function runCustomSeed(
           en: `${tpl.slugEn}${slugSuffix}`,
         };
 
+        // Guarantee realistic variable products (21+ on full_showcase)
+        const shouldBeVariable =
+          tpl.tags.includes('variant') ||
+          (targetProducts >= 60 ? i % 3 === 1 && i < 63 : i % 3 === 1);
+
+        const richMeta = buildRichProductMeta({
+          sku,
+          basePrice: price,
+          baseCompareAt: compareAtPrice,
+          baseCost: costPrice,
+          seedNumber,
+          index: i,
+          tags: tpl.tags,
+          categorySlugVi: tpl.categorySlugVi,
+          stock,
+          shouldBeVariable,
+        });
+
         await applySeedRecord(
           db,
           'products',
           { sku },
           {
             sku,
-            barcode: `8936${String(seedNumber % 1000).padStart(3, '0')}${String(i + 1).padStart(6, '0')}`,
+            barcode: richMeta.barcode,
             uom: tpl.uom,
-            productType: 'simple',
+            productType: richMeta.productType,
             name: {
               vi: `${tpl.vi}${suffix}`,
               en: `${tpl.en}${suffix}`,
@@ -560,15 +944,20 @@ export async function runCustomSeed(
             price,
             compareAtPrice,
             costPrice,
-            stock,
+            lastImportPrice: costPrice,
+            stock: richMeta.computedStock,
             lowStockThreshold,
+            manageStock: richMeta.manageStock,
+            hasImei: richMeta.hasImei,
             tags: [...tpl.tags, ...(i === 2 ? ['low-stock'] : [])],
             status,
             editorPreference: 'tiptap',
-            gallery: [],
-            attributes: [],
-            options: [],
-            variants: [],
+            thumbnail: richMeta.thumbnail,
+            gallery: richMeta.gallery,
+            prices: richMeta.prices,
+            attributes: richMeta.attributes,
+            options: richMeta.options,
+            variants: richMeta.variants,
           },
           mode,
           prodDelta,
@@ -621,9 +1010,10 @@ export async function runCustomSeed(
       deltas.push(segDelta);
 
       const cusDelta = createDelta('customers');
-      const targetCustomers = Math.min(VIETNAMESE_CUSTOMERS_POOL.length, scaleDef.counts.customers);
+      const fullCustomerPool = [...VIETNAMESE_CUSTOMERS_POOL, ...SHOWCASE_EXTENDED_CUSTOMERS];
+      const targetCustomers = Math.min(fullCustomerPool.length, scaleDef.counts.customers);
       for (let i = 0; i < targetCustomers; i++) {
-        const c = VIETNAMESE_CUSTOMERS_POOL[i];
+        const c = fullCustomerPool[i];
         const customerCode = `CUS-${String(i + 1).padStart(3, '0')}`;
         const segmentCode = c.segment.toUpperCase();
         const totalOrders = c.segment === 'wholesale' ? randInt(rng, 3, 8) : c.segment === 'vip' ? randInt(rng, 2, 5) : randInt(rng, 1, 3);
@@ -749,8 +1139,20 @@ export async function runCustomSeed(
       deltas.push(promoDelta);
 
       // Pull available products & customers (falls back gracefully on dry_run before insert)
-      const dbProducts = await db.collection('products').find({}).limit(30).toArray();
-      const dbCustomers = await db.collection('customers').find({}).limit(30).toArray();
+      const [dbProducts, dbCustomers] = await Promise.all([
+        db
+          .collection('products')
+          .find({})
+          .project({ _id: 1, sku: 1, name: 1, uom: 1, price: 1, costPrice: 1 })
+          .limit(100)
+          .toArray(),
+        db
+          .collection('customers')
+          .find({})
+          .project({ _id: 1, customerCode: 1, name: 1, phone: 1, email: 1, segment: 1, address: 1 })
+          .limit(40)
+          .toArray(),
+      ]);
 
       const fallbackProducts = pack.products.map((p, idx) => ({
         _id: '',
@@ -826,6 +1228,12 @@ export async function runCustomSeed(
           { orderCode },
           {
             orderCode,
+            orderType:
+              cust.segment === 'wholesale' && i % 2 === 0
+                ? 'project_tender'
+                : cust.segment === 'wholesale'
+                  ? 'wholesale'
+                  : 'retail',
             customerName: String(cust.name),
             customerPhone: String(cust.phone || ''),
             customerEmail: String(cust.email || ''),
@@ -837,7 +1245,12 @@ export async function runCustomSeed(
             paidAmount,
             paymentStatus,
             status,
-            note: status === 'completed' ? 'Đã bàn giao và đối soát thanh toán.' : 'Đơn hàng mẫu tạo từ Seed Studio.',
+            note:
+              status === 'completed'
+                ? 'Đã bàn giao và đối soát thanh toán.'
+                : cust.segment === 'wholesale' && i % 2 === 0
+                  ? 'Đơn hàng dự án/thầu nhiều đợt giao (Seed Studio).'
+                  : 'Đơn hàng mẫu tạo từ Seed Studio.',
             createdAt,
             updatedAt: createdAt,
           },
@@ -912,9 +1325,16 @@ export async function runCustomSeed(
     }
 
     if (moduleId === 'inventory_purchasing') {
-      const dbWarehouses = await db.collection('warehouses').find({}).toArray();
-      const dbSuppliers = await db.collection('suppliers').find({}).toArray();
-      const dbProducts = await db.collection('products').find({}).limit(20).toArray();
+      const [dbWarehouses, dbSuppliers, dbProducts] = await Promise.all([
+        db.collection('warehouses').find({}).project({ _id: 1, code: 1, name: 1 }).toArray(),
+        db.collection('suppliers').find({}).project({ _id: 1, name: 1 }).toArray(),
+        db
+          .collection('products')
+          .find({})
+          .project({ _id: 1, sku: 1, name: 1, costPrice: 1, stock: 1 })
+          .limit(20)
+          .toArray(),
+      ]);
 
       const whMain = dbWarehouses.find((w) => w.code === 'WH-HCM') ?? dbWarehouses[0];
       const whHn = dbWarehouses.find((w) => w.code === 'WH-HN') ?? dbWarehouses[1] ?? whMain;
@@ -1003,7 +1423,21 @@ export async function runCustomSeed(
           { moduleId, industry }
         );
       }
-      deltas.push(poDelta, movDelta);
+      const wsDelta = await seedWarehouseStocks(db, mode, industry, applySeedRecord);
+      deltas.push(wsDelta, poDelta, movDelta);
+    }
+
+    if (moduleId === 'delivery_dispatch') {
+      const dispatchDeltas = await seedDeliveryDispatch(
+        db,
+        mode,
+        industry,
+        year,
+        scaleDef,
+        applySeedRecord,
+        batcher.flush
+      );
+      deltas.push(...dispatchDeltas);
     }
 
     if (moduleId === 'shipping') {
@@ -1052,7 +1486,13 @@ export async function runCustomSeed(
       deltas.push(carDelta);
 
       const shipDelta = createDelta('shipments');
-      const dbOrders = await db.collection('orders').find({}).sort({ createdAt: -1 }).limit(10).toArray();
+      const dbOrders = await db
+        .collection('orders')
+        .find({})
+        .project({ _id: 1, orderCode: 1, customerName: 1, customerPhone: 1, paymentStatus: 1, total: 1 })
+        .sort({ createdAt: -1 })
+        .limit(10)
+        .toArray();
       const targetShipments = Math.max(2, Math.min(8, Math.ceil(scaleDef.counts.orders / 2)));
 
       for (let i = 0; i < targetShipments; i++) {
@@ -1122,6 +1562,7 @@ export async function runCustomSeed(
       const dbOrders = await db
         .collection('orders')
         .find({ paymentStatus: { $in: ['paid', 'partial'] } })
+        .project({ _id: 1, orderCode: 1, customerName: 1, channel: 1, paidAmount: 1, total: 1, createdAt: 1 })
         .sort({ createdAt: -1 })
         .limit(Math.max(4, scaleDef.counts.orders))
         .toArray();
@@ -1193,12 +1634,19 @@ export async function runCustomSeed(
 
     if (moduleId === 'hr_payroll') {
       const staffDelta = createDelta('staff');
-      const staffSeed = [
-        { staffCode: 'NV-001', fullName: 'Trần Quốc Bảo', department: 'Vận hành & Kho', position: 'Trưởng kho tổng', phone: '0909 111 222', email: 'bao.tran@tm-admin.local', baseSalary: 16500000, allowance: 1800000, workDays: 26, joinedAt: '2024-03-01' },
-        { staffCode: 'NV-002', fullName: 'Nguyễn Ngọc Linh', department: 'Kinh doanh', position: 'Chuyên viên tư vấn B2B', phone: '0914 222 333', email: 'linh.nguyen@tm-admin.local', baseSalary: 14000000, allowance: 1500000, workDays: 25, joinedAt: '2024-07-15' },
-        { staffCode: 'NV-003', fullName: 'Phạm Hoàng Minh', department: 'Bán lẻ POS', position: 'Thu ngân & Bán hàng', phone: '0932 444 555', email: 'minh.pham@tm-admin.local', baseSalary: 10500000, allowance: 1000000, workDays: 26, joinedAt: '2025-01-10' },
-        { staffCode: 'NV-004', fullName: 'Đặng Thị Phương Thảo', department: 'Tài chính - Kế toán', position: 'Kế toán tổng hợp', phone: '0978 666 777', email: 'thao.dang@tm-admin.local', baseSalary: 17000000, allowance: 1500000, workDays: 26, joinedAt: '2023-11-01' },
-      ];
+      const targetStaffCount = Math.min(SHOWCASE_STAFF_POOL.length, scaleDef.counts.staff);
+      const staffSeed = SHOWCASE_STAFF_POOL.slice(0, targetStaffCount).map((s, idx) => ({
+        staffCode: `NV-${String(idx + 1).padStart(3, '0')}`,
+        fullName: s.fullName,
+        department: s.department,
+        position: s.position,
+        phone: s.phone,
+        email: `staff${String(idx + 1).padStart(2, '0')}@demo.local`,
+        baseSalary: s.salary,
+        allowance: 1200000 + (idx % 3) * 300000,
+        workDays: 24 + (idx % 3),
+        joinedAt: `2024-${String((idx % 12) + 1).padStart(2, '0')}-01`,
+      }));
       for (const st of staffSeed) {
         await applySeedRecord(
           db,
@@ -1218,41 +1666,48 @@ export async function runCustomSeed(
       }
       deltas.push(staffDelta);
 
-      const dbStaff = await db.collection('staff').find({}).toArray();
-      const whMain = await db.collection('warehouses').findOne({ isDefault: true });
-      const todayStr = ymd(now);
+      if (mode !== 'dry_run') {
+        await batcher.flush('staff');
+      }
+      const [dbStaff, whMain] = await Promise.all([
+        db.collection('staff').find({}).project({ _id: 1, staffCode: 1 }).toArray(),
+        db.collection('warehouses').findOne({ isDefault: true }, { projection: { _id: 1, name: 1 } }),
+      ]);
       const currentMonth = now.getMonth() + 1;
 
       const attDelta = createDelta('attendances');
       const payDelta = createDelta('payrolls');
 
-      for (const st of staffSeed.slice(0, scale === 'minimal' ? 2 : 4)) {
+      for (const st of staffSeed) {
         const dbDoc = dbStaff.find((d) => d.staffCode === st.staffCode);
         const staffId = dbDoc?._id ? String(dbDoc._id) : st.staffCode;
 
-        await applySeedRecord(
-          db,
-          'attendances',
-          { staffCode: st.staffCode, date: todayStr },
-          {
-            staffId,
-            staffCode: st.staffCode,
-            staffName: st.fullName,
-            department: st.department,
-            warehouseId: whMain?._id ? String(whMain._id) : '',
-            warehouseName: String(whMain?.name || 'Kho Tổng TP.HCM'),
-            date: todayStr,
-            shift: 'full',
-            checkIn: '08:28',
-            checkOut: '17:32',
-            status: 'present',
-            workUnits: 1,
-            note: '',
-          },
-          mode,
-          attDelta,
-          { moduleId, industry }
-        );
+        for (let dayOffset = 0; dayOffset < scaleDef.counts.attendanceDays; dayOffset++) {
+          const attDate = ymd(daysAgo(dayOffset));
+          await applySeedRecord(
+            db,
+            'attendances',
+            { staffCode: st.staffCode, date: attDate },
+            {
+              staffId,
+              staffCode: st.staffCode,
+              staffName: st.fullName,
+              department: st.department,
+              warehouseId: whMain?._id ? String(whMain._id) : '',
+              warehouseName: String(whMain?.name || 'Kho Tổng TP.HCM'),
+              date: attDate,
+              shift: 'full',
+              checkIn: dayOffset % 5 === 0 ? '08:35' : '08:25',
+              checkOut: '17:32',
+              status: dayOffset % 9 === 0 ? 'late' : 'present',
+              workUnits: 1,
+              note: '',
+            },
+            mode,
+            attDelta,
+            { moduleId, industry }
+          );
+        }
 
         const bonus = st.staffCode === 'NV-002' ? 1200000 : 500000;
         const netSalary = Math.round((st.baseSalary * st.workDays) / 26) + st.allowance + bonus;
@@ -1319,9 +1774,9 @@ export async function runCustomSeed(
             author: actorName || 'Quản trị hệ thống',
             gallery: [],
             media: [],
-            thumbnail: '',
+            thumbnail: pickDemoImageForKeyword(`${tpl.category} ${tpl.tags.join(' ')}`, i),
             linkUrl: '',
-            createdAt: daysAgo(Math.min(dateRangeDays, i * 2)),
+            createdAt: daysAgo(Math.min(dateRangeDays, Math.floor((i * dateRangeDays) / Math.max(1, scaleDef.counts.posts)))),
           },
           mode,
           postDelta,
@@ -1330,83 +1785,18 @@ export async function runCustomSeed(
       }
       deltas.push(postDelta);
 
-      const pageDelta = createDelta('static_pages');
-      const staticPages = [
-        {
-          title: { vi: `Giới thiệu về ${brandName}`, en: `About ${brandName}` },
-          slug: { vi: 'gioi-thieu', en: 'about-us' },
-          body: {
-            vi: `<p>${brandName} (${pack.legalName}) vận hành chuỗi phân phối và thương mại đa kênh chuyên nghiệp.</p>`,
-            en: `<p>${brandName} delivers omnichannel commerce and enterprise-grade fulfillment.</p>`,
-          },
-          seoTitle: { vi: `Giới thiệu — ${brandName}`, en: `About Us — ${brandName}` },
-          seoDescription: { vi: `Thông tin doanh nghiệp và hệ thống phân phối ${brandName}.`, en: `Company profile and showrooms for ${brandName}.` },
-          template: 'standard',
-        },
-        {
-          title: { vi: 'Chính sách bảo hành & Đổi trả', en: 'Warranty & Returns Policy' },
-          slug: { vi: 'chinh-sach-bao-hanh', en: 'warranty-and-returns' },
-          body: {
-            vi: '<p>Hỗ trợ đổi mới trong 15 ngày nếu phát sinh lỗi từ nhà sản xuất và bảo hành chính hãng minh bạch.</p>',
-            en: '<p>15-day replacement for manufacturing defects with transparent official warranty service.</p>',
-          },
-          seoTitle: { vi: `Chính sách bảo hành — ${brandName}`, en: `Warranty Policy — ${brandName}` },
-          seoDescription: { vi: 'Quy định bảo hành và đổi trả sản phẩm.', en: 'Warranty coverage and return process.' },
-          template: 'policy',
-        },
-        {
-          title: { vi: 'Liên hệ & Hệ thống cửa hàng', en: 'Contact & Showrooms' },
-          slug: { vi: 'lien-he', en: 'contact' },
-          body: {
-            vi: `<p>Hotline: ${pack.hotline} — Địa chỉ: ${pack.address}.</p>`,
-            en: `<p>Hotline: ${pack.hotline} — Address: ${pack.address}.</p>`,
-          },
-          seoTitle: { vi: `Liên hệ — ${brandName}`, en: `Contact — ${brandName}` },
-          seoDescription: { vi: 'Địa chỉ showroom và kênh hỗ trợ khách hàng.', en: 'Showroom addresses and support channels.' },
-          template: 'contact',
-        },
-      ];
-      for (const pg of staticPages) {
-        await applySeedRecord(
-          db,
-          'static_pages',
-          { 'slug.vi': pg.slug.vi },
-          {
-            ...pg,
-            slugIndex: buildSlugIndex(pg.slug),
-            status: 'published',
-            editorPreference: 'tiptap',
-            showInSitemap: true,
-            author: actorName || 'Quản trị hệ thống',
-          },
-          mode,
-          pageDelta,
-          { moduleId, industry }
-        );
-      }
-      deltas.push(pageDelta);
-
-      const menuDelta = createDelta('menu_items');
-      const menus = [
-        { location: 'header', label: { vi: 'Trang chủ', en: 'Home' }, href: { vi: '/', en: '/en' }, linkType: 'internal', sortOrder: 1 },
-        { location: 'header', label: { vi: 'Sản phẩm', en: 'Products' }, href: { vi: '/san-pham', en: '/en/products' }, linkType: 'category', sortOrder: 2 },
-        { location: 'header', label: { vi: 'Tin tức', en: 'Blog' }, href: { vi: '/tin-tuc', en: '/en/blog' }, linkType: 'internal', sortOrder: 3 },
-        { location: 'header', label: { vi: 'Liên hệ', en: 'Contact' }, href: { vi: '/lien-he', en: '/en/contact' }, linkType: 'internal', sortOrder: 4 },
-        { location: 'footer', label: { vi: 'Giới thiệu', en: 'About Us' }, href: { vi: '/gioi-thieu', en: '/en/about-us' }, linkType: 'internal', sortOrder: 1 },
-        { location: 'footer', label: { vi: 'Chính sách bảo hành', en: 'Warranty Policy' }, href: { vi: '/chinh-sach-bao-hanh', en: '/en/warranty-and-returns' }, linkType: 'internal', sortOrder: 2 },
-      ];
-      for (const m of menus) {
-        await applySeedRecord(
-          db,
-          'menu_items',
-          { location: m.location, 'href.vi': m.href.vi },
-          { ...m, openInNewTab: false, active: true, parentId: null },
-          mode,
-          menuDelta,
-          { moduleId, industry }
-        );
-      }
-      deltas.push(menuDelta);
+      const { pageDelta, menuDelta } = await seedShowcasePagesAndMenus(
+        db,
+        mode,
+        industry,
+        brandName,
+        pack,
+        scaleDef,
+        actorName,
+        applySeedRecord,
+        batcher.flush
+      );
+      deltas.push(pageDelta, menuDelta);
 
       const notifDelta = createDelta('notifications');
       const notifications = [
@@ -1444,14 +1834,42 @@ export async function runCustomSeed(
       deltas.push(notifDelta);
     }
 
+    if (moduleId === 'media_seo') {
+      const mediaSeoDeltas = await seedMediaAndSeo(
+        db,
+        mode,
+        industry,
+        scaleDef,
+        actorName,
+        applySeedRecord
+      );
+      deltas.push(...mediaSeoDeltas);
+    }
+
+    // In write modes, flush this module's queued records before downstream modules read them.
+    // In dry_run, defer all reads into a single parallel flush wave at the end of the loop.
+    if (!dryRun) {
+      await batcher.flush();
+    }
+
     results.push({
       moduleId,
       collections: deltas,
-      inserted: deltas.reduce((s, d) => s + d.inserted, 0),
-      updated: deltas.reduce((s, d) => s + d.updated, 0),
-      skipped: deltas.reduce((s, d) => s + d.skipped, 0),
+      inserted: 0,
+      updated: 0,
+      skipped: 0,
       durationMs: Date.now() - modStart,
     });
+  }
+
+  if (dryRun) {
+    await batcher.flush();
+  }
+
+  for (const r of results) {
+    r.inserted = r.collections.reduce((s, d) => s + d.inserted, 0);
+    r.updated = r.collections.reduce((s, d) => s + d.updated, 0);
+    r.skipped = r.collections.reduce((s, d) => s + d.skipped, 0);
   }
 
   const totals = {
@@ -1488,6 +1906,7 @@ export async function runCustomSeed(
     resolvedModules,
     results,
     totals,
+    ...(generatedDemoAccounts.length > 0 ? { generatedDemoAccounts } : {}),
     executedAt: new Date().toISOString(),
     durationMs: Date.now() - startedAt,
   };
@@ -1520,24 +1939,26 @@ export async function purgeSeededData(
     }
   }
 
+  const colList = Array.from(targetCollections);
+  const perColResults = await Promise.all(
+    colList.map(async (colName) => {
+      const col = db.collection(colName);
+      const filter = { _seedTag: SEED_TAG };
+      if (opts.dryRun) {
+        const count = await col.countDocuments(filter);
+        return { collection: colName, deleted: count };
+      }
+      const res = await col.deleteMany(filter);
+      return { collection: colName, deleted: res.deletedCount };
+    })
+  );
+
   const deletedByCollection: Array<{ collection: string; deleted: number }> = [];
   let totalDeleted = 0;
-
-  for (const colName of targetCollections) {
-    const col = db.collection(colName);
-    const filter = { _seedTag: SEED_TAG };
-    if (opts.dryRun) {
-      const count = await col.countDocuments(filter);
-      if (count > 0) {
-        deletedByCollection.push({ collection: colName, deleted: count });
-        totalDeleted += count;
-      }
-    } else {
-      const res = await col.deleteMany(filter);
-      if (res.deletedCount > 0) {
-        deletedByCollection.push({ collection: colName, deleted: res.deletedCount });
-        totalDeleted += res.deletedCount;
-      }
+  for (const item of perColResults) {
+    if (item.deleted > 0) {
+      deletedByCollection.push(item);
+      totalDeleted += item.deleted;
     }
   }
 
@@ -1561,8 +1982,182 @@ export async function purgeSeededData(
   return {
     ok: true,
     dryRun: opts.dryRun,
+    mode: 'tagged',
     deletedByCollection,
     totalDeleted,
+    totalTaggedDeleted: totalDeleted,
+    totalUntaggedDeleted: 0,
+    protectedCollections: [...PROTECTED_CORE_COLLECTIONS],
     executedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Permanently wipes ALL documents (both tagged sample records AND untagged legacy/manual records)
+ * strictly inside non-protected business collections.
+ * NEVER touches `NEVER_PURGE_COLLECTIONS` (accounts, companies, system_configs, languages,
+ * roles, provider_configs, revoked_sessions, audit_logs) or `protectedFromPurge` modules.
+ */
+export async function wipeAllBusinessData(
+  conn: Connection,
+  opts: { dryRun: boolean; modules?: SeedModuleId[] },
+  actorName: string
+): Promise<SeedPurgeReport> {
+  const db = conn.db;
+  if (!db) {
+    throw new Error('Database handle unavailable');
+  }
+
+  const allowedModules = SEED_MODULES.filter((m) => {
+    if (m.protectedFromPurge) return false;
+    if (opts.modules && opts.modules.length > 0) {
+      return opts.modules.includes(m.id);
+    }
+    return true;
+  });
+
+  const targetCollections = new Set<string>();
+  for (const mod of allowedModules) {
+    for (const colName of mod.collections) {
+      if (!NEVER_PURGE_COLLECTIONS.has(colName)) {
+        targetCollections.add(colName);
+      }
+    }
+  }
+
+  const colList = Array.from(targetCollections);
+  const perColResults = await Promise.all(
+    colList.map(async (colName) => {
+      const col = db.collection(colName);
+      const [totalCount, taggedCount] = await Promise.all([
+        col.countDocuments({}),
+        col.countDocuments({ _seedTag: SEED_TAG }),
+      ]);
+      const untaggedCount = Math.max(0, totalCount - taggedCount);
+      if (opts.dryRun || totalCount === 0) {
+        return { collection: colName, deleted: totalCount, taggedCount, untaggedCount };
+      }
+      const res = await col.deleteMany({});
+      return { collection: colName, deleted: res.deletedCount, taggedCount, untaggedCount };
+    })
+  );
+
+  const deletedByCollection: Array<{
+    collection: string;
+    deleted: number;
+    taggedCount: number;
+    untaggedCount: number;
+  }> = [];
+  let totalDeleted = 0;
+  let totalTaggedDeleted = 0;
+  let totalUntaggedDeleted = 0;
+  for (const item of perColResults) {
+    if (item.deleted > 0) {
+      deletedByCollection.push(item);
+      totalDeleted += item.deleted;
+      totalTaggedDeleted += item.taggedCount;
+      totalUntaggedDeleted += item.untaggedCount;
+    }
+  }
+
+  if (!opts.dryRun && totalDeleted > 0) {
+    try {
+      await db.collection('audit_logs').insertOne({
+        actor: actorName || 'Admin',
+        module: 'settings',
+        action: 'seed_studio_wipe_all',
+        targetCode: 'SEED-WIPE-ALL',
+        summary: `Wiped ${totalDeleted} total records (${totalTaggedDeleted} tagged, ${totalUntaggedDeleted} untagged) across ${deletedByCollection.length} collections (core tables untouched)`,
+        severity: 'critical',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+    } catch {
+      // Non-blocking audit log
+    }
+  }
+
+  return {
+    ok: true,
+    dryRun: opts.dryRun,
+    mode: 'all',
+    deletedByCollection,
+    totalDeleted,
+    totalTaggedDeleted,
+    totalUntaggedDeleted,
+    protectedCollections: [...PROTECTED_CORE_COLLECTIONS],
+    executedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Safely reseeds ONLY the targeted non-protected modules:
+ * 1) Purges strictly `_seedTag: 'tm-admin-seed'` docs belonging to `targetModules`
+ *    (never touches real untagged data or NEVER_PURGE_COLLECTIONS).
+ * 2) Rebuilds the targeted modules with `upsert_missing` (and optionally auto-ensures
+ *    missing upstream dependencies without deleting them).
+ */
+export async function reseedSeededData(
+  conn: Connection,
+  rawOptions: Omit<SeedRunOptions, 'mode'>,
+  actorName: string,
+  dryRun = false
+): Promise<SeedReseedReport> {
+  const startedAt = Date.now();
+  const targetModules: SeedModuleId[] =
+    rawOptions.modules.length > 0 ? rawOptions.modules : [...DEFAULT_SELECTED_MODULE_IDS];
+
+  let purgeReport: SeedPurgeReport;
+  let runReport: SeedRunReport;
+
+  if (dryRun) {
+    // Preview mode makes zero DB writes, so count tagged deletions and compute dry-run plan concurrently.
+    [purgeReport, runReport] = await Promise.all([
+      purgeSeededData(
+        conn,
+        {
+          dryRun: true,
+          modules: targetModules,
+        },
+        actorName
+      ),
+      runCustomSeed(
+        conn,
+        {
+          ...rawOptions,
+          modules: targetModules,
+          mode: 'dry_run',
+        },
+        actorName
+      ),
+    ]);
+  } else {
+    purgeReport = await purgeSeededData(
+      conn,
+      {
+        dryRun: false,
+        modules: targetModules,
+      },
+      actorName
+    );
+    runReport = await runCustomSeed(
+      conn,
+      {
+        ...rawOptions,
+        modules: targetModules,
+        mode: 'upsert_missing',
+      },
+      actorName
+    );
+  }
+
+  return {
+    ok: true,
+    dryRun,
+    targetModules,
+    purgeReport,
+    runReport,
+    executedAt: new Date().toISOString(),
+    durationMs: Date.now() - startedAt,
   };
 }

@@ -15,7 +15,6 @@ import {
   Plus,
   RotateCcw,
   SlidersHorizontal,
-  Sparkles,
   Star,
   Trash2,
   Upload,
@@ -48,7 +47,6 @@ import { RowActions } from '@/components/tm-ui/RowActions';
 import { StatusBadge } from '@/components/tm-ui/StatusBadge';
 import type { PageAction } from '@/components/tm-ui/types';
 import { ModuleRegistryPanel } from './ModuleRegistryPanel';
-import { SeedStudioPanel } from './SeedStudioPanel';
 import { SystemMaintenancePanel } from './SystemMaintenancePanel';
 import { CompanyProfileTabs } from './settings/CompanyProfileTabs';
 import type { CompanyAddressItem } from '@/lib/mapsEmbed';
@@ -103,8 +101,7 @@ export type SettingsSubTab =
   | 'localization'
   | 'datetime'
   | 'finance'
-  | 'maintenance'
-  | 'seed';
+  | 'maintenance';
 
 interface SettingsViewProps {
   companyForm: CompanyFormData;
@@ -173,7 +170,7 @@ export function SettingsView({
   showToast,
 }: SettingsViewProps) {
   const { locale, t, enabledLanguages } = useI18n();
-  const { isRoot, user } = useAuth();
+  const { user } = useAuth();
   const isAdminOrRoot = user?.role === 'root' || user?.role === 'admin';
 
   const [subTab, setSubTab] = useState<SettingsSubTab>('company');
@@ -203,7 +200,6 @@ export function SettingsView({
     { id: 'datetime', label: t('tabDateTime'), icon: Clock },
     { id: 'finance', label: t('tabFinanceCurrency'), icon: Coins },
     ...(isAdminOrRoot ? [{ id: 'maintenance' as const, label: t('tabMaintenance'), icon: Database }] : []),
-    ...(isRoot ? [{ id: 'seed' as const, label: t('tabSeedStudio'), icon: Sparkles }] : []),
   ];
 
   const updateLocalization = (patch: Partial<LocalizationConfig>) => {
@@ -489,10 +485,35 @@ export function SettingsView({
     <Page
       title={t('companyConfigTitle')}
       subtitle={t('companyConfigSubtitle')}
-      actions={subTab === 'maintenance' || subTab === 'seed' ? [] : pageActions}
-      filters={
+      actions={subTab === 'maintenance' ? [] : pageActions}
+    >
+      <div className="space-y-4">
+        {/* Mobile Tab Switcher (AppSelect) */}
+        <div className="md:hidden">
+          <AppSelect
+            value={subTab}
+            aria-label={t('companyConfigTitle')}
+            onChange={(e) => setSubTab(e.target.value as SettingsSubTab)}
+            className="h-9 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] px-3 text-xs text-slate-900 dark:text-slate-100"
+          >
+            {subTabs.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.label}
+              </option>
+            ))}
+          </AppSelect>
+        </div>
+
+        {/* Tablet & Desktop Full-Width Balanced Tab Bar */}
         <div
-          className="inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-lg border border-slate-200/80 bg-slate-100/70 p-0.5 dark:border-white/10 dark:bg-white/[0.04]"
+          className={cn(
+            'hidden w-full items-center gap-1 rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] p-1 md:flex md:overflow-x-auto xl:grid',
+            subTabs.length >= 7
+              ? 'xl:grid-cols-7'
+              : subTabs.length === 6
+                ? 'xl:grid-cols-6'
+                : 'xl:grid-cols-5'
+          )}
           role="tablist"
         >
           {subTabs.map((item) => {
@@ -504,22 +525,22 @@ export function SettingsView({
                 type="button"
                 role="tab"
                 aria-selected={active}
+                title={item.label}
                 onClick={() => setSubTab(item.id)}
                 className={cn(
-                  'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors whitespace-nowrap sm:h-7 sm:px-3',
+                  'inline-flex h-8 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md px-2.5 text-xs font-normal whitespace-nowrap transition-colors',
                   active
-                    ? 'bg-white text-slate-900 shadow-xs dark:bg-white/12 dark:text-white'
-                    : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                    ? 'bg-[var(--tm-surface-solid)] text-slate-900 shadow-xs dark:bg-indigo-500/20 dark:text-indigo-100'
+                    : 'text-slate-500 hover:bg-white/60 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.06] dark:hover:text-white'
                 )}
               >
                 <Icon className="h-3.5 w-3.5 shrink-0" />
-                <span>{item.label}</span>
+                <span className="truncate">{item.label}</span>
               </button>
             );
           })}
         </div>
-      }
-    >
+
       {/* 1. COMPANY PROFILE (7 TABS) */}
       {subTab === 'company' && (
         <CompanyProfileTabs
@@ -547,7 +568,7 @@ export function SettingsView({
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('configDefaultEditor')}
                 </span>
-                <div className="mt-2 grid grid-cols-2 gap-2.5">
+                <div className="mt-2 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   {(
                     [
                       ['tiptap', 'TipTap', t('configTipTapDesc')],
@@ -1298,7 +1319,7 @@ export function SettingsView({
                 return (
                   <div
                     key={cur.code}
-                    className="flex items-center justify-between gap-3 px-4 py-3 text-xs transition-colors hover:bg-slate-50/70 dark:hover:bg-white/[0.02]"
+                    className="flex flex-wrap items-center justify-between gap-2.5 px-4 py-3 text-xs transition-colors hover:bg-slate-50/70 dark:hover:bg-white/[0.02] sm:flex-nowrap sm:gap-3"
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
@@ -1496,7 +1517,6 @@ export function SettingsView({
         />
       )}
       {subTab === 'maintenance' && isAdminOrRoot && <SystemMaintenancePanel showToast={showToast} />}
-      {subTab === 'seed' && isRoot && <SeedStudioPanel showToast={showToast} />}
 
       <ConfirmModal
         open={Boolean(deleteCurrencyCode)}
@@ -1534,6 +1554,7 @@ export function SettingsView({
         onChange={handleImportSettingsJson}
         className="sr-only"
       />
+      </div>
     </Page>
   );
 }

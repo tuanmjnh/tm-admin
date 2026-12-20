@@ -565,17 +565,17 @@ select option {
   color: #f1f5f9;
 }
 
-/* Ensure Radix Portal poppers (Select, Popover, Dropdown, Tooltip) always stack cleanly above modals */
+/* Ensure Radix Portal poppers (Select, Popover, Dropdown, Tooltip) always stack cleanly above modals & lightbox */
 [data-radix-popper-content-wrapper] {
-  z-index: 90 !important;
+  z-index: 260 !important;
 }
 
-/* Compact proportional button sizing inside Modal & Slideover footers */
-[role='dialog'] footer {
+/* Compact proportional button sizing inside Modal & Slideover footers (skip ImageLightbox filmstrip) */
+[role='dialog']:not([data-lightbox='true']) footer {
   padding-block: 0.75rem;
 }
 
-[role='dialog'] footer button {
+[role='dialog']:not([data-lightbox='true']) footer button {
   height: 2rem !important;
   min-height: 2rem !important;
   padding-inline: 0.75rem;

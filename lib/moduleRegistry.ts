@@ -77,7 +77,7 @@ export const MODULE_REGISTRY_CATALOG: readonly ModuleRegistryDefinition[] = [
     group: 'core',
     locked: true,
     defaultEnabled: true,
-    tabs: ['company-config', 'roles', 'languages', 'ai-providers', 'infra-providers'],
+    tabs: ['company-config', 'roles', 'languages', 'ai-providers', 'infra-providers', 'seed-studio'],
     apiModules: ['settings', 'workspace_settings'],
     title: { vi: 'Cài đặt, Phân quyền & Tích hợp', en: 'Settings, Roles & Integrations' },
     description: {
@@ -274,6 +274,7 @@ export const TAB_TO_REGISTRY_MODULE: Record<NavTab, RegistryModuleKey> = {
   languages: 'settings',
   'ai-providers': 'settings',
   'infra-providers': 'settings',
+  'seed-studio': 'settings',
   pos: 'pos',
   orders: 'orders',
   quotations: 'orders',

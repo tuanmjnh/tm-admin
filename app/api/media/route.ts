@@ -45,8 +45,8 @@ export async function GET(req: NextRequest) {
   if (!auth.ok) return auth.response;
 
   const query = parseListQuery(req.nextUrl.searchParams, {
-    defaultLimit: 300,
-    maxLimit: 500,
+    defaultLimit: 100,
+    maxLimit: 2000,
     defaultSort: { isFavorite: -1, createdAt: -1, _id: -1 },
     sortMap: {
       createdAt: 'createdAt',

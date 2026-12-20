@@ -1,6 +1,7 @@
 export { AppBackdrop } from './AppBackdrop';
 export { AppLoadingScreen } from './AppLoadingScreen';
 export { BentoCard, BentoGrid } from './BentoGrid';
+export { CodeScannerModal, type CodeScannerModalProps } from './CodeScannerModal';
 export {
   CopyableText,
   CopyButton,

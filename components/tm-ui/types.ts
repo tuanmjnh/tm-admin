@@ -45,6 +45,7 @@ export interface PageAction {
   /** True = rendered inline on mobile bottom bar (up to maxInline=3); false = overflow sheet */
   primary?: boolean;
   disabled?: boolean;
+  loading?: boolean;
   onSelect: () => void;
 }
 

@@ -71,6 +71,7 @@ interface ProductsViewProps {
   defaultEditor: EditorEngine;
   allowEditorSwitch: boolean;
   dbConnected: boolean;
+  loading?: boolean;
   showToast: (msg: string) => void;
 }
 
@@ -81,6 +82,7 @@ export function ProductsView({
   defaultEditor,
   allowEditorSwitch,
   dbConnected,
+  loading = false,
   showToast,
 }: ProductsViewProps) {
   const { locale, t, defaultContentLocale } = useI18n();
@@ -745,7 +747,7 @@ export function ProductsView({
           {paginatedProducts.total} {t('recordsCount')}
         </span>
       }
-      loading={paginatedProducts.loading}
+      loading={loading || paginatedProducts.loading}
       fill
     >
       <FloatingBulkBar
@@ -828,7 +830,7 @@ export function ProductsView({
         items={filtered}
         columns={columns}
         viewMode={viewMode}
-        loading={paginatedProducts.loading && filtered.length === 0}
+        loading={loading || (paginatedProducts.loading && filtered.length === 0)}
         scrollable
         hasMore={dbConnected && paginatedProducts.hasMore}
         loadingMore={paginatedProducts.loadingMore}

@@ -1542,7 +1542,340 @@ An account with `role: 'customer'`/`'supplier'` and an empty `linkedEntityCode`,
 | `eslint` (14 touched files) | 0 | **0 errors, 0 warnings** |
 | HTTP smoke (`GET /`, `/api/auth/me`, `/api/auth/totp`, `GET/PATCH /api/auth/profile`, `POST /api/auth/avatar`) | 0 | `200`, `200`, `404`, `401`, `401`, `401` |
 
+---
+
+## Entry 055 — 2026-12-19 — Media Cache Hygiene, Default Local Tab & Unlimited Cursor Pagination
+
+### Work done
+
+| Area / Files | Change |
+|---|---|
+| **Legacy Sync Cleanup & HTTP Image Caching**: `lib/mediaCacheCleanup.ts` | Added client-safe cleanup helper (`purgeLegacyMediaSyncStorageOnce`) deleting only legacy media/Cloudinary sync keys from `localStorage`/`sessionStorage`, legacy IndexedDB databases, and legacy CacheStorage buckets while preserving UI preferences, auth state, and the active `tm-admin-pwa-v*` shell cache. Media assets rely solely on browser HTTP caching (`Cache-Control: public, max-age=31536000, immutable` on `/api/media/file/[...path]`, CDN transforms, and `loading="lazy"`/`decoding="async"` in `SmartImage`) |
+| **Removed Artificial Storage Load Limits**: `server/media/storage.ts`, `app/api/media/browse/route.ts`, `app/api/media/route.ts` | Removed the 2,000-file hard cap in `collectLocalFiles` (depth guard raised to 12, symlinks skipped); raised per-page max limit from `60` to `1000` for local/S3 and `500` (Cloudinary Admin API max per request) for Cloudinary with unlimited `next_cursor` pagination; validated `cursor` length/control chars in `/api/media/browse`; raised `/api/media` `maxLimit` from `500` to `2000` |
+| **Default `local` Tab & Removed "All" Tab**: `components/admin/views/MediaView.tsx`, `components/tm-ui/MediaPickerModal.tsx`, `components/tm-ui/GridList.tsx` | Defaulted both `/media` and `MediaPickerModal` to `local` and removed the `library` / `all` tab (showing connected `cloudinary`/`s3`, plus `link` when link assets exist, and `favorite` in the picker); raised `MediaView` browse page size from `20` to `500` and `MediaPickerModal` to `200` with direct storage cursor pagination; guarded usage `PATCH` in `MediaPickerModal` behind `item.libraryId`; updated `GridList` observer to re-trigger on `items.length` and added a clickable `Load more` fallback button |
+| **Unit Tests**: `scripts/test-unit.mjs` | Added **Test 38** verifying `isLegacyMediaSyncStorageKey`, `isLegacyMediaSyncDbName`, and `isLegacyMediaSyncCacheName` preserve UI preferences and active PWA caches |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `npm run check:boundary` | 0 | **180 files / 0 violations** |
+| `node --test scripts/test-unit.mjs` | 0 | **38/38 passed** (`0 fail`, `0 skipped`) |
+| `eslint` (7 touched files) | 0 | **0 errors, 0 warnings** |
+| `tsc --noEmit` | 0 | **0 TypeScript errors** |
+| HTTP smoke (`GET /api/media/browse?provider=local&limit=500`, `/api/media?limit=100`, `/`) | 0 | `401`, `401`, `200` |
+
+---
+
+## Entry 056 — 2026-12-19 — 20-Item Media Pagination & Infinite Scroll Loading State
+
+### Work done
+
+| Area / Files | Change |
+|---|---|
+| **Small Viewport-Sized Requests (`limit=20`)**: `server/media/storage.ts`, `app/api/media/browse/route.ts`, `components/admin/views/MediaView.tsx`, `components/tm-ui/MediaPickerModal.tsx` | Restored per-request page size to **`20`** (server default `20`, per-request max `60` on `/api/media/browse` and storage adapters) while keeping total cursor traversal unlimited (no 2,000-file local scan cap, unlimited `next_cursor` paging) |
+| **Reliable Infinite Scroll & Loading Indicator**: `components/tm-ui/GridList.tsx`, `components/tm-ui/MediaPickerModal.tsx`, `components/admin/views/MediaView.tsx` | Added `loading` and `viewMode` to `GridList` `IntersectionObserver` dependencies so auto-loading attaches immediately after initial skeletons clear; guarded `MediaView` auto-scroll on `!browseError`; added a scrollable `max-h-[52vh]` container and `IntersectionObserver` sentinel inside `MediaPickerModal` with a visible spinner + loading label (and clickable `Load more` fallback button) |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `npm run check:boundary` | 0 | **180 files / 0 violations** |
+| `node --test scripts/test-unit.mjs` | 0 | **38/38 passed** (`0 fail`, `0 skipped`) |
+| `eslint` (5 touched files) | 0 | **0 errors, 0 warnings** |
+| `tsc --noEmit` | 0 | **0 TypeScript errors** |
+
+---
+
+## Entry 057 — 2026-12-19 — Shared QR/Barcode Scanner, Mobile Search UX & Balanced Bottom Bar
+
+### Work done
+
+| Area / Files | Change |
+|---|---|
+| **Shared Cross-Browser QR & 1D Barcode Scanner**: `components/tm-ui/CodeScannerModal.tsx`, `components/tm-ui/index.ts`, `next.config.ts` | Added reusable `CodeScannerModal` supporting native `BarcodeDetector` and dynamic `@zxing/browser` + `@zxing/library` fallback (iOS Safari/Firefox), image photo decoding, torch toggle, rear/front camera switch, and manual code entry; updated `next.config.ts` `Permissions-Policy` from `camera=()` to `camera=(self)` so browser camera access works |
+| **Mobile CommandPalette Polish**: `components/admin/CommandPalette.tsx` | Switched to full-height mobile scrolling (`bodyClassName="flex flex-col"` + `min-h-0 flex-1` eliminating dead bottom gap from `max-h-[58vh]`), added shorter mobile placeholder (`cmdPlaceholderShort`), clear (`X`) button, inline QR/barcode scan icon opening `CodeScannerModal`, optional `initialQuery` & `onScanCode` props, and hid desktop keyboard hint footer on mobile (`hidden sm:flex`) |
+| **Balanced Mobile Bottom Bar & Global Scan Lookup**: `components/admin/AdminWorkspace.tsx` | Redesigned mobile bottom bar (`< 768px`) into evenly spaced equal-width `flex-1 min-w-0` slots with smaller crisp labels (`text-[9.5px] leading-none tracking-tight`), short non-truncating labels (`Bán hàng`/`POS`, `Thêm`/`More`), and a highlighted Quick Scan (`Quét mã`/`Scan`) button placed right next to the `...` (`Thêm`) action button while preserving `isRightHand` reversal; wired `handleGlobalCodeScan` (exact match across orders, products/variants, customers, and staff; otherwise opens `CommandPalette` pre-filled with the scanned code) and included product/variant barcodes in `CommandPalette` keywords |
+| **POS Reuse & Bilingual Keys**: `components/admin/views/PosView.tsx`, `lib/i18n/messages.ts` | Replaced the duplicated `BarcodeDetector`-only inline modal in `PosView` with shared `CodeScannerModal`; added 17 paired `vi`/`en` keys |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `npm run check:boundary` | 0 | **181 files / 0 violations** |
+| `node --test scripts/test-unit.mjs` | 0 | **38/38 passed** (`0 fail`, `0 skipped`) |
+| i18n parity check (`lib/i18n/messages.ts`) | 0 | **`3,382` `vi` / `3,382` `en` (`0` missing keys)** |
+| `eslint` (5 touched files) | 0 | **0 errors, 0 warnings** |
+| `tsc --noEmit` | 0 | **0 TypeScript errors** |
+| HTTP smoke (`curl -sI http://127.0.0.1:3000/`) | 0 | `HTTP/1.1 200 OK`; `Permissions-Policy: camera=(self), microphone=(), geolocation=()` |
+
+---
+
+## Entry 058 — 2026-12-19 — Seed Studio v2 (`multi_category_showcase` & `full_showcase`)
+
+### Work done
+
+| Area / Files | Change |
+|---|---|
+| **Seed Catalog**: `lib/seedCatalog.ts` | Expanded from 11 to **15 modules** (added `catalog_taxonomy`, `delivery_dispatch`, `media_seo`, and strictly opt-in `demo_accounts`), from 4 to **5 industry presets** (added anonymized `multi_category_showcase` inspired by `nuxt4-cms`), and from 3 to **4 scales** (added `full_showcase`: `69` SKUs / `21+` variable, `24` customers, `60` orders, `114` SEO posts, `14` staff, `140` attendances, `6` delivery trips, `16` dispatches, `48` link media assets, `12` redirects, `7` static pages, `9` menu groups); added `DEFAULT_SELECTED_MODULE_IDS` excluding `optInOnly` `demo_accounts` |
+| **Anonymized Showcase Pack & Extended Seeders**: `server/seed/showcaseData.ts`, `server/seed/extendedSeeders.ts`, `server/seed/industryData.ts` | Added `buildValidEan13` (valid GS1 Vietnam `893` mod-10 check digits), 4 `attributes`, 4 `options` (color hex swatches, size, switch, pricing), 22 public Unsplash URLs, 14 staff, 9 extra customers (24 total), 7 bilingual static pages, 12 301/302 redirects, 10 product categories, 6 news categories, `warehouse_stocks` 55/30/15 multi-branch distributor, `delivery_trips` & `delivery_dispatches`, nested `menu_items` (9 groups mapped to canonical `header`/`footer`/`quick`), `media_assets` (`provider: 'link'`), and opt-in `demo_accounts` using CSPRNG `randomBytes` + `hashPassword` (`@demo.local`, one-time passwords never persisted in plaintext) |
+| **Engine & API Hardening**: `server/seed/engine.ts`, `app/api/system/seed/route.ts` | Expanded `roles_rbac` to **13 RBAC roles**; upgraded `core_system` `companies` with canonical `companyName` Map & 3-branch `addresses[]`; wired `project_tender` orders, variants/tiered prices/IMEI flags, multi-day attendances, and `generatedDemoAccounts` returned once; updated Zod validation (`15` modules, `5` industries, `4` scales, `includeDemoAccounts` default `false`); kept `NEVER_PURGE_COLLECTIONS` intact (`accounts`, `companies`, `system_configs`, `languages`, `roles`, `provider_configs`, `revoked_sessions`, `audit_logs`); zero Atlas URIs or real PII stored anywhere in repo; audit log stores only created account count (never passwords) |
+| **Seed Studio UI**: `components/admin/views/SeedStudioPanel.tsx` | Added `CMS & SEO` and `HR` quick presets (keeping `all` mapped to `DEFAULT_SELECTED_MODULE_IDS` without `demo_accounts`), explicit `includeDemoAccounts` opt-in `Switch` with purge-protection warning, `Opt-in` badge on `demo_accounts` card, dynamic `{SEED_MODULES.length}` header, scale KPI including post count, and one-time `generatedDemoAccounts` credentials table with Copy All & Dismiss |
+| **Automated Test**: `scripts/test-unit.mjs` | Added **Test 39** validating catalog counts, GS1 EAN-13 check digits, `dry_run` zero writes, `multi_category_showcase` + `full_showcase` record counts & invariants, opt-in hashed `@demo.local` accounts, and `purgeSeededData` isolation protecting untagged real records and core tables |
+
+### Gate
+
+| Command | Exit | Result |
+|---|---|---|
+| `npm run check:boundary` | 0 | **181 files / 0 violations** |
+| `node --test scripts/test-unit.mjs` | 0 | **39/39 passed** (`0 fail`, `0 skipped`) |
+| `eslint` (7 touched files) | 0 | **0 errors, 0 warnings** |
+| `tsc --noEmit` | 0 | **0 TypeScript errors** |
+| Secret scan (`grep` Atlas URI/credentials) | 0 | **Clean** (no Atlas URI or credentials in repo) |
+| HTTP smoke (`curl -sI http://127.0.0.1:3000/`) | 0 | `HTTP/1.1 200 OK` |
 
 
 
 
+
+
+---
+
+## Entry 059 — Standalone Root-only `/seed`, Reseed/Sync, Balanced `/settings` Tabs & `/seed` UX Redesign (`2026-12-19`)
+
+### Scope
+- Separate Seed Studio into dedicated Root-only top-level menu `/seed` (`seed-studio`) with 1-click Reseed preview, Sync Baseline, and per-module quick actions.
+- Remove `nuxt4`/`nuxt-4` branding from `/seed` catalog/showcase files.
+- Balance `/settings` top-level and `CompanyProfileTabs` 7-tab bars evenly across desktop and switch to `AppSelect` on mobile.
+- Redesign `/seed` 2-column layout (Modules left, Config right, independent desktop column scrolling), replace crowded header buttons with `AppSelect` controls, move standalone actions into `Page` header / mobile bottom bar via ref-safe callbacks, and optimize mobile KPI/table layouts.
+
+### Work done
+| Area / Files | Change |
+|---|---|
+| **Routes, RBAC & Nav**: `lib/adminRoutes.ts`, `lib/adminRbac.ts`, `lib/moduleRegistry.ts`, `components/admin/AdminWorkspace.tsx` | Added standalone Root-only `seed-studio` (`/seed`) route, `ROOT_ONLY_TABS` guard/redirect, `settings.view` RBAC entry, and sidebar link (`DatabaseZap`) |
+| **Reseed Engine & API**: `server/seed/engine.ts`, `app/api/system/seed/route.ts` | Added `reseedSeededData` (scoped tagged purge + rebuild) and `action: 'reseed'` API branch with dry-run preview and audit logging; protected core tables unchanged |
+| **Clean Seed Copy**: `lib/seedCatalog.ts`, `server/seed/showcaseData.ts` | Removed `nuxt4-cms` references from `multi_category_showcase` preset labels and showcase taxonomy comments |
+| **Settings Tabs & Mobile**: `components/admin/views/SettingsView.tsx`, `components/admin/views/settings/CompanyProfileTabs.tsx` | Moved 7-tab bar out of `Page` `filters` slot to full-width balanced desktop grid (`xl:grid-cols-7`), tablet scrollable bar, and mobile `AppSelect`; adjusted General/Finance grids for narrow screens |
+| **Seed Studio UX & Actions**: `components/admin/views/SeedStudioPanel.tsx` | Swapped columns (Modules `span={7}` left, Config `span={5}` right) with independent `lg:` vertical scrolling; replaced 7 inline header preset buttons with `AppSelect` preset & group filters; moved standalone actions to `Page` `actions` (desktop header + mobile bottom `⋯` sheet) with `actionHandlersRef` preventing stale closures; compact 2×2 mobile KPI strip & scrollable reseed preview table |
+| **Tests**: `scripts/test-unit.mjs` | Added **Test 40** verifying Root-only `/seed` route and scoped `reseedSeededData` |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `npm run check:boundary` | 0 | **Passed** (`0` violations) |
+| `node --test scripts/test-unit.mjs` | 0 | **40/40 passed** (`0 fail`, `0 skipped`) |
+| `eslint` (5 touched files in redesign) | 0 | **0 errors, 0 warnings** |
+| `grep -rnIE 'nuxt4|nuxt-4'` (seed files) | 0 | **0 matches** |
+| HTTP smoke (`127.0.0.1:3000` & nginx `:8080`) | 0 | `/` `200`, `/settings` `200`, `/seed` `200` |
+| `tsc --noEmit` | skipped | Timed out in sandbox container earlier; not re-run to avoid wedging FS |
+
+---
+
+## Entry 060 — Seed Studio KPI 4-Col Fix & Instant-Open Parallel Reseed Preview (`2026-12-19`)
+
+### Scope
+- Fix KPI cards on `/seed` stacking full-width instead of 4 per row on desktop (2×2 on mobile).
+- Make Reseed preview noticeably faster and show immediate loading feedback instead of only disabling the button.
+
+### Work done
+| Area / Files | Change |
+|---|---|
+| **KPI Grid Fix**: `components/admin/views/SeedStudioPanel.tsx` | Passed `span={1} spanSm={1}` on the 4 KPI `BentoCard` items (overriding `BentoCard`'s default `lg:col-span-12` / `sm:col-span-6`) and tightened padding/font sizing |
+| **Parallel Server Preview**: `server/seed/engine.ts` | Parallelized `purgeSeededData` collection `countDocuments`/`deleteMany` via `Promise.all` and ran `reseedSeededData` `dryRun` purge-count + seed dry-run concurrently (`dryRun: false` remains sequential purge-then-rebuild) |
+| **PageAction Loading Support**: `components/tm-ui/types.ts`, `components/tm-ui/MobileBarContext.tsx`, `components/tm-ui/Page.tsx` | Added optional `loading?: boolean` to `PageAction`, included it in `getActionsSignature`, and rendered spinning `Loader2` inside `HeaderActions` |
+| **Instant-Open Reseed Modal**: `components/admin/views/SeedStudioPanel.tsx` | Opened Reseed confirmation modal immediately on click with spinner, skeleton cards/rows, `AbortController` cancel support on close, inline error retry button, and live loading labels on Header actions |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `eslint` (5 touched files) | 0 | **0 errors, 0 warnings** |
+| `npm run check:boundary` | 0 | **Passed** (`0` violations) |
+| `node --test scripts/test-unit.mjs` | 0 | **40/40 passed** (`0 fail`, `0 skipped`) |
+| HTTP smoke (`/seed`) | 0 | `HTTP 200` |
+
+---
+
+## Entry 061 — Tenant `brand.json` Defaults for `/seed` & Remove Remaining `Sen Tuấn` Defaults (`2026-12-19`)
+
+### Scope
+- Wire `/seed` UI and `/api/system/seed` to default `brandName` from the active tenant's `brand.json` (`name` / `shortName`).
+- Replace all remaining hardcoded `Sen Tuấn` / `SenTuan` / `sentuan.vn` app defaults with `TM-Admin` (keeping only legacy `runSenTuanMigration` identifiers intact).
+
+### Work done
+| Area / Files | Change |
+|---|---|
+| **Seed Tenant Defaults**: `app/api/system/seed/route.ts`, `components/admin/views/SeedStudioPanel.tsx` | Resolved `getTenantBranding()` on server (`GET` returns `tenant` metadata; `POST` `run`/`reseed` default empty `brandName` to `brand.name` / `brand.shortName`); client reads `useBrand()` for input placeholder, KPI subtitle, and tenant helper line |
+| **Default Brand Cleanup**: `lib/seedCatalog.ts`, `server/seed/showcaseData.ts`, `lib/systemConfig.ts`, `server/models/Company.ts`, `server/models/SystemConfig.ts`, `components/admin/AdminWorkspace.tsx`, `components/admin/views/PagesView.tsx` | Replaced hardcoded `Sen Tuấn Commerce` / `SenTuan` / `sentuan.vn` / `sentuan.local` defaults with `TM-Admin` / `tm-admin.local` (dynamic tenant slug in `PagesView` SEO preview) |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `grep` (`Sen Tuấn\|sen-tuan\|sentuan\|SenTuan`) | 0 | **Only legacy migration identifiers remain** (`runSenTuanMigration`, `sen-tuan` migration API/OpenAPI) |
+| `eslint` (9 touched files) | 0 | **0 errors, 0 warnings** |
+| `npm run check:boundary` | 0 | **Passed** (`0` violations) |
+| `node --test scripts/test-unit.mjs` | 0 | **40/40 passed** (`0 fail`, `0 skipped`) |
+| HTTP smoke (`/`, `/seed`) | 0 | `/` `200`, `/seed` `200` |
+
+---
+
+## Entry 062 — Rename `runSenTuanMigration` → `runLegacyMigration` & Confirm Self-Contained Seed Data (`2026-12-19`)
+
+### Scope
+- Rename `server/db/senTuanMigration.ts` → `server/db/legacyMigration.ts` and `runSenTuanMigration` → `runLegacyMigration`, updating all callers, identifiers, OpenAPI summary, and unit tests.
+- Verify that all seed code under `server/seed/` is 100% self-contained local data with zero references to external `nuxt4-cms` / Atlas URIs.
+
+### Work done
+| Area / Files | Change |
+|---|---|
+| **Migration Module**: `server/db/legacyMigration.ts` (renamed from `senTuanMigration.ts`) | Renamed exported function `runSenTuanMigration` → `runLegacyMigration`; generalized comments to remove `nuxt4-cms` / `sen-tuan` wording |
+| **API & OpenAPI**: `app/api/system/migrate/route.ts`, `app/api/v1/openapi/route.ts` | Updated import/calls to `runLegacyMigration`, changed `migrationName` prefix `sen-tuan:` → `legacy-migration:`, changed audit `targetCode` `MIG-SENTUAN` → `MIG-LEGACY`, and updated OpenAPI summary |
+| **Unit Tests**: `scripts/test-unit.mjs` (Test 28) | Updated loader path to `server/db/legacyMigration.ts`, function calls to `runLegacyMigration`, and test title/comments |
+| **Seed Independence Audit**: `server/seed/{engine,extendedSeeders,industryData,showcaseData}.ts` | Confirmed zero occurrences of `nuxt4-cms`, `alaedio`, `mongodb+srv`, `MongoClient`, or `createConnection`; all seed data is already hardcoded locally inside the project |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `grep` (`senTuanMigration\|runSenTuanMigration\|MIG-SENTUAN\|alaedio`) | 1 (no matches) | **0 remaining references** across `app/`, `components/`, `lib/`, `server/`, `scripts/` |
+| `grep` (`server/seed/` for `nuxt4-cms\|mongodb+srv\|MongoClient\|createConnection`) | 1 (no matches) | **100% self-contained** |
+| `eslint` (3 touched TS files) | 0 | **0 errors, 0 warnings** |
+| `npm run check:boundary` | 0 | **Passed** (`0` violations) |
+| `node --test scripts/test-unit.mjs` | 0 | **40/40 passed** (`0 fail`, `0 skipped`) |
+| HTTP smoke (`/api/system/migrate`, `/seed`) | 0 | `/api/system/migrate` `401`, `/seed` `200` |
+
+---
+
+## Entry 063 — Eliminate N+1 Sequential DB Queries in Seed Studio & Reseed Flow (`2026-12-19`)
+
+### Root Cause
+Even though all seed data templates are 100% hardcoded locally in `server/seed/`, `applySeedRecord()` executed one sequential `await col.findOne(filter)` (plus one sequential `insertOne`/`updateOne` on write) per record. On `full_showcase`, that caused **~950 sequential round-trips** during Reseed preview and **~1,900+ sequential round-trips** during Reseed execution, plus per-parent `findOne` calls inside `menu_items` and unprojected cross-collection reads.
+
+### Work done
+| Area / Files | Change |
+|---|---|
+| **Batched Seed Engine**: `server/seed/engine.ts` | Replaced sequential `applySeedRecord` with `createSeedBatcher()` (per-collection chunked `$or` `find` prefetch + `insertMany`/`bulkWrite` with automatic fallback for minimal stubs + safe duplicate-key handling); deferred all reads into one parallel flush wave in `dry_run` mode; parallelized and projected cross-collection reads (`products`, `customers`, `warehouses`, `suppliers`, `orders`, `staff`, `categories`) |
+| **Extended Seeders**: `server/seed/extendedSeeders.ts` | Parallelized reads in `seedWarehouseStocks` & `seedDeliveryDispatch`, flushed `delivery_trips` once before lookup, refactored `seedShowcasePagesAndMenus` to flush parent `menu_items` once and resolve all `parentId`s in a single query, and batched `seedOptInDemoAccounts` lookup/scrypt hashing/insert |
+| **Live Progress Feedback**: `components/admin/views/SeedStudioPanel.tsx` | Added an inline live progress banner when executing `reseed`, `sync`, `run`, `dry_run`, or `purge` |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| Op-count benchmark (`full_showcase` `reseed`) | 0 | Preview: `findOne: 1`, `find: 46` (1 parallel wave), `countDocuments: 31` (1 parallel wave), `0` writes. Write: `findOne: 1`, `find: 51`, `insertMany: 35`, `insertOne: 1` (audit log), `updateOne: 1` (admin role), `deleteMany: 29` (1 parallel wave) |
+| `eslint` (3 touched files) | 0 | **0 errors, 0 warnings** |
+| `npm run check:boundary` | 0 | **Passed** (`0` violations) |
+| `node --test scripts/test-unit.mjs` | 0 | **40/40 passed** (`0 fail`, `0 skipped`) |
+| HTTP smoke (`/seed`, `/api/system/seed`) | 0 | `/seed` `200`, `/api/system/seed` `401` |
+
+---
+
+## Entry 064 — Keep Modal Open with Live Process & Loading State on Seed/Sync/Reseed/Purge Confirm (`2026-12-19`)
+
+### Scope
+- Ensure confirmation modals for **Seed**, **Sync Baseline**, **Reseed**, and **Purge** remain open displaying a live loading spinner and process status until the backend operation and inventory refresh complete.
+
+### Work done
+| Area / Files | Change |
+|---|---|
+| **ConfirmModal Loading Text**: `components/tm-ui/ResponsiveModal.tsx` | Added optional `loadingLabel?: string` prop displayed while `submitting` is true (backward compatible) |
+| **Seed Studio Modal UX**: `components/admin/views/SeedStudioPanel.tsx` | Kept Reseed modal open during `reseed` execution with a locked backdrop/cancel state, visible 3-step live progress banner (`1. Xóa mẫu cũ → 2. Nạp lại theo lô → 3. Cập nhật thống kê`), preserved preview summary table underneath, and inline error display on failure; removed `void` / premature close in `ConfirmModal` `onConfirm` handlers for Seed, Sync, and Purge so each modal awaits completion with `loadingLabel` spinners |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `eslint` (2 touched files) | 0 | **0 errors, 0 warnings** |
+| `npm run check:boundary` | 0 | **Passed** (`0` violations) |
+| `node --test scripts/test-unit.mjs` | 0 | **40/40 passed** (`0 fail`, `0 skipped`) |
+| HTTP smoke (`/seed`) | 0 | `HTTP 200` |
+
+---
+
+## Entry 065 — Cache Invalidation After Seed/Reseed/Purge & Skeleton-First List Loading (`2026-12-19`)
+
+### Scope
+- Diagnose why the Categories tree still showed stale categories after Reseed and why Products (and other paginated lists) flashed old cached data before snapping to real MongoDB data.
+- Audit all client/server caches (`AdminWorkspace` `loadedEndpointsRef`, `lib/clientApiCache.ts`, `useServerPaginatedResource.ts`, `server/cache/*`, `public/sw.js`, API `Cache-Control`).
+
+### Root causes found
+1. **`loadedEndpointsRef` in `AdminWorkspace.tsx`** cached fetched endpoints (`/api/categories`, `/api/products`, `/api/orders`, `/api/posts`, `/api/menus`, etc.) for the entire SPA session and was never cleared after Seed/Reseed/Sync/Purge.
+2. **`lib/clientApiCache.ts`** cached `/api/attributes`, `/api/options`, `/api/data/entities` for 20s and was not invalidated on seed mutations; server caches (`catalog`, `modules`, `rbac`) were likewise not invalidated in `app/api/system/seed/route.ts`.
+3. **`useServerPaginatedResource.ts`** returned stale `fallbackItems` while `serverItems === null` (before the first fetch resolved), causing `filtered.length > 0` across paginated views (e.g. `ProductsView`) and bypassing `GridList`'s built-in skeleton; `CategoriesView` also lacked a `loading` skeleton prop.
+4. Verified safe: `public/sw.js` does not cache `/api/` or dev-host HTML, and `/api/categories` & `/api/products` send `Cache-Control: no-store`.
+
+### Work done
+| Area / Files | Change |
+|---|---|
+| **Server Cache Invalidation**: `app/api/system/seed/route.ts` | Invalidated `catalogCache`, `moduleRegistryCache`, and `rbacCache` after every non-dry-run `run`, `reseed`, and `purge_seeded` execution |
+| **Client Cache Bus**: `lib/clientApiCache.ts` | Added `cacheGeneration` guard (preventing stale in-flight GETs from repopulating cache), cleared `inflight` on full clear, and added `subscribeClientDataInvalidation` / `notifyClientDataInvalidated` |
+| **Skeleton-First Pagination Hook**: `components/admin/useServerPaginatedResource.ts` | Added `loadState: 'pending' \| 'connected' \| 'fallback'` and `generationRef`; returns `items: []` and `loading: true` on initial load (and after invalidation) instead of flashing stale `fallbackItems`; falls back only on real error/`connected: false` |
+| **Workspace Invalidation & Loading**: `components/admin/AdminWorkspace.tsx`, `components/admin/views/SeedStudioPanel.tsx` | Added `requestGenerationRef`, `cacheTick`, `invalidateAllDataCache` (clears `loadedEndpointsRef`, `inFlightEndpointsRef`, all domain arrays, notifies client cache invalidation, and refetches core + active tab endpoints), and `isEndpointLoading()`; wired `onDataMutated` on `SeedStudioPanel` and loading props to `ProductsView` and `CategoriesView` |
+| **Skeleton UI**: `components/admin/views/CategoriesView.tsx`, `components/admin/views/ProductsView.tsx` | Added optional `loading` prop to `CategoriesView` (renders matching tree skeleton in tree mode and `GridList` skeleton in list/grid mode) and `ProductsView` (prevents initial empty-state flash before `/api/settings` confirms `dbConnected`) |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `eslint` (7 modified files) | 0 | **0 errors, 0 warnings** |
+| `npm run check:boundary` | 0 | **Passed** (`0` violations) |
+| `node --test scripts/test-unit.mjs` | 0 | **40/40 passed** (`0 fail`, `0 skipped`) |
+| HTTP smoke (`/`, `/seed`, `/products`, `/product-categories`, `/content-categories`, `/api/health`) | 0 | All `200` |
+
+---
+
+## Entry 066 — Root-Only "Wipe All Business Data" Option in Seed Studio (`2026-12-20`)
+
+### Scope
+- Add a safe, Root-only **"Dọn sạch toàn bộ dữ liệu"** (`wipe_all`) option in `/seed` to clear both tagged sample documents and untagged legacy/manual documents inside non-core business collections, with optional immediate re-seeding, while strictly protecting all core collections (`accounts`, `companies`, `system_configs`, `languages`, `roles`, `provider_configs`, `revoked_sessions`, `audit_logs`).
+
+### Work done
+| Area / Files | Change |
+|---|---|
+| **Shared Constants & Report Schema**: `lib/seedCatalog.ts` | Exported `PROTECTED_CORE_COLLECTIONS` and `WIPE_ALL_CONFIRM_PHRASES` (`['XOA TAT CA', 'DELETE ALL']`) and extended `SeedPurgeReport` with `mode`, `taggedCount`/`untaggedCount`, `totalTaggedDeleted`, `totalUntaggedDeleted`, and `protectedCollections` |
+| **Seed Engine**: `server/seed/engine.ts` | Reused `PROTECTED_CORE_COLLECTIONS` for `NEVER_PURGE_COLLECTIONS` and added `wipeAllBusinessData()` (supports `dryRun`, optional `modules` scoping, tagged vs untagged counts, strict protection of core collections and `protectedFromPurge` modules, critical audit logging) |
+| **Seed API**: `app/api/system/seed/route.ts` | Added `wipe_all` action guarded by `requireRootUser`, rate limiting, exact confirmation phrase validation (`confirmText`) when `!dryRun`, server cache invalidation (`catalog`, `modules`, `rbac`), and critical audit log entry |
+| **Seed Studio UI**: `components/admin/views/SeedStudioPanel.tsx` | Added **"Dọn sạch toàn bộ"** button and header/mobile bar action opening a `ResponsiveModal` with scope selector (`all` vs `selected`), live preview skeleton & tagged/untagged breakdown table, protected core collections notice, optional **"Nạp lại seed mới ngay sau khi dọn"** switch, required confirmation input (`XOA TAT CA` / `DELETE ALL`), locked live loading & step progress banner, and full cache invalidation + inventory refresh upon completion |
+| **Unit Tests**: `scripts/test-unit.mjs` | Added **Test 41** verifying `wipeAllBusinessData` dry-run zero writes, tagged + untagged deletion, module scoping, and strict protection of every collection in `PROTECTED_CORE_COLLECTIONS` |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `eslint` (4 modified TS/TSX files) | 0 | **0 errors, 0 warnings** |
+| `npm run check:boundary` | 0 | **Passed** (`181` files, `0` violations) |
+| `node --test scripts/test-unit.mjs` | 0 | **41/41 passed** (`0 fail`, `0 skipped`) |
+| HTTP smoke (`/seed`, `POST /api/system/seed` `wipe_all` unauth) | 0 | `/seed` `200`, `wipe_all` unauth `401` |
+
+---
+
+## Entry 067 — Fix ImageLightbox Portal Click-Through / Duplicate Click on Close (`2026-12-20`)
+
+### Scope
+- Fix bug where clicking the close `X` button (or backdrop/controls) in `ImageLightbox` triggered the parent clickable row underneath (opening Product Detail slideover) due to React synthetic event bubbling through Radix Dialog Portal.
+
+### Work done
+| Area / Files | Change |
+|---|---|
+| `components/tm-ui/ImageLightbox.tsx` | Added `stopPropagation()` on `DialogPrimitive.Overlay` and `DialogPrimitive.Content` for `onClick`, `onMouseDown`, `onPointerDown`, and `onDoubleClick`, plus `preventDefault()` + `stopPropagation()` on the close `X` button and backdrop click handler |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `eslint components/tm-ui/ImageLightbox.tsx` | 0 | **0 errors, 0 warnings** |
+| `npm run check:boundary` | 0 | **Passed** (`181` files, `0` violations) |
+
+---
+
+## Entry 068 — Fix ImageLightbox Stacking Context, Backdrop Coverage, Hover/Event Isolation & Radix Popper Z-Index (`2026-12-20`)
+
+### Scope
+- Fix `ImageLightbox` visually and functionally failing to fully cover the background layer: hover/pointer events passed through blank areas to underlying rows, lightbox sat at `z-[120]`/`z-[121]` (colliding with context menus and behind `MediaAssetViewer`/toasts at `z-[200]`), tooltips inside lightbox were clipped behind `z-index: 90 !important`, and modal footer CSS squashed lightbox thumbnail buttons.
+
+### Work done
+| Area / Files | Change |
+|---|---|
+| `components/tm-ui/ImageLightbox.tsx` | Explicitly set `modal` on `DialogPrimitive.Root`; raised `Overlay` to `pointer-events-auto fixed inset-0 z-[240] bg-slate-950/95 backdrop-blur-md` and `Content` to `pointer-events-auto fixed inset-0 z-[241] isolate flex h-dvh w-screen flex-col overflow-hidden bg-slate-950/95 text-white outline-none select-none backdrop-blur-md` with `data-lightbox="true"`; added plain `stopEvent` handler (kept outside hooks to satisfy `react-hooks/rules-of-hooks` after early `total === 0` return) stopping `onClick`, `onDoubleClick`, `onMouseDown`, `onMouseUp`, `onMouseOver`, `onMouseMove`, `onPointerDown`, `onPointerUp`, `onPointerOver`, `onPointerMove`, `onWheel`, and `onContextMenu` on both `Overlay` and `Content` |
+| `app/globals.css` | Raised `[data-radix-popper-content-wrapper]` from `z-index: 90 !important` to `z-index: 260 !important` so Radix Tooltips/Popovers/Selects/Dropdowns always render above overlays/lightbox; scoped `[role='dialog']:not([data-lightbox='true']) footer` and `footer button` so compact modal footer sizing no longer shrinks lightbox thumbnail strip buttons |
+| `components/ui/tooltip.tsx` | Raised `TooltipContent` from `z-[120]` to `z-[260]` to match the popper wrapper |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `eslint components/tm-ui/ImageLightbox.tsx components/ui/tooltip.tsx` | 0 | **0 errors, 0 warnings** |
+| `npm run check:boundary` | 0 | **Passed** (`181` files, `0` violations) |
+| HTTP smoke (`/products`) | 0 | `HTTP 200` |

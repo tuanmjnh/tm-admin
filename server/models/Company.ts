@@ -49,7 +49,7 @@ const companySchema = new Schema<CompanyDoc>(
   {
     key: { type: String, required: true, unique: true, default: 'primary' },
     companyName: { type: Map, of: String, default: {} },
-    brandName: { type: String, required: true, default: 'Sen Tuấn Commerce' },
+    brandName: { type: String, required: true, default: 'TM-Admin' },
     taxCode: { type: String, default: '' },
     email: { type: String, default: '' },
     phone: { type: String, default: '' },

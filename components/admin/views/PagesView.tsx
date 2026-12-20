@@ -21,6 +21,7 @@ import { cn } from '@/lib/utils';
 import { downloadCsv, downloadJson } from '@/lib/csvExport';
 import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
 import { resolveLocalized } from '@/lib/i18n/messages';
+import { useBrand } from '@/components/tm-ui/BrandProvider';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
@@ -66,6 +67,11 @@ export function PagesView({
   onRecordAudit,
 }: PagesViewProps) {
   const { locale, t, enabledLanguages, defaultContentLocale } = useI18n();
+  const { brand } = useBrand();
+  const brandShortSlug = (brand.shortName || brand.name || 'tm-admin')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | StaticPageItem['status']>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
@@ -525,7 +531,8 @@ export function PagesView({
                 <span>{t('pagesSeoPreview')}</span>
               </p>
               <p className="mt-2 font-mono text-[11px] text-emerald-700 dark:text-emerald-400">
-                sentuan.vn/{resolveLocalized(previewPage.slug, locale, defaultContentLocale)}
+                {`${(brandShortSlug || 'tm-admin')}.local/`}
+                {resolveLocalized(previewPage.slug, locale, defaultContentLocale)}
               </p>
               <p className="mt-0.5 text-sm font-semibold text-indigo-700 dark:text-indigo-300">
                 {resolveLocalized(

@@ -4,22 +4,27 @@ export type SeedModuleId =
   | 'core_system'
   | 'roles_rbac'
   | 'warehouses_suppliers'
+  | 'catalog_taxonomy'
   | 'catalog'
   | 'customers_crm'
   | 'sales_orders'
   | 'inventory_purchasing'
   | 'shipping'
+  | 'delivery_dispatch'
   | 'finance'
   | 'hr_payroll'
-  | 'cms_content';
+  | 'cms_content'
+  | 'media_seo'
+  | 'demo_accounts';
 
 export type SeedIndustryId =
   | 'office_tech'
   | 'fashion_retail'
   | 'fnb_cafe'
-  | 'electronics_iot';
+  | 'electronics_iot'
+  | 'multi_category_showcase';
 
-export type SeedScaleId = 'minimal' | 'standard' | 'large';
+export type SeedScaleId = 'minimal' | 'standard' | 'large' | 'full_showcase';
 
 export type SeedExecutionMode = 'dry_run' | 'upsert_missing' | 'refresh_seeded';
 
@@ -34,8 +39,10 @@ export interface SeedModuleDefinition {
   descriptionEn: string;
   collections: string[];
   dependsOn: SeedModuleId[];
-  /** Core modules are never deleted by purge_seeded */
+  /** Core / account modules are never deleted by purge_seeded */
   protectedFromPurge?: boolean;
+  /** Opt-in modules are excluded from default selection unless explicitly toggled */
+  optInOnly?: boolean;
 }
 
 export interface SeedIndustryDefinition {
@@ -61,6 +68,14 @@ export interface SeedScaleDefinition {
     purchaseOrders: number;
     posts: number;
     inquiries: number;
+    staff: number;
+    attendanceDays: number;
+    deliveryTrips: number;
+    deliveryDispatches: number;
+    mediaAssets: number;
+    redirects: number;
+    staticPages: number;
+    menuGroups: number;
   };
 }
 
@@ -73,6 +88,16 @@ export interface SeedRunOptions {
   dateRangeDays: number;
   seedNumber: number;
   autoResolveDependencies: boolean;
+  /** Opt-in flag to create anonymized @demo.local login accounts (never enabled by default) */
+  includeDemoAccounts?: boolean;
+}
+
+export interface GeneratedDemoAccountInfo {
+  email: string;
+  role: string;
+  displayName: string;
+  linkedEntityCode: string;
+  tempPassword: string;
 }
 
 export interface SeedCollectionDelta {
@@ -107,16 +132,50 @@ export interface SeedRunReport {
     updated: number;
     skipped: number;
   };
+  /** Returned ONCE when demo accounts are newly created; never stored plaintext in DB/logs */
+  generatedDemoAccounts?: GeneratedDemoAccountInfo[];
   executedAt: string;
   durationMs: number;
 }
 
+export const PROTECTED_CORE_COLLECTIONS = [
+  'accounts',
+  'companies',
+  'system_configs',
+  'languages',
+  'roles',
+  'provider_configs',
+  'revoked_sessions',
+  'audit_logs',
+] as const;
+
+export const WIPE_ALL_CONFIRM_PHRASES = ['XOA TAT CA', 'DELETE ALL'] as const;
+
 export interface SeedPurgeReport {
   ok: boolean;
   dryRun: boolean;
-  deletedByCollection: Array<{ collection: string; deleted: number }>;
+  mode?: 'tagged' | 'all';
+  deletedByCollection: Array<{
+    collection: string;
+    deleted: number;
+    taggedCount?: number;
+    untaggedCount?: number;
+  }>;
   totalDeleted: number;
+  totalTaggedDeleted?: number;
+  totalUntaggedDeleted?: number;
+  protectedCollections?: string[];
   executedAt: string;
+}
+
+export interface SeedReseedReport {
+  ok: boolean;
+  dryRun: boolean;
+  targetModules: SeedModuleId[];
+  purgeReport: SeedPurgeReport;
+  runReport: SeedRunReport;
+  executedAt: string;
+  durationMs: number;
 }
 
 export interface SeedInventoryItem {
@@ -134,10 +193,10 @@ export const SEED_MODULES: readonly SeedModuleDefinition[] = [
   {
     id: 'core_system',
     category: 'core',
-    labelVi: 'Cấu hình lõi & Ngôn ngữ',
-    labelEn: 'Core Config & Languages',
-    descriptionVi: 'Ngôn ngữ vi/en, hồ sơ doanh nghiệp và thiết lập tiền tệ/thuế mặc định.',
-    descriptionEn: 'vi/en locales, company profile, and default currency/tax settings.',
+    labelVi: 'Cấu hình lõi, Đa chi nhánh & Ngôn ngữ',
+    labelEn: 'Core Config, Locations & Languages',
+    descriptionVi: 'Ngôn ngữ vi/en, hồ sơ doanh nghiệp kèm đa chi nhánh (HCM/HN/ĐN) và cấu hình tiền tệ/thuế.',
+    descriptionEn: 'vi/en locales, company profile with multi-branch addresses, and currency/tax settings.',
     collections: ['languages', 'companies', 'system_configs'],
     dependsOn: [],
     protectedFromPurge: true,
@@ -145,13 +204,25 @@ export const SEED_MODULES: readonly SeedModuleDefinition[] = [
   {
     id: 'roles_rbac',
     category: 'core',
-    labelVi: 'Nhóm quyền RBAC chuẩn',
-    labelEn: 'Standard RBAC Roles',
-    descriptionVi: '5 vai trò mẫu: Quản trị viên, Quản lý vận hành, Bán hàng, Thủ kho, Kế toán.',
-    descriptionEn: '5 baseline roles: Admin, Operations Manager, Sales Staff, Warehouse, Accountant.',
+    labelVi: 'Nhóm quyền RBAC chuẩn (13 vai trò)',
+    labelEn: 'Standard RBAC Roles (13 Roles)',
+    descriptionVi: 'Đầy đủ 13 vai trò nghiệp vụ: Root, Admin, Quản lý, Biên tập, Duyệt bài, SP, Bán hàng, Kho, Kế toán, Nhân sự, KH, NCC.',
+    descriptionEn: '13 baseline roles spanning admin, ops, content workflow, catalog, sales, warehouse, finance, HR, and portals.',
     collections: ['roles'],
     dependsOn: [],
     protectedFromPurge: true,
+  },
+  {
+    id: 'demo_accounts',
+    category: 'core',
+    labelVi: 'Tài khoản đăng nhập Demo (Opt-in)',
+    labelEn: 'Demo Login Accounts (Opt-in)',
+    descriptionVi: 'Chỉ tạo khi bật công tắc xác nhận: email @demo.local, mật khẩu CSPRNG hiển thị 1 lần và không bị xóa bởi Purge.',
+    descriptionEn: 'Created only when explicitly opted in: anonymized @demo.local emails with one-time generated passwords.',
+    collections: ['accounts'],
+    dependsOn: ['roles_rbac'],
+    protectedFromPurge: true,
+    optInOnly: true,
   },
   {
     id: 'warehouses_suppliers',
@@ -164,14 +235,24 @@ export const SEED_MODULES: readonly SeedModuleDefinition[] = [
     dependsOn: [],
   },
   {
+    id: 'catalog_taxonomy',
+    category: 'commerce',
+    labelVi: 'Thuộc tính & Tùy chọn biến thể',
+    labelEn: 'Attributes & Variant Options',
+    descriptionVi: 'Thuộc tính (Chất liệu, Thời lượng đọc, Độ khó, Sắc thái) và tùy chọn (Màu hex, Size, Switch, Bậc giá).',
+    descriptionEn: 'Reusable attributes (Material, Reading Time, Difficulty, Mood) and options (Color swatches, Size, Switch, Pricing).',
+    collections: ['attributes', 'options'],
+    dependsOn: [],
+  },
+  {
     id: 'catalog',
     category: 'commerce',
-    labelVi: 'Danh mục & Sản phẩm',
-    labelEn: 'Categories & Products',
-    descriptionVi: 'Danh mục song ngữ vi/en và bộ sản phẩm theo ngành hàng, gồm mẫu sắp hết & hết hàng.',
-    descriptionEn: 'Bilingual categories and industry-tailored SKUs including low-stock and out-of-stock states.',
+    labelVi: 'Danh mục & Sản phẩm (Biến thể + EAN-13)',
+    labelEn: 'Categories & Products (Variants + EAN-13)',
+    descriptionVi: 'Danh mục song ngữ vi/en, sản phẩm simple & variable có biến thể, giá sỉ/đại lý, mã vạch EAN-13 hợp lệ và cờ IMEI.',
+    descriptionEn: 'Bilingual categories, simple & variable SKUs with variants, tiered prices, valid EAN-13 barcodes, and IMEI flags.',
     collections: ['categories', 'products'],
-    dependsOn: [],
+    dependsOn: ['catalog_taxonomy'],
   },
   {
     id: 'customers_crm',
@@ -188,19 +269,19 @@ export const SEED_MODULES: readonly SeedModuleDefinition[] = [
     category: 'commerce',
     labelVi: 'Khuyến mãi, Đơn hàng & Báo giá',
     labelEn: 'Promotions, Orders & Quotations',
-    descriptionVi: 'Mã giảm giá, đơn hàng đa kênh trải đều theo khung ngày (biểu đồ Dashboard) và báo giá B2B.',
-    descriptionEn: 'Vouchers, multi-channel orders spread across the date range for analytics charts, and B2B quotes.',
+    descriptionVi: 'Mã giảm giá, đơn lẻ/sỉ/dự án (project_tender) trải đều khung ngày và báo giá B2B.',
+    descriptionEn: 'Vouchers, retail/wholesale/project_tender orders spread across the date range, and B2B quotes.',
     collections: ['promotions', 'orders', 'quotations'],
     dependsOn: ['catalog', 'customers_crm'],
   },
   {
     id: 'inventory_purchasing',
     category: 'operations',
-    labelVi: 'Phiếu nhập hàng & Biến động kho',
-    labelEn: 'Purchase Orders & Stock Movements',
-    descriptionVi: 'Đơn đặt nhập NCC (đã nhận & đang chờ) kèm lịch sử nhập/xuất/chuyển kho.',
-    descriptionEn: 'Supplier purchase orders (received & ordered) paired with import/export/transfer movements.',
-    collections: ['purchase_orders', 'stock_movements'],
+    labelVi: 'Tồn kho đa kho, PO & Biến động kho',
+    labelEn: 'Multi-Warehouse Stock, POs & Movements',
+    descriptionVi: 'Cân bằng tồn kho chi tiết 3 chi nhánh (warehouse_stocks), đơn nhập NCC và lịch sử nhập/xuất/chuyển.',
+    descriptionEn: 'Per-branch warehouse_stocks balances, supplier purchase orders, and import/export/transfer ledger.',
+    collections: ['warehouse_stocks', 'purchase_orders', 'stock_movements'],
     dependsOn: ['warehouses_suppliers', 'catalog'],
   },
   {
@@ -212,6 +293,16 @@ export const SEED_MODULES: readonly SeedModuleDefinition[] = [
     descriptionEn: 'GHN, GHTK, Viettel Post sandbox rate cards and shipments with tracking timelines.',
     collections: ['shipping_carriers', 'shipments'],
     dependsOn: ['sales_orders'],
+  },
+  {
+    id: 'delivery_dispatch',
+    category: 'operations',
+    labelVi: 'Chuyến xe & Giao hàng nội bộ',
+    labelEn: 'In-House Delivery Trips & Dispatches',
+    descriptionVi: 'Chuyến xe giao hàng nội bộ theo khung giờ/khu vực và phiếu điều phối đa điểm gắn đơn dự án.',
+    descriptionEn: 'Scheduled in-house delivery trips and multi-stop dispatches linked to project/wholesale orders.',
+    collections: ['delivery_trips', 'delivery_dispatches'],
+    dependsOn: ['sales_orders', 'hr_payroll'],
   },
   {
     id: 'finance',
@@ -228,24 +319,42 @@ export const SEED_MODULES: readonly SeedModuleDefinition[] = [
     category: 'operations',
     labelVi: 'Nhân sự, Chấm công & Bảng lương',
     labelEn: 'HR Staff, Attendance & Payroll',
-    descriptionVi: 'Hồ sơ nhân viên theo phòng ban, dữ liệu chấm công gần nhất và bảng lương tháng hiện tại.',
-    descriptionEn: 'Departmental staff profiles, recent attendance records, and current-month payroll drafts.',
+    descriptionVi: 'Hồ sơ nhân viên đa phòng ban, chấm công nhiều ngày và bảng lương tháng hiện tại.',
+    descriptionEn: 'Departmental staff profiles, multi-day attendance logs, and current-month payroll sheets.',
     collections: ['staff', 'attendances', 'payrolls'],
     dependsOn: ['warehouses_suppliers'],
   },
   {
     id: 'cms_content',
     category: 'cms',
-    labelVi: 'CMS Bài viết, Trang tĩnh & Menu',
-    labelEn: 'CMS Posts, Static Pages & Menus',
-    descriptionVi: 'Bài viết blog song ngữ vi/en, trang tĩnh, thanh điều hướng header/footer và thông báo.',
-    descriptionEn: 'Bilingual blog posts, static pages, header/footer menus, and system notifications.',
+    labelVi: 'CMS Bài viết, Trang tĩnh & Menu đa tầng',
+    labelEn: 'CMS Posts, Static Pages & Nested Menus',
+    descriptionVi: 'Bài viết blog SEO song ngữ, 7 trang tĩnh, 9 nhóm menu đa tầng (header/footer/sidebar/category) và thông báo.',
+    descriptionEn: 'Bilingual SEO blog posts, 7 static pages, multi-level menu groups, and system notifications.',
     collections: ['posts', 'static_pages', 'menu_items', 'notifications'],
     dependsOn: ['catalog'],
+  },
+  {
+    id: 'media_seo',
+    category: 'cms',
+    labelVi: 'Thư viện Media Link & SEO Redirect',
+    labelEn: 'Media Link Assets & SEO Redirects',
+    descriptionVi: 'Danh mục ảnh công khai (provider: link) kèm alt song ngữ và quy tắc chuyển hướng 301/302 mẫu.',
+    descriptionEn: 'Public curated link media assets with bilingual alt text and sample 301/302 SEO redirect rules.',
+    collections: ['media_assets', 'content_redirects'],
+    dependsOn: ['cms_content'],
   },
 ];
 
 export const SEED_INDUSTRIES: readonly SeedIndustryDefinition[] = [
+  {
+    id: 'multi_category_showcase',
+    labelVi: 'Tổng hợp Đa ngành (Showcase)',
+    labelEn: 'Multi-Category Showcase',
+    descriptionVi: 'Bộ tham chiếu ẩn danh: 10 nhóm SP, 6 chuyên mục tin, 4 thuộc tính/tùy chọn, biến thể & IMEI, 9 nhóm menu.',
+    descriptionEn: 'Anonymized reference pack: 10 product categories, 6 news categories, attributes/options, variants & IMEI, nested menus.',
+    defaultBrandName: 'TM-Admin',
+  },
   {
     id: 'office_tech',
     labelVi: 'Thiết bị Văn phòng & Công nghệ',
@@ -285,8 +394,8 @@ export const SEED_SCALES: readonly SeedScaleDefinition[] = [
     id: 'minimal',
     labelVi: 'Gọn nhẹ (Minimal)',
     labelEn: 'Minimal',
-    descriptionVi: '4 sản phẩm, 3 khách hàng, 4 đơn hàng — phù hợp kiểm thử nhanh.',
-    descriptionEn: '4 products, 3 customers, 4 orders — ideal for fast smoke checks.',
+    descriptionVi: '4 SP, 3 KH, 4 đơn, 2 bài viết — phù hợp kiểm thử nhanh.',
+    descriptionEn: '4 products, 3 customers, 4 orders, 2 posts — fast smoke check.',
     counts: {
       products: 4,
       customers: 3,
@@ -295,14 +404,22 @@ export const SEED_SCALES: readonly SeedScaleDefinition[] = [
       purchaseOrders: 1,
       posts: 2,
       inquiries: 1,
+      staff: 3,
+      attendanceDays: 3,
+      deliveryTrips: 1,
+      deliveryDispatches: 2,
+      mediaAssets: 6,
+      redirects: 2,
+      staticPages: 3,
+      menuGroups: 2,
     },
   },
   {
     id: 'standard',
     labelVi: 'Tiêu chuẩn (Standard)',
     labelEn: 'Standard',
-    descriptionVi: '8 sản phẩm, 6 khách hàng, 10 đơn hàng — đầy đủ biểu đồ và luồng nghiệp vụ.',
-    descriptionEn: '8 products, 6 customers, 10 orders — balanced dataset for demos and QA.',
+    descriptionVi: '8 SP, 6 KH, 10 đơn, 3 bài viết — cân đối cho demo & QA.',
+    descriptionEn: '8 products, 6 customers, 10 orders, 3 posts — balanced demo dataset.',
     counts: {
       products: 8,
       customers: 6,
@@ -311,14 +428,22 @@ export const SEED_SCALES: readonly SeedScaleDefinition[] = [
       purchaseOrders: 2,
       posts: 3,
       inquiries: 2,
+      staff: 6,
+      attendanceDays: 4,
+      deliveryTrips: 2,
+      deliveryDispatches: 4,
+      mediaAssets: 12,
+      redirects: 3,
+      staticPages: 5,
+      menuGroups: 4,
     },
   },
   {
     id: 'large',
     labelVi: 'Quy mô lớn (Large)',
     labelEn: 'Large',
-    descriptionVi: '20 sản phẩm, 15 khách hàng, 30 đơn hàng — kiểm thử phân trang, tìm kiếm và báo cáo 30 ngày.',
-    descriptionEn: '20 products, 15 customers, 30 orders — stress-tests pagination, filters, and 30-day charts.',
+    descriptionVi: '20 SP, 15 KH, 30 đơn, 60 chấm công — kiểm thử phân trang & biểu đồ 30 ngày.',
+    descriptionEn: '20 products, 15 customers, 30 orders — stress-tests pagination & 30-day charts.',
     counts: {
       products: 20,
       customers: 15,
@@ -327,25 +452,62 @@ export const SEED_SCALES: readonly SeedScaleDefinition[] = [
       purchaseOrders: 5,
       posts: 6,
       inquiries: 5,
+      staff: 10,
+      attendanceDays: 6,
+      deliveryTrips: 4,
+      deliveryDispatches: 10,
+      mediaAssets: 24,
+      redirects: 6,
+      staticPages: 7,
+      menuGroups: 6,
+    },
+  },
+  {
+    id: 'full_showcase',
+    labelVi: 'Full Showcase (69 SP, 114 bài)',
+    labelEn: 'Full Showcase (69 SKUs, 114 Posts)',
+    descriptionVi: '69 SP (21 biến thể), 165+ tồn kho 3 chi nhánh, 60 đơn, 14 NS, 140 chấm công, 114 bài SEO & 48 media link.',
+    descriptionEn: '69 products (21 variable), 165+ branch stocks, 60 orders, 14 staff, 140 attendances, 114 SEO posts & 48 media assets.',
+    counts: {
+      products: 69,
+      customers: 24,
+      orders: 60,
+      quotations: 10,
+      purchaseOrders: 8,
+      posts: 114,
+      inquiries: 10,
+      staff: 14,
+      attendanceDays: 10,
+      deliveryTrips: 6,
+      deliveryDispatches: 16,
+      mediaAssets: 48,
+      redirects: 12,
+      staticPages: 7,
+      menuGroups: 9,
     },
   },
 ];
 
 export const ALL_SEED_MODULE_IDS: readonly SeedModuleId[] = SEED_MODULES.map((m) => m.id);
 
+export const DEFAULT_SELECTED_MODULE_IDS: readonly SeedModuleId[] = SEED_MODULES.filter(
+  (m) => !m.optInOnly
+).map((m) => m.id);
+
 export const CORE_SEED_MODULE_IDS: readonly SeedModuleId[] = SEED_MODULES.filter(
-  (m) => m.category === 'core'
+  (m) => m.category === 'core' && !m.optInOnly
 ).map((m) => m.id);
 
 export const DEFAULT_SEED_OPTIONS: SeedRunOptions = {
-  modules: [...ALL_SEED_MODULE_IDS],
-  industry: 'office_tech',
+  modules: [...DEFAULT_SELECTED_MODULE_IDS],
+  industry: 'multi_category_showcase',
   scale: 'standard',
   mode: 'upsert_missing',
   brandName: '',
-  dateRangeDays: 14,
+  dateRangeDays: 30,
   seedNumber: 2026,
   autoResolveDependencies: true,
+  includeDemoAccounts: false,
 };
 
 export function getSeedModuleDefinition(id: SeedModuleId): SeedModuleDefinition | undefined {

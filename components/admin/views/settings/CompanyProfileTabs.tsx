@@ -19,6 +19,7 @@ import { MediaPickerModal } from '@/components/tm-ui/MediaPickerModal';
 import { SmartImage } from '@/components/tm-ui/SmartImage';
 import { Button } from '@/components/ui/button';
 import { AppInput } from '@/components/ui/input';
+import { AppSelect } from '@/components/ui/select';
 import { AppTextarea } from '@/components/ui/textarea';
 import type { SystemConfigData } from '@/lib/systemConfig';
 import { CompanyLocationsCard } from '../CompanyLocationsCard';
@@ -144,9 +145,25 @@ export function CompanyProfileTabs({
 
   return (
     <div className="space-y-4">
-      {/* 7-Tab Navigation Bar */}
+      {/* Mobile Inner Tab Switcher */}
+      <div className="md:hidden">
+        <AppSelect
+          value={innerTab}
+          aria-label={t('companyCardTitle')}
+          onChange={(e) => setInnerTab(e.target.value as CompanyInnerTab)}
+          className="h-9 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] px-3 text-xs text-slate-900 dark:text-slate-100"
+        >
+          {tabs.map((tab) => (
+            <option key={tab.id} value={tab.id}>
+              {tab.label}
+            </option>
+          ))}
+        </AppSelect>
+      </div>
+
+      {/* Tablet & Desktop Balanced 7-Tab Navigation Bar */}
       <div
-        className="flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] p-1"
+        className="hidden w-full items-center gap-1 rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] p-1 md:flex md:overflow-x-auto xl:grid xl:grid-cols-7"
         role="tablist"
       >
         {tabs.map((tab) => {
@@ -158,16 +175,17 @@ export function CompanyProfileTabs({
               type="button"
               role="tab"
               aria-selected={active}
+              title={tab.label}
               onClick={() => setInnerTab(tab.id)}
               className={cn(
-                'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-3 text-xs font-normal whitespace-nowrap transition-colors',
+                'inline-flex h-8 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md px-2.5 text-xs font-normal whitespace-nowrap transition-colors',
                 active
                   ? 'bg-[var(--tm-surface-solid)] text-slate-900 shadow-xs dark:bg-indigo-500/20 dark:text-indigo-100'
-                  : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                  : 'text-slate-500 hover:bg-white/60 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.06] dark:hover:text-white'
               )}
             >
               <Icon className="h-3.5 w-3.5 shrink-0" />
-              <span>{tab.label}</span>
+              <span className="truncate">{tab.label}</span>
             </button>
           );
         })}

@@ -32,6 +32,7 @@ import { cn } from '@/lib/utils';
 import { downloadJson } from '@/lib/csvExport';
 import { resolveLocalized, type LocalizedText } from '@/lib/i18n/messages';
 import type { ImagePreset, LightboxImageItem } from '@/lib/imageUrl';
+import { purgeLegacyMediaSyncStorageOnce } from '@/lib/mediaCacheCleanup';
 import { useServerPaginatedResource } from '@/components/admin/useServerPaginatedResource';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { GridList } from '@/components/tm-ui/GridList';
@@ -86,7 +87,7 @@ interface MediaViewProps {
   onOpenProviders?: () => void;
 }
 
-type MediaSource = 'library' | 'local' | 'cloudinary' | 's3';
+type MediaSource = 'local' | 'cloudinary' | 's3' | 'link';
 
 const PROVIDER_TONE: Record<MediaProviderKey, StatusTone> = {
   local: 'success',
@@ -169,12 +170,13 @@ export function MediaView({
   const { locale, t, enabledLanguages, defaultContentLocale } = useI18n();
 
   const [search, setSearch] = useState('');
-  const [source, setSource] = useState<MediaSource>('library');
+  const [source, setSource] = useState<MediaSource>('local');
   const [folderFilter, setFolderFilter] = useState<'all' | MediaFolderKey>('all');
   const [resourceTypeFilter, setResourceTypeFilter] = useState<'all' | MediaResourceTypeKey>('all');
   const [usageFilter, setUsageFilter] = useState<'all' | 'used' | 'orphan'>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
   const [providers, setProviders] = useState<MediaProviderStatusDTO[]>([]);
+  const [linkAssetCount, setLinkAssetCount] = useState(0);
   const [loadingList, setLoadingList] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState(0);
@@ -199,17 +201,18 @@ export function MediaView({
 
   const mediaFilters = useMemo(
     () => ({
+      provider: source === 'link' ? 'link' : undefined,
       folder: folderFilter !== 'all' ? folderFilter : undefined,
       resourceType: resourceTypeFilter !== 'all' ? resourceTypeFilter : undefined,
       usage: usageFilter !== 'all' ? usageFilter : undefined,
     }),
-    [folderFilter, resourceTypeFilter, usageFilter]
+    [source, folderFilter, resourceTypeFilter, usageFilter]
   );
 
   const paginatedMedia = useServerPaginatedResource<MediaAssetItem>({
     endpoint: '/api/media',
-    enabled: dbConnected && source === 'library',
-    fallbackItems: assets,
+    enabled: dbConnected && source === 'link',
+    fallbackItems: assets.filter((a) => (a.provider || 'link') === 'link'),
     query: search,
     filters: mediaFilters,
     defaultLimit: 20,
@@ -232,7 +235,7 @@ export function MediaView({
 
   const fetchBrowsePage = useCallback(
     async (mode: 'reset' | 'more') => {
-      if (source === 'library') return;
+      if (source === 'link') return;
       if (
         mode === 'more' &&
         (browseBusyRef.current || !browseHasMoreRef.current || !browseCursorRef.current)
@@ -251,6 +254,7 @@ export function MediaView({
       }
 
       try {
+        // Fast viewport-sized pages (20 items/request); infinite scroll continues via cursor without total ceiling.
         const params = new URLSearchParams({ provider: source, limit: '20' });
         if (mode === 'more' && browseCursorRef.current) {
           params.set('cursor', browseCursorRef.current);
@@ -290,7 +294,7 @@ export function MediaView({
   );
 
   useEffect(() => {
-    if (source === 'library') return;
+    if (source === 'link') return;
     browseSeqRef.current += 1;
     browseCursorRef.current = undefined;
     browseHasMoreRef.current = false;
@@ -399,35 +403,43 @@ export function MediaView({
   const refreshPaginatedMedia = paginatedMedia.refresh;
 
   const refreshMedia = useCallback(async () => {
-    if (source === 'library') {
+    if (source === 'link') {
       if (dbConnected) refreshPaginatedMedia();
     } else {
       setBrowseNonce((nonce) => nonce + 1);
     }
     setLoadingList(true);
     try {
-      const res = await apiFetch(dbConnected ? '/api/media?limit=1' : '/api/media?limit=300', {
+      const res = await apiFetch('/api/media?limit=1', {
         cache: 'no-store',
       });
       if (res.ok) {
         const data = await res.json();
-        if (!dbConnected && Array.isArray(data.items)) setAssets(data.items);
         if (Array.isArray(data.providers)) setProviders(data.providers);
+        const byProvider = data.stats?.byProvider as Record<string, number> | undefined;
+        if (byProvider) {
+          setLinkAssetCount(Number(byProvider.link || 0));
+        }
       }
     } catch {
       // Soft fail
     } finally {
       setLoadingList(false);
     }
-  }, [dbConnected, refreshPaginatedMedia, setAssets, source]);
+  }, [dbConnected, refreshPaginatedMedia, source]);
 
   useEffect(() => {
+    void purgeLegacyMediaSyncStorageOnce();
     let cancelled = false;
     apiFetch('/api/media?limit=1', { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (cancelled || !data) return;
         if (Array.isArray(data.providers)) setProviders(data.providers);
+        const byProvider = data.stats?.byProvider as Record<string, number> | undefined;
+        if (byProvider) {
+          setLinkAssetCount(Number(byProvider.link || 0));
+        }
       })
       .catch(() => {});
     apiFetch('/api/media/ai/metadata', { cache: 'no-store' })
@@ -453,9 +465,9 @@ export function MediaView({
 
   useEffect(() => {
     if (providers.length === 0) return;
-    if (source === 'library' || source === 'local') return;
+    if (source === 'local' || source === 'link') return;
     if (!providers.some((provider) => provider.key === source && provider.configured)) {
-      setSource('library');
+      setSource('local');
     }
   }, [providers, source]);
 
@@ -715,7 +727,11 @@ export function MediaView({
         if (createdList.length > 0) {
           setAssets((prev) => [...createdList, ...prev]);
         }
-        if (source !== 'library') setSource('library');
+        if (source === uploadTargetProvider) {
+          setBrowseNonce((nonce) => nonce + 1);
+        } else {
+          setSource(uploadTargetProvider);
+        }
         setFormOpen(false);
         showToast(`${t('mediaToastUploaded')} (${createdList.length})`);
       } finally {
@@ -750,8 +766,12 @@ export function MediaView({
           setFormError(data.error || t('mediaErrSaveBulkFailed'));
           return;
         }
-        if (source !== 'library') setSource('library');
-        await refreshMedia();
+        setLinkAssetCount((prev) => prev + Number(data.createdCount ?? 0));
+        if (source !== 'link') {
+          setSource('link');
+        } else {
+          await refreshMedia();
+        }
         setFormOpen(false);
         showToast(`${t('mediaToastBulkSaved')} (+${data.createdCount ?? 0})`);
       } finally {
@@ -787,7 +807,8 @@ export function MediaView({
       }
       const saved: MediaAssetItem = data.item;
       setAssets((prev) => [saved, ...prev.filter((a) => a.id !== saved.id)]);
-      if (source !== 'library') setSource('library');
+      if (!data.deduplicated) setLinkAssetCount((prev) => prev + 1);
+      if (source !== 'link') setSource('link');
       setFormOpen(false);
       showToast(data.deduplicated ? t('mediaToastLinkDeduped') : t('toastSavedMedia'));
     } finally {
@@ -890,7 +911,7 @@ export function MediaView({
   };
 
   const filteredAssets = useMemo(() => {
-    if (source !== 'library') {
+    if (source !== 'link') {
       return browseItems.filter((a) => {
         if (folderFilter !== 'all' && a.folder !== folderFilter) return false;
         if (resourceTypeFilter !== 'all' && (a.resourceType || 'image') !== resourceTypeFilter) {
@@ -902,6 +923,7 @@ export function MediaView({
     if (dbConnected) return paginatedMedia.items;
     const q = search.trim().toLowerCase();
     return assets.filter((a) => {
+      if ((a.provider || 'link') !== 'link') return false;
       if (folderFilter !== 'all' && a.folder !== folderFilter) return false;
       if (resourceTypeFilter !== 'all' && (a.resourceType || 'image') !== resourceTypeFilter) {
         return false;
@@ -1220,9 +1242,13 @@ export function MediaView({
     [locale, defaultContentLocale, folderLabel, providerLabel]
   );
 
+  const hasFallbackLinks = useMemo(
+    () => assets.some((a) => (a.provider || 'link') === 'link'),
+    [assets]
+  );
+
   const sourceOptions = useMemo(
     () => [
-      { value: 'library' as const, label: t('mediaSourceLibrary') },
       { value: 'local' as const, label: t('mediaProviderLocal') },
       ...(cloudinaryProvider?.configured
         ? [{ value: 'cloudinary' as const, label: t('mediaProviderCloudinary') }]
@@ -1230,15 +1256,18 @@ export function MediaView({
       ...(s3Provider?.configured
         ? [{ value: 's3' as const, label: s3Provider.label || t('mediaProviderS3') }]
         : []),
+      ...(linkAssetCount > 0 || hasFallbackLinks || source === 'link'
+        ? [{ value: 'link' as const, label: t('mediaProviderLink') }]
+        : []),
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [locale, cloudinaryProvider, s3Provider]
+    [locale, cloudinaryProvider, s3Provider, linkAssetCount, hasFallbackLinks, source]
   );
 
   const activeFilterCount =
     (folderFilter === 'all' ? 0 : 1) +
     (resourceTypeFilter === 'all' ? 0 : 1) +
-    (source === 'library' && usageFilter !== 'all' ? 1 : 0);
+    (source === 'link' && usageFilter !== 'all' ? 1 : 0);
 
   const resourceTypeActions: PageAction[] = [
     { id: 'all', label: t('mediaTypeAll'), onSelect: () => setResourceTypeFilter('all') },
@@ -1318,7 +1347,7 @@ export function MediaView({
               </Button>
             )}
           />
-          {source === 'library' && (
+          {source === 'link' && (
             <DropdownMenu
               actions={usageFilterActions}
               align="left"
@@ -1343,7 +1372,7 @@ export function MediaView({
       footerLeft={
         <span className="font-mono tabular-nums">
           {filteredAssets.length}
-          {source === 'library' && dbConnected ? ` / ${paginatedMedia.total}` : ''}{' '}
+          {source === 'link' && dbConnected ? ` / ${paginatedMedia.total}` : ''}{' '}
           {t('recordsCount')}
         </span>
       }
@@ -1355,7 +1384,7 @@ export function MediaView({
             ).toFixed(1)}{' '}
             MB
           </span>
-          {(source === 'library' ? paginatedMedia.loadingMore : browseLoadingMore) && (
+          {(source === 'link' ? paginatedMedia.loadingMore : browseLoadingMore) && (
             <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
               <span className="h-3 w-3 animate-spin rounded-full border-2 border-indigo-500 border-t-transparent" />
               {t('loadMore')}
@@ -1385,16 +1414,15 @@ export function MediaView({
                 </Button>
               ))}
             </div>
-            {source !== 'library' && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+            {source !== 'link' && (
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
                 {t('mediaBrowseLiveHint')}
               </span>
             )}
           </div>
 
           <div className="flex min-w-0 items-center gap-1.5">
-            {source !== 'library' && browseError && (
+            {source !== 'link' && browseError && (
               <span
                 className="max-w-[220px] truncate text-[11px] text-rose-500"
                 title={browseError}
@@ -1425,19 +1453,23 @@ export function MediaView({
           viewMode={viewMode}
           gridClassName="grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5"
           loading={
-            source === 'library'
+            source === 'link'
               ? loadingList || (dbConnected && paginatedMedia.loading && paginatedMedia.page === 1)
               : browseLoading
           }
           actionsMode="context"
           scrollable
-          hasMore={source === 'library' ? dbConnected && paginatedMedia.hasMore : browseHasMore}
-          loadingMore={source === 'library' ? paginatedMedia.loadingMore : browseLoadingMore}
-          onLoadMore={source === 'library' ? paginatedMedia.loadMore : loadMoreBrowse}
+          hasMore={
+            source === 'link'
+              ? dbConnected && paginatedMedia.hasMore
+              : browseHasMore && !browseError
+          }
+          loadingMore={source === 'link' ? paginatedMedia.loadingMore : browseLoadingMore}
+          onLoadMore={source === 'link' ? paginatedMedia.loadMore : loadMoreBrowse}
           onRowClick={openViewerFor}
           rowActions={rowMenuFor}
           emptyAction={
-            source === 'library' ? (
+            source === 'link' ? (
               <div className="flex flex-wrap items-center justify-center gap-2">
                 <Button size="md" onClick={() => openCreate('upload')}>
                   <Upload className="h-3.5 w-3.5" />

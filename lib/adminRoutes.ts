@@ -31,7 +31,8 @@ export type NavTab =
   | 'ai-providers'
   | 'infra-providers'
   | 'company-config'
-  | 'languages';
+  | 'languages'
+  | 'seed-studio';
 
 export const ADMIN_TAB_TO_PATH: Record<NavTab, string> = {
   dashboard: '/',
@@ -67,6 +68,7 @@ export const ADMIN_TAB_TO_PATH: Record<NavTab, string> = {
   'infra-providers': '/infra-providers',
   'company-config': '/settings',
   languages: '/languages',
+  'seed-studio': '/seed',
 };
 
 export const PATH_ALIAS_REDIRECTS: Record<string, string> = {
@@ -85,7 +87,13 @@ export const STAFF_RESTRICTED_TABS = new Set<NavTab>([
   'infra-providers',
   'company-config',
   'languages',
+  'seed-studio',
 ]);
+
+/**
+ * Tabs strictly restricted to `root` accounts (hidden from `admin`, `staff`, and portal roles).
+ */
+export const ROOT_ONLY_TABS = new Set<NavTab>(['seed-studio']);
 
 const PATH_TO_TAB = new Map<string, NavTab>(
   (Object.entries(ADMIN_TAB_TO_PATH) as Array<[NavTab, string]>).map(([tab, path]) => [path, tab])

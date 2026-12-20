@@ -10,6 +10,7 @@ import { useI18n } from './I18nProvider';
 import { BottomActionSheet } from './ResponsiveModal';
 import { RowActions } from './RowActions';
 import type { GridColumn, PageAction, ViewMode } from './types';
+import { Button } from '@/components/ui/button';
 
 const HARD_DELETE_ACTION_IDS = new Set(['delete', 'delete-remote']);
 
@@ -114,7 +115,7 @@ export function GridList<T extends { id: string }>({
   }, [items, order]);
 
   useEffect(() => {
-    if (!scrollable || !onLoadMore || !hasMore) return;
+    if (!scrollable || !onLoadMore || !hasMore || loading) return;
     const sentinel = sentinelRef.current;
     if (!sentinel) return;
     const observer = new IntersectionObserver(
@@ -128,7 +129,7 @@ export function GridList<T extends { id: string }>({
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [scrollable, hasMore, loadingMore, onLoadMore]);
+  }, [scrollable, hasMore, loading, loadingMore, onLoadMore, items.length, viewMode]);
 
   useEffect(() => {
     if (!loadingMore) loadMoreGuardRef.current = false;
@@ -575,14 +576,27 @@ export function GridList<T extends { id: string }>({
         {scrollable && (hasMore || loadingMore) && (
           <div
             ref={sentinelRef}
-            aria-hidden={!loadingMore}
+            aria-hidden={!loadingMore && !hasMore}
             className="flex h-12 items-center justify-center gap-2 text-[11px] text-slate-500 dark:text-slate-400"
           >
-            {loadingMore && (
+            {loadingMore ? (
               <>
                 <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-indigo-500 border-t-transparent" />
                 <span>{t('loading')}</span>
               </>
+            ) : (
+              hasMore &&
+              onLoadMore && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={onLoadMore}
+                  className="h-7 rounded-md font-normal"
+                >
+                  {t('loadMore')}
+                </Button>
+              )
             )}
           </div>
         )}

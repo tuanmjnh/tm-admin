@@ -39,6 +39,7 @@ interface CategoriesViewProps {
   setCategories: React.Dispatch<React.SetStateAction<CategoryItem[]>>;
   categoryType: 'product' | 'post';
   dbConnected: boolean;
+  loading?: boolean;
   showToast: (msg: string) => void;
 }
 
@@ -47,6 +48,7 @@ export function CategoriesView({
   setCategories,
   categoryType,
   dbConnected,
+  loading = false,
   showToast,
 }: CategoriesViewProps) {
   const { locale, t, enabledLanguages, defaultContentLocale } = useI18n();
@@ -552,10 +554,37 @@ export function CategoriesView({
           {filtered.length} / {scopedCategories.length} {t('recordsCount')}
         </span>
       }
+      loading={loading}
       fill={!treeMode}
     >
       {treeMode ? (
         <BentoCard solid>
+          {loading ? (
+            <div className="space-y-2.5 py-1">
+              {[0, 1, 2, 3, 4, 5].map((idx) => (
+                <div
+                  key={idx}
+                  className={cn(
+                    'flex items-center justify-between gap-3 rounded-lg border border-[var(--tm-hairline)] px-3 py-2.5',
+                    idx % 3 === 1 && 'ml-6',
+                    idx % 3 === 2 && 'ml-12'
+                  )}
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                    <div className="h-7 w-7 shrink-0 animate-pulse rounded-md bg-slate-200 dark:bg-white/10" />
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <div className="h-3 w-40 max-w-[60%] animate-pulse rounded bg-slate-200 dark:bg-white/10" />
+                      <div className="h-2.5 w-24 max-w-[40%] animate-pulse rounded bg-slate-200/70 dark:bg-white/[0.07]" />
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <div className="h-3 w-12 animate-pulse rounded bg-slate-200/70 dark:bg-white/[0.07]" />
+                    <div className="h-5 w-16 animate-pulse rounded-full bg-slate-200 dark:bg-white/10" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
           <TreeMenu
             items={categoryTree}
             fieldNames={{ id: 'id', label: 'id', children: 'children' }}
@@ -654,12 +683,14 @@ export function CategoriesView({
               );
             }}
           />
+          )}
         </BentoCard>
       ) : (
       <GridList
         items={filtered}
         columns={columns}
         viewMode={viewMode}
+        loading={loading}
         scrollable
         onRowClick={openEdit}
         rowActions={(item) => [

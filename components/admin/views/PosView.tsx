@@ -1,7 +1,7 @@
 'use client';
 
 import { apiFetch } from '@/lib/apiClient';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Banknote,
   Camera,
@@ -25,6 +25,7 @@ import { buildThermalReceipt80mmHtml, printHtmlDocument } from '@/lib/printDocum
 import { formatMoneyWithConfig, type SystemConfigData } from '@/lib/systemConfig';
 import { useLocalStorageJson } from '@/lib/useLocalStorageState';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
+import { CodeScannerModal } from '@/components/tm-ui/CodeScannerModal';
 import { CopyableText } from '@/components/tm-ui/CopyButton';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
@@ -152,8 +153,6 @@ export function PosView({
   const [search, setSearch] = useState('');
   const [scanCode, setScanCode] = useState('');
   const [cameraScanOpen, setCameraScanOpen] = useState(false);
-  const [cameraStatusMsg, setCameraStatusMsg] = useState<string | null>(null);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [warehouseId, setWarehouseId] = useState<string>(() => {
     const def = warehouses.find((w) => w.isDefault && w.active !== false) ?? warehouses[0];
@@ -366,88 +365,6 @@ export function PosView({
     },
     [addToCart, products, showToast, t]
   );
-
-  useEffect(() => {
-    if (!cameraScanOpen) return;
-    let cancelled = false;
-    let stream: MediaStream | null = null;
-    let rafId = 0;
-
-    type BarcodeDetectorCtor = new (opts?: { formats?: string[] }) => {
-      detect: (src: HTMLVideoElement) => Promise<Array<{ rawValue?: string }>>;
-    };
-    const detectorCtor = (
-      window as unknown as { BarcodeDetector?: BarcodeDetectorCtor }
-    ).BarcodeDetector;
-
-    const startCamera = async () => {
-      if (!detectorCtor) {
-        setCameraStatusMsg(t('posCameraUnsupported'));
-        return;
-      }
-      if (!navigator.mediaDevices?.getUserMedia) {
-        setCameraStatusMsg(t('posCameraPermissionDenied'));
-        return;
-      }
-      setCameraStatusMsg(t('posCameraStarting'));
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'environment' },
-        });
-        if (cancelled) {
-          stream.getTracks().forEach((tr) => tr.stop());
-          return;
-        }
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          await videoRef.current.play().catch(() => {});
-        }
-        setCameraStatusMsg(null);
-        const detector = new detectorCtor({
-          formats: ['ean_13', 'ean_8', 'code_128', 'code_39', 'qr_code', 'upc_a'],
-        });
-        let lastHitAt = 0;
-        const tick = async () => {
-          if (cancelled) return;
-          const videoEl = videoRef.current;
-          if (videoEl && videoEl.readyState >= 2 && Date.now() - lastHitAt > 900) {
-            try {
-              const found = await detector.detect(videoEl);
-              const rawValue = found.find((f) => f.rawValue)?.rawValue;
-              if (rawValue) {
-                lastHitAt = Date.now();
-                const ok = handleBarcodeLookup(rawValue);
-                if (ok) {
-                  setCameraScanOpen(false);
-                  return;
-                }
-              }
-            } catch {
-              // Ignore per-frame detector errors
-            }
-          }
-          rafId = window.requestAnimationFrame(() => {
-            void tick();
-          });
-        };
-        rafId = window.requestAnimationFrame(() => {
-          void tick();
-        });
-      } catch {
-        if (!cancelled) {
-          setCameraStatusMsg(t('posCameraPermissionDenied'));
-        }
-      }
-    };
-
-    void startCamera();
-
-    return () => {
-      cancelled = true;
-      if (rafId) window.cancelAnimationFrame(rafId);
-      if (stream) stream.getTracks().forEach((tr) => tr.stop());
-    };
-  }, [cameraScanOpen, handleBarcodeLookup, t]);
 
   const updateCartQty = (lineKey: string, delta: number) => {
     setCart((prev) =>
@@ -1609,46 +1526,18 @@ export function PosView({
         {cartPanelContent}
       </ResponsiveSlideover>
 
-      {/* Camera Barcode Scanner Modal */}
-      <ResponsiveModal
-        open={cameraScanOpen}
-        onClose={() => setCameraScanOpen(false)}
-        title={t('posCameraModalTitle')}
-        description={t('posCameraModalDesc')}
-        size="sm"
-      >
-        <div className="space-y-3">
-          <div className="relative overflow-hidden rounded-xl border border-slate-200 bg-slate-950 dark:border-white/10">
-            <video ref={videoRef} className="aspect-video w-full object-cover" muted playsInline />
-            {cameraStatusMsg && (
-              <div className="absolute inset-0 flex items-center justify-center bg-slate-950/80 p-4 text-center text-xs text-slate-200">
-                {cameraStatusMsg}
-              </div>
-            )}
-          </div>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (handleBarcodeLookup(scanCode)) {
-                setCameraScanOpen(false);
-              }
-            }}
-            className="flex items-center gap-2"
-          >
-            <AppInput
-              value={scanCode}
-              onChange={(e) => setScanCode(e.target.value)}
-              placeholder={t('posScanPlaceholder')}
-              startAdornment={<ScanBarcode className="h-4 w-4" />}
-              wrapperClassName="flex-1"
-              className="h-10 w-full font-mono text-xs"
-            />
-            <button type="submit" className="btn-glass-primary min-h-[40px] px-4 text-xs">
-              {t('posScanBtn')}
-            </button>
-          </form>
-        </div>
-      </ResponsiveModal>
+      {/* Shared Camera QR & Barcode Scanner Modal */}
+      {cameraScanOpen && (
+        <CodeScannerModal
+          open={cameraScanOpen}
+          onClose={() => setCameraScanOpen(false)}
+          onScan={(code) => handleBarcodeLookup(code)}
+          title={t('posCameraModalTitle')}
+          description={t('posCameraModalDesc')}
+          manualPlaceholder={t('posScanPlaceholder')}
+          submitLabel={t('posScanBtn')}
+        />
+      )}
 
       {/* Sales Receipt Modal (80mm Thermal Layout) */}
       <ResponsiveModal

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiFetch } from '@/lib/apiClient';
+import { subscribeClientDataInvalidation } from '@/lib/clientApiCache';
 
 export interface ServerPaginatedOptions<T> {
   endpoint: string;
@@ -49,13 +50,15 @@ export function useServerPaginatedResource<T>({
   accumulate = false,
 }: ServerPaginatedOptions<T>): ServerPaginatedState<T> {
   const [serverItems, setServerItems] = useState<T[] | null>(null);
+  const [loadState, setLoadState] = useState<'pending' | 'connected' | 'fallback'>('pending');
   const [debouncedQuery, setDebouncedQuery] = useState(query);
   const [limitState, setLimitState] = useState(defaultLimit);
-  const [total, setTotal] = useState(fallbackItems.length);
+  const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [hasMore, setHasMore] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(enabled);
   const [reloadNonce, setReloadNonce] = useState(0);
+  const generationRef = useRef(0);
   const fallbackRef = useRef(fallbackItems);
   useEffect(() => {
     fallbackRef.current = fallbackItems;
@@ -108,11 +111,26 @@ export function useServerPaginatedResource<T>({
   }, [criteriaSig]);
 
   useEffect(() => {
+    return subscribeClientDataInvalidation(() => {
+      generationRef.current += 1;
+      setServerItems(null);
+      setLoadState('pending');
+      setTotal(0);
+      setTotalPages(1);
+      setHasMore(false);
+      setLoading(enabled);
+      setPageState((prev) => ({ page: 1, sig: prev.sig }));
+      setReloadNonce((n) => n + 1);
+    });
+  }, [enabled]);
+
+  useEffect(() => {
     if (!enabled) {
       return;
     }
 
     const controller = new AbortController();
+    const reqGen = generationRef.current;
     const params = new URLSearchParams({
       page: String(activePage),
       limit: String(limitState),
@@ -142,9 +160,13 @@ export function useServerPaginatedResource<T>({
           cache: 'no-store',
           signal: controller.signal,
         });
-        if (!res.ok) return;
+        if (cancelled || reqGen !== generationRef.current) return;
+        if (!res.ok) {
+          setLoadState((prev) => (prev === 'connected' ? prev : 'fallback'));
+          return;
+        }
         const data = (await res.json()) as Record<string, unknown> | null;
-        if (cancelled || !data) return;
+        if (cancelled || reqGen !== generationRef.current || !data) return;
         if (data.connected && Array.isArray(data.items)) {
           const pageItems = data.items as T[];
           setServerItems((prev) => {
@@ -157,6 +179,7 @@ export function useServerPaginatedResource<T>({
             );
             return [...prev, ...appended];
           });
+          setLoadState('connected');
           const nextTotal = Number(data.total);
           const nextTotalPages = Number(data.totalPages);
           setTotal(Number.isFinite(nextTotal) ? nextTotal : pageItems.length);
@@ -164,11 +187,16 @@ export function useServerPaginatedResource<T>({
             Number.isFinite(nextTotalPages) && nextTotalPages >= 1 ? nextTotalPages : 1
           );
           setHasMore(Boolean(data.hasMore));
+        } else {
+          setLoadState((prev) => (prev === 'connected' ? prev : 'fallback'));
         }
-      } catch {
-        // Keep current items cleanly on abort/transient error
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (cancelled || reqGen !== generationRef.current) return;
+        // Fall back only if no live server page has loaded yet
+        setLoadState((prev) => (prev === 'connected' ? prev : 'fallback'));
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled && reqGen === generationRef.current) setLoading(false);
       }
     }
     void fetchPage();
@@ -203,13 +231,21 @@ export function useServerPaginatedResource<T>({
   );
 
   const hasServerData = enabled && serverItems !== null;
-  const items = hasServerData ? serverItems : fallbackItems;
-  const effectiveTotal = hasServerData ? total : fallbackItems.length;
+  const awaitingInitialServerData = enabled && serverItems === null && loadState === 'pending';
+  const useFallback = !enabled || (!hasServerData && loadState === 'fallback');
+  const items = hasServerData ? serverItems : useFallback ? fallbackItems : [];
+  const effectiveTotal = hasServerData ? total : useFallback ? fallbackItems.length : 0;
   const effectiveTotalPages = hasServerData
     ? totalPages
-    : Math.max(1, Math.ceil(fallbackItems.length / limitState));
+    : useFallback
+      ? Math.max(1, Math.ceil(fallbackItems.length / limitState))
+      : 1;
 
-  const effectiveHasMore = hasServerData ? hasMore : activePage < effectiveTotalPages;
+  const effectiveHasMore = hasServerData
+    ? hasMore
+    : useFallback
+      ? activePage < effectiveTotalPages
+      : false;
   const loadMore = useCallback(() => {
     if (!effectiveHasMore || loading) return;
     setPage(activePage + 1);
@@ -225,7 +261,7 @@ export function useServerPaginatedResource<T>({
     total: effectiveTotal,
     totalPages: effectiveTotalPages,
     hasMore: effectiveHasMore,
-    loading: enabled ? loading : false,
+    loading: enabled ? awaitingInitialServerData || loading : false,
     loadingMore: enabled && loading && activePage > 1,
     loadMore,
     refresh,

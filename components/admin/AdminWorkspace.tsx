@@ -1,6 +1,7 @@
 'use client';
 
 import { apiFetch } from '@/lib/apiClient';
+import { notifyClientDataInvalidated } from '@/lib/clientApiCache';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import dynamic from 'next/dynamic';
@@ -20,6 +21,7 @@ import {
   Compass,
   Cpu,
   Database,
+  DatabaseZap,
   FileText,
   FolderTree,
   Globe,
@@ -40,6 +42,7 @@ import {
   PanelLeftOpen,
   Plus,
   Scale,
+  ScanLine,
   Search,
   Server,
   Settings,
@@ -89,6 +92,7 @@ import {
 } from '@/lib/moduleRegistry';
 import { BrandIcon } from '@/components/tm-ui/BrandIcon';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
+import { CodeScannerModal } from '@/components/tm-ui/CodeScannerModal';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { useMobileBar } from '@/components/tm-ui/MobileBarContext';
@@ -138,6 +142,7 @@ import {
   getPathForTab,
   getTabFromPathname,
   isValidNavTab,
+  ROOT_ONLY_TABS,
   STAFF_RESTRICTED_TABS,
   type NavTab,
 } from '@/lib/adminRoutes';
@@ -236,6 +241,10 @@ const OptionsView = dynamic(
 );
 const DataCenterView = dynamic(
   () => import('./views/DataCenterView').then((m) => m.DataCenterView),
+  { ssr: false, loading: loadingView }
+);
+const SeedStudioPanel = dynamic(
+  () => import('./views/SeedStudioPanel').then((m) => m.SeedStudioPanel),
   { ssr: false, loading: loadingView }
 );
 const AiChatView = dynamic(
@@ -341,6 +350,7 @@ const TAB_ENDPOINTS: Record<NavTab, readonly string[]> = {
   'ai-providers': [],
   'infra-providers': [],
   languages: ['/api/posts'],
+  'seed-studio': [],
 };
 
 const TABLET_RAIL_MEDIA_QUERY = '(min-width: 768px) and (max-width: 1023px)';
@@ -376,6 +386,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
   } = useI18n();
   const { actions: mobileBarActions, pageMeta } = useMobileBar();
 
+  const isRootRole = isAuthSignedIn && authUser?.role === 'root';
   const isAdminRole =
     isAuthSignedIn && (authUser?.role === 'root' || authUser?.role === 'admin');
   const isStaffRole = isAuthSignedIn && authUser?.role === 'staff';
@@ -389,10 +400,12 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
 
   const routeTab = getTabFromPathname(pathname);
   const rawActiveTab: NavTab = routeTab ?? 'dashboard';
+  const isTabRestrictedByRoot = ROOT_ONLY_TABS.has(rawActiveTab) && !isRootRole;
   const isTabRestricted =
-    isStaffRole &&
-    (STAFF_RESTRICTED_TABS.has(rawActiveTab) ||
-      !canAccessAdminTab(rawActiveTab, authPermissions, isAdminRole));
+    isTabRestrictedByRoot ||
+    (isStaffRole &&
+      (STAFF_RESTRICTED_TABS.has(rawActiveTab) ||
+        !canAccessAdminTab(rawActiveTab, authPermissions, isAdminRole)));
   const isTabDisabledByModule =
     !isTabRestricted && !isTabEnabledByModuleMap(rawActiveTab, enabledModulesMap);
   const activeTab: NavTab = isTabRestricted ? 'dashboard' : rawActiveTab;
@@ -416,8 +429,12 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
     }
   }, [pathname, router]);
 
-  // Redirect staff users away from unauthorized routes (evaluated via @tuanmjnh/tm-core)
+  // Redirect non-root or unauthorized staff users away from restricted routes
   useEffect(() => {
+    if (!authLoading && routeTab && ROOT_ONLY_TABS.has(routeTab) && !isRootRole) {
+      router.replace('/');
+      return;
+    }
     if (
       isStaffRole &&
       routeTab &&
@@ -426,7 +443,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
     ) {
       router.replace('/');
     }
-  }, [authPermissions, isAdminRole, isStaffRole, routeTab, router]);
+  }, [authLoading, authPermissions, isAdminRole, isRootRole, isStaffRole, routeTab, router]);
 
   const { appearance, cycleSidebarMode, updateAppearance } = useTheme();
   const sidebarMode = appearance.sidebarMode;
@@ -551,6 +568,8 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
   const [inquiries, setInquiries] = useState<InquiryItem[]>([]);
   const [notiSlideoverOpen, setNotiSlideoverOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
+  const [cmdInitialQuery, setCmdInitialQuery] = useState('');
+  const [scannerOpen, setScannerOpen] = useState(false);
   const [quickSettingsOpen, setQuickSettingsOpen] = useState(false);
   const [profileSecurityOpen, setProfileSecurityOpen] = useState(false);
   const [isLoadingList, setIsLoadingList] = useState(true);
@@ -563,12 +582,12 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
   // Company & Settings
   const [companyForm, setCompanyForm] = useState<CompanyFormData>({
     companyName: {
-      vi: 'Công ty TNHH Giải pháp Sen Tuấn',
-      en: 'Sen Tuan Solutions Co., Ltd.',
+      vi: 'Công ty TNHH Giải pháp TM-Admin',
+      en: 'TM-Admin Solutions Co., Ltd.',
     },
-    brandName: 'Sen Tuấn Commerce',
+    brandName: 'TM-Admin',
     taxCode: '0316928471',
-    email: 'contact@sentuan.vn',
+    email: 'contact@tm-admin.local',
     phone: '028 7300 8899',
     address: '214 Nguyễn Thị Minh Khai, Quận 3, TP. Hồ Chí Minh',
     addresses: [],
@@ -583,6 +602,8 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
 
   const loadedEndpointsRef = useRef<Set<string>>(new Set());
   const inFlightEndpointsRef = useRef<Set<string>>(new Set());
+  const requestGenerationRef = useRef(0);
+  const [cacheTick, setCacheTick] = useState(0);
 
   const hydrateEndpointPayloads = useCallback(
     (
@@ -664,12 +685,17 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
       }
 
       for (const ep of targets) inFlightEndpointsRef.current.add(ep);
+      const reqGen = requestGenerationRef.current;
       const init: RequestInit | undefined = isAuthSignedIn ? { cache: 'no-store' } : undefined;
 
       try {
         const settled = await Promise.allSettled(
           targets.map((endpoint) => apiFetch(endpoint, init))
         );
+
+        if (reqGen !== requestGenerationRef.current) {
+          return { sawUnauthorized: false, payloadByEndpoint: {} };
+        }
 
         let sawUnauthorized = false;
         const parsedEntries = await Promise.all(
@@ -690,7 +716,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
               const parsed = await res.json();
               const obj =
                 parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
-              if (obj) {
+              if (obj && reqGen === requestGenerationRef.current) {
                 loadedEndpointsRef.current.add(endpoint);
               }
               return [endpoint, obj] as const;
@@ -700,6 +726,11 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
           })
         );
 
+        if (reqGen !== requestGenerationRef.current) {
+          return { sawUnauthorized: false, payloadByEndpoint: {} };
+        }
+
+        setCacheTick((v) => v + 1);
         const payloadByEndpoint: Record<string, Record<string, unknown> | null> = {};
         for (const [endpoint, payload] of parsedEntries) {
           payloadByEndpoint[endpoint] = payload;
@@ -708,7 +739,9 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
       } catch {
         return { sawUnauthorized: false, payloadByEndpoint: {} };
       } finally {
-        for (const ep of targets) inFlightEndpointsRef.current.delete(ep);
+        if (reqGen === requestGenerationRef.current) {
+          for (const ep of targets) inFlightEndpointsRef.current.delete(ep);
+        }
       }
     },
     [isAuthSignedIn]
@@ -736,10 +769,58 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
     [activeTab, fetchEndpoints]
   );
 
+  const invalidateAllDataCache = useCallback(() => {
+    requestGenerationRef.current += 1;
+    loadedEndpointsRef.current.clear();
+    inFlightEndpointsRef.current.clear();
+    notifyClientDataInvalidated();
+
+    setPosts([]);
+    setCategories([]);
+    setProducts([]);
+    setOrders([]);
+    setQuotations([]);
+    setCustomers([]);
+    setCustomerSegments([]);
+    setSuppliers([]);
+    setPurchaseOrders([]);
+    setFinanceTxs([]);
+    setStaff([]);
+    setNotifications([]);
+    setMediaAssets([]);
+    setMenus([]);
+    setMenuGroups([]);
+    setAuditLogs([]);
+    setWarehouses([]);
+    setStockMovements([]);
+    setStaticPages([]);
+    setPromotions([]);
+    setRoles([]);
+    setInquiries([]);
+
+    setIsLoadingList(true);
+    setCacheTick((v) => v + 1);
+    const tabEndpoints = isTabDisabledByModule ? [] : TAB_ENDPOINTS[activeTab];
+    void fetchEndpoints([...CORE_ENDPOINTS, ...tabEndpoints], { force: true });
+  }, [activeTab, fetchEndpoints, isTabDisabledByModule]);
+
+  const isEndpointLoading = useCallback(
+    (endpoint: string) => {
+      void cacheTick;
+      if (authLoading) return true;
+      if (requiresWorkspaceSignIn || !isAuthSignedIn) return false;
+      if (isTabDisabledByModule) return false;
+      return !loadedEndpointsRef.current.has(endpoint);
+    },
+    [authLoading, cacheTick, isAuthSignedIn, isTabDisabledByModule, requiresWorkspaceSignIn]
+  );
+
   useEffect(() => {
     if (!isAuthSignedIn) {
+      requestGenerationRef.current += 1;
       loadedEndpointsRef.current.clear();
       inFlightEndpointsRef.current.clear();
+      setCacheTick((v) => v + 1);
     }
   }, [isAuthSignedIn]);
 
@@ -1015,6 +1096,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
       icon: Settings,
       items: [
         { id: 'data-center', label: t('navDataCenter'), icon: Database },
+        { id: 'seed-studio', label: t('navSeedStudio'), icon: DatabaseZap },
         { id: 'roles', label: t('navRoles'), icon: ShieldCheck },
         { id: 'audit', label: t('navAudit'), icon: History },
         { id: 'company-config', label: t('navCompanyConfig'), icon: Building2 },
@@ -1026,6 +1108,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
   ];
 
   const isNavItemVisibleByModuleAndStaff = (tab: NavTab) => {
+    if (ROOT_ONLY_TABS.has(tab) && !isRootRole) return false;
     if (!isTabEnabledByModuleMap(tab, enabledModulesMap)) return false;
     if (isStaffRole && STAFF_RESTRICTED_TABS.has(tab)) return false;
     return true;
@@ -1152,6 +1235,69 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
     return picked;
   })();
 
+  const getMobileTabShortLabel = (tabId: NavTab, fallback: string) => {
+    if (tabId === 'pos') return t('mobileNavPosShort');
+    return fallback;
+  };
+
+  const handleGlobalCodeScan = useCallback(
+    (rawCode: string): boolean => {
+      const cleaned = rawCode.trim();
+      if (!cleaned) return false;
+      const needle = cleaned.toLowerCase();
+
+      const matchedOrder = orders.find((o) => o.orderCode.trim().toLowerCase() === needle);
+      if (matchedOrder) {
+        setActiveTab('orders');
+        showToast(`${t('scannerDetectedToast')}: ${matchedOrder.orderCode}`);
+        return true;
+      }
+
+      const matchedProduct = products.find((p) => {
+        if (p.sku?.trim().toLowerCase() === needle) return true;
+        if (p.barcode?.trim().toLowerCase() === needle) return true;
+        return (
+          p.variants?.some(
+            (v) =>
+              v.sku?.trim().toLowerCase() === needle ||
+              v.barcode?.trim().toLowerCase() === needle
+          ) ?? false
+        );
+      });
+      if (matchedProduct) {
+        setActiveTab('products');
+        showToast(`${t('scannerDetectedToast')}: ${matchedProduct.sku}`);
+        return true;
+      }
+
+      const matchedCustomer = customers.find(
+        (c) =>
+          c.customerCode?.trim().toLowerCase() === needle ||
+          c.phone?.replace(/\s+/g, '').toLowerCase() === needle.replace(/\s+/g, '')
+      );
+      if (matchedCustomer) {
+        setActiveTab('customers');
+        showToast(`${t('scannerDetectedToast')}: ${matchedCustomer.customerCode}`);
+        return true;
+      }
+
+      const matchedStaff = staff.find(
+        (s) => s.staffCode?.trim().toLowerCase() === needle
+      );
+      if (matchedStaff) {
+        setActiveTab('staff');
+        showToast(`${t('scannerDetectedToast')}: ${matchedStaff.staffCode}`);
+        return true;
+      }
+
+      setCmdInitialQuery(cleaned);
+      setCmdOpen(true);
+      showToast(`${t('scannerDetectedToast')}: ${cleaned}`);
+      return true;
+    },
+    [customers, orders, products, setActiveTab, showToast, staff, t]
+  );
+
   const activeNavLabel = navItems.find((n) => n.id === activeTab)?.label ?? t('navOverview');
   const activeNavSubtitleMap: Record<NavTab, string> = {
     dashboard: t('navSubDashboard'),
@@ -1187,6 +1333,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
     'infra-providers': t('navSubInfraProviders'),
     'company-config': t('navSubSettings'),
     languages: t('languagesSubtitle'),
+    'seed-studio': t('navSubSeedStudio'),
   };
   const activeNavSubtitle = activeNavSubtitleMap[activeTab] ?? t('navSubDashboard');
   const activeRailGroup = railFlyout
@@ -1999,6 +2146,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
             defaultEditor={configForm.defaultEditor}
             allowEditorSwitch={configForm.allowEditorSwitch}
             dbConnected={dbConnected}
+            loading={!dbConnected && isEndpointLoading('/api/settings')}
             showToast={showToast}
           />
         )}
@@ -2014,6 +2162,15 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
 
         {/* TAB: DATA CENTER */}
         {activeTab === 'data-center' && <DataCenterView showToast={showToast} />}
+
+        {/* TAB: SEED STUDIO (ROOT ONLY) */}
+        {activeTab === 'seed-studio' && isRootRole && (
+          <SeedStudioPanel
+            showToast={showToast}
+            standalone
+            onDataMutated={invalidateAllDataCache}
+          />
+        )}
 
         {/* TAB: INTERNAL AI CHAT */}
         {activeTab === 'ai-chat' && <AiChatView showToast={showToast} />}
@@ -2168,6 +2325,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
             setCategories={setCategories}
             categoryType="product"
             dbConnected={dbConnected}
+            loading={isEndpointLoading('/api/categories')}
             showToast={showToast}
           />
         )}
@@ -2179,6 +2337,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
             setCategories={setCategories}
             categoryType="post"
             dbConnected={dbConnected}
+            loading={isEndpointLoading('/api/categories')}
             showToast={showToast}
           />
         )}
@@ -2290,92 +2449,91 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
         </div>
       </div>
 
-      {/* One-Hand Mobile Bottom Bar (< 768px) — Nav Cluster (Menu + Top 3 Tabs) + Page Actions */}
+      {/* One-Hand Mobile Bottom Bar (< 768px) — Evenly Spaced Nav + Quick QR/Barcode Scan + Actions */}
       <nav
         aria-label={t('mobileNavTitle')}
         className={cn(
-          'tm-chrome-glass fixed inset-x-0 bottom-0 z-30 flex items-center justify-between gap-2 border-t border-[var(--tm-hairline-strong)] px-2 pt-1.5 pb-safe md:hidden',
+          'tm-chrome-glass fixed inset-x-0 bottom-0 z-30 flex w-full items-center gap-0.5 border-t border-[var(--tm-hairline-strong)] px-1 pt-1 pb-safe md:hidden',
           isRightHand ? 'flex-row-reverse' : 'flex-row'
         )}
       >
-        <div
-          className={cn(
-            'flex min-w-0 items-center gap-0.5',
-            isRightHand ? 'flex-row-reverse' : 'flex-row'
-          )}
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen(true)}
+          aria-label={t('openMenu')}
+          className="flex h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-md px-0.5 text-[9.5px] leading-none font-normal tracking-tight text-slate-600 transition-colors hover:bg-[var(--tm-surface-subtle)] hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"
         >
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen(true)}
-            aria-label={t('openMenu')}
-            className="flex h-11 min-w-[54px] flex-col items-center justify-center gap-0.5 rounded-md px-1.5 text-[10px] font-normal text-slate-600 transition-colors hover:bg-[var(--tm-surface-subtle)] hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"
-          >
-            <Menu className="h-4 w-4 shrink-0" />
-            <span className="truncate">{t('mobileMenuBtn')}</span>
-          </button>
+          <Menu className="h-4 w-4 shrink-0" />
+          <span className="w-full truncate text-center">{t('mobileMenuBtn')}</span>
+        </button>
 
-          {mobileQuickTabs.map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
-            return (
-              <Link
-                key={tab.id}
-                href={getPathForTab(tab.id)}
-                aria-current={active ? 'page' : undefined}
-                className={cn(
-                  'flex h-11 min-w-[54px] max-w-[74px] flex-col items-center justify-center gap-0.5 rounded-md px-1.5 text-[10px] font-normal transition-colors',
-                  active
-                    ? 'bg-indigo-600/12 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200'
-                    : 'text-slate-600 hover:bg-[var(--tm-surface-subtle)] hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
-                )}
-              >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span className="w-full truncate text-center">{tab.label}</span>
-              </Link>
-            );
-          })}
-        </div>
+        {mobileQuickTabs.map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <Link
+              key={tab.id}
+              href={getPathForTab(tab.id)}
+              aria-current={active ? 'page' : undefined}
+              className={cn(
+                'flex h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-md px-0.5 text-[9.5px] leading-none font-normal tracking-tight transition-colors',
+                active
+                  ? 'bg-indigo-600/12 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200'
+                  : 'text-slate-600 hover:bg-[var(--tm-surface-subtle)] hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+              )}
+            >
+              <Icon className="h-4 w-4 shrink-0" />
+              <span className="w-full truncate text-center">
+                {getMobileTabShortLabel(tab.id, tab.label)}
+              </span>
+            </Link>
+          );
+        })}
 
-        {mobileBarActions.length === 1 && (
-          <div className="flex shrink-0 items-center">
-            {(() => {
-              const single = mobileBarActions[0];
-              const Icon = single.icon;
-              return (
-                <Button
-                  size="md"
-                  variant={
-                    single.tone === 'danger'
-                      ? 'destructive'
-                      : single.tone === 'neutral'
-                        ? 'outline'
-                        : 'default'
-                  }
-                  disabled={single.disabled}
-                  onClick={single.onSelect}
-                  className="max-w-[136px] shrink-0"
-                >
-                  {Icon && <Icon />}
-                  <span className="truncate">{single.label}</span>
-                </Button>
-              );
-            })()}
-          </div>
-        )}
+        <button
+          type="button"
+          onClick={() => setScannerOpen(true)}
+          aria-label={t('scannerModalTitle')}
+          className="flex h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-md px-0.5 text-[9.5px] leading-none font-normal tracking-tight text-indigo-700 transition-colors hover:bg-indigo-500/10 dark:text-indigo-300 dark:hover:bg-indigo-500/15"
+        >
+          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-indigo-600 text-white shadow-xs dark:bg-indigo-500">
+            <ScanLine className="h-3.5 w-3.5" />
+          </span>
+          <span className="w-full truncate text-center">{t('mobileScanBtn')}</span>
+        </button>
+
+        {mobileBarActions.length === 1 && (() => {
+          const single = mobileBarActions[0];
+          const Icon = single.icon ?? MoreHorizontal;
+          return (
+            <button
+              type="button"
+              disabled={single.disabled}
+              onClick={single.onSelect}
+              aria-label={single.label}
+              className={cn(
+                'flex h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-md px-0.5 text-[9.5px] leading-none font-normal tracking-tight transition-colors disabled:opacity-45',
+                single.tone === 'danger'
+                  ? 'text-rose-600 hover:bg-rose-500/10 dark:text-rose-400'
+                  : 'text-slate-600 hover:bg-[var(--tm-surface-subtle)] hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+              )}
+            >
+              <Icon className="h-4 w-4 shrink-0" />
+              <span className="w-full truncate text-center">{single.label}</span>
+            </button>
+          );
+        })()}
 
         {mobileBarActions.length > 1 && (
-          <div className="flex shrink-0 items-center gap-1.5">
-            <Button
-              variant="default"
-              size="md"
-              onClick={() => setMobileOverflowOpen(true)}
-              aria-label={t('pageActions')}
-              className="shrink-0 gap-1"
-            >
-              <MoreHorizontal className="h-4 w-4" />
-              <span className="hidden sm:inline">{t('pageActions')}</span>
-            </Button>
-          </div>
+          <button
+            type="button"
+            onClick={() => setMobileOverflowOpen(true)}
+            aria-label={t('pageActions')}
+            className="flex h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-md px-0.5 text-[9.5px] leading-none font-normal tracking-tight text-slate-600 transition-colors hover:bg-[var(--tm-surface-subtle)] hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"
+          >
+            <MoreHorizontal className="h-4 w-4 shrink-0" />
+            <span className="w-full truncate text-center">{t('mobileActionsShort')}</span>
+          </button>
         )}
       </nav>
 
@@ -2428,7 +2586,11 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
       {cmdOpen && (
         <CommandPalette
           open={cmdOpen}
-          onClose={() => setCmdOpen(false)}
+          onClose={() => {
+            setCmdOpen(false);
+            setCmdInitialQuery('');
+          }}
+          initialQuery={cmdInitialQuery}
           sidebarHidden={sidebarMode === 'hidden'}
           items={
             [
@@ -2546,7 +2708,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
                   label: resolveLocalized(p.name, locale, defaultContentLocale),
                   subtitle: `${p.sku} · ${formatMoneyWithConfig(p.price, configForm)}`,
                   icon: Package,
-                  keywords: `${p.sku} ${p.categoryName}`,
+                  keywords: `${p.sku} ${p.barcode ?? ''} ${(p.variants ?? []).map((v) => `${v.sku} ${v.barcode ?? ''}`).join(' ')} ${p.categoryName}`,
                   onSelect: () => setActiveTab('products'),
                 })
               ),
@@ -2588,6 +2750,15 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
               ),
             ] satisfies CommandItem[]
           }
+        />
+      )}
+
+      {/* GLOBAL QR & BARCODE QUICK SCANNER */}
+      {scannerOpen && (
+        <CodeScannerModal
+          open={scannerOpen}
+          onClose={() => setScannerOpen(false)}
+          onScan={handleGlobalCodeScan}
         />
       )}
 

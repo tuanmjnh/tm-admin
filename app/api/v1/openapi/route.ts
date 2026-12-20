@@ -623,7 +623,7 @@ export async function GET(req: NextRequest) {
       },
       '/api/system/migrate': {
         get: {
-          summary: 'Admin dry-run delta audit comparing legacy sen-tuan collections against TM-Admin models',
+          summary: 'Admin dry-run delta audit comparing legacy collections against TM-Admin models',
           security: [{ BearerAuth: [] }],
           responses: { '200': { description: 'Dry-run migration audit report' } },
         },

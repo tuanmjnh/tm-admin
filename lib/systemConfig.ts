@@ -143,8 +143,8 @@ export const DEFAULT_SYSTEM_CONFIG: SystemConfigData = {
   defaultEditor: 'tiptap',
   allowEditorSwitch: true,
   publishToWebsite: true,
-  seoTitleTemplate: '%s | Sen Tuấn Commerce',
-  siteShortName: 'SenTuan',
+  seoTitleTemplate: '%s | TM-Admin',
+  siteShortName: 'TM-Admin',
   timezone: 'Asia/Ho_Chi_Minh',
   localization: {
     defaultAdminLocale: 'vi',

@@ -4107,7 +4107,7 @@ test('Phase 2 Project/Tender Orders, Procurement Linkage & Unified Fulfillment P
 // ---------------------------------------------------------------------------
 // 28. Legacy Product/Variant Sync & @tuanmjnh/tm-data-contracts/catalog Parity
 // ---------------------------------------------------------------------------
-test('Legacy nuxt4-cms product/variant normalization, runtime hydration & senTuanMigration contract parity', async () => {
+test('Legacy product/variant normalization, runtime hydration & legacyMigration contract parity', async () => {
   const harness = createTsHarness({
     'server-only': {},
   });
@@ -4115,7 +4115,7 @@ test('Legacy nuxt4-cms product/variant normalization, runtime hydration & senTua
     compat: load('server/products/legacyProductCompat.ts'),
     productModel: load('server/models/Product.ts'),
     hydrator: load('server/products/legacyMediaFallback.ts'),
-    migration: load('server/db/senTuanMigration.ts'),
+    migration: load('server/db/legacyMigration.ts'),
   }));
 
   // 1. Direct serializeProduct handles legacy nuxt4-cms shapes without dropping variants or clobbering basePrice with salePrice=0
@@ -4224,7 +4224,7 @@ test('Legacy nuxt4-cms product/variant normalization, runtime hydration & senTua
   assert.equal(parsedContract.variants.length, 2);
   assert.equal(parsedContract.options.length, 2);
 
-  // 2. Runtime hydrateLegacyProducts + runSenTuanMigration with in-memory Mongo stub
+  // 2. Runtime hydrateLegacyProducts + runLegacyMigration with in-memory Mongo stub
   const legacyItemsStore = [
     {
       _id: 'item-1',
@@ -4354,14 +4354,14 @@ test('Legacy nuxt4-cms product/variant normalization, runtime hydration & senTua
   assert.equal(hydratedSerialized.options[1].title, 'Kích thước');
 
   // Migration dry_run + apply test
-  const dryReport = await migration.runSenTuanMigration(fakeConn, {
+  const dryReport = await migration.runLegacyMigration(fakeConn, {
     mode: 'dry_run',
     domains: ['products'],
   });
   assert.equal(dryReport.domains[0].missingToInsert, 1);
   assert.equal(dryReport.domains[0].existingToEnrich, 1);
 
-  const applyReport = await migration.runSenTuanMigration(fakeConn, {
+  const applyReport = await migration.runLegacyMigration(fakeConn, {
     mode: 'apply',
     domains: ['products'],
   });
@@ -5685,6 +5685,567 @@ test('37. profileValidation: safe avatar URLs, phone validation, initials & toTm
   });
   assert.equal(tmSessNoAvatar.user?.avatarUrl, undefined);
 });
+
+// ---------------------------------------------------------------------------
+// Test 38: Legacy media/Cloudinary browser sync storage cleanup predicates
+// ---------------------------------------------------------------------------
+test('38. mediaCacheCleanup: flags legacy media/cloudinary sync artifacts and protects UI prefs & PWA shell cache', () => {
+  const harness = createTsHarness({});
+  const cleanupMod = harness.withStubs((load) => load('lib/mediaCacheCleanup.ts'));
+
+  // Legacy localStorage/sessionStorage keys flagged
+  assert.equal(cleanupMod.isLegacyMediaSyncStorageKey('tm-admin-media-cache'), true);
+  assert.equal(cleanupMod.isLegacyMediaSyncStorageKey('tm-admin-media-sync'), true);
+  assert.equal(cleanupMod.isLegacyMediaSyncStorageKey('tm-admin-media-assets'), true);
+  assert.equal(cleanupMod.isLegacyMediaSyncStorageKey('cloudinary-sync'), true);
+  assert.equal(cleanupMod.isLegacyMediaSyncStorageKey('cloudinary_cache_v1'), true);
+  assert.equal(cleanupMod.isLegacyMediaSyncStorageKey('media-library'), true);
+  assert.equal(cleanupMod.isLegacyMediaSyncStorageKey('tm-media-items'), true);
+
+  // Protected UI preferences, auth, and unrelated keys preserved
+  assert.equal(cleanupMod.isLegacyMediaSyncStorageKey('tm-admin-theme'), false);
+  assert.equal(cleanupMod.isLegacyMediaSyncStorageKey('tm-admin-appearance'), false);
+  assert.equal(cleanupMod.isLegacyMediaSyncStorageKey('tm-admin-locale'), false);
+  assert.equal(cleanupMod.isLegacyMediaSyncStorageKey('tm-admin-languages'), false);
+  assert.equal(cleanupMod.isLegacyMediaSyncStorageKey('tm-admin-pricing-config'), false);
+  assert.equal(cleanupMod.isLegacyMediaSyncStorageKey('tm-admin-noti-prefs'), false);
+  assert.equal(cleanupMod.isLegacyMediaSyncStorageKey('tm-admin-ai-chat-threads'), false);
+
+  // IndexedDB legacy names
+  assert.equal(cleanupMod.isLegacyMediaSyncDbName('tm-admin-media'), true);
+  assert.equal(cleanupMod.isLegacyMediaSyncDbName('cloudinary-cache'), true);
+  assert.equal(cleanupMod.isLegacyMediaSyncDbName('tm-media-sync'), true);
+  assert.equal(cleanupMod.isLegacyMediaSyncDbName('keyval-store'), false);
+
+  // CacheStorage names: remove media caches, preserve active PWA shell cache
+  assert.equal(cleanupMod.isLegacyMediaSyncCacheName('tm-media-cache-v1'), true);
+  assert.equal(cleanupMod.isLegacyMediaSyncCacheName('cloudinary-images'), true);
+  assert.equal(cleanupMod.isLegacyMediaSyncCacheName('tm-admin-pwa-v3'), false);
+  assert.equal(cleanupMod.isLegacyMediaSyncCacheName('tm-admin-pwa-v4'), false);
+});
+
+// ---------------------------------------------------------------------------
+// Test 39: Seed Studio v2 — catalog, EAN-13, dry_run, full_showcase, purge safety
+// ---------------------------------------------------------------------------
+test('39. Seed Studio v2: catalog, EAN-13 check digits, full_showcase counts, opt-in demo accounts & purge safety', async () => {
+  function getByPath(obj, dotPath) {
+    return dotPath.split('.').reduce((acc, part) => (acc == null ? undefined : acc[part]), obj);
+  }
+
+  function matchesFilter(doc, filter = {}) {
+    for (const [k, cond] of Object.entries(filter)) {
+      if (k === '$or' && Array.isArray(cond)) {
+        if (!cond.some((sub) => matchesFilter(doc, sub))) return false;
+        continue;
+      }
+      const val = getByPath(doc, k);
+      if (cond && typeof cond === 'object' && !Array.isArray(cond) && !(cond instanceof Date) && !(cond instanceof RegExp)) {
+        if ('$in' in cond && !cond.$in.includes(val)) return false;
+        if ('$nin' in cond && cond.$nin.includes(val)) return false;
+        if ('$ne' in cond && val === cond.$ne) return false;
+        if ('$exists' in cond && Boolean(val !== undefined) !== Boolean(cond.$exists)) return false;
+        continue;
+      }
+      if (cond instanceof RegExp) {
+        if (typeof val !== 'string' || !cond.test(val)) return false;
+        continue;
+      }
+      if (val !== cond) return false;
+    }
+    return true;
+  }
+
+  function setByPath(obj, dotPath, value) {
+    const parts = dotPath.split('.');
+    let cur = obj;
+    for (let i = 0; i < parts.length - 1; i++) {
+      if (!cur[parts[i]] || typeof cur[parts[i]] !== 'object') cur[parts[i]] = {};
+      cur = cur[parts[i]];
+    }
+    cur[parts[parts.length - 1]] = value;
+  }
+
+  function createMemoryMongo() {
+    const store = new Map();
+    let seq = 1;
+    function getCol(name) {
+      if (!store.has(name)) store.set(name, []);
+      return store.get(name);
+    }
+    const db = {
+      collection(name) {
+        const docs = getCol(name);
+        return {
+          async countDocuments(filter = {}) {
+            return docs.filter((d) => matchesFilter(d, filter)).length;
+          },
+          async findOne(filter = {}) {
+            const found = docs.find((d) => matchesFilter(d, filter));
+            return found ? { ...found } : null;
+          },
+          find(filter = {}) {
+            let matched = docs.filter((d) => matchesFilter(d, filter)).map((d) => ({ ...d }));
+            const cursor = {
+              sort() {
+                return cursor;
+              },
+              limit(n) {
+                if (typeof n === 'number' && n >= 0) matched = matched.slice(0, n);
+                return cursor;
+              },
+              project() {
+                return cursor;
+              },
+              async toArray() {
+                return matched;
+              },
+            };
+            return cursor;
+          },
+          async insertOne(doc) {
+            const insertedId = doc._id ?? `id_${seq++}`;
+            docs.push({ ...doc, _id: insertedId });
+            return { acknowledged: true, insertedId };
+          },
+          async updateOne(filter, update, options) {
+            const idx = docs.findIndex((d) => matchesFilter(d, filter));
+            if (idx === -1) {
+              if (options?.upsert) {
+                const insertedId = `id_${seq++}`;
+                const next = { _id: insertedId, ...filter, ...(update?.$set || {}) };
+                docs.push(next);
+                return { acknowledged: true, matchedCount: 0, modifiedCount: 0, upsertedId: insertedId };
+              }
+              return { acknowledged: true, matchedCount: 0, modifiedCount: 0 };
+            }
+            if (update?.$set) {
+              for (const [k, v] of Object.entries(update.$set)) setByPath(docs[idx], k, v);
+            }
+            return { acknowledged: true, matchedCount: 1, modifiedCount: 1 };
+          },
+          async deleteMany(filter = {}) {
+            const before = docs.length;
+            const kept = docs.filter((d) => !matchesFilter(d, filter));
+            store.set(name, kept);
+            return { acknowledged: true, deletedCount: before - kept.length };
+          },
+        };
+      },
+    };
+    return { conn: { db }, store, getDocs: (n) => store.get(n) || [] };
+  }
+
+  function isValidEan13(code) {
+    if (!/^\d{13}$/.test(code)) return false;
+    let sum = 0;
+    for (let i = 0; i < 12; i++) {
+      const digit = Number(code[i]);
+      sum += i % 2 === 0 ? digit : digit * 3;
+    }
+    const check = (10 - (sum % 10)) % 10;
+    return check === Number(code[12]);
+  }
+
+  const harness = createTsHarness({
+    '@/server/auth/password': {
+      hashPassword: async (pw) => `hashed:${pw.length}`,
+    },
+  });
+
+  const { seedCatalog, showcaseData, engine } = harness.withStubs((load) => ({
+    seedCatalog: load('lib/seedCatalog.ts'),
+    showcaseData: load('server/seed/showcaseData.ts'),
+    engine: load('server/seed/engine.ts'),
+  }));
+
+  // 1) Catalog definitions
+  assert.equal(seedCatalog.SEED_MODULES.length, 15);
+  assert.equal(seedCatalog.SEED_INDUSTRIES.length, 5);
+  assert.ok(seedCatalog.SEED_INDUSTRIES.some((i) => i.id === 'multi_category_showcase'));
+  assert.equal(seedCatalog.SEED_SCALES.length, 4);
+  assert.ok(seedCatalog.SEED_SCALES.some((s) => s.id === 'full_showcase'));
+  assert.equal(seedCatalog.DEFAULT_SELECTED_MODULE_IDS.includes('demo_accounts'), false);
+  assert.equal(seedCatalog.DEFAULT_SEED_OPTIONS.includeDemoAccounts, false);
+
+  // 2) EAN-13 validity
+  for (let i = 0; i < 20; i++) {
+    const code = showcaseData.buildValidEan13(2026, i, i % 3);
+    assert.ok(isValidEan13(code), `invalid EAN-13 generated: ${code}`);
+  }
+
+  // 3) Dry-run must perform 0 DB writes
+  const dryMem = createMemoryMongo();
+  const dryReport = await engine.runCustomSeed(
+    dryMem.conn,
+    {
+      modules: [...seedCatalog.DEFAULT_SELECTED_MODULE_IDS],
+      industry: 'multi_category_showcase',
+      scale: 'full_showcase',
+      mode: 'dry_run',
+      dateRangeDays: 30,
+      seedNumber: 2026,
+      autoResolveDependencies: true,
+      includeDemoAccounts: false,
+    },
+    'Root Tester'
+  );
+  assert.equal(dryReport.dryRun, true);
+  assert.ok(dryReport.totals.inserted > 0);
+  for (const [, docs] of dryMem.store.entries()) {
+    assert.equal(docs.length, 0);
+  }
+
+  // 4) Full Showcase run with includeDemoAccounts = false
+  const mem = createMemoryMongo();
+  await mem.conn.db.collection('products').insertOne({ sku: 'REAL-001', name: { vi: 'SP thật' } });
+  await mem.conn.db.collection('accounts').insertOne({ email: 'owner@real.local', role: 'root' });
+
+  const report = await engine.runCustomSeed(
+    mem.conn,
+    {
+      modules: [...seedCatalog.DEFAULT_SELECTED_MODULE_IDS],
+      industry: 'multi_category_showcase',
+      scale: 'full_showcase',
+      mode: 'upsert_missing',
+      dateRangeDays: 30,
+      seedNumber: 2026,
+      autoResolveDependencies: true,
+      includeDemoAccounts: false,
+    },
+    'Root Tester'
+  );
+  assert.equal(report.ok, true);
+  assert.equal(report.generatedDemoAccounts, undefined);
+
+  const products = mem.getDocs('products').filter((d) => d._seedTag === seedCatalog.SEED_TAG);
+  assert.equal(products.length, 69);
+  const variableProducts = products.filter((p) => Array.isArray(p.variants) && p.variants.length > 0);
+  assert.ok(variableProducts.length >= 21, `expected >=21 variable products, got ${variableProducts.length}`);
+  assert.ok(products.every((p) => typeof p.barcode === 'string' && isValidEan13(p.barcode)));
+
+  assert.equal(mem.getDocs('roles').length, 13);
+  assert.equal(mem.getDocs('warehouses').length, 3);
+  assert.equal(mem.getDocs('attributes').length, 4);
+  assert.equal(mem.getDocs('options').length, 4);
+  assert.ok(mem.getDocs('warehouse_stocks').length >= 165, `expected >=165 warehouse_stocks, got ${mem.getDocs('warehouse_stocks').length}`);
+  assert.equal(mem.getDocs('posts').length, 114);
+  assert.equal(mem.getDocs('static_pages').length, 7);
+  const menuGroups = new Set(mem.getDocs('menu_items').map((m) => m.menu));
+  assert.equal(menuGroups.size, 9);
+  assert.ok(mem.getDocs('menu_items').some((m) => Boolean(m.parentId)));
+  assert.equal(mem.getDocs('orders').length, 60);
+  assert.ok(mem.getDocs('orders').some((o) => o.orderType === 'project_tender'));
+  assert.equal(mem.getDocs('delivery_trips').length, 6);
+  assert.equal(mem.getDocs('delivery_dispatches').length, 16);
+  assert.equal(mem.getDocs('media_assets').length, 48);
+  assert.ok(mem.getDocs('media_assets').every((m) => m.provider === 'link'));
+  assert.equal(mem.getDocs('content_redirects').length, 12);
+  assert.equal(mem.getDocs('staff').length, 14);
+  assert.equal(mem.getDocs('attendances').length, 140);
+  assert.equal(mem.getDocs('accounts').length, 1);
+
+  // 5) Opt-in demo accounts creates @demo.local hashed accounts without storing plaintext passwords
+  const optInReport = await engine.runCustomSeed(
+    mem.conn,
+    {
+      modules: ['demo_accounts'],
+      industry: 'multi_category_showcase',
+      scale: 'minimal',
+      mode: 'upsert_missing',
+      dateRangeDays: 7,
+      seedNumber: 2026,
+      autoResolveDependencies: true,
+      includeDemoAccounts: true,
+    },
+    'Root Tester'
+  );
+  assert.ok(Array.isArray(optInReport.generatedDemoAccounts) && optInReport.generatedDemoAccounts.length > 0);
+  for (const gen of optInReport.generatedDemoAccounts) {
+    assert.ok(gen.email.endsWith('@demo.local'));
+    const stored = mem.getDocs('accounts').find((a) => a.email === gen.email);
+    assert.ok(stored, `account not persisted: ${gen.email}`);
+    assert.equal('tempPassword' in stored, false);
+    assert.equal(stored.passwordHash, `hashed:${gen.tempPassword.length}`);
+  }
+  const accountCountBeforePurge = mem.getDocs('accounts').length;
+
+  // 6) Safe purge removes ONLY tagged sample docs, never real data or protected collections
+  const purgeReport = await engine.purgeSeededData(mem.conn, { dryRun: false }, 'Root Tester');
+  assert.ok(purgeReport.totalDeleted > 0);
+  assert.equal(mem.getDocs('products').length, 1);
+  assert.equal(mem.getDocs('products')[0].sku, 'REAL-001');
+  assert.equal(mem.getDocs('accounts').length, accountCountBeforePurge);
+  assert.equal(mem.getDocs('roles').length, 13);
+  assert.equal(mem.getDocs('companies').length, 1);
+  assert.equal(mem.getDocs('languages').length, 2);
+});
+
+// ---------------------------------------------------------------------------
+// Test 40: Seed Studio standalone Root-only route & scoped reseedSeededData
+// ---------------------------------------------------------------------------
+test('40. Seed Studio standalone route (/seed) is Root-only and reseedSeededData is safely scoped', async () => {
+  const harness = createTsHarness({
+    '@/server/auth/password': {
+      hashPassword: async (pw) => `hashed:${pw.length}`,
+    },
+  });
+
+  const { adminRoutes, seedCatalog, engine } = harness.withStubs((load) => ({
+    adminRoutes: load('lib/adminRoutes.ts'),
+    seedCatalog: load('lib/seedCatalog.ts'),
+    engine: load('server/seed/engine.ts'),
+  }));
+
+  // 1) Route /seed strictly restricted to root accounts
+  assert.equal(adminRoutes.ADMIN_TAB_TO_PATH['seed-studio'], '/seed');
+  assert.equal(adminRoutes.getTabFromPathname('/seed'), 'seed-studio');
+  assert.equal(adminRoutes.ROOT_ONLY_TABS.has('seed-studio'), true);
+  assert.equal(adminRoutes.STAFF_RESTRICTED_TABS.has('seed-studio'), true);
+
+  // 2) Scoped reseed on memory MongoDB
+  function getByPath(obj, dotPath) {
+    return dotPath.split('.').reduce((acc, part) => (acc == null ? undefined : acc[part]), obj);
+  }
+  function matchesFilter(doc, filter = {}) {
+    for (const [k, cond] of Object.entries(filter)) {
+      if (k === '$or' && Array.isArray(cond)) {
+        if (!cond.some((sub) => matchesFilter(doc, sub))) return false;
+        continue;
+      }
+      const val = getByPath(doc, k);
+      if (cond && typeof cond === 'object' && !Array.isArray(cond) && !(cond instanceof Date) && !(cond instanceof RegExp)) {
+        if ('$in' in cond && !cond.$in.includes(val)) return false;
+        if ('$nin' in cond && cond.$nin.includes(val)) return false;
+        if ('$ne' in cond && val === cond.$ne) return false;
+        if ('$exists' in cond && Boolean(val !== undefined) !== Boolean(cond.$exists)) return false;
+        continue;
+      }
+      if (cond instanceof RegExp) {
+        if (typeof val !== 'string' || !cond.test(val)) return false;
+        continue;
+      }
+      if (val !== cond) return false;
+    }
+    return true;
+  }
+  function setByPath(obj, dotPath, value) {
+    const parts = dotPath.split('.');
+    let cur = obj;
+    for (let i = 0; i < parts.length - 1; i++) {
+      if (!cur[parts[i]] || typeof cur[parts[i]] !== 'object') cur[parts[i]] = {};
+      cur = cur[parts[i]];
+    }
+    cur[parts[parts.length - 1]] = value;
+  }
+  const store = new Map();
+  let seq = 1;
+  const getCol = (n) => {
+    if (!store.has(n)) store.set(n, []);
+    return store.get(n);
+  };
+  const conn = {
+    db: {
+      collection(name) {
+        const docs = getCol(name);
+        return {
+          async countDocuments(f = {}) {
+            return docs.filter((d) => matchesFilter(d, f)).length;
+          },
+          async findOne(f = {}) {
+            const hit = docs.find((d) => matchesFilter(d, f));
+            return hit ? { ...hit } : null;
+          },
+          find(f = {}) {
+            let list = docs.filter((d) => matchesFilter(d, f)).map((d) => ({ ...d }));
+            const c = {
+              sort() { return c; },
+              limit(n) { if (typeof n === 'number') list = list.slice(0, n); return c; },
+              project() { return c; },
+              async toArray() { return list; },
+            };
+            return c;
+          },
+          async insertOne(doc) {
+            const insertedId = doc._id ?? `id_${seq++}`;
+            docs.push({ ...doc, _id: insertedId });
+            return { acknowledged: true, insertedId };
+          },
+          async updateOne(f, upd) {
+            const idx = docs.findIndex((d) => matchesFilter(d, f));
+            if (idx === -1) return { acknowledged: true, matchedCount: 0, modifiedCount: 0 };
+            if (upd?.$set) {
+              for (const [k, v] of Object.entries(upd.$set)) setByPath(docs[idx], k, v);
+            }
+            return { acknowledged: true, matchedCount: 1, modifiedCount: 1 };
+          },
+          async deleteMany(f = {}) {
+            const before = docs.length;
+            const kept = docs.filter((d) => !matchesFilter(d, f));
+            store.set(name, kept);
+            return { acknowledged: true, deletedCount: before - kept.length };
+          },
+        };
+      },
+    },
+  };
+
+  // Seed initial data + one real untagged customer + one real account
+  await conn.db.collection('customers').insertOne({ code: 'REAL-KH', name: 'Khách thật' });
+  await conn.db.collection('accounts').insertOne({ email: 'root@real.local', role: 'root' });
+  await engine.runCustomSeed(
+    conn,
+    {
+      modules: ['catalog', 'customers_crm'],
+      industry: 'multi_category_showcase',
+      scale: 'minimal',
+      mode: 'upsert_missing',
+      dateRangeDays: 7,
+      seedNumber: 2026,
+      autoResolveDependencies: true,
+      includeDemoAccounts: false,
+    },
+    'Root Tester'
+  );
+  const initialProductIds = new Set(getCol('products').map((p) => p._id));
+  const initialTaggedCustomers = getCol('customers').filter((c) => c._seedTag === seedCatalog.SEED_TAG).length;
+  assert.ok(initialProductIds.size > 0);
+  assert.ok(initialTaggedCustomers > 0);
+
+  // Dry-run reseed ONLY customers_crm: zero deletions or writes
+  const preview = await engine.reseedSeededData(
+    conn,
+    {
+      modules: ['customers_crm'],
+      industry: 'multi_category_showcase',
+      scale: 'standard',
+      dateRangeDays: 7,
+      seedNumber: 2026,
+      autoResolveDependencies: false,
+      includeDemoAccounts: false,
+    },
+    'Root Tester',
+    true
+  );
+  assert.equal(preview.dryRun, true);
+  assert.equal(preview.purgeReport.totalDeleted, getCol('customers').filter((c) => c._seedTag === seedCatalog.SEED_TAG).length + getCol('customer_segments').filter((s) => s._seedTag === seedCatalog.SEED_TAG).length + getCol('inquiries').filter((i) => i._seedTag === seedCatalog.SEED_TAG).length);
+  assert.equal(getCol('customers').filter((c) => c._seedTag === seedCatalog.SEED_TAG).length, initialTaggedCustomers);
+
+  // Real reseed ONLY customers_crm to standard scale: rebuilds customers, leaves products & real data untouched
+  const res = await engine.reseedSeededData(
+    conn,
+    {
+      modules: ['customers_crm'],
+      industry: 'multi_category_showcase',
+      scale: 'standard',
+      dateRangeDays: 7,
+      seedNumber: 2026,
+      autoResolveDependencies: false,
+      includeDemoAccounts: false,
+    },
+    'Root Tester',
+    false
+  );
+  assert.equal(res.dryRun, false);
+  assert.ok(res.purgeReport.totalDeleted > 0);
+  assert.equal(getCol('customers').filter((c) => c.code === 'REAL-KH').length, 1);
+  assert.equal(getCol('customers').filter((c) => c._seedTag === seedCatalog.SEED_TAG).length, 6);
+  assert.equal(getCol('accounts').length, 1);
+  // Products module was NOT purged or recreated
+  assert.equal(getCol('products').length, initialProductIds.size);
+  assert.ok(getCol('products').every((p) => initialProductIds.has(p._id)));
+});
+
+test('41. wipeAllBusinessData wipes both tagged & untagged non-core data while protecting core collections', async () => {
+  const harness = createTsHarness({
+    'server-only': {},
+    crypto: await import('node:crypto'),
+  });
+  const { engine, seedCatalog } = harness.withStubs((load) => ({
+    engine: load('server/seed/engine.ts'),
+    seedCatalog: load('lib/seedCatalog.ts'),
+  }));
+
+  const matchesFilter = (doc, filter = {}) =>
+    Object.entries(filter).every(([k, v]) => doc?.[k] === v);
+
+  const store = new Map();
+  let seq = 1;
+  const getCol = (n) => {
+    if (!store.has(n)) store.set(n, []);
+    return store.get(n);
+  };
+  const conn = {
+    db: {
+      collection(name) {
+        const docs = getCol(name);
+        return {
+          async countDocuments(f = {}) {
+            return docs.filter((d) => matchesFilter(d, f)).length;
+          },
+          async insertOne(doc) {
+            const insertedId = doc._id ?? `id_${seq++}`;
+            docs.push({ ...doc, _id: insertedId });
+            return { acknowledged: true, insertedId };
+          },
+          async deleteMany(f = {}) {
+            const before = docs.length;
+            const kept = docs.filter((d) => !matchesFilter(d, f));
+            store.set(name, kept);
+            return { acknowledged: true, deletedCount: before - kept.length };
+          },
+        };
+      },
+    },
+  };
+
+  // Populate tagged + untagged docs in business collections AND every protected core collection
+  await conn.db.collection('attributes').insertOne({ name: 'Seed Attr', _seedTag: seedCatalog.SEED_TAG });
+  await conn.db.collection('attributes').insertOne({ name: 'Manual Legacy Attr' });
+  await conn.db.collection('products').insertOne({ sku: 'SEED-1', _seedTag: seedCatalog.SEED_TAG });
+  await conn.db.collection('products').insertOne({ sku: 'REAL-1' });
+  await conn.db.collection('customers').insertOne({ code: 'REAL-KH' });
+  for (const coreCol of seedCatalog.PROTECTED_CORE_COLLECTIONS) {
+    await conn.db.collection(coreCol).insertOne({ marker: `keep-${coreCol}`, _seedTag: seedCatalog.SEED_TAG });
+  }
+
+  // 1. Dry-run scoped to catalog_taxonomy counts both tagged & untagged without deleting
+  const previewScoped = await engine.wipeAllBusinessData(
+    conn,
+    { dryRun: true, modules: ['catalog_taxonomy'] },
+    'Root Tester'
+  );
+  assert.equal(previewScoped.dryRun, true);
+  assert.equal(previewScoped.mode, 'all');
+  assert.equal(previewScoped.totalDeleted, 2);
+  assert.equal(previewScoped.totalTaggedDeleted, 1);
+  assert.equal(previewScoped.totalUntaggedDeleted, 1);
+  assert.equal(getCol('attributes').length, 2);
+
+  // 2. Real wipe scoped to catalog_taxonomy leaves products, customers, and all core tables untouched
+  const wipedScoped = await engine.wipeAllBusinessData(
+    conn,
+    { dryRun: false, modules: ['catalog_taxonomy'] },
+    'Root Tester'
+  );
+  assert.equal(wipedScoped.totalDeleted, 2);
+  assert.equal(getCol('attributes').length, 0);
+  assert.equal(getCol('products').length, 2);
+  assert.equal(getCol('customers').length, 1);
+
+  // 3. Full wipe removes ALL remaining non-core business docs (tagged + untagged) but preserves EVERY protected core collection
+  const wipedAll = await engine.wipeAllBusinessData(conn, { dryRun: false }, 'Root Tester');
+  assert.equal(wipedAll.mode, 'all');
+  assert.equal(wipedAll.totalDeleted, 3);
+  assert.equal(getCol('products').length, 0);
+  assert.equal(getCol('customers').length, 0);
+  for (const coreCol of seedCatalog.PROTECTED_CORE_COLLECTIONS) {
+    assert.ok(
+      getCol(coreCol).some((d) => d.marker === `keep-${coreCol}`),
+      `Expected protected core collection ${coreCol} to remain untouched`
+    );
+  }
+});
+
 
 
 

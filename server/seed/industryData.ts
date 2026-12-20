@@ -1,5 +1,6 @@
 import 'server-only';
 import type { SeedIndustryId } from '@/lib/seedCatalog';
+import { SHOWCASE_MULTI_CATEGORY_PACK } from './showcaseData';
 
 export interface SeedCategoryTemplate {
   type: 'product' | 'post';
@@ -619,4 +620,5 @@ export const INDUSTRY_PACKS: Record<SeedIndustryId, SeedIndustryPack> = {
     inquirySubject: 'Khảo sát lắp đặt trọn gói nhà thông minh cho căn hộ 3 phòng ngủ',
     inquiryMessage: 'Gia đình chuẩn bị nhận bàn giao căn hộ 110m², cần tư vấn gói khóa vân tay, công tắc Matter và camera.',
   },
+  multi_category_showcase: SHOWCASE_MULTI_CATEGORY_PACK,
 };

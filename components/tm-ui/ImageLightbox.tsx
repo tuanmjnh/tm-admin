@@ -416,14 +416,45 @@ export function ImageLightbox({
   const toolbarBtnClass =
     'inline-flex h-9 w-9 items-center justify-center rounded-md font-normal text-white/80 transition-colors hover:bg-white/12 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70 disabled:opacity-40';
 
+  const stopEvent = (e: React.SyntheticEvent) => {
+    e.stopPropagation();
+  };
+
   return (
-    <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
+    <DialogPrimitive.Root open={open} onOpenChange={onOpenChange} modal>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-[120] bg-slate-950/92 backdrop-blur-md data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
+        <DialogPrimitive.Overlay
+          onClick={stopEvent}
+          onDoubleClick={stopEvent}
+          onMouseDown={stopEvent}
+          onMouseUp={stopEvent}
+          onMouseOver={stopEvent}
+          onMouseMove={stopEvent}
+          onPointerDown={stopEvent}
+          onPointerUp={stopEvent}
+          onPointerOver={stopEvent}
+          onPointerMove={stopEvent}
+          onWheel={stopEvent}
+          onContextMenu={stopEvent}
+          className="pointer-events-auto fixed inset-0 z-[240] bg-slate-950/95 backdrop-blur-md"
+        />
         <DialogPrimitive.Content
           ref={stageContainerRef}
+          data-lightbox="true"
           aria-describedby={undefined}
-          className="fixed inset-0 z-[121] flex h-dvh w-screen flex-col overflow-hidden text-white outline-none select-none"
+          onClick={stopEvent}
+          onDoubleClick={stopEvent}
+          onMouseDown={stopEvent}
+          onMouseUp={stopEvent}
+          onMouseOver={stopEvent}
+          onMouseMove={stopEvent}
+          onPointerDown={stopEvent}
+          onPointerUp={stopEvent}
+          onPointerOver={stopEvent}
+          onPointerMove={stopEvent}
+          onWheel={stopEvent}
+          onContextMenu={stopEvent}
+          className="pointer-events-auto fixed inset-0 z-[241] isolate flex h-dvh w-screen flex-col overflow-hidden bg-slate-950/95 text-white outline-none select-none backdrop-blur-md"
         >
           <DialogPrimitive.Title className="sr-only">
             {currentItem?.title || currentItem?.alt || t('lightboxViewFullscreen')}
@@ -628,7 +659,11 @@ export function ImageLightbox({
                   <TooltipTrigger asChild>
                     <button
                       type="button"
-                      onClick={() => onOpenChange(false)}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onOpenChange(false);
+                      }}
                       className={toolbarBtnClass}
                       aria-label={t('lightboxClose')}
                     >
@@ -664,8 +699,10 @@ export function ImageLightbox({
               onTouchEnd={handleTouchEnd}
               onDoubleClick={handleDoubleClick}
               onClick={(e) => {
+                e.stopPropagation();
                 // Close when clicking empty backdrop around image (only if not zoomed)
                 if (e.target === e.currentTarget && zoom === 1) {
+                  e.preventDefault();
                   onOpenChange(false);
                 }
               }}

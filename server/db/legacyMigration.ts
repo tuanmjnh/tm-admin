@@ -167,10 +167,10 @@ function mapLegacyPaymentMethod(raw: unknown): 'cash' | 'bank_transfer' | 'card'
 
 /**
  * Runs a safe, idempotent, non-destructive audit (`mode: 'dry_run'`) or migration (`mode: 'apply'`)
- * from legacy `nuxt4-cms` (`sen-tuan`) collections into canonical TM-Admin collections.
+ * from legacy collections into canonical TM-Admin collections.
  * Never drops legacy collections and never overwrites already-populated TM-Admin fields.
  */
-export async function runSenTuanMigration(
+export async function runLegacyMigration(
   conn: Connection,
   options: {
     mode: 'dry_run' | 'apply';
@@ -1233,7 +1233,7 @@ export async function runSenTuanMigration(
       legacyInventoriesCount: legacyInvCount,
       stockMovementsCount: movementsCount,
       warehousesCount,
-      note: 'Verify per-warehouse stock counts in Inventory before retiring legacy nuxt4-cms.',
+      note: 'Verify per-warehouse stock counts in Inventory before retiring legacy collections.',
     },
     totals,
   };

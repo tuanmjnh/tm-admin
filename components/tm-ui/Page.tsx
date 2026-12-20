@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect } from 'react';
-import { MoreHorizontal, Search, X } from 'lucide-react';
+import { Loader2, MoreHorizontal, Search, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu } from './DropdownMenu';
@@ -44,12 +44,12 @@ export function HeaderActions({ actions }: HeaderActionsProps) {
                   ? 'outline'
                   : 'default'
             }
-            disabled={act.disabled}
+            disabled={act.disabled || act.loading}
             onClick={act.onSelect}
             title={act.label}
             className="shrink-0"
           >
-            {Icon && <Icon />}
+            {act.loading ? <Loader2 className="animate-spin" /> : Icon && <Icon />}
             <span>{act.label}</span>
           </Button>
         );

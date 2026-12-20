@@ -682,16 +682,15 @@ async function collectLocalFiles(
   depth: number,
   out: LocalFileEntry[]
 ): Promise<void> {
-  if (depth > 5 || out.length >= 2000) return;
-  let entries: Array<{ name: string; isDirectory(): boolean; isFile(): boolean }>;
+  if (depth > 12) return;
+  let entries: Array<{ name: string; isDirectory(): boolean; isFile(): boolean; isSymbolicLink(): boolean }>;
   try {
     entries = await fs.readdir(dir, { withFileTypes: true, encoding: 'utf8' });
   } catch {
     return;
   }
   for (const entry of entries) {
-    if (out.length >= 2000) break;
-    if (entry.name.startsWith('.')) continue;
+    if (entry.name.startsWith('.') || entry.isSymbolicLink()) continue;
     const relPath = rel ? `${rel}/${entry.name}` : entry.name;
     if (entry.isDirectory()) {
       await collectLocalFiles(path.join(dir, entry.name), relPath, depth + 1, out);
@@ -714,7 +713,7 @@ export async function listLocalUploads(params?: {
   limit?: number;
   query?: string;
 }): Promise<RemoteStoragePage> {
-  const limit = Math.min(Math.max(params?.limit ?? 20, 1), 60);
+  const limit = Math.min(Math.max(Math.floor(params?.limit ?? 20), 1), 60);
   const offset = decodeOffsetCursor(params?.cursor);
   const all: LocalFileEntry[] = [];
   await collectLocalFiles(LOCAL_UPLOADS_ROOT, '', 0, all);
@@ -761,7 +760,7 @@ export async function listS3Objects(params?: {
   if (!cfg.configured) {
     throw new Error('Cloudflare R2 / S3 chưa được cấu hình');
   }
-  const limit = Math.min(Math.max(params?.limit ?? 20, 1), 60);
+  const limit = Math.min(Math.max(Math.floor(params?.limit ?? 20), 1), 60);
   const adapter = await buildTmS3Adapter(cfg);
   const listed = await adapter.list({
     prefix: params?.prefix?.trim() || undefined,
@@ -1033,7 +1032,8 @@ export async function listCloudinaryResources(params?: {
     throw new Error('Cloudinary chưa được cấu hình');
   }
 
-  const maxResults = Math.min(Math.max(params?.maxResults ?? 20, 1), 60);
+  // Keep each page request small (default 20, max 60) for fast viewport loading; cursor pagination has no total ceiling.
+  const maxResults = Math.min(Math.max(Math.floor(params?.maxResults ?? 20), 1), 60);
   const prefix = (params?.folderPrefix ?? creds.defaultFolder ?? '').replace(/^\/+|\/+$/g, '');
   const basicAuth = Buffer.from(`${creds.apiKey}:${creds.apiSecret}`).toString('base64');
 

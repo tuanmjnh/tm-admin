@@ -690,10 +690,18 @@ export function ProfileSecuritySlideover({
                         className="hidden"
                       />
                     )}
+                    <UserAvatar
+                      src={profileAvatar}
+                      displayName={profileDisplayName || user.displayName}
+                      email={user.email}
+                      size="xl"
+                      zoomable={Boolean(profileAvatar.trim())}
+                    />
                     <button
                       type="button"
                       disabled={uploadingAvatar}
-                      onClick={() => {
+                      onClick={(e) => {
+                        e.stopPropagation();
                         if (canUseMediaLibrary) {
                           setMediaPickerOpen(true);
                         } else {
@@ -710,42 +718,24 @@ export function ProfileSecuritySlideover({
                           ? t('profileAvatarPickMediaBtn')
                           : t('profileAvatarUploadBtn')
                       }
-                      className="relative block cursor-pointer rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:cursor-wait"
+                      className="absolute -right-0.5 -bottom-0.5 z-10 flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] text-indigo-600 shadow-xs transition-colors hover:border-indigo-500 hover:bg-indigo-600 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:cursor-wait dark:text-indigo-400"
                     >
-                      <UserAvatar
-                        src={profileAvatar}
-                        displayName={profileDisplayName || user.displayName}
-                        email={user.email}
-                        size="xl"
-                      />
-                      <span
-                        aria-hidden="true"
-                        className="absolute inset-0 flex items-center justify-center rounded-full bg-slate-950/55 text-white opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100"
-                      >
-                        {uploadingAvatar || loadingProfile ? (
-                          <Loader2 className="h-5 w-5 animate-spin" />
-                        ) : (
-                          <Camera className="h-5 w-5" />
-                        )}
-                      </span>
-                      <span
-                        aria-hidden="true"
-                        className="absolute -right-0.5 -bottom-0.5 flex h-6 w-6 items-center justify-center rounded-full border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] text-indigo-600 shadow-xs transition-colors group-hover:border-indigo-500 group-hover:bg-indigo-600 group-hover:text-white dark:text-indigo-400"
-                      >
-                        {uploadingAvatar || loadingProfile ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        ) : (
-                          <Camera className="h-3 w-3" />
-                        )}
-                      </span>
+                      {uploadingAvatar || loadingProfile ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Camera className="h-3 w-3" />
+                      )}
                     </button>
                     {profileAvatar && (
                       <button
                         type="button"
-                        onClick={() => setProfileAvatar('')}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setProfileAvatar('');
+                        }}
                         title={t('profileAvatarRemoveBtn')}
                         aria-label={t('profileAvatarRemoveBtn')}
-                        className="absolute -top-0.5 -right-0.5 flex h-5 w-5 items-center justify-center rounded-full border border-[var(--tm-surface-solid)] bg-rose-600 text-white opacity-100 shadow-xs transition-opacity hover:bg-rose-700 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
+                        className="absolute -top-0.5 -right-0.5 z-10 flex h-5 w-5 cursor-pointer items-center justify-center rounded-full border border-[var(--tm-surface-solid)] bg-rose-600 text-white shadow-xs transition-opacity hover:bg-rose-700"
                       >
                         <X className="h-3 w-3" />
                       </button>
@@ -757,6 +747,7 @@ export function ProfileSecuritySlideover({
                     displayName={user.displayName}
                     email={user.email}
                     size="lg"
+                    zoomable={Boolean(user.avatar?.trim())}
                   />
                 )}
 

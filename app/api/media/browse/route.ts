@@ -35,6 +35,13 @@ function clampLimit(raw: string | null): number {
   return Math.min(Math.max(Math.floor(parsed), 1), 60);
 }
 
+function parseCursor(raw: string | null): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 512 || /[\r\n\0]/.test(trimmed)) return undefined;
+  return trimmed;
+}
+
 async function listProviderPage(
   provider: BrowseProvider,
   options: { cursor?: string; limit: number; query?: string }
@@ -93,7 +100,7 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const cursor = req.nextUrl.searchParams.get('cursor') || undefined;
+  const cursor = parseCursor(req.nextUrl.searchParams.get('cursor'));
   const query = req.nextUrl.searchParams.get('q')?.trim() || undefined;
   const limit = clampLimit(req.nextUrl.searchParams.get('limit'));
 

@@ -25,7 +25,10 @@ export function mobileActionLayout(actions: PageAction[], maxInline = 3): Mobile
 
 function getActionsSignature(list: PageAction[]): string {
   return list
-    .map((a) => `${a.id}:${a.label}:${Boolean(a.disabled)}:${Boolean(a.primary)}:${a.tone ?? ''}`)
+    .map(
+      (a) =>
+        `${a.id}:${a.label}:${Boolean(a.disabled)}:${Boolean(a.loading)}:${Boolean(a.primary)}:${a.tone ?? ''}`
+    )
     .join('|');
 }
 

@@ -4,9 +4,9 @@ import { z } from 'zod';
 import { getMongoConnection } from '@/server/db/mongodb';
 import {
   ALL_MIGRATION_DOMAINS,
-  runSenTuanMigration,
+  runLegacyMigration,
   type MigrationDomainKey,
-} from '@/server/db/senTuanMigration';
+} from '@/server/db/legacyMigration';
 import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getSchemaMigrationModel } from '@/server/models/SchemaMigration';
 import { requireAdminUser } from '@/server/auth/guard';
@@ -33,7 +33,7 @@ const migrateRequestSchema = z.object({
 
 /**
  * GET /api/system/migrate
- * Admin-authenticated dry-run delta report comparing legacy `sen-tuan` collections vs TM-Admin models.
+ * Admin-authenticated dry-run delta report comparing legacy collections vs TM-Admin models.
  */
 export async function GET(req: NextRequest) {
   const requestId = getRequestId(req);
@@ -55,7 +55,7 @@ export async function GET(req: NextRequest) {
   try {
     const SchemaMigration = getSchemaMigrationModel(conn);
     const [report, ledger] = await Promise.all([
-      runSenTuanMigration(conn, { mode: 'dry_run' }),
+      runLegacyMigration(conn, { mode: 'dry_run' }),
       SchemaMigration.find({}).sort({ appliedAt: -1 }).limit(25).lean(),
     ]);
     return NextResponse.json(
@@ -140,7 +140,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const domains = parsed.data.domains as MigrationDomainKey[] | undefined;
-    const report = await runSenTuanMigration(conn, {
+    const report = await runLegacyMigration(conn, {
       mode: parsed.data.mode,
       domains,
     });
@@ -158,7 +158,7 @@ export async function POST(req: NextRequest) {
           })
         )
         .digest('hex');
-      const migrationName = `sen-tuan:${report.selectedDomains.join('+')}:${appliedAt.toISOString()}`;
+      const migrationName = `legacy-migration:${report.selectedDomains.join('+')}:${appliedAt.toISOString()}`;
       const summary = `Applied legacy migration (inserted=${report.totals.inserted}, enriched=${report.totals.enriched}, domains=${report.selectedDomains.join(',')})`;
 
       try {
@@ -185,7 +185,7 @@ export async function POST(req: NextRequest) {
         user: auth.user,
         module: 'settings',
         action: 'legacy_migration_apply',
-        targetCode: 'MIG-SENTUAN',
+        targetCode: 'MIG-LEGACY',
         summary,
         severity: 'warning',
         requestId,

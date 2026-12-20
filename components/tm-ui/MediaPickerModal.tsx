@@ -19,6 +19,7 @@ import {
 import { apiFetch } from '@/lib/apiClient';
 import { cn } from '@/lib/utils';
 import type { LightboxImageItem } from '@/lib/imageUrl';
+import { purgeLegacyMediaSyncStorageOnce } from '@/lib/mediaCacheCleanup';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { ImageLightbox } from '@/components/tm-ui/ImageLightbox';
 import { ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
@@ -118,10 +119,21 @@ export function MediaPickerModal({
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState(0);
   const [providers, setProviders] = useState<MediaProviderStatusDTO[]>([]);
-  const [sourceFilter, setSourceFilter] = useState<'all' | MediaProviderKey | 'favorite'>('all');
+  const [sourceFilter, setSourceFilter] = useState<'local' | 'cloudinary' | 's3' | 'link' | 'favorite'>('local');
   const [folderFilter, setFolderFilter] = useState<'all' | MediaFolderKey>('all');
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [pickedIds, setPickedIds] = useState<string[]>([]);
+  const [linkCount, setLinkCount] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadNonce, setLoadNonce] = useState(0);
+  const cursorRef = useRef<string | undefined>(undefined);
+  const pageRef = useRef(1);
+  const seqRef = useRef(0);
+  const pickerScrollRef = useRef<HTMLDivElement | null>(null);
+  const pickerSentinelRef = useRef<HTMLDivElement | null>(null);
+  const pickerLoadGuardRef = useRef(false);
 
   // Upload state
   const [uploadProvider, setUploadProvider] = useState<'local' | 'cloudinary' | 's3'>('local');
@@ -162,84 +174,168 @@ export function MediaPickerModal({
     [locale]
   );
 
-  const loadLibrary = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await apiFetch('/api/media?limit=300', { cache: 'no-store' });
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data.items)) setAssets(data.items);
-        if (Array.isArray(data.providers)) setProviders(data.providers);
-      }
-    } catch {
-      // Soft fail
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
   const selectedUrlsKey = selectedUrls.join('\n');
 
   useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(search), 280);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  const fetchSourcePage = useCallback(
+    async (mode: 'reset' | 'more') => {
+      if (mode === 'more' && (loadingMore || !hasMore)) return;
+      const seq = mode === 'reset' ? ++seqRef.current : seqRef.current;
+      if (mode === 'reset') {
+        setLoading(true);
+        cursorRef.current = undefined;
+        pageRef.current = 1;
+        setHasMore(false);
+      } else {
+        setLoadingMore(true);
+      }
+      try {
+        const isBrowse =
+          sourceFilter === 'local' ||
+          sourceFilter === 'cloudinary' ||
+          sourceFilter === 's3';
+        let res: Response;
+        if (isBrowse) {
+          const params = new URLSearchParams({ provider: sourceFilter, limit: '20' });
+          if (mode === 'more' && cursorRef.current) params.set('cursor', cursorRef.current);
+          if (debouncedSearch.trim()) params.set('q', debouncedSearch.trim());
+          res = await apiFetch(`/api/media/browse?${params.toString()}`, { cache: 'no-store' });
+        } else {
+          const nextPage = mode === 'more' ? pageRef.current + 1 : 1;
+          const params = new URLSearchParams({ page: String(nextPage), limit: '20' });
+          if (sourceFilter === 'link') params.set('provider', 'link');
+          if (sourceFilter === 'favorite') params.set('favorite', 'true');
+          if (debouncedSearch.trim()) params.set('q', debouncedSearch.trim());
+          if (folderFilter !== 'all') params.set('folder', folderFilter);
+          if (resourceTypeFilter !== 'all') params.set('resourceType', resourceTypeFilter);
+          res = await apiFetch(`/api/media?${params.toString()}`, { cache: 'no-store' });
+        }
+        if (seq !== seqRef.current) return;
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data) return;
+
+        const incoming: MediaAssetItem[] = Array.isArray(data.items) ? data.items : [];
+        setAssets((prev) => {
+          if (mode === 'reset') return incoming;
+          const seen = new Set(prev.map((item) => item.id));
+          return [...prev, ...incoming.filter((item) => !seen.has(item.id))];
+        });
+
+        if (isBrowse) {
+          const nextCursor =
+            typeof data.nextCursor === 'string' && data.nextCursor ? data.nextCursor : undefined;
+          cursorRef.current = nextCursor;
+          setHasMore(Boolean(data.hasMore && nextCursor));
+        } else {
+          pageRef.current = Number(data.page) || (mode === 'more' ? pageRef.current + 1 : 1);
+          setHasMore(Boolean(data.hasMore));
+        }
+
+        if (mode === 'reset') {
+          const urls = selectedUrlsKey ? selectedUrlsKey.split('\n').filter(Boolean) : [];
+          if (urls.length === 0) {
+            setPickedIds([]);
+          } else {
+            const urlSet = new Set(urls);
+            setPickedIds(incoming.filter((a) => urlSet.has(a.url)).map((a) => a.id));
+          }
+        }
+      } catch {
+        // Soft fail
+      } finally {
+        if (seq === seqRef.current) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
+      }
+    },
+    [sourceFilter, debouncedSearch, folderFilter, resourceTypeFilter, selectedUrlsKey, loadingMore, hasMore]
+  );
+
+  const loadLibrary = useCallback(async () => {
+    setLoadNonce((n) => n + 1);
+  }, []);
+
+  useEffect(() => {
+    if (!open || activeTab !== 'library' || !hasMore || loading) return;
+    const sentinel = pickerSentinelRef.current;
+    if (!sentinel) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        if (pickerLoadGuardRef.current || loadingMore) return;
+        pickerLoadGuardRef.current = true;
+        void fetchSourcePage('more');
+      },
+      { root: pickerScrollRef.current, rootMargin: '200px 0px', threshold: 0 }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [open, activeTab, hasMore, loading, loadingMore, assets.length, fetchSourcePage]);
+
+  useEffect(() => {
+    if (!loadingMore) pickerLoadGuardRef.current = false;
+  }, [loadingMore]);
+
+  useEffect(() => {
     if (!open) return;
+    void purgeLegacyMediaSyncStorageOnce();
+    setUploadFolder(defaultFolder);
+    setUploadError('');
+    setLinkError('');
     let cancelled = false;
-    apiFetch('/api/media?limit=300', { cache: 'no-store' })
+    apiFetch('/api/media?limit=1', { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (cancelled || !data) return;
-        const nextAssets: MediaAssetItem[] = Array.isArray(data.items) ? data.items : [];
-        setAssets(nextAssets);
         if (Array.isArray(data.providers)) setProviders(data.providers);
-        setUploadFolder(defaultFolder);
-        setUploadError('');
-        setLinkError('');
-        const urls = selectedUrlsKey ? selectedUrlsKey.split('\n').filter(Boolean) : [];
-        if (urls.length === 0) {
-          setPickedIds([]);
-        } else {
-          const urlSet = new Set(urls);
-          setPickedIds(nextAssets.filter((a) => urlSet.has(a.url)).map((a) => a.id));
-        }
+        const byProvider = data.stats?.byProvider as Record<string, number> | undefined;
+        if (byProvider) setLinkCount(Number(byProvider.link || 0));
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [open, defaultFolder, selectedUrlsKey]);
+  }, [open, defaultFolder]);
+
+  useEffect(() => {
+    if (!open) return;
+    void fetchSourcePage('reset');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, sourceFilter, debouncedSearch, folderFilter, resourceTypeFilter, loadNonce]);
 
   const cloudinaryReady = Boolean(providers.find((p) => p.key === 'cloudinary')?.configured);
   const s3Ready = Boolean(providers.find((p) => p.key === 's3')?.configured);
 
-  const counts = useMemo(() => {
-    let cloudinary = 0;
-    let s3 = 0;
-    let pinned = 0;
-    for (const a of assets) {
-      if (a.provider === 'cloudinary') cloudinary++;
-      if (a.provider === 's3') s3++;
-      if (a.isFavorite) pinned++;
+  useEffect(() => {
+    if (providers.length === 0) return;
+    if (sourceFilter === 'local' || sourceFilter === 'link' || sourceFilter === 'favorite') return;
+    if (!providers.some((p) => p.key === sourceFilter && p.configured)) {
+      setSourceFilter('local');
     }
-    return { cloudinary, s3, pinned };
-  }, [assets]);
+  }, [providers, sourceFilter]);
 
   const sourceTabs = useMemo(() => {
-    const list: Array<{ id: 'all' | MediaProviderKey | 'favorite'; label: string }> = [
-      { id: 'all', label: t('mediaFilterAll') },
+    const list: Array<{ id: 'local' | 'cloudinary' | 's3' | 'link' | 'favorite'; label: string }> = [
       { id: 'local', label: t('mediaProviderLocal') },
-      { id: 'link', label: t('mediaProviderLink') },
     ];
-    if (cloudinaryReady || counts.cloudinary > 0) {
+    if (cloudinaryReady) {
       list.push({ id: 'cloudinary', label: t('mediaProviderCloudinary') });
     }
-    if (s3Ready || counts.s3 > 0) {
+    if (s3Ready) {
       list.push({ id: 's3', label: t('mediaProviderS3') });
     }
-    if (counts.pinned > 0 || sourceFilter === 'favorite') {
-      list.push({ id: 'favorite', label: t('mediaFilterPinned') });
+    if (linkCount > 0 || sourceFilter === 'link') {
+      list.push({ id: 'link', label: t('mediaProviderLink') });
     }
+    list.push({ id: 'favorite', label: t('mediaFilterPinned') });
     return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cloudinaryReady, s3Ready, counts, sourceFilter, locale]);
+  }, [cloudinaryReady, s3Ready, linkCount, sourceFilter, locale]);
 
   const readyUploadProviders = useMemo(() => {
     const list: Array<{ key: 'local' | 'cloudinary' | 's3'; label: string }> = [
@@ -259,7 +355,7 @@ export function MediaPickerModal({
         if (type !== resourceTypeFilter) return false;
       }
       if (sourceFilter === 'favorite' && !a.isFavorite) return false;
-      if (sourceFilter !== 'all' && sourceFilter !== 'favorite') {
+      if (sourceFilter !== 'favorite') {
         const p = a.provider || 'link';
         if (p !== sourceFilter) return false;
       }
@@ -310,7 +406,8 @@ export function MediaPickerModal({
 
   const trackAndEmit = (chosen: MediaAssetItem[]) => {
     for (const item of chosen) {
-      void apiFetch(`/api/media/${encodeURIComponent(item.id)}`, {
+      if (!item.libraryId) continue;
+      void apiFetch(`/api/media/${encodeURIComponent(item.libraryId)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ trackUsage: true }),
@@ -551,7 +648,8 @@ export function MediaPickerModal({
                 </div>
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4">
+              <div ref={pickerScrollRef} className="max-h-[52vh] space-y-2.5 overflow-y-auto pr-1">
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4">
                 {filteredAssets.map((item) => {
                   const selected = pickedIds.includes(item.id);
                   const providerKey = item.provider || 'link';
@@ -619,6 +717,30 @@ export function MediaPickerModal({
                     </div>
                   );
                 })}
+                </div>
+                {(hasMore || loadingMore) && (
+                  <div
+                    ref={pickerSentinelRef}
+                    className="flex min-h-11 items-center justify-center gap-2 py-2 text-[11px] text-slate-500 dark:text-slate-400"
+                  >
+                    {loadingMore ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-500" />
+                        <span>{t('loading')}</span>
+                      </>
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => void fetchSourcePage('more')}
+                        className="h-7 rounded-md font-normal"
+                      >
+                        {t('loadMore')}
+                      </Button>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>

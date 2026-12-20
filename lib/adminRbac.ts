@@ -46,6 +46,7 @@ export const TAB_REQUIRED_CAPABILITY: Record<NavTab, string | null> = {
   'infra-providers': 'settings.view',
   'company-config': 'settings.view',
   languages: 'settings.view',
+  'seed-studio': 'settings.view',
 };
 
 /**

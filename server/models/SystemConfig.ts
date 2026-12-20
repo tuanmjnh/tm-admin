@@ -41,8 +41,8 @@ const systemConfigSchema = new Schema<SystemConfigDoc>(
     defaultEditor: { type: String, enum: ['tiptap', 'tinymce'], default: 'tiptap' },
     allowEditorSwitch: { type: Boolean, default: true },
     publishToWebsite: { type: Boolean, default: true },
-    seoTitleTemplate: { type: String, default: '%s | Sen Tuấn Commerce' },
-    siteShortName: { type: String, default: 'SenTuan' },
+    seoTitleTemplate: { type: String, default: '%s | TM-Admin' },
+    siteShortName: { type: String, default: 'TM-Admin' },
     timezone: { type: String, default: 'Asia/Ho_Chi_Minh' },
     localization: {
       defaultAdminLocale: { type: String, enum: ['vi', 'en'], default: 'vi' },
