@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
+  CheckSquare,
   Copy,
   Database,
   DatabaseZap,
@@ -20,6 +21,7 @@ import {
   ShieldCheck,
   Shuffle,
   Sparkles,
+  Square,
   Trash2,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -154,7 +156,15 @@ export function SeedStudioPanel({
   const wipeAbortRef = useRef<AbortController | null>(null);
   const [hideDemoCreds, setHideDemoCreds] = useState<boolean>(false);
   const [modulePreset, setModulePreset] = useState<
-    'all' | 'core' | 'commerce' | 'operations' | 'cms_seo' | 'hr' | 'none' | 'custom'
+    | 'all'
+    | 'all_with_accounts'
+    | 'core'
+    | 'commerce'
+    | 'operations'
+    | 'cms_seo'
+    | 'hr'
+    | 'none'
+    | 'custom'
   >('all');
   const [categoryFilter, setCategoryFilter] = useState<'all' | SeedModuleCategory>('all');
 
@@ -274,10 +284,13 @@ export function SeedStudioPanel({
   };
 
   const applyModulePreset = (
-    preset: 'all' | 'core' | 'commerce' | 'operations' | 'cms_seo' | 'hr' | 'none'
+    preset: 'all' | 'all_with_accounts' | 'core' | 'commerce' | 'operations' | 'cms_seo' | 'hr' | 'none'
   ) => {
     setModulePreset(preset);
-    if (preset === 'all') {
+    if (preset === 'all_with_accounts') {
+      setSelectedModules(SEED_MODULES.map((m) => m.id));
+      setIncludeDemoAccounts(true);
+    } else if (preset === 'all') {
       setSelectedModules([...DEFAULT_SELECTED_MODULE_IDS]);
       setIncludeDemoAccounts(false);
     } else if (preset === 'core') {
@@ -529,10 +542,14 @@ export function SeedStudioPanel({
       setReseedModalOpen(false);
       setReseedPreview(null);
       setReseedPreviewError('');
+      const updatedPartVi =
+        report.runReport.totals.updated > 0 ? `, ~${report.runReport.totals.updated} cập nhật` : '';
+      const updatedPartEn =
+        report.runReport.totals.updated > 0 ? `, ~${report.runReport.totals.updated} updated` : '';
       showToast(
         isVi
-          ? `Reseed hoàn tất: -${report.purgeReport.totalDeleted} mẫu cũ, +${report.runReport.totals.inserted} bản ghi mới.`
-          : `Reseed complete: -${report.purgeReport.totalDeleted} old sample docs, +${report.runReport.totals.inserted} new docs.`
+          ? `Reseed hoàn tất: -${report.purgeReport.totalDeleted} mẫu cũ, +${report.runReport.totals.inserted} bản ghi mới${updatedPartVi}.`
+          : `Reseed complete: -${report.purgeReport.totalDeleted} old sample docs, +${report.runReport.totals.inserted} new docs${updatedPartEn}.`
       );
     } catch {
       const msg = isVi ? 'Lỗi kết nối máy chủ khi reseed.' : 'Network error during reseed.';
@@ -1199,6 +1216,7 @@ export function SeedStudioPanel({
                   onChange={(e) => {
                     const val = e.target.value as
                       | 'all'
+                      | 'all_with_accounts'
                       | 'core'
                       | 'commerce'
                       | 'operations'
@@ -1210,7 +1228,12 @@ export function SeedStudioPanel({
                   }}
                   className="mt-1 h-9 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] px-3 text-xs text-slate-900 dark:text-slate-100"
                 >
-                  <option value="all">{isVi ? 'Tất cả (Mặc định)' : 'All (Default)'}</option>
+                  <option value="all">
+                    {isVi ? 'Cơ bản (Mặc định, bỏ tài khoản)' : 'Default (Exclude Accounts)'}
+                  </option>
+                  <option value="all_with_accounts">
+                    {isVi ? 'Toàn bộ (Gồm tài khoản demo)' : 'All (Include Demo Accounts)'}
+                  </option>
                   <option value="core">{isVi ? 'Chỉ nền tảng lõi' : 'Core Only'}</option>
                   <option value="commerce">{isVi ? 'Thương mại & Bán hàng' : 'Commerce & Sales'}</option>
                   <option value="operations">{isVi ? 'Vận hành, Kho & Tài chính' : 'Operations & Finance'}</option>
@@ -1245,6 +1268,54 @@ export function SeedStudioPanel({
                 </AppSelect>
               </label>
             </div>
+
+            {/* One-click Bulk Selection Actions */}
+            {(() => {
+              const isAllSelected =
+                selectedModules.length === SEED_MODULES.length && includeDemoAccounts;
+              const isDefaultSelected =
+                selectedModules.length === DEFAULT_SELECTED_MODULE_IDS.length &&
+                DEFAULT_SELECTED_MODULE_IDS.every((id) => selectedModules.includes(id)) &&
+                !includeDemoAccounts;
+              const isNoneSelected = selectedModules.length === 0;
+              return (
+                <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-[var(--tm-hairline)] bg-slate-50/70 p-1.5 dark:bg-slate-900/40">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={isAllSelected ? 'default' : 'outline'}
+                    onClick={() => applyModulePreset('all_with_accounts')}
+                    className="h-8 gap-1.5 rounded-md px-2.5 text-xs font-normal"
+                  >
+                    <CheckSquare className="h-3.5 w-3.5" />
+                    {isVi ? `Tick toàn bộ (${SEED_MODULES.length})` : `Select all (${SEED_MODULES.length})`}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={isDefaultSelected ? 'default' : 'outline'}
+                    onClick={() => applyModulePreset('all')}
+                    className="h-8 gap-1.5 rounded-md px-2.5 text-xs font-normal"
+                  >
+                    <Layers className="h-3.5 w-3.5" />
+                    {isVi
+                      ? `Tích cơ bản (${DEFAULT_SELECTED_MODULE_IDS.length})`
+                      : `Default (${DEFAULT_SELECTED_MODULE_IDS.length})`}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={isNoneSelected}
+                    onClick={() => applyModulePreset('none')}
+                    className="h-8 gap-1.5 rounded-md px-2.5 text-xs font-normal text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100"
+                  >
+                    <Square className="h-3.5 w-3.5" />
+                    {isVi ? 'Bỏ tích tất cả' : 'Clear all'}
+                  </Button>
+                </div>
+              );
+            })()}
 
             {visibleCategories.map((cat) => {
               const mods = SEED_MODULES.filter((m) => m.category === cat);
@@ -2262,7 +2333,7 @@ export function SeedStudioPanel({
             ? 'Dọn sạch toàn bộ dữ liệu nghiệp vụ?'
             : 'Wipe All Non-Core Business Data?'
         }
-        subtitle={
+        description={
           isVi
             ? 'Xóa cả dữ liệu mẫu lẫn dữ liệu cũ chưa gắn nhãn trong các bảng nghiệp vụ. Tài khoản đăng nhập, phân quyền, cài đặt và nhật ký luôn được giữ nguyên.'
             : 'Removes both tagged sample records and untagged legacy/manual records across business collections. Accounts, roles, settings, and audit logs remain intact.'

@@ -1933,4 +1933,103 @@ Even though all seed data templates are 100% hardcoded locally in `server/seed/`
 | `node --test scripts/test-unit.mjs` | 0 | **41/41 passed** (`0` fail, `0` skipped) |
 | `tsc --noEmit` | — | **Not completed in container** (container FS timeout during standalone `tsc --noEmit`; verify on GitHub Actions CI run) |
 
+---
 
+## Entry 071 — Fix TypeScript Errors Breaking GitHub CI (`SeedStudioPanel.tsx` & `server/seed/engine.ts`) (`2026-12-20`)
+
+### Root causes found
+Running TypeScript Compiler API (`ts.createProgram` + per-file syntactic/semantic diagnostics) across all **457** project `.ts`/`.tsx` files plus `.next/types/` uncovered **3 real strict TypeScript errors** that broke `tsc --noEmit` and `next build` on GitHub Actions CI:
+1. `components/admin/views/SeedStudioPanel.tsx:2265` (`TS2322`): Passed `subtitle={...}` to `<ResponsiveModal>`, which only accepts `description={...}`.
+2. `server/seed/engine.ts:332` (`TS2345`) & `:343` (`TS2322`): `toUpdate` typed `_id` as `unknown`, which is not assignable to MongoDB `Condition<ObjectId> | undefined` in `col.bulkWrite()` and `col.updateOne()`.
+
+### Changes made
+| Area / Files | Change |
+|---|---|
+| `components/admin/views/SeedStudioPanel.tsx` | Changed `subtitle` prop on the Wipe All Business Data `<ResponsiveModal>` to `description`. |
+| `server/seed/engine.ts` | Imported `Types` from `mongoose`, typed `toUpdate[]._id` as `Types.ObjectId`, and asserted `existing._id as Types.ObjectId` when queuing updates. |
+
+### Gate (all steps matching `.github/workflows/ci.yml`)
+| Command | Exit | Result |
+|---|---|---|
+| `pnpm@10 install --frozen-lockfile --lockfile-only --ignore-scripts` | 0 | **Passed** (`1.2s`) |
+| `next typegen` | 0 | **Passed** |
+| TypeScript full-repo per-file check (`457` `.ts`/`.tsx` + `2` `.next/types` files + global/options diags) | 0 | **0 errors** (`app`/`lib`/`components`/`hooks`: 0; `server`: 0; `next-env.d.ts`: 0; `.next/types`: 0) |
+| `eslint .` | 0 | **0 errors, 0 warnings** |
+| `npm run check:boundary` | 0 | **Passed** (`0` violations) |
+| `node --test scripts/test-unit.mjs` | 0 | **41/41 passed** (`0` fail, `0` skipped) |
+
+---
+
+## Entry 072 — Harden Root Env Bootstrap Login & Replace Legacy Sen Tuấn Company Seed with TM Admin (`2026-12-20`)
+
+### Root causes found
+1. **Root env bootstrap login after reseed/reset**:
+   - `ensureEnvBootstrapAccounts()` previously memoized `global.__tmEnvBootstrapDoneSig` using only `role:email:username` (omitting `password`) and never reset after seed/DB resets, so deleted root accounts or updated `SEED_ROOT_PASSWORD` env values were skipped until process restart.
+   - `ensureEnvBootstrapAccounts()` did not repair corrupt/missing `passwordHash` values or missing `'root'` in `roleCodes` on matching `role` accounts.
+   - `scripts/seed.mjs` (`--reset-root-password` / `--reset-admin-password`) updated `passwordHash` without clearing `failedLoginAttempts`, `lockLevel`, or `lockedUntil`.
+   - Note: valid existing MongoDB `scrypt$` passwords are intentionally never overwritten silently during normal login; if the existing DB root password differs from `.env`, run `npm run seed:core -- --reset-root-password`.
+2. **Leftover Sen Tuấn company record across reseeds**:
+   - `core_system` skipped `companies` whenever `companyCount > 0`, and `purge_seeded`/`wipe_all` protect `companies`, leaving old Sen Tuấn company documents intact permanently.
+
+### Changes made
+| Area / Files | Change |
+|---|---|
+| `server/auth/bootstrap.ts` | Exported `resetEnvBootstrapCache()`; included `spec.password` in SHA-256 `signature`; added `isValidScryptHash()` check to self-heal corrupt/missing `passwordHash` (plus reactivating and clearing lockout) and ensure `'root'` exists in `roleCodes` for matching `role` accounts without overwriting valid existing passwords. |
+| `app/api/auth/login/route.ts` | Re-invoked `resetEnvBootstrapCache()` + `ensureEnvBootstrapAccounts(conn)` once and retried lookup when first `Account.findOne` returns `null` (handles DB reset/switch without server restart). |
+| `app/api/system/seed/route.ts` | Called `resetEnvBootstrapCache()` inside `invalidateServerCachesAfterSeed()`. |
+| `server/seed/industryData.ts`, `server/seed/showcaseData.ts`, `lib/seedCatalog.ts`, `app/api/system/maintenance/route.ts`, `components/admin/views/products/ProductFormModal.tsx` | Standardized demo company packs, catalog defaults, maintenance default `Company`, and product SEO placeholder to **TM Admin** (`Công ty TNHH Giải pháp TM Admin`, `contact@tm-admin.local`, `https://tm-admin.local`), removing Sen Tuấn references. |
+| `server/seed/engine.ts`, `scripts/seed.mjs` | Added NFD-normalized `isLegacySenTuanCompany()` check; updated `core_system` and `seedCoreAndBootstrapAccount` to automatically replace legacy Sen Tuấn `companies` documents with the TM Admin demo company payload while preserving unrelated custom companies; updated branch demo emails to `hanoi@tm-admin.local` and `danang@tm-admin.local`; cleared `failedLoginAttempts`/`lockLevel`/`lockedUntil` on explicit CLI password reset. |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `eslint` (10 modified files) | 0 | **0 errors, 0 warnings** |
+| Scoped TypeScript API check (9 modified `.ts`/`.tsx` files) | 0 | **`SCOPED_TS_ERRORS=0`** |
+| `npm run check:boundary` | 0 | **Passed** (`181` files, `0` violations) |
+| `node --test scripts/test-unit.mjs` | 0 | **41/41 passed** (`0` fail, `0` skipped) |
+| `node --check scripts/seed.mjs` + legacy-match unit check | 0 | **Passed** (`LEGACY_MATCH_OK=7`) |
+| Live MongoDB mutation | — | Not run from this workspace (only `.env.example` exists on disk; no `MONGODB_URI` configured in container) |
+
+---
+
+## Entry 073 — Fix `core_system` Reseed/Sync Not Updating Company Info & Clean Legacy `nuxt4-cms` Fields (`2026-12-20`)
+
+### Root causes found
+1. `reseedSeededData()` called `runCustomSeed()` with hardcoded `mode: 'upsert_missing'`, while `core_system` skipped `companies` whenever the existing document did not match the narrow Sen Tuấn field list — so non-matching docs (or legacy `nuxt4-cms` fields like `name`, `shortName`, `desc`, `bankInfo`, `socialLinks`, `seoDefaults`, `logo`) were silently skipped (`skipped: 1`).
+2. Replacing a legacy company doc only `$set` the 12 core fields without `$unset`-ing stale legacy fields still returned by `serializeCompatCompany()`.
+3. `POST /api/system/seed` replaced an empty `brandName` with `tenantDefaultBrandName` (`brand.json` `"TM-Admin"` or tenant override) instead of letting the industry pack's `brandName` (`"TM Admin"`) apply.
+4. `SeedStudioPanel` reseed toast omitted `totals.updated`, hiding successful `core_system` updates.
+
+### Changes made
+| Area / Files | Change |
+|---|---|
+| `lib/seedCatalog.ts` | Added optional internal `refreshCoreCompany?: boolean` flag on `SeedRunOptions`. |
+| `server/seed/engine.ts` | Added recursive `collectStringsRecursive()` in `isLegacySenTuanCompany()` covering legacy `nuxt4-cms` fields (`name`, `shortName`, `desc`, `logo`, `favicon`, `coverImage`, `bankInfo`, `socialLinks`, `seoDefaults`, etc.); matched `loadCompatCompany()` lookup priority; added `LEGACY_COMPANY_UNSET_FIELDS` `$unset` cleanup on replace; updated `companies` on legacy match, `mode === 'refresh_seeded'`, `refreshCoreCompany`, or `_seedTag === SEED_TAG`; passed `refreshCoreCompany: targetModules.includes('core_system')` from `reseedSeededData()` for both dry-run and real execution. |
+| `scripts/seed.mjs` | Synced recursive legacy detection, `loadCompatCompany()` lookup priority, `refresh_seeded` / `_seedTag` refresh condition, and `$unset` cleanup of stale legacy fields. |
+| `app/api/system/seed/route.ts` | Passed `brandName: parsed.data.brandName || undefined` so empty Brand Name uses the industry pack default (`TM Admin`) instead of overriding with `brand.json`. |
+| `components/admin/views/SeedStudioPanel.tsx` | Included `~N cập nhật` / `~N updated` in the reseed completion toast when `totals.updated > 0`. |
+| `scripts/test-unit.mjs` | Added **Test 42** covering legacy `nuxt4-cms` Sen Tuấn replacement + `$unset`, `upsert_missing` custom-company preservation, `reseedSeededData` dry-run/real `core_system` update, and `refresh_seeded` explicit `brandName` update. |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `eslint` (5 modified files) + `node --check scripts/seed.mjs` | 0 | **0 errors, 0 warnings** |
+| Scoped TypeScript API check (4 modified `.ts`/`.tsx` files) | 0 | **`SCOPED_TS_ERRORS=0`** |
+| `npm run check:boundary` | 0 | **Passed** (`181` files, `0` violations) |
+| `node --test scripts/test-unit.mjs` | 0 | **42/42 passed** (`0` fail, `0` skipped) |
+
+---
+
+## Entry 074 — Seed Studio One-Click Bulk Selection Actions (`2026-12-20`)
+
+### Changes made
+| Area / Files | Change |
+|---|---|
+| `components/admin/views/SeedStudioPanel.tsx` | Added `all_with_accounts` preset option (`SEED_MODULES` including `demo_accounts`) alongside default `all` (`DEFAULT_SELECTED_MODULE_IDS`, excluding `demo_accounts`); updated preset dropdown labels for clarity; added compact 3-button quick-selection toolbar above module cards (**Tick toàn bộ**, **Tích cơ bản (bỏ tài khoản)**, **Bỏ tích tất cả**) with live active state synced to `selectedModules` and `includeDemoAccounts`. |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `eslint components/admin/views/SeedStudioPanel.tsx` | 0 | **0 errors, 0 warnings** |
+| Scoped TypeScript API check (`SeedStudioPanel.tsx`) | 0 | **`SCOPED_TS_ERRORS=0`** |
+| `npm run check:boundary` | 0 | **Passed** (`181` files, `0` violations) |

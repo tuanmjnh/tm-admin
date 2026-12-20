@@ -1654,7 +1654,7 @@ export function ProductFormModal({
                   type="text"
                   value={draftSeoKeywords}
                   onChange={(e) => setDraftSeoKeywords(e.target.value)}
-                  placeholder="ruot goi hanvico, chan ga goi dem, sen tuan"
+                  placeholder="ban phim co, ghe cong thai hoc, tm admin"
                   className="mt-1.5 h-9 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-white px-3 text-xs dark:bg-[#0d1017]"
                 />
               </label>

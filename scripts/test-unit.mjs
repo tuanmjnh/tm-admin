@@ -6246,6 +6246,225 @@ test('41. wipeAllBusinessData wipes both tagged & untagged non-core data while p
   }
 });
 
+test('42. core_system replaces legacy Sen Tuan company (incl. legacy fields) and updates on reseed/refresh_seeded', async () => {
+  const harness = createTsHarness({
+    'server-only': {},
+    crypto: await import('node:crypto'),
+  });
+  const { engine, seedCatalog } = harness.withStubs((load) => ({
+    engine: load('server/seed/engine.ts'),
+    seedCatalog: load('lib/seedCatalog.ts'),
+  }));
+
+  const matchesFilter = (doc, filter = {}) =>
+    Object.entries(filter).every(([k, v]) => {
+      if (v && typeof v === 'object' && !Array.isArray(v) && '$ne' in v) {
+        return doc?.[k] !== v.$ne;
+      }
+      if (k === '$or' && Array.isArray(v)) {
+        return v.some((sub) => matchesFilter(doc, sub));
+      }
+      return doc?.[k] === v;
+    });
+
+  const store = new Map();
+  let seq = 1;
+  const getCol = (n) => {
+    if (!store.has(n)) store.set(n, []);
+    return store.get(n);
+  };
+  const applyUpdate = (doc, update = {}) => {
+    if (update.$set) Object.assign(doc, update.$set);
+    if (update.$unset) {
+      for (const k of Object.keys(update.$unset)) delete doc[k];
+    }
+  };
+  const conn = {
+    db: {
+      collection(name) {
+        const docs = getCol(name);
+        return {
+          async countDocuments(f = {}) {
+            return docs.filter((d) => matchesFilter(d, f)).length;
+          },
+          async findOne(f = {}) {
+            return docs.find((d) => matchesFilter(d, f)) ?? null;
+          },
+          find(f = {}) {
+            const matched = docs.filter((d) => matchesFilter(d, f));
+            return {
+              project() {
+                return this;
+              },
+              async toArray() {
+                return matched;
+              },
+            };
+          },
+          async insertOne(doc) {
+            const insertedId = doc._id ?? `id_${seq++}`;
+            docs.push({ ...doc, _id: insertedId });
+            return { acknowledged: true, insertedId };
+          },
+          async insertMany(list) {
+            for (const doc of list) {
+              docs.push({ ...doc, _id: doc._id ?? `id_${seq++}` });
+            }
+            return { acknowledged: true, insertedCount: list.length };
+          },
+          async updateOne(f, update) {
+            const found = docs.find((d) => matchesFilter(d, f));
+            if (!found) return { acknowledged: true, matchedCount: 0, modifiedCount: 0 };
+            applyUpdate(found, update);
+            return { acknowledged: true, matchedCount: 1, modifiedCount: 1 };
+          },
+          async bulkWrite(ops) {
+            for (const op of ops) {
+              if (op.insertOne) {
+                docs.push({ ...op.insertOne.document, _id: op.insertOne.document._id ?? `id_${seq++}` });
+              } else if (op.updateOne) {
+                const found = docs.find((d) => matchesFilter(d, op.updateOne.filter));
+                if (found) applyUpdate(found, op.updateOne.update);
+              }
+            }
+            return { acknowledged: true };
+          },
+          async deleteMany(f = {}) {
+            const before = docs.length;
+            const kept = docs.filter((d) => !matchesFilter(d, f));
+            store.set(name, kept);
+            return { acknowledged: true, deletedCount: before - kept.length };
+          },
+        };
+      },
+    },
+  };
+
+  // 1) Legacy Sen Tuan doc using nuxt4-cms fields (`name`, `shortName`, `desc`, `bankInfo`, `logo`)
+  await conn.db.collection('companies').insertOne({
+    key: 'primary',
+    name: { vi: 'Nội thất Sen Tuấn', en: 'Sen Tuan Furniture' },
+    shortName: { vi: 'Sen Tuấn' },
+    desc: { vi: 'Chuyên nội thất cao cấp' },
+    logo: '/legacy/sentuan-logo.png',
+    bankInfo: { bankName: 'VCB', accountHolder: 'Cong ty Sen Tuan' },
+    seoDefaults: { metaTitle: 'Sen Tuan Official' },
+  });
+
+  const legacyRun = await engine.runCustomSeed(
+    conn,
+    {
+      modules: ['core_system'],
+      industry: 'multi_category_showcase',
+      scale: 'minimal',
+      mode: 'upsert_missing',
+      dateRangeDays: 7,
+      seedNumber: 2026,
+      autoResolveDependencies: false,
+      includeDemoAccounts: false,
+    },
+    'Root Tester'
+  );
+  const compDelta1 = legacyRun.results[0].collections.find((c) => c.collection === 'companies');
+  assert.equal(compDelta1.updated, 1);
+  const replaced = getCol('companies')[0];
+  assert.equal(replaced.brandName, 'TM Admin');
+  assert.equal(replaced.email, 'contact@tm-admin.local');
+  assert.equal(replaced._seedTag, seedCatalog.SEED_TAG);
+  assert.equal('name' in replaced, false);
+  assert.equal('shortName' in replaced, false);
+  assert.equal('logo' in replaced, false);
+  assert.equal('bankInfo' in replaced, false);
+  assert.equal('seoDefaults' in replaced, false);
+
+  // 2) Non-legacy untagged custom company is skipped on plain upsert_missing
+  store.set('companies', [
+    {
+      _id: 'custom_1',
+      key: 'primary',
+      brandName: 'Custom Real Brand',
+      email: 'ops@customreal.vn',
+    },
+  ]);
+  const skipRun = await engine.runCustomSeed(
+    conn,
+    {
+      modules: ['core_system'],
+      industry: 'multi_category_showcase',
+      scale: 'minimal',
+      mode: 'upsert_missing',
+      dateRangeDays: 7,
+      seedNumber: 2026,
+      autoResolveDependencies: false,
+      includeDemoAccounts: false,
+    },
+    'Root Tester'
+  );
+  assert.equal(skipRun.results[0].collections.find((c) => c.collection === 'companies').skipped, 1);
+  assert.equal(getCol('companies')[0].brandName, 'Custom Real Brand');
+
+  // 3) Reseed targeting core_system updates company in BOTH dry-run preview and real execution
+  const reseedPreview = await engine.reseedSeededData(
+    conn,
+    {
+      modules: ['core_system'],
+      industry: 'office_tech',
+      scale: 'minimal',
+      dateRangeDays: 7,
+      seedNumber: 2026,
+      autoResolveDependencies: false,
+      includeDemoAccounts: false,
+    },
+    'Root Tester',
+    true
+  );
+  assert.equal(
+    reseedPreview.runReport.results[0].collections.find((c) => c.collection === 'companies').updated,
+    1
+  );
+  assert.equal(getCol('companies')[0].brandName, 'Custom Real Brand');
+
+  const reseedReal = await engine.reseedSeededData(
+    conn,
+    {
+      modules: ['core_system'],
+      industry: 'office_tech',
+      scale: 'minimal',
+      dateRangeDays: 7,
+      seedNumber: 2026,
+      autoResolveDependencies: false,
+      includeDemoAccounts: false,
+    },
+    'Root Tester',
+    false
+  );
+  assert.equal(
+    reseedReal.runReport.results[0].collections.find((c) => c.collection === 'companies').updated,
+    1
+  );
+  assert.equal(getCol('companies')[0].brandName, 'TM Admin');
+  assert.equal(getCol('companies')[0].email, 'contact@tm-admin.local');
+
+  // 4) Explicit refresh_seeded updates company with requested brandName
+  const syncRun = await engine.runCustomSeed(
+    conn,
+    {
+      modules: ['core_system'],
+      industry: 'multi_category_showcase',
+      scale: 'minimal',
+      mode: 'refresh_seeded',
+      brandName: 'TM Admin Demo',
+      dateRangeDays: 7,
+      seedNumber: 2026,
+      autoResolveDependencies: false,
+      includeDemoAccounts: false,
+    },
+    'Root Tester'
+  );
+  assert.equal(syncRun.results[0].collections.find((c) => c.collection === 'companies').updated, 1);
+  assert.equal(getCol('companies')[0].brandName, 'TM Admin Demo');
+});
+
 
 
 

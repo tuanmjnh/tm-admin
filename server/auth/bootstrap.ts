@@ -61,14 +61,23 @@ function readEnvBootstrapSpecs(): EnvAccountSpec[] {
   return specs;
 }
 
+export function resetEnvBootstrapCache(): void {
+  global.__tmEnvBootstrapDoneSig = undefined;
+}
+
+function isValidScryptHash(hash: unknown): hash is string {
+  return typeof hash === 'string' && /^scrypt\$[^$]+\$[0-9a-f]+$/i.test(hash);
+}
+
 /**
  * Idempotently provisions missing Root (`SEED_ROOT_*`) and Admin (`SEED_ADMIN_*`)
  * accounts from server-side environment secrets into MongoDB on first sign-in.
  *
  * Security invariants:
  * - Never uses hardcoded fallback passwords.
- * - Never overwrites existing accounts or resets already-provisioned passwords.
- * - Runs once per process per env configuration signature.
+ * - Never overwrites valid already-provisioned passwords (only repairs missing/corrupt hashes).
+ * - Tracks a SHA-256 digest of role/email/username/password in memory so env updates
+ *   or explicit cache resets (`resetEnvBootstrapCache`) re-check MongoDB safely.
  */
 export async function ensureEnvBootstrapAccounts(conn: Connection): Promise<void> {
   const specs = readEnvBootstrapSpecs();
@@ -76,7 +85,7 @@ export async function ensureEnvBootstrapAccounts(conn: Connection): Promise<void
 
   const signature = crypto
     .createHash('sha256')
-    .update(specs.map((s) => `${s.role}:${s.email}:${s.username ?? ''}`).join('|'))
+    .update(specs.map((s) => `${s.role}:${s.email}:${s.username ?? ''}:${s.password}`).join('|'))
     .digest('hex');
 
   if (global.__tmEnvBootstrapDoneSig === signature) return;
@@ -92,8 +101,33 @@ export async function ensureEnvBootstrapAccounts(conn: Connection): Promise<void
       if (spec.username) {
         lookupFilters.push({ username: spec.username });
       }
-      const existing = await Account.findOne({ $or: lookupFilters }).select('_id').lean();
-      if (existing) continue;
+      const existing = await Account.findOne({ $or: lookupFilters })
+        .select('_id role roleCodes passwordHash active')
+        .lean();
+
+      if (existing) {
+        // Never overwrite valid passwords or escalate a mismatched account role.
+        if (existing.role === spec.role) {
+          const patch: Record<string, unknown> = {};
+          if (!isValidScryptHash(existing.passwordHash)) {
+            patch.passwordHash = await hashPassword(spec.password);
+            patch.active = true;
+            patch.failedLoginAttempts = 0;
+            patch.lockLevel = 0;
+            patch.lockedUntil = null;
+          }
+          if (spec.role === 'root') {
+            const currentCodes = Array.isArray(existing.roleCodes) ? existing.roleCodes : [];
+            if (!currentCodes.includes('root')) {
+              patch.roleCodes = Array.from(new Set(['root', ...currentCodes]));
+            }
+          }
+          if (Object.keys(patch).length > 0) {
+            await Account.updateOne({ _id: existing._id }, { $set: patch }).catch(() => undefined);
+          }
+        }
+        continue;
+      }
 
       const passwordHash = await hashPassword(spec.password);
       try {

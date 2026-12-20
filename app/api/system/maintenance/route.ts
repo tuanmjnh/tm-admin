@@ -428,7 +428,7 @@ export async function POST(req: NextRequest) {
     ]);
 
     if (!compatCompany.company) {
-      await Company.create({ key: 'primary', brandName: 'TM-Admin Commerce' });
+      await Company.create({ key: 'primary', brandName: 'TM Admin' });
       createdCompany = true;
     }
     if (!compatConfig.hasConfig) {

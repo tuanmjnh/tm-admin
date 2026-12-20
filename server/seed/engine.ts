@@ -1,5 +1,5 @@
 import 'server-only';
-import type { Connection } from 'mongoose';
+import type { Connection, Types } from 'mongoose';
 import {
   DEFAULT_SELECTED_MODULE_IDS,
   PROTECTED_CORE_COLLECTIONS,
@@ -65,6 +65,94 @@ function buildSlugIndex(slugMap: Record<string, string>) {
   return Object.entries(slugMap)
     .filter(([locale, value]) => Boolean(locale) && Boolean(value))
     .map(([locale, value]) => ({ locale, value: String(value).trim().toLowerCase() }));
+}
+
+function normalizeForLegacyMatch(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase();
+}
+
+const LEGACY_COMPANY_UNSET_FIELDS: Record<string, ''> = {
+  name: '',
+  shortName: '',
+  desc: '',
+  description: '',
+  slogan: '',
+  fax: '',
+  logo: '',
+  favicon: '',
+  coverImage: '',
+  workingHours: '',
+  businessLicense: '',
+  bankInfo: '',
+  socialLinks: '',
+  seoDefaults: '',
+  isDeleted: '',
+  deletedAt: '',
+};
+
+function collectStringsRecursive(value: unknown, out: string[], depth = 0): void {
+  if (depth > 3 || value === null || value === undefined) return;
+  if (typeof value === 'string') {
+    if (value.trim()) out.push(value);
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectStringsRecursive(item, out, depth + 1);
+    return;
+  }
+  if (value instanceof Map) {
+    for (const v of value.values()) collectStringsRecursive(v, out, depth + 1);
+    return;
+  }
+  if (typeof value === 'object') {
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (k.startsWith('$') || k === '_id') continue;
+      collectStringsRecursive(v, out, depth + 1);
+    }
+  }
+}
+
+function isLegacySenTuanCompany(doc: Record<string, unknown> | null | undefined): boolean {
+  if (!doc) return false;
+  const legacyPattern = /sen[\s_-]*tuan|sentuan|noithatsentuan/;
+  const candidates: string[] = [];
+  const fields = [
+    doc.brandName,
+    doc.legalName,
+    doc.email,
+    doc.website,
+    doc.phone,
+    doc.hotline,
+    doc.fax,
+    doc.address,
+    doc.addresses,
+    doc.logoUrl,
+    doc.logo,
+    doc.favicon,
+    doc.coverImage,
+    doc.companyName,
+    doc.name,
+    doc.shortName,
+    doc.about,
+    doc.desc,
+    doc.description,
+    doc.slogan,
+    doc.workingHours,
+    doc.businessLicense,
+    doc.bankInfo,
+    doc.socialLinks,
+    doc.seoDefaults,
+  ];
+  for (const field of fields) {
+    collectStringsRecursive(field, candidates);
+  }
+  return candidates.some((val) => legacyPattern.test(normalizeForLegacyMatch(val)));
 }
 
 function createDelta(collection: string): SeedCollectionDelta {
@@ -171,7 +259,7 @@ function createSeedBatcher(db: RawDb, mode: SeedExecutionMode) {
 
     const toInsert: Array<{ doc: Record<string, unknown>; delta: SeedCollectionDelta }> = [];
     const toUpdate: Array<{
-      _id: unknown;
+      _id: Types.ObjectId;
       set: Record<string, unknown>;
       delta: SeedCollectionDelta;
     }> = [];
@@ -250,7 +338,7 @@ function createSeedBatcher(db: RawDb, mode: SeedExecutionMode) {
             const { createdAt: _ignoreCreatedAt, ...updatable } = item.stampedDoc;
             void _ignoreCreatedAt;
             toUpdate.push({
-              _id: existing._id,
+              _id: existing._id as Types.ObjectId,
               set: { ...updatable, updatedAt: now },
               delta: item.delta,
             });
@@ -434,8 +522,18 @@ export async function runCustomSeed(
     const deltas: SeedCollectionDelta[] = [];
 
     if (moduleId === 'core_system') {
-      const [companyCount, configCount] = await Promise.all([
-        db.collection('companies').countDocuments({}),
+      const companiesCol = db.collection('companies');
+      const [existingCompany, configCount] = await Promise.all([
+        (async () => {
+          const primary = await companiesCol.findOne({ key: 'primary' });
+          if (primary) return primary;
+          const activeDoc = await companiesCol.findOne(
+            { isDeleted: { $ne: true } },
+            { sort: { updatedAt: -1 } }
+          );
+          if (activeDoc) return activeDoc;
+          return companiesCol.findOne({});
+        })(),
         db.collection('system_configs').countDocuments({}),
       ]);
 
@@ -452,70 +550,99 @@ export async function runCustomSeed(
       }
       deltas.push(langDelta);
 
+      const demoCompanyPayload = {
+        key: 'primary',
+        companyName: { vi: pack.legalName, en: brandName },
+        brandName,
+        legalName: pack.legalName,
+        taxCode: '0316888999',
+        phone: pack.hotline,
+        hotline: pack.hotline,
+        email: pack.email,
+        website: pack.website,
+        address: pack.address,
+        about: {
+          vi: `${brandName} — hệ thống thương mại đa kênh, quản trị kho đa chi nhánh và CMS song ngữ.`,
+          en: `${brandName} — omnichannel commerce, multi-branch warehouse, and bilingual CMS platform.`,
+        },
+        addresses: [
+          {
+            id: 'hq-hcm',
+            label: { vi: 'Trụ sở chính TP.HCM', en: 'HCMC Headquarters' },
+            address: { vi: pack.address, en: pack.address },
+            fullAddress: { vi: pack.address, en: pack.address },
+            phone: pack.hotline,
+            email: pack.email,
+            mapEmbed: null,
+            isDefault: true,
+            isActive: true,
+            sortOrder: 0,
+          },
+          {
+            id: 'branch-hn',
+            label: { vi: 'Chi nhánh Hà Nội', en: 'Hanoi Branch' },
+            address: { vi: '115 Trần Duy Hưng, Cầu Giấy, Hà Nội', en: '115 Tran Duy Hung, Cau Giay, Hanoi' },
+            fullAddress: { vi: '115 Trần Duy Hưng, Cầu Giấy, Hà Nội', en: '115 Tran Duy Hung, Cau Giay, Hanoi' },
+            phone: '024 3788 5566',
+            email: 'hanoi@tm-admin.local',
+            mapEmbed: null,
+            isDefault: false,
+            isActive: true,
+            sortOrder: 1,
+          },
+          {
+            id: 'branch-dn',
+            label: { vi: 'Chi nhánh Đà Nẵng', en: 'Da Nang Branch' },
+            address: { vi: '42 Nguyễn Văn Linh, Hải Châu, Đà Nẵng', en: '42 Nguyen Van Linh, Hai Chau, Da Nang' },
+            fullAddress: { vi: '42 Nguyễn Văn Linh, Hải Châu, Đà Nẵng', en: '42 Nguyen Van Linh, Hai Chau, Da Nang' },
+            phone: '0236 399 3003',
+            email: 'danang@tm-admin.local',
+            mapEmbed: null,
+            isDefault: false,
+            isActive: true,
+            sortOrder: 2,
+          },
+        ],
+        logoUrl: '/tenants/default/logo.svg',
+      };
+
       const compDelta = createDelta('companies');
-      if (companyCount > 0) {
+      if (existingCompany) {
+        const existingDoc = existingCompany as Record<string, unknown>;
+        const shouldReplaceCompany =
+          isLegacySenTuanCompany(existingDoc) ||
+          mode === 'refresh_seeded' ||
+          Boolean(rawOptions.refreshCoreCompany) ||
+          existingDoc._seedTag === SEED_TAG;
         compDelta.totalProcessed = 1;
-        compDelta.skipped = 1;
+        if (shouldReplaceCompany) {
+          if (mode !== 'dry_run') {
+            await db.collection('companies').updateOne(
+              { _id: existingCompany._id },
+              {
+                $set: {
+                  ...demoCompanyPayload,
+                  key:
+                    typeof existingCompany.key === 'string' && existingCompany.key.trim()
+                      ? existingCompany.key
+                      : 'primary',
+                  _seedTag: SEED_TAG,
+                  updatedAt: now,
+                },
+                $unset: LEGACY_COMPANY_UNSET_FIELDS,
+              }
+            );
+          }
+          compDelta.updated = 1;
+        } else {
+          compDelta.skipped = 1;
+        }
       } else {
         await applySeedRecord(
           db,
           'companies',
           { key: 'primary' },
-          {
-            key: 'primary',
-            companyName: { vi: pack.legalName, en: brandName },
-            brandName,
-            legalName: pack.legalName,
-            taxCode: '0316888999',
-            phone: pack.hotline,
-            hotline: pack.hotline,
-            email: pack.email,
-            website: pack.website,
-            address: pack.address,
-            about: {
-              vi: `${brandName} — hệ thống thương mại đa kênh, quản trị kho đa chi nhánh và CMS song ngữ.`,
-              en: `${brandName} — omnichannel commerce, multi-branch warehouse, and bilingual CMS platform.`,
-            },
-            addresses: [
-              {
-                id: 'hq-hcm',
-                label: { vi: 'Trụ sở chính TP.HCM', en: 'HCMC Headquarters' },
-                address: { vi: pack.address, en: pack.address },
-                fullAddress: { vi: pack.address, en: pack.address },
-                phone: pack.hotline,
-                email: pack.email,
-                mapEmbed: null,
-                isDefault: true,
-                isActive: true,
-                sortOrder: 0,
-              },
-              {
-                id: 'branch-hn',
-                label: { vi: 'Chi nhánh Hà Nội', en: 'Hanoi Branch' },
-                address: { vi: '115 Trần Duy Hưng, Cầu Giấy, Hà Nội', en: '115 Tran Duy Hung, Cau Giay, Hanoi' },
-                fullAddress: { vi: '115 Trần Duy Hưng, Cầu Giấy, Hà Nội', en: '115 Tran Duy Hung, Cau Giay, Hanoi' },
-                phone: '024 3788 5566',
-                email: 'hanoi@demo.local',
-                mapEmbed: null,
-                isDefault: false,
-                isActive: true,
-                sortOrder: 1,
-              },
-              {
-                id: 'branch-dn',
-                label: { vi: 'Chi nhánh Đà Nẵng', en: 'Da Nang Branch' },
-                address: { vi: '42 Nguyễn Văn Linh, Hải Châu, Đà Nẵng', en: '42 Nguyen Van Linh, Hai Chau, Da Nang' },
-                fullAddress: { vi: '42 Nguyễn Văn Linh, Hải Châu, Đà Nẵng', en: '42 Nguyen Van Linh, Hai Chau, Da Nang' },
-                phone: '0236 399 3003',
-                email: 'danang@demo.local',
-                mapEmbed: null,
-                isDefault: false,
-                isActive: true,
-                sortOrder: 2,
-              },
-            ],
-            logoUrl: '/tenants/default/logo.svg',
-          },
+          demoCompanyPayload,
           mode,
           compDelta,
           { moduleId, industry, protectedCore: true }
@@ -2110,6 +2237,8 @@ export async function reseedSeededData(
   let purgeReport: SeedPurgeReport;
   let runReport: SeedRunReport;
 
+  const refreshCoreCompany = targetModules.includes('core_system');
+
   if (dryRun) {
     // Preview mode makes zero DB writes, so count tagged deletions and compute dry-run plan concurrently.
     [purgeReport, runReport] = await Promise.all([
@@ -2127,6 +2256,7 @@ export async function reseedSeededData(
           ...rawOptions,
           modules: targetModules,
           mode: 'dry_run',
+          refreshCoreCompany,
         },
         actorName
       ),
@@ -2146,6 +2276,7 @@ export async function reseedSeededData(
         ...rawOptions,
         modules: targetModules,
         mode: 'upsert_missing',
+        refreshCoreCompany,
       },
       actorName
     );

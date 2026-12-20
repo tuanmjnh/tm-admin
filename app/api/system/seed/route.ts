@@ -8,6 +8,7 @@ import {
   WIPE_ALL_CONFIRM_PHRASES,
   type SeedModuleId,
 } from '@/lib/seedCatalog';
+import { resetEnvBootstrapCache } from '@/server/auth/bootstrap';
 import { requireRootUser } from '@/server/auth/guard';
 import { recordAuditLog } from '@/server/audit/recordAudit';
 import { invalidateCatalogCache } from '@/server/cache/catalogCache';
@@ -29,6 +30,7 @@ function invalidateServerCachesAfterSeed(): void {
   invalidateCatalogCache();
   invalidateModuleRegistryCache();
   invalidateRbacCache();
+  resetEnvBootstrapCache();
 }
 
 export const runtime = 'nodejs';
@@ -269,10 +271,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(report, { headers: baseHeaders });
     }
 
-    const branding = getTenantBranding();
-    const tenantDefaultBrandName =
-      branding.brand.name?.trim() || branding.brand.shortName?.trim() || '';
-
     if (parsed.data.action === 'reseed') {
       const report = await reseedSeededData(
         conn,
@@ -280,7 +278,7 @@ export async function POST(req: NextRequest) {
           modules: parsed.data.modules as SeedModuleId[],
           industry: parsed.data.industry,
           scale: parsed.data.scale,
-          brandName: parsed.data.brandName || tenantDefaultBrandName,
+          brandName: parsed.data.brandName || undefined,
           dateRangeDays: parsed.data.dateRangeDays,
           seedNumber: parsed.data.seedNumber,
           autoResolveDependencies: parsed.data.autoResolveDependencies,
@@ -316,7 +314,7 @@ export async function POST(req: NextRequest) {
         industry: parsed.data.industry,
         scale: parsed.data.scale,
         mode: parsed.data.mode,
-        brandName: parsed.data.brandName || tenantDefaultBrandName,
+        brandName: parsed.data.brandName || undefined,
         dateRangeDays: parsed.data.dateRangeDays,
         seedNumber: parsed.data.seedNumber,
         autoResolveDependencies: parsed.data.autoResolveDependencies,

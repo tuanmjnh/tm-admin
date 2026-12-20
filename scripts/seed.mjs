@@ -68,8 +68,8 @@ const SCALE_PROFILES = {
 
 const INDUSTRIES = {
   office_tech: {
-    brandName: 'TM-Admin Commerce',
-    legalName: 'Công ty TNHH Thương mại & Dịch vụ TM',
+    brandName: 'TM Admin',
+    legalName: 'Công ty TNHH Giải pháp TM Admin',
     email: 'contact@tm-admin.local',
     website: 'https://tm-admin.local',
     address: '268 Lý Thường Kiệt, Quận 10, TP. Hồ Chí Minh',
@@ -531,22 +531,183 @@ async function seedCoreAndBootstrapAccount(db, args, pack) {
     await applyRecord(db, 'languages', { code: lang.code }, lang, { mode, protectedCore: true, moduleId: 'core', industry: args.industry }, stats);
   }
 
+  const normalizeForLegacyMatch = (value) =>
+    typeof value === 'string'
+      ? value
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/đ/g, 'd')
+          .replace(/Đ/g, 'D')
+          .toLowerCase()
+      : '';
+  const collectStringsRecursive = (value, out, depth = 0) => {
+    if (depth > 3 || value === null || value === undefined) return;
+    if (typeof value === 'string') {
+      if (value.trim()) out.push(value);
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) collectStringsRecursive(item, out, depth + 1);
+      return;
+    }
+    if (typeof value === 'object') {
+      for (const [k, v] of Object.entries(value)) {
+        if (k.startsWith('$') || k === '_id') continue;
+        collectStringsRecursive(v, out, depth + 1);
+      }
+    }
+  };
+  const isLegacySenTuanCompany = (doc) => {
+    if (!doc) return false;
+    const legacyPattern = /sen[\s_-]*tuan|sentuan|noithatsentuan/;
+    const candidates = [];
+    for (const field of [
+      doc.brandName,
+      doc.legalName,
+      doc.email,
+      doc.website,
+      doc.phone,
+      doc.hotline,
+      doc.fax,
+      doc.address,
+      doc.addresses,
+      doc.logoUrl,
+      doc.logo,
+      doc.favicon,
+      doc.coverImage,
+      doc.companyName,
+      doc.name,
+      doc.shortName,
+      doc.about,
+      doc.desc,
+      doc.description,
+      doc.slogan,
+      doc.workingHours,
+      doc.businessLicense,
+      doc.bankInfo,
+      doc.socialLinks,
+      doc.seoDefaults,
+    ]) {
+      collectStringsRecursive(field, candidates);
+    }
+    return candidates.some((val) => legacyPattern.test(normalizeForLegacyMatch(val)));
+  };
+
   const brandName = args.brandName || pack.brandName;
-  if ((await db.collection('companies').countDocuments({})) === 0 && mode !== 'dry_run') {
-    await db.collection('companies').insertOne({
-      key: 'primary',
-      brandName,
-      legalName: pack.legalName,
-      taxCode: '0316888999',
-      hotline: pack.hotline,
-      email: pack.email,
-      website: pack.website,
-      address: pack.address,
-      logoUrl: '/tenants/default/logo.svg',
-      createdAt: now,
-      updatedAt: now,
-    });
+  const demoCompanyPayload = {
+    key: 'primary',
+    companyName: { vi: pack.legalName, en: brandName },
+    brandName,
+    legalName: pack.legalName,
+    taxCode: '0316888999',
+    phone: pack.hotline,
+    hotline: pack.hotline,
+    email: pack.email,
+    website: pack.website,
+    address: pack.address,
+    about: {
+      vi: `${brandName} — hệ thống thương mại đa kênh, quản trị kho đa chi nhánh và CMS song ngữ.`,
+      en: `${brandName} — omnichannel commerce, multi-branch warehouse, and bilingual CMS platform.`,
+    },
+    addresses: [
+      {
+        id: 'hq-hcm',
+        label: { vi: 'Trụ sở chính TP.HCM', en: 'HCMC Headquarters' },
+        address: { vi: pack.address, en: pack.address },
+        fullAddress: { vi: pack.address, en: pack.address },
+        phone: pack.hotline,
+        email: pack.email,
+        mapEmbed: null,
+        isDefault: true,
+        isActive: true,
+        sortOrder: 0,
+      },
+      {
+        id: 'branch-hn',
+        label: { vi: 'Chi nhánh Hà Nội', en: 'Hanoi Branch' },
+        address: { vi: '115 Trần Duy Hưng, Cầu Giấy, Hà Nội', en: '115 Tran Duy Hung, Cau Giay, Hanoi' },
+        fullAddress: { vi: '115 Trần Duy Hưng, Cầu Giấy, Hà Nội', en: '115 Tran Duy Hung, Cau Giay, Hanoi' },
+        phone: '024 3788 5566',
+        email: 'hanoi@tm-admin.local',
+        mapEmbed: null,
+        isDefault: false,
+        isActive: true,
+        sortOrder: 1,
+      },
+      {
+        id: 'branch-dn',
+        label: { vi: 'Chi nhánh Đà Nẵng', en: 'Da Nang Branch' },
+        address: { vi: '42 Nguyễn Văn Linh, Hải Châu, Đà Nẵng', en: '42 Nguyen Van Linh, Hai Chau, Da Nang' },
+        fullAddress: { vi: '42 Nguyễn Văn Linh, Hải Châu, Đà Nẵng', en: '42 Nguyen Van Linh, Hai Chau, Da Nang' },
+        phone: '0236 399 3003',
+        email: 'danang@tm-admin.local',
+        mapEmbed: null,
+        isDefault: false,
+        isActive: true,
+        sortOrder: 2,
+      },
+    ],
+    logoUrl: '/tenants/default/logo.svg',
+  };
+
+  const companiesCol = db.collection('companies');
+  const existingCompany =
+    (await companiesCol.findOne({ key: 'primary' })) ||
+    (await companiesCol.findOne({ isDeleted: { $ne: true } }, { sort: { updatedAt: -1 } })) ||
+    (await companiesCol.findOne({}));
+  const shouldReplaceCompany =
+    Boolean(existingCompany) &&
+    (isLegacySenTuanCompany(existingCompany) ||
+      mode === 'refresh_seeded' ||
+      existingCompany._seedTag === SEED_TAG);
+  if (!existingCompany) {
+    if (mode !== 'dry_run') {
+      await companiesCol.insertOne({
+        ...demoCompanyPayload,
+        _seedTag: SEED_TAG,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
     stats.inserted += 1;
+  } else if (shouldReplaceCompany) {
+    if (mode !== 'dry_run') {
+      await companiesCol.updateOne(
+        { _id: existingCompany._id },
+        {
+          $set: {
+            ...demoCompanyPayload,
+            key:
+              typeof existingCompany.key === 'string' && existingCompany.key.trim()
+                ? existingCompany.key
+                : 'primary',
+            _seedTag: SEED_TAG,
+            updatedAt: now,
+          },
+          $unset: {
+            name: '',
+            shortName: '',
+            desc: '',
+            description: '',
+            slogan: '',
+            fax: '',
+            logo: '',
+            favicon: '',
+            coverImage: '',
+            workingHours: '',
+            businessLicense: '',
+            bankInfo: '',
+            socialLinks: '',
+            seoDefaults: '',
+            isDeleted: '',
+            deletedAt: '',
+          },
+        }
+      );
+    }
+    stats.updated += 1;
+  } else {
+    stats.skipped += 1;
   }
 
   if ((await db.collection('system_configs').countDocuments({})) === 0 && mode !== 'dry_run') {
@@ -777,6 +938,9 @@ async function seedCoreAndBootstrapAccount(db, args, pack) {
           $set: {
             passwordHash: hashPasswordScrypt(suppliedPassword),
             active: true,
+            failedLoginAttempts: 0,
+            lockLevel: 0,
+            lockedUntil: null,
             updatedAt: now,
           },
         }

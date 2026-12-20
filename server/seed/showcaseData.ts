@@ -279,10 +279,10 @@ export const SHOWCASE_REDIRECTS = [
 ];
 
 export const SHOWCASE_MULTI_CATEGORY_PACK: SeedIndustryPack = {
-  brandName: 'TM-Admin',
-  legalName: 'Công ty TNHH Giải pháp TM-Admin',
-  website: 'https://demo.tm-admin.local',
-  email: 'contact@demo.local',
+  brandName: 'TM Admin',
+  legalName: 'Công ty TNHH Giải pháp TM Admin',
+  website: 'https://tm-admin.local',
+  email: 'contact@tm-admin.local',
   hotline: '1900 6886',
   address: '214 Nguyễn Thị Minh Khai, Quận 3, TP. Hồ Chí Minh',
   categories: [

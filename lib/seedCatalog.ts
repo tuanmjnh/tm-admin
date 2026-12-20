@@ -90,6 +90,8 @@ export interface SeedRunOptions {
   autoResolveDependencies: boolean;
   /** Opt-in flag to create anonymized @demo.local login accounts (never enabled by default) */
   includeDemoAccounts?: boolean;
+  /** Internal flag set by reseed when core_system is explicitly targeted so companies updates in both preview and apply */
+  refreshCoreCompany?: boolean;
 }
 
 export interface GeneratedDemoAccountInfo {
@@ -353,7 +355,7 @@ export const SEED_INDUSTRIES: readonly SeedIndustryDefinition[] = [
     labelEn: 'Multi-Category Showcase',
     descriptionVi: 'Bộ tham chiếu ẩn danh: 10 nhóm SP, 6 chuyên mục tin, 4 thuộc tính/tùy chọn, biến thể & IMEI, 9 nhóm menu.',
     descriptionEn: 'Anonymized reference pack: 10 product categories, 6 news categories, attributes/options, variants & IMEI, nested menus.',
-    defaultBrandName: 'TM-Admin',
+    defaultBrandName: 'TM Admin',
   },
   {
     id: 'office_tech',
@@ -361,7 +363,7 @@ export const SEED_INDUSTRIES: readonly SeedIndustryDefinition[] = [
     labelEn: 'Office Tech & Workspace',
     descriptionVi: 'Bàn phím cơ, màn hình 4K, ghế công thái học, bàn nâng hạ, máy in tem.',
     descriptionEn: 'Mechanical keyboards, 4K monitors, ergonomic chairs, standing desks, label printers.',
-    defaultBrandName: 'TM-Admin Commerce',
+    defaultBrandName: 'TM Admin',
   },
   {
     id: 'fashion_retail',

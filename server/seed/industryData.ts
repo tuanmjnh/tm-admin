@@ -110,8 +110,8 @@ export const VIETNAMESE_CUSTOMERS_POOL = [
 
 export const INDUSTRY_PACKS: Record<SeedIndustryId, SeedIndustryPack> = {
   office_tech: {
-    brandName: 'TM-Admin Commerce',
-    legalName: 'Công ty TNHH Thương mại & Thiết bị TM',
+    brandName: 'TM Admin',
+    legalName: 'Công ty TNHH Giải pháp TM Admin',
     website: 'https://tm-admin.local',
     email: 'contact@tm-admin.local',
     hotline: '1900 6868',

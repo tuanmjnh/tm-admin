@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { ensureEnvBootstrapAccounts } from '@/server/auth/bootstrap';
+import {
+  ensureEnvBootstrapAccounts,
+  resetEnvBootstrapCache,
+} from '@/server/auth/bootstrap';
 import { finalizeAuthenticatedSession } from '@/server/auth/issueSession';
 import { dummyVerifyPassword, verifyPassword } from '@/server/auth/password';
 import {
@@ -84,9 +87,18 @@ export async function POST(req: NextRequest) {
     const securityPolicy = await loadSecurityPolicy(conn);
 
     const Account = getAccountModel(conn);
-    const account = (await Account.findOne({
+    let account = (await Account.findOne({
       $or: [{ email: identifier }, { username: identifier }],
     }).lean()) as (AccountDoc & { _id: { toString: () => string } }) | null;
+
+    if (!account) {
+      // Re-check env bootstrap accounts once in case DB was reset/switched since boot
+      resetEnvBootstrapCache();
+      await ensureEnvBootstrapAccounts(conn);
+      account = (await Account.findOne({
+        $or: [{ email: identifier }, { username: identifier }],
+      }).lean()) as (AccountDoc & { _id: { toString: () => string } }) | null;
+    }
 
     if (!account) {
       await dummyVerifyPassword(password);
