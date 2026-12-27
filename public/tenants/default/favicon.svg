@@ -12,7 +12,10 @@
   </defs>
   <rect width="512" height="512" rx="112" fill="url(#tm-bg)"/>
   <rect x="14" y="14" width="484" height="484" rx="98" stroke="#ffffff" stroke-opacity="0.14" stroke-width="3"/>
+  <!-- Distinctive geometric "T" monogram -->
   <path d="M92 152H242V196H189V360H145V196H92V152Z" fill="#ffffff"/>
+  <!-- Distinctive geometric "M" monogram with diagonal accent stroke -->
   <path d="M256 360V152H298L340 246L382 152H424V360H382V238L348 314H332L298 238V360H256Z" fill="#ffffff"/>
+  <!-- Brand identity accent bar under TM -->
   <rect x="145" y="388" width="279" height="16" rx="8" fill="url(#tm-accent)"/>
 </svg>
