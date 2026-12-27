@@ -46,6 +46,9 @@ export async function generateMetadata(): Promise<Metadata> {
     title,
     description: brand.description,
     applicationName: brand.name,
+    verification: {
+      google: '8Nq27oOglhBHBBpXx4anur6US2NeSvU4avlGflYpIS8',
+    },
     openGraph: {
       title,
       description: brand.description,
