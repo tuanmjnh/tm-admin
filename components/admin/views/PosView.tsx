@@ -1,6 +1,7 @@
 'use client';
 
 import { apiFetch } from '@/lib/apiClient';
+import { matchesSearch } from '@/lib/search';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Banknote,
@@ -255,23 +256,16 @@ export function PosView({
   );
 
   const filteredProducts = useMemo(() => {
-    const q = search.trim().toLowerCase();
     return products.filter((p) => {
       if (categoryFilter !== 'all' && p.categoryId !== categoryFilter) return false;
-      if (!q) return true;
-      const names = Object.values(p.name).some((v) => v.toLowerCase().includes(q));
-      const variantHit = (p.variants ?? []).some(
-        (v) =>
-          v.sku.toLowerCase().includes(q) ||
-          v.label.toLowerCase().includes(q) ||
-          (v.barcode ?? '').toLowerCase().includes(q)
-      );
-      return (
-        names ||
-        p.sku.toLowerCase().includes(q) ||
-        (p.barcode ?? '').toLowerCase().includes(q) ||
-        p.categoryName.toLowerCase().includes(q) ||
-        variantHit
+      if (!search.trim()) return true;
+      return matchesSearch(
+        search,
+        ...Object.values(p.name),
+        p.sku,
+        p.barcode,
+        p.categoryName,
+        ...(p.variants ?? []).flatMap((v) => [v.sku, v.label, v.barcode])
       );
     });
   }, [products, search, categoryFilter]);

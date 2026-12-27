@@ -1,6 +1,7 @@
 'use client';
 
 import { apiFetch } from '@/lib/apiClient';
+import { matchesSearch } from '@/lib/search';
 import React, { useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import {
@@ -96,13 +97,14 @@ export function PagesView({
   };
 
   const filteredPages = useMemo(() => {
-    const q = search.trim().toLowerCase();
     return pages.filter((p) => {
       if (statusFilter !== 'all' && p.status !== statusFilter) return false;
-      if (!q) return true;
-      const inTitle = Object.values(p.title).some((v) => v.toLowerCase().includes(q));
-      const inSlug = Object.values(p.slug).some((v) => v.toLowerCase().includes(q));
-      return inTitle || inSlug || templateLabel[p.template].toLowerCase().includes(q);
+      return matchesSearch(
+        search,
+        ...Object.values(p.title),
+        ...Object.values(p.slug),
+        templateLabel[p.template]
+      );
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pages, search, statusFilter, locale]);

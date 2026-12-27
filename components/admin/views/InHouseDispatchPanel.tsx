@@ -1,6 +1,9 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { matchesSearch } from '@/lib/search';
+import { SHIPPING_CARRIER_PRESETS } from '@/lib/shippingCarriers';
+import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import {
   Calendar,
   CheckCircle2,
@@ -54,6 +57,7 @@ import type {
   OrderLineAllocationItem,
   StaffItem,
 } from '../types';
+import { formatVnd } from '../types';
 
 export interface InHouseDispatchPanelProps {
   orders: OrderItem[];
@@ -66,15 +70,18 @@ type InternalSubTab = 'stops' | 'trips' | 'schedule';
 interface DraftDispatchLine {
   productId: string;
   sku: string;
+  variantSku: string;
   productName: string;
   spec: string;
   uom: string;
   quantity: number;
+  deliveredQuantity?: number;
 }
 
 const EMPTY_LINE: DraftDispatchLine = {
   productId: '',
   sku: '',
+  variantSku: '',
   productName: '',
   spec: '',
   uom: 'cái',
@@ -90,7 +97,7 @@ function todayIsoDate(): string {
 }
 
 export function InHouseDispatchPanel({ orders, staff, showToast }: InHouseDispatchPanelProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const [innerTab, setInnerTab] = useState<InternalSubTab>('stops');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -108,6 +115,7 @@ export function InHouseDispatchPanel({ orders, staff, showToast }: InHouseDispat
   // Stop Detail & Handover Slideover
   const [detailDispatch, setDetailDispatch] = useState<DeliveryDispatchItem | null>(null);
   const [nextStatus, setNextStatus] = useState<DeliveryDispatchStatus>('delivered');
+  const [handoverDeliveredQtys, setHandoverDeliveredQtys] = useState<number[]>([]);
   const [logLocation, setLogLocation] = useState('');
   const [logDescription, setLogDescription] = useState('');
   const [proofPickerOpen, setProofPickerOpen] = useState(false);
@@ -141,10 +149,20 @@ export function InHouseDispatchPanel({ orders, staff, showToast }: InHouseDispat
   const [draftDriverPhone, setDraftDriverPhone] = useState('');
   const [draftInstallersText, setDraftInstallersText] = useState('');
   const [draftVehicleLabel, setDraftVehicleLabel] = useState('');
+  const [draftDeliveryMode, setDraftDeliveryMode] = useState<'internal' | 'hired_vehicle' | 'carrier'>('internal');
+  const [draftCarrierCode, setDraftCarrierCode] = useState('ghn');
+  const [draftCarrierName, setDraftCarrierName] = useState('');
+  const [draftTrackingNumber, setDraftTrackingNumber] = useState('');
+  const [draftShippingFee, setDraftShippingFee] = useState('0');
+  const [draftFeePayer, setDraftFeePayer] = useState<'shop' | 'customer'>('shop');
+  const [draftFeeNote, setDraftFeeNote] = useState('');
   const [draftNote, setDraftNote] = useState('');
   const [draftLines, setDraftLines] = useState<DraftDispatchLine[]>([{ ...EMPTY_LINE }]);
   const [orderAllocations, setOrderAllocations] = useState<OrderLineAllocationItem[]>([]);
   const [loadingAllocation, setLoadingAllocation] = useState(false);
+  const [allocSearch, setAllocSearch] = useState('');
+  const [allocRemainingOnly, setAllocRemainingOnly] = useState(true);
+  const [allocPickMap, setAllocPickMap] = useState<Record<string, number>>({});
 
   // Create / Edit Trip Slideover
   const [tripFormOpen, setTripFormOpen] = useState(false);
@@ -296,8 +314,9 @@ export function InHouseDispatchPanel({ orders, staff, showToast }: InHouseDispat
     };
   }, [dispatches]);
 
+  const debouncedSearch = useDebouncedValue(search, 300);
+
   const filteredDispatches = useMemo(() => {
-    const q = search.trim().toLowerCase();
     return dispatches.filter((item) => {
       if (statusFilter !== 'all' && item.status !== statusFilter) return false;
       if (tripFilter === 'unassigned' && item.tripId) return false;
@@ -305,23 +324,25 @@ export function InHouseDispatchPanel({ orders, staff, showToast }: InHouseDispat
         return false;
       }
       if (areaFilter !== 'all' && item.area.trim() !== areaFilter) return false;
-      if (!q) return true;
-      const itemText = item.items.map((l) => l.productName).join(' ').toLowerCase();
-      return (
-        item.dispatchCode.toLowerCase().includes(q) ||
-        item.orderCode.toLowerCase().includes(q) ||
-        item.packageCode.toLowerCase().includes(q) ||
-        item.investorName.toLowerCase().includes(q) ||
-        item.destinationName.toLowerCase().includes(q) ||
-        item.area.toLowerCase().includes(q) ||
-        item.recipientName.toLowerCase().includes(q) ||
-        item.recipientPhone.toLowerCase().includes(q) ||
-        item.driverName.toLowerCase().includes(q) ||
-        item.tripCode.toLowerCase().includes(q) ||
-        itemText.includes(q)
+      return matchesSearch(
+        debouncedSearch,
+        item.dispatchCode,
+        item.orderCode,
+        item.packageCode,
+        item.investorName,
+        item.destinationName,
+        item.area,
+        item.recipientName,
+        item.recipientPhone,
+        item.driverName,
+        item.tripCode,
+        item.carrierName,
+        item.trackingNumber,
+        item.feeNote,
+        ...item.items.map((l) => l.productName)
       );
     });
-  }, [dispatches, search, statusFilter, tripFilter, areaFilter]);
+  }, [dispatches, debouncedSearch, statusFilter, tripFilter, areaFilter]);
 
   const scheduleGroups = useMemo(() => {
     const map = new Map<
@@ -385,7 +406,9 @@ export function InHouseDispatchPanel({ orders, staff, showToast }: InHouseDispat
       customerName: `${item.destinationName}${item.recipientName ? ` — ${item.recipientName}` : ''}`,
       customerPhone: item.recipientPhone || undefined,
       items: item.items.map((line) => ({
-        sku: line.sku || line.uom || undefined,
+        sku: [line.variantSku || line.sku, !line.variantSku && !line.sku ? line.uom : '']
+          .filter(Boolean)
+          .join(' ') || undefined,
         productName: line.spec ? `${line.productName} (${line.spec})` : line.productName,
         quantity: line.quantity,
         unitPrice: 0,
@@ -404,7 +427,7 @@ export function InHouseDispatchPanel({ orders, staff, showToast }: InHouseDispat
   ): PrintableDocumentData => {
     const manifestItems = tripStops.flatMap((st, idx) =>
       st.items.map((line) => ({
-        sku: `#${idx + 1} ${st.dispatchCode}${line.sku ? ` · ${line.sku}` : ''}`,
+        sku: `#${idx + 1} ${st.dispatchCode}${line.variantSku || line.sku ? ` · ${line.variantSku || line.sku}` : ''}`,
         productName: `${st.destinationName}${st.recipientPhone ? ` (${st.recipientPhone})` : ''} — ${line.productName}${line.spec ? ` [${line.spec}]` : ''}`,
         quantity: line.quantity,
         unitPrice: 0,
@@ -473,9 +496,19 @@ export function InHouseDispatchPanel({ orders, staff, showToast }: InHouseDispat
     setDraftDriverPhone('');
     setDraftInstallersText('');
     setDraftVehicleLabel('');
+    setDraftDeliveryMode('internal');
+    setDraftCarrierCode('ghn');
+    setDraftCarrierName('');
+    setDraftTrackingNumber('');
+    setDraftShippingFee('0');
+    setDraftFeePayer('shop');
+    setDraftFeeNote('');
     setDraftNote('');
     setDraftLines([{ ...EMPTY_LINE }]);
     setOrderAllocations([]);
+    setAllocSearch('');
+    setAllocRemainingOnly(true);
+    setAllocPickMap({});
     setStopFormOpen(true);
   };
 
@@ -499,19 +532,31 @@ export function InHouseDispatchPanel({ orders, staff, showToast }: InHouseDispat
     setDraftDriverPhone(item.driverPhone);
     setDraftInstallersText(item.installerNames.join(', '));
     setDraftVehicleLabel(item.vehicleLabel);
+    setDraftDeliveryMode(item.deliveryMode ?? 'internal');
+    setDraftCarrierCode(item.carrierCode && item.carrierCode !== 'internal' ? item.carrierCode : 'ghn');
+    setDraftCarrierName(item.carrierName ?? '');
+    setDraftTrackingNumber(item.trackingNumber ?? '');
+    setDraftShippingFee(String(item.shippingFee ?? 0));
+    setDraftFeePayer(item.feePayer ?? 'shop');
+    setDraftFeeNote(item.feeNote ?? '');
     setDraftNote(item.note);
     setDraftLines(
       item.items.length > 0
         ? item.items.map((l) => ({
             productId: l.productId,
             sku: l.sku,
+            variantSku: l.variantSku ?? '',
             productName: l.productName,
             spec: l.spec,
             uom: l.uom || 'cái',
             quantity: l.quantity,
+            deliveredQuantity: l.deliveredQuantity ?? 0,
           }))
         : [{ ...EMPTY_LINE }]
     );
+    setAllocSearch('');
+    setAllocRemainingOnly(true);
+    setAllocPickMap({});
     if (item.orderId) {
       void fetchOrderAllocation(item.orderId);
     } else {
@@ -542,12 +587,49 @@ export function InHouseDispatchPanel({ orders, staff, showToast }: InHouseDispat
       remaining.map((a) => ({
         productId: a.productId,
         sku: a.sku,
+        variantSku: a.variantSku ?? '',
         productName: a.productName,
         spec: '',
         uom: 'cái',
         quantity: a.remainingQty,
       }))
     );
+    setAllocPickMap({});
+  };
+
+  const handleApplyPickedAllocation = () => {
+    const pickedEntries = orderAllocations
+      .filter((a) => (allocPickMap[a.key] ?? 0) > 0)
+      .map((a) => ({
+        productId: a.productId,
+        sku: a.sku,
+        variantSku: a.variantSku ?? '',
+        productName: a.productName,
+        spec: '',
+        uom: 'cái',
+        quantity: Math.min(Math.max(1, Math.round(allocPickMap[a.key])), Math.max(1, a.remainingQty)),
+      }));
+    if (pickedEntries.length === 0) return;
+    setDraftLines((prev) => {
+      const existingMeaningful = prev.filter((l) => l.productName.trim().length > 0);
+      if (existingMeaningful.length === 0) return pickedEntries;
+      const merged = [...existingMeaningful];
+      for (const nextLine of pickedEntries) {
+        const matchIdx = merged.findIndex(
+          (row) =>
+            row.productId === nextLine.productId &&
+            row.sku === nextLine.sku &&
+            (row.variantSku || '') === (nextLine.variantSku || '')
+        );
+        if (matchIdx >= 0) {
+          merged[matchIdx] = { ...merged[matchIdx], quantity: nextLine.quantity };
+        } else {
+          merged.push(nextLine);
+        }
+      }
+      return merged;
+    });
+    setAllocPickMap({});
   };
 
   const handleSelectDriverForStop = (staffId: string) => {
@@ -582,10 +664,14 @@ export function InHouseDispatchPanel({ orders, staff, showToast }: InHouseDispat
       .map((l) => ({
         productId: l.productId.trim(),
         sku: l.sku.trim(),
+        variantSku: (l.variantSku || '').trim(),
         productName: l.productName.trim(),
         spec: l.spec.trim(),
         uom: l.uom.trim(),
         quantity: Math.max(1, Math.round(Number(l.quantity) || 0)),
+        ...(typeof l.deliveredQuantity === 'number' && l.deliveredQuantity > 0
+          ? { deliveredQuantity: Math.min(Math.max(1, Math.round(Number(l.quantity) || 0)), l.deliveredQuantity) }
+          : {}),
       }))
       .filter((l) => l.productName.length > 0 && l.quantity > 0);
 
@@ -621,6 +707,20 @@ export function InHouseDispatchPanel({ orders, staff, showToast }: InHouseDispat
         driverPhone: draftDriverPhone.trim(),
         installerNames,
         vehicleLabel: draftVehicleLabel.trim(),
+        deliveryMode: draftDeliveryMode,
+        carrierCode: draftDeliveryMode === 'carrier' ? draftCarrierCode : 'internal',
+        carrierName:
+          draftDeliveryMode === 'carrier'
+            ? draftCarrierName.trim() ||
+              SHIPPING_CARRIER_PRESETS.find((c) => c.code === draftCarrierCode)?.shortLabel ||
+              draftCarrierCode.toUpperCase()
+            : draftDeliveryMode === 'hired_vehicle'
+              ? t('dispatchModeHired')
+              : t('dispatchModeInternal'),
+        trackingNumber: draftDeliveryMode === 'carrier' ? draftTrackingNumber.trim() : '',
+        shippingFee: Math.max(0, Math.round(Number(draftShippingFee) || 0)),
+        feePayer: draftFeePayer,
+        feeNote: draftFeeNote.trim(),
         note: draftNote.trim(),
       };
 
@@ -652,14 +752,32 @@ export function InHouseDispatchPanel({ orders, staff, showToast }: InHouseDispat
     if (!detailDispatch) return;
     setSaving(true);
     try {
+      const isCompleting = nextStatus === 'delivered' || nextStatus === 'accepted';
+      const bodyPayload: Record<string, unknown> = {
+        status: nextStatus,
+        logLocation: logLocation.trim(),
+        logDescription: logDescription.trim(),
+      };
+      if (isCompleting && detailDispatch.items.length > 0) {
+        bodyPayload.items = detailDispatch.items.map((line, idx) => ({
+          productId: line.productId,
+          sku: line.sku,
+          variantSku: line.variantSku ?? '',
+          productName: line.productName,
+          spec: line.spec,
+          uom: line.uom,
+          quantity: line.quantity,
+          deliveredQuantity: Math.min(
+            line.quantity,
+            Math.max(0, Math.round(handoverDeliveredQtys[idx] ?? line.quantity))
+          ),
+        }));
+      }
+
       const res = await apiFetch(`/api/shipping/dispatches/${detailDispatch.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          status: nextStatus,
-          logLocation: logLocation.trim(),
-          logDescription: logDescription.trim(),
-        }),
+        body: JSON.stringify(bodyPayload),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -667,12 +785,22 @@ export function InHouseDispatchPanel({ orders, staff, showToast }: InHouseDispat
         return;
       }
       if (data.item) {
-        setDetailDispatch(data.item);
-        setDispatches((prev) => prev.map((d) => (d.id === data.item.id ? data.item : d)));
+        const updatedItem = data.item as DeliveryDispatchItem;
+        setDetailDispatch(updatedItem);
+        setHandoverDeliveredQtys(
+          updatedItem.items.map((l) =>
+            (l.deliveredQuantity ?? 0) > 0 ? l.deliveredQuantity : l.quantity
+          )
+        );
+        setDispatches((prev) => prev.map((d) => (d.id === updatedItem.id ? updatedItem : d)));
       }
       setLogLocation('');
       setLogDescription('');
-      showToast(t('dispatchToastStatusUpdated'));
+      showToast(
+        data.orderAutoCompleted
+          ? t('dispatchOrderAutoCompletedToast')
+          : t('dispatchToastStatusUpdated')
+      );
       await loadData();
     } finally {
       setSaving(false);
@@ -891,6 +1019,9 @@ export function InHouseDispatchPanel({ orders, staff, showToast }: InHouseDispat
   const openInspectStop = (item: DeliveryDispatchItem) => {
     setDetailDispatch(item);
     setNextStatus(item.status === 'scheduled' ? 'in_transit' : 'delivered');
+    setHandoverDeliveredQtys(
+      item.items.map((l) => ((l.deliveredQuantity ?? 0) > 0 ? l.deliveredQuantity : l.quantity))
+    );
     setLogLocation(item.destinationName || item.area || '');
     setLogDescription('');
   };
@@ -964,8 +1095,25 @@ export function InHouseDispatchPanel({ orders, staff, showToast }: InHouseDispat
               : t('dispatchUnscheduledBucket')}
           </div>
           <div className="truncate text-[11px] text-slate-500 dark:text-slate-400">
-            {[item.driverName, item.vehicleLabel].filter(Boolean).join(' · ') || '—'}
+            {[
+              item.deliveryMode === 'carrier'
+                ? item.carrierName || item.carrierCode?.toUpperCase()
+                : item.deliveryMode === 'hired_vehicle'
+                  ? t('dispatchModeHired')
+                  : t('dispatchModeInternal'),
+              (item.shippingFee ?? 0) > 0
+                ? formatVnd(item.shippingFee ?? 0, locale)
+                : t('dispatchFreeLabel'),
+              item.driverName || item.trackingNumber || item.vehicleLabel,
+            ]
+              .filter(Boolean)
+              .join(' · ') || '—'}
           </div>
+          {item.feeNote && (
+            <div className="truncate text-[10px] text-slate-400 dark:text-slate-500">
+              {item.feeNote}
+            </div>
+          )}
         </div>
       ),
     },
@@ -1292,7 +1440,18 @@ export function InHouseDispatchPanel({ orders, staff, showToast }: InHouseDispat
                     {dispatchStatusMeta[item.status].text}
                   </span>
                   <span className="truncate text-[11px] text-slate-500 dark:text-slate-400">
-                    {item.driverName || t('dispatchNoTrip')}
+                    {[
+                      item.deliveryMode === 'carrier'
+                        ? item.carrierName || item.carrierCode?.toUpperCase()
+                        : item.deliveryMode === 'hired_vehicle'
+                          ? t('dispatchModeHired')
+                          : item.driverName || t('dispatchModeInternal'),
+                      (item.shippingFee ?? 0) > 0
+                        ? formatVnd(item.shippingFee ?? 0, locale)
+                        : '0đ',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
                   </span>
                 </div>
               </article>
@@ -1691,60 +1850,157 @@ export function InHouseDispatchPanel({ orders, staff, showToast }: InHouseDispat
             </div>
           </div>
 
-          {/* Live Order Allocation Panel */}
+          {/* Live Order Allocation Panel (with searchable multi-line picker) */}
           {draftOrderId && (
-            <div className="rounded-lg border border-indigo-200/70 bg-indigo-50/50 p-3 dark:border-indigo-500/20 dark:bg-indigo-500/10">
+            <div className="space-y-2 rounded-lg border border-indigo-200/70 bg-indigo-50/50 p-3 dark:border-indigo-500/20 dark:bg-indigo-500/10">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs font-medium text-indigo-900 dark:text-indigo-200">
                   {t('dispatchAllocationTitle')}
                 </p>
-                {orderAllocations.some((a) => a.remainingQty > 0) && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={handleFillRemainingFromAllocation}
-                    className="h-7 text-[11px]"
-                  >
-                    <Package className="mr-1 h-3 w-3" />
-                    {t('dispatchAllocationFillRemaining')}
-                  </Button>
-                )}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {Object.values(allocPickMap).some((qty) => qty > 0) && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={handleApplyPickedAllocation}
+                      className="h-7 text-[11px]"
+                    >
+                      <Plus className="mr-1 h-3 w-3" />
+                      {t('dispatchAllocAddSelected').replace(
+                        '{count}',
+                        String(Object.values(allocPickMap).filter((q) => q > 0).length)
+                      )}
+                    </Button>
+                  )}
+                  {orderAllocations.some((a) => a.remainingQty > 0) && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={handleFillRemainingFromAllocation}
+                      className="h-7 text-[11px]"
+                    >
+                      <Package className="mr-1 h-3 w-3" />
+                      {t('dispatchAllocationFillRemaining')}
+                    </Button>
+                  )}
+                </div>
               </div>
 
               {loadingAllocation ? (
-                <p className="mt-2 text-[11px] text-slate-500">{t('loading')}</p>
+                <p className="text-[11px] text-slate-500">{t('loading')}</p>
               ) : orderAllocations.length > 0 ? (
-                <div className="mt-2 space-y-1.5">
-                  {orderAllocations.map((a) => (
-                    <div
-                      key={a.key}
-                      className="flex items-center justify-between gap-2 rounded bg-white/80 px-2.5 py-1.5 text-[11px] dark:bg-black/20"
-                    >
-                      <span className="truncate font-medium text-slate-800 dark:text-slate-100">
-                        {a.productName}
-                      </span>
-                      <div className="flex shrink-0 items-center gap-2 font-mono tabular-nums">
-                        <span className="text-slate-500">
-                          {t('dispatchAllocationOrdered')}: {a.orderedQty}
-                        </span>
-                        <span className="text-indigo-600 dark:text-indigo-400">
-                          {t('dispatchAllocationAllocated')}: {a.allocatedQty}
-                        </span>
-                        <span
-                          className={cn(
-                            'font-medium',
-                            a.remainingQty > 0
-                              ? 'text-emerald-600 dark:text-emerald-400'
-                              : 'text-slate-400'
-                          )}
-                        >
-                          {t('dispatchAllocationRemaining')}: {a.remainingQty}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <AppInput
+                      value={allocSearch}
+                      onChange={(e) => setAllocSearch(e.target.value)}
+                      placeholder={t('dispatchAllocSearchPlaceholder')}
+                      startAdornment={<Search className="h-3 w-3" />}
+                      wrapperClassName="min-w-[180px] flex-1"
+                      className="h-7 text-[11px]"
+                    />
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-700 select-none dark:text-slate-300">
+                      <input
+                        type="checkbox"
+                        checked={allocRemainingOnly}
+                        onChange={(e) => setAllocRemainingOnly(e.target.checked)}
+                        className="h-3.5 w-3.5 rounded border-slate-300 accent-indigo-600 dark:border-white/20"
+                      />
+                      <span>{t('dispatchAllocRemainingOnly')}</span>
+                    </label>
+                  </div>
+                  <p className="text-[10px] text-indigo-700/80 dark:text-indigo-300/80">
+                    {t('dispatchAllocPickHint')}
+                  </p>
+                  <div className="max-h-56 space-y-1.5 overflow-y-auto pr-0.5">
+                    {orderAllocations
+                      .filter((a) => {
+                        if (allocRemainingOnly && a.remainingQty <= 0) return false;
+                        return matchesSearch(allocSearch, a.productName, a.sku, a.variantSku);
+                      })
+                      .map((a) => {
+                        const pickedQty = allocPickMap[a.key] ?? 0;
+                        const isChecked = pickedQty > 0;
+                        const canPick = a.remainingQty > 0;
+                        return (
+                          <div
+                            key={a.key}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded bg-white/85 px-2.5 py-1.5 text-[11px] dark:bg-black/25"
+                          >
+                            <label
+                              className={cn(
+                                'flex min-w-0 flex-1 items-center gap-2',
+                                canPick ? 'cursor-pointer' : 'opacity-60'
+                              )}
+                            >
+                              <input
+                                type="checkbox"
+                                disabled={!canPick}
+                                checked={isChecked}
+                                onChange={(e) => {
+                                  const checked = e.target.checked;
+                                  setAllocPickMap((prev) => {
+                                    const next = { ...prev };
+                                    if (checked) next[a.key] = a.remainingQty;
+                                    else delete next[a.key];
+                                    return next;
+                                  });
+                                }}
+                                className="h-3.5 w-3.5 shrink-0 rounded border-slate-300 accent-indigo-600 dark:border-white/20"
+                              />
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="truncate font-medium text-slate-800 dark:text-slate-100">
+                                    {a.productName}
+                                  </span>
+                                  {a.variantSku && (
+                                    <span className="rounded bg-indigo-500/10 px-1 py-0.5 font-mono text-[10px] text-indigo-600 dark:text-indigo-300">
+                                      {a.variantSku}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </label>
+                            <div className="flex shrink-0 items-center gap-2 font-mono tabular-nums">
+                              {isChecked && canPick && (
+                                <AppInput
+                                  type="number"
+                                  min={1}
+                                  max={a.remainingQty}
+                                  value={pickedQty}
+                                  onChange={(e) => {
+                                    const val = Math.min(
+                                      a.remainingQty,
+                                      Math.max(1, Math.round(Number(e.target.value) || 1))
+                                    );
+                                    setAllocPickMap((prev) => ({ ...prev, [a.key]: val }));
+                                  }}
+                                  className="h-6 w-16 px-1.5 text-right text-[11px]"
+                                />
+                              )}
+                              <span className="text-slate-500">
+                                {t('dispatchAllocationOrdered')}: {a.orderedQty}
+                              </span>
+                              <span className="text-indigo-600 dark:text-indigo-400">
+                                {t('dispatchAllocationAllocated')}: {a.allocatedQty}
+                              </span>
+                              <span
+                                className={cn(
+                                  'font-medium',
+                                  a.remainingQty > 0
+                                    ? 'text-emerald-600 dark:text-emerald-400'
+                                    : 'text-slate-400'
+                                )}
+                              >
+                                {t('dispatchAllocationRemaining')}: {a.remainingQty}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                  </div>
+                </>
               ) : null}
             </div>
           )}
@@ -1862,6 +2118,11 @@ export function InHouseDispatchPanel({ orders, staff, showToast }: InHouseDispat
                       maxLength={200}
                       className="h-8 text-xs"
                     />
+                    {line.variantSku && (
+                      <span className="mt-0.5 inline-block rounded bg-indigo-500/10 px-1.5 py-0.5 font-mono text-[10px] text-indigo-600 dark:text-indigo-300">
+                        {line.variantSku}
+                      </span>
+                    )}
                   </div>
                   <div className="col-span-6 sm:col-span-3">
                     <AppInput
@@ -1972,6 +2233,132 @@ export function InHouseDispatchPanel({ orders, staff, showToast }: InHouseDispat
                     </option>
                   ))}
               </AppSelect>
+            </div>
+
+            <div className="sm:col-span-2 space-y-2.5 rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] p-3">
+              <div>
+                <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  {t('dispatchModeLabel')}
+                </label>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      { key: 'internal', label: t('dispatchModeInternal') },
+                      { key: 'hired_vehicle', label: t('dispatchModeHired') },
+                      { key: 'carrier', label: t('dispatchModeCarrier') },
+                    ] as const
+                  ).map((opt) => (
+                    <Button
+                      key={opt.key}
+                      type="button"
+                      size="sm"
+                      variant={draftDeliveryMode === opt.key ? 'default' : 'outline'}
+                      onClick={() => {
+                        setDraftDeliveryMode(opt.key);
+                        if (opt.key === 'internal' && Number(draftShippingFee) === 0) {
+                          setDraftShippingFee('0');
+                        }
+                      }}
+                      className="h-7 rounded-md px-2.5 text-xs font-normal"
+                    >
+                      {opt.label}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+
+              {draftDeliveryMode === 'carrier' && (
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div>
+                    <label className="text-[11px] text-slate-600 dark:text-slate-400">
+                      {t('dispatchCarrierSelect')}
+                    </label>
+                    <AppSelect
+                      value={draftCarrierCode}
+                      onValueChange={(val) => {
+                        setDraftCarrierCode(val);
+                        const preset = SHIPPING_CARRIER_PRESETS.find((c) => c.code === val);
+                        if (preset) {
+                          setDraftCarrierName(preset.shortLabel);
+                          if (Number(draftShippingFee) === 0 && preset.rateCard.baseFee > 0) {
+                            setDraftShippingFee(String(preset.rateCard.baseFee));
+                          }
+                        }
+                      }}
+                      className="mt-1 w-full"
+                    >
+                      {SHIPPING_CARRIER_PRESETS.filter((c) => !c.isInternal).map((c) => (
+                        <option key={c.code} value={c.code}>
+                          {c.title}
+                        </option>
+                      ))}
+                    </AppSelect>
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-slate-600 dark:text-slate-400">
+                      {t('dispatchTrackingNumber')}
+                    </label>
+                    <AppInput
+                      value={draftTrackingNumber}
+                      onChange={(e) => setDraftTrackingNumber(e.target.value)}
+                      maxLength={120}
+                      placeholder="VD: SPXVN0512..."
+                      className="mt-1 font-mono"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-[11px] text-slate-600 dark:text-slate-400">
+                      {t('dispatchShippingFee')}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setDraftShippingFee('0')}
+                      className="text-[10px] text-emerald-600 hover:underline dark:text-emerald-400"
+                    >
+                      {t('dispatchFreeLabel')}
+                    </button>
+                  </div>
+                  <AppInput
+                    type="number"
+                    min={0}
+                    step={1000}
+                    value={draftShippingFee}
+                    onChange={(e) => setDraftShippingFee(e.target.value)}
+                    className="mt-1 font-mono tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] text-slate-600 dark:text-slate-400">
+                    {t('dispatchFeePayer')}
+                  </label>
+                  <AppSelect
+                    value={draftFeePayer}
+                    onValueChange={(v) => setDraftFeePayer(v as 'shop' | 'customer')}
+                    className="mt-1 w-full"
+                  >
+                    <option value="shop">{t('dispatchFeePayerShop')}</option>
+                    <option value="customer">{t('dispatchFeePayerCustomer')}</option>
+                  </AppSelect>
+                </div>
+              </div>
+
+              <div>
+                <label className="text-[11px] text-slate-600 dark:text-slate-400">
+                  {t('dispatchFeeNote')}
+                </label>
+                <AppInput
+                  value={draftFeeNote}
+                  onChange={(e) => setDraftFeeNote(e.target.value)}
+                  maxLength={500}
+                  placeholder={t('dispatchFeeNotePlaceholder')}
+                  className="mt-1"
+                />
+              </div>
             </div>
 
             <div>
@@ -2121,6 +2508,41 @@ export function InHouseDispatchPanel({ orders, staff, showToast }: InHouseDispat
                 </p>
               </div>
 
+              <div className="sm:col-span-2 border-t border-[var(--tm-hairline)] pt-2">
+                <p className="text-[11px] text-slate-500">{t('dispatchModeLabel')}</p>
+                <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-slate-800 dark:text-slate-200">
+                  <span className="font-medium">
+                    {detailDispatch.deliveryMode === 'carrier'
+                      ? detailDispatch.carrierName || detailDispatch.carrierCode?.toUpperCase()
+                      : detailDispatch.deliveryMode === 'hired_vehicle'
+                        ? t('dispatchModeHired')
+                        : t('dispatchModeInternal')}
+                  </span>
+                  {detailDispatch.trackingNumber && (
+                    <span className="font-mono text-indigo-600 dark:text-indigo-400">
+                      #{detailDispatch.trackingNumber}
+                    </span>
+                  )}
+                  <span className="font-mono tabular-nums text-emerald-700 dark:text-emerald-300">
+                    {(detailDispatch.shippingFee ?? 0) > 0
+                      ? formatVnd(detailDispatch.shippingFee ?? 0, locale)
+                      : t('dispatchFreeLabel')}
+                  </span>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    (
+                    {detailDispatch.feePayer === 'customer'
+                      ? t('dispatchFeePayerCustomer')
+                      : t('dispatchFeePayerShop')}
+                    )
+                  </span>
+                </p>
+                {detailDispatch.feeNote && (
+                  <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300">
+                    {detailDispatch.feeNote}
+                  </p>
+                )}
+              </div>
+
               {(detailDispatch.driverName ||
                 detailDispatch.installerNames.length > 0 ||
                 detailDispatch.vehicleLabel) && (
@@ -2160,25 +2582,46 @@ export function InHouseDispatchPanel({ orders, staff, showToast }: InHouseDispat
                 {t('dispatchItemsTitle')} ({detailDispatch.items.length} {t('dispatchItemsUnit')})
               </div>
               <div className="divide-y divide-[var(--tm-hairline)]">
-                {detailDispatch.items.map((line, i) => (
-                  <div key={i} className="flex items-center justify-between gap-3 px-3 py-2 text-xs">
-                    <div className="min-w-0">
-                      <p className="font-medium text-slate-900 dark:text-slate-100">
-                        {line.productName}
-                      </p>
-                      {(line.spec || line.sku) && (
-                        <p className="text-[11px] text-slate-500">
-                          {[line.sku, line.spec].filter(Boolean).join(' · ')}
-                        </p>
-                      )}
+                {detailDispatch.items.map((line, i) => {
+                  const deliv = line.deliveredQuantity ?? 0;
+                  const isPartial =
+                    (detailDispatch.status === 'delivered' ||
+                      detailDispatch.status === 'accepted') &&
+                    deliv > 0 &&
+                    deliv < line.quantity;
+                  return (
+                    <div key={i} className="flex items-center justify-between gap-3 px-3 py-2 text-xs">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="font-medium text-slate-900 dark:text-slate-100">
+                            {line.productName}
+                          </p>
+                          {line.variantSku && (
+                            <span className="rounded bg-indigo-500/10 px-1.5 py-0.5 font-mono text-[10px] text-indigo-600 dark:text-indigo-300">
+                              {line.variantSku}
+                            </span>
+                          )}
+                        </div>
+                        {(line.spec || line.sku) && (
+                          <p className="text-[11px] text-slate-500">
+                            {[line.sku, line.spec].filter(Boolean).join(' · ')}
+                          </p>
+                        )}
+                      </div>
+                      <div className="shrink-0 text-right font-mono tabular-nums">
+                        {isPartial ? (
+                          <span className="font-medium text-amber-600 dark:text-amber-400">
+                            {deliv}/{line.quantity} {line.uom || ''}
+                          </span>
+                        ) : (
+                          <span className="font-medium text-slate-900 dark:text-slate-100">
+                            {line.quantity} {line.uom || ''}
+                          </span>
+                        )}
+                      </div>
                     </div>
-                    <div className="shrink-0 text-right font-mono tabular-nums">
-                      <span className="font-medium text-slate-900 dark:text-slate-100">
-                        {line.quantity} {line.uom || ''}
-                      </span>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
 
@@ -2261,6 +2704,84 @@ export function InHouseDispatchPanel({ orders, staff, showToast }: InHouseDispat
                   maxLength={160}
                 />
               </div>
+              {(nextStatus === 'delivered' || nextStatus === 'accepted') &&
+                detailDispatch.items.length > 0 && (
+                  <div className="space-y-2 rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] p-2.5">
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-medium text-slate-700 dark:text-slate-200">
+                        {t('dispatchHandoverActualQty')}
+                      </span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-6 px-2 text-[10px] font-normal"
+                        onClick={() =>
+                          setHandoverDeliveredQtys(detailDispatch.items.map((l) => l.quantity))
+                        }
+                      >
+                        {t('dispatchHandoverFillAll')}
+                      </Button>
+                    </div>
+                    <div className="space-y-1.5">
+                      {detailDispatch.items.map((line, idx) => {
+                        const actual = Math.min(
+                          line.quantity,
+                          Math.max(0, Math.round(handoverDeliveredQtys[idx] ?? line.quantity))
+                        );
+                        const shortfall = Math.max(0, line.quantity - actual);
+                        return (
+                          <div
+                            key={`${line.sku}-${idx}`}
+                            className="flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <span className="truncate font-medium text-slate-800 dark:text-slate-200">
+                                {line.productName}
+                              </span>
+                              {line.variantSku && (
+                                <span className="ml-1.5 rounded bg-indigo-500/10 px-1 py-0.5 font-mono text-[10px] text-indigo-600 dark:text-indigo-300">
+                                  {line.variantSku}
+                                </span>
+                              )}
+                              {shortfall > 0 && (
+                                <p className="text-[10px] text-amber-600 dark:text-amber-400">
+                                  {t('dispatchHandoverShortfallHint').replace(
+                                    '{qty}',
+                                    String(shortfall)
+                                  )}
+                                </p>
+                              )}
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1.5 font-mono tabular-nums">
+                              <AppInput
+                                type="number"
+                                min={0}
+                                max={line.quantity}
+                                value={actual}
+                                onChange={(e) => {
+                                  const val = Math.min(
+                                    line.quantity,
+                                    Math.max(0, Math.round(Number(e.target.value) || 0))
+                                  );
+                                  setHandoverDeliveredQtys((prev) => {
+                                    const next = detailDispatch.items.map(
+                                      (l, i) => prev[i] ?? l.quantity
+                                    );
+                                    next[idx] = val;
+                                    return next;
+                                  });
+                                }}
+                                className="h-7 w-16 px-1.5 text-right text-[11px]"
+                              />
+                              <span className="text-slate-500">/ {line.quantity}</span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               <AppTextarea
                 value={logDescription}
                 onChange={(e) => setLogDescription(e.target.value)}

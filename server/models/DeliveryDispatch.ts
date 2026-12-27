@@ -2,6 +2,8 @@ import 'server-only';
 import { Schema, type Connection, type Model } from 'mongoose';
 import type { DeliveryTimeSlot } from './DeliveryTrip';
 
+export type DeliveryMode = 'internal' | 'hired_vehicle' | 'carrier';
+
 export type DeliveryDispatchStatus =
   | 'unscheduled'
   | 'scheduled'
@@ -14,6 +16,7 @@ export type DeliveryDispatchStatus =
 export interface DeliveryDispatchLineDoc {
   productId: string;
   sku: string;
+  variantSku?: string;
   productName: string;
   spec: string;
   uom: string;
@@ -54,6 +57,13 @@ export interface DeliveryDispatchDoc {
   driverPhone: string;
   installerNames: string[];
   vehicleLabel: string;
+  deliveryMode?: DeliveryMode;
+  carrierCode?: string;
+  carrierName?: string;
+  trackingNumber?: string;
+  shippingFee?: number;
+  feePayer?: 'shop' | 'customer';
+  feeNote?: string;
   status: DeliveryDispatchStatus;
   proofImages: string[];
   note: string;
@@ -69,6 +79,7 @@ const dispatchLineSchema = new Schema<DeliveryDispatchLineDoc>(
   {
     productId: { type: String, default: '', trim: true },
     sku: { type: String, default: '', trim: true, uppercase: true },
+    variantSku: { type: String, default: '', trim: true, uppercase: true },
     productName: { type: String, required: true, trim: true },
     spec: { type: String, default: '', trim: true },
     uom: { type: String, default: '', trim: true },
@@ -130,6 +141,17 @@ const deliveryDispatchSchema = new Schema<DeliveryDispatchDoc>(
     driverPhone: { type: String, default: '', trim: true },
     installerNames: { type: [String], default: [] },
     vehicleLabel: { type: String, default: '', trim: true },
+    deliveryMode: {
+      type: String,
+      enum: ['internal', 'hired_vehicle', 'carrier'],
+      default: 'internal',
+    },
+    carrierCode: { type: String, default: 'internal', trim: true, lowercase: true },
+    carrierName: { type: String, default: '', trim: true },
+    trackingNumber: { type: String, default: '', trim: true, index: true },
+    shippingFee: { type: Number, default: 0, min: 0 },
+    feePayer: { type: String, enum: ['shop', 'customer'], default: 'shop' },
+    feeNote: { type: String, default: '', trim: true },
     status: {
       type: String,
       enum: [
@@ -187,6 +209,7 @@ export function serializeDeliveryDispatch(
     ? doc.items.map((line) => ({
         productId: line.productId ?? '',
         sku: line.sku ?? '',
+        variantSku: line.variantSku ?? '',
         productName: line.productName ?? '',
         spec: line.spec ?? '',
         uom: line.uom ?? '',
@@ -225,6 +248,13 @@ export function serializeDeliveryDispatch(
     driverPhone: doc.driverPhone ?? '',
     installerNames: Array.isArray(doc.installerNames) ? doc.installerNames : [],
     vehicleLabel: doc.vehicleLabel ?? '',
+    deliveryMode: (doc.deliveryMode ?? 'internal') as DeliveryMode,
+    carrierCode: doc.carrierCode ?? 'internal',
+    carrierName: doc.carrierName ?? '',
+    trackingNumber: doc.trackingNumber ?? '',
+    shippingFee: Number(doc.shippingFee ?? 0),
+    feePayer: (doc.feePayer ?? 'shop') as 'shop' | 'customer',
+    feeNote: doc.feeNote ?? '',
     status: (doc.status ?? 'unscheduled') as DeliveryDispatchStatus,
     proofImages: Array.isArray(doc.proofImages) ? doc.proofImages : [],
     note: doc.note ?? '',

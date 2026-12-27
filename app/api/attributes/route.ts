@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { buildDiacriticRegex } from '@/lib/search';
 import { getMongoConnection } from '@/server/db/mongodb';
 import {
   getAttributeModel,
@@ -17,10 +18,6 @@ import { createAttributeSchema } from '@/server/validation/schemas';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-
-function escapeRegex(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
 
 function normalizeAttributeValues(values: readonly string[] | undefined): string[] {
   const seen = new Set<string>();
@@ -58,8 +55,10 @@ export async function GET(req: NextRequest) {
       filter.type = type;
     }
     if (q) {
-      const rx = new RegExp(escapeRegex(q), 'i');
-      filter.$or = [{ title: rx }, { slug: rx }, { values: rx }];
+      const rx = buildDiacriticRegex(q, 120);
+      if (rx) {
+        filter.$or = [{ title: rx }, { slug: rx }, { values: rx }];
+      }
     }
 
     const Attribute = getAttributeModel(conn);

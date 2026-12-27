@@ -1,6 +1,7 @@
 'use client';
 
 import { apiFetch } from '@/lib/apiClient';
+import { matchesSearch } from '@/lib/search';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownLeft,
@@ -31,6 +32,7 @@ import { ConfirmModal, ResponsiveModal } from '@/components/tm-ui/ResponsiveModa
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import { useServerPaginatedResource } from '../useServerPaginatedResource';
+import { useDeferredSearch, useSearchAutocomplete } from '../useSearchAutocomplete';
 import {
   formatVnd,
   type FinanceDebtsData,
@@ -64,7 +66,12 @@ export function FinanceView({
 }: FinanceViewProps) {
   const { locale, t } = useI18n();
   const [subTab, setSubTab] = useState<'cashbook' | 'debts'>('cashbook');
-  const [search, setSearch] = useState('');
+  const {
+    query: search,
+    setQuery: setSearch,
+    submittedQuery: submittedSearch,
+    submit: submitSearch,
+  } = useDeferredSearch('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'income' | 'expense'>('all');
   const [methodFilter, setMethodFilter] = useState<'all' | FinanceTxItem['paymentMethod']>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | FinanceTxItem['status']>('all');
@@ -332,9 +339,19 @@ export function FinanceView({
     enabled: dbConnected && subTab === 'cashbook',
     fallbackItems: transactions,
     defaultLimit: 50,
-    query: search,
+    query: submittedSearch,
+    debounceMs: 0,
     filters: financeFilters,
     accumulate: true,
+  });
+
+  const financeAutocomplete = useSearchAutocomplete<FinanceTxItem>({
+    endpoint: '/api/finance',
+    enabled: dbConnected && subTab === 'cashbook',
+    query: search,
+    submittedQuery: submittedSearch,
+    filters: financeFilters,
+    limit: 8,
   });
 
   const { setItems: setPaginatedFinanceItems } = paginatedFinance;
@@ -348,18 +365,11 @@ export function FinanceView({
 
   const filtered = useMemo(() => {
     if (dbConnected) return paginatedFinance.items;
-    const q = search.trim().toLowerCase();
     return transactions.filter((tx) => {
       if (typeFilter !== 'all' && tx.type !== typeFilter) return false;
       if (methodFilter !== 'all' && tx.paymentMethod !== methodFilter) return false;
       if (statusFilter !== 'all' && tx.status !== statusFilter) return false;
-      if (!q) return true;
-      return (
-        tx.txCode.toLowerCase().includes(q) ||
-        tx.category.toLowerCase().includes(q) ||
-        tx.counterparty.toLowerCase().includes(q) ||
-        tx.referenceCode.toLowerCase().includes(q)
-      );
+      return matchesSearch(search, tx.txCode, tx.category, tx.counterparty, tx.referenceCode);
     });
   }, [dbConnected, paginatedFinance.items, transactions, search, typeFilter, methodFilter, statusFilter]);
 
@@ -578,6 +588,20 @@ export function FinanceView({
       actions={pageActions}
       search={search}
       onSearchChange={setSearch}
+      onSearchSubmit={submitSearch}
+      searchActiveQuery={submittedSearch}
+      searchLoading={subTab === 'cashbook' ? (dbConnected ? financeAutocomplete.loading : false) : debtsLoading}
+      searchSuggestions={
+        subTab === 'cashbook'
+          ? (dbConnected ? financeAutocomplete.items : filtered).slice(0, 8).map((tx) => ({
+              id: tx.id,
+              label: tx.txCode,
+              sublabel: [tx.counterparty, tx.category].filter(Boolean).join(' · '),
+              value: tx.txCode,
+              meta: `${tx.type === 'income' ? '+' : '-'}${formatVnd(tx.amount, locale)}`,
+            }))
+          : undefined
+      }
       searchPlaceholder={t('financeSearchPlaceholder')}
       viewMode={viewMode}
       onViewModeChange={setViewMode}

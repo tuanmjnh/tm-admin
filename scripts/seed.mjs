@@ -79,6 +79,14 @@ const INDUSTRIES = {
       { vi: 'Phụ kiện công nghệ', en: 'Tech Accessories', slugVi: 'phu-kien-cong-nghe', slugEn: 'tech-accessories' },
       { vi: 'Nội thất làm việc', en: 'Workspace Furniture', slugVi: 'noi-that-lam-viec', slugEn: 'workspace-furniture' },
       { vi: 'Vật tư tiêu hao', en: 'Consumables', slugVi: 'vat-tu-tieu-hao', slugEn: 'consumables' },
+      { vi: 'Màn hình & Hiển thị', en: 'Monitors & Displays', slugVi: 'man-hinh-hien-thi', slugEn: 'monitors-displays', parentSlugVi: 'thiet-bi-van-phong' },
+      { vi: 'Màn hình 4K Đồ họa', en: '4K Creator Monitors', slugVi: 'man-hinh-4k-do-hoa', slugEn: '4k-creator-monitors', parentSlugVi: 'man-hinh-hien-thi' },
+      { vi: 'Máy in & Thiết bị mã vạch', en: 'Printers & Barcode', slugVi: 'may-in-ma-vach', slugEn: 'printers-barcode', parentSlugVi: 'thiet-bi-van-phong' },
+      { vi: 'Máy in nhiệt A6', en: 'Thermal A6 Printers', slugVi: 'may-in-nhiet-a6', slugEn: 'thermal-a6-printers', parentSlugVi: 'may-in-ma-vach' },
+      { vi: 'Bàn phím & Chuột', en: 'Keyboards & Mice', slugVi: 'ban-phim-chuot', slugEn: 'keyboards-mice', parentSlugVi: 'phu-kien-cong-nghe' },
+      { vi: 'Bàn phím cơ không dây', en: 'Wireless Mechanical Keyboards', slugVi: 'ban-phim-co-khong-day', slugEn: 'wireless-mechanical-keyboards', parentSlugVi: 'ban-phim-chuot' },
+      { vi: 'Ghế công thái học', en: 'Ergonomic Chairs', slugVi: 'ghe-cong-thai-hoc-ot', slugEn: 'ergonomic-chairs', parentSlugVi: 'noi-that-lam-viec' },
+      { vi: 'Ghế lưới tựa đầu', en: 'Mesh Headrest Chairs', slugVi: 'ghe-luoi-tua-dau', slugEn: 'mesh-headrest-chairs', parentSlugVi: 'ghe-cong-thai-hoc-ot' },
     ],
     products: [
       { sku: 'TM-KB-001', vi: 'Bàn phím cơ không dây Pro 75%', en: 'Pro 75% Wireless Mechanical Keyboard', cat: 1, price: 2490000, cost: 1650000, stock: 42, uom: 'Chiếc' },
@@ -648,6 +656,30 @@ async function seedCoreAndBootstrapAccount(db, args, pack) {
       },
     ],
     logoUrl: '/tenants/default/logo.svg',
+    logo: '/tenants/default/logo.svg',
+    favicon: '/tenants/default/favicon.svg',
+    coverImage: 'https://images.unsplash.com/photo-1497215842964-222b430dc094?auto=format&fit=crop&w=1200&q=75',
+    workingHours: 'Thứ 2 – Thứ 7: 08:00 – 18:00 (Hỗ trợ online 24/7)',
+    businessLicense: '0316888999 — Cấp bởi Sở KH&ĐT TP.HCM',
+    bankInfo: {
+      bankName: 'Vietcombank (VCB)',
+      accountNumber: '0071001234567',
+      accountHolder: pack.legalName,
+      branch: 'Chi nhánh TP.HCM',
+    },
+    socialLinks: {
+      facebook: 'https://facebook.com/tmadmin.demo',
+      zalo: 'https://zalo.me/19006886',
+      youtube: 'https://youtube.com/@tmadmin-demo',
+      instagram: 'https://instagram.com/tmadmin.demo',
+      linkedin: 'https://linkedin.com/company/tmadmin-demo',
+    },
+    seoDefaults: {
+      metaTitle: `${brandName} — Quản trị Thương mại đa kênh & CMS`,
+      metaDescription: `${brandName} cung cấp nền tảng quản trị sản phẩm, đơn hàng, kho đa chi nhánh và nội dung song ngữ.`,
+      ogImage: 'https://images.unsplash.com/photo-1441986300917-64674bd600d8?auto=format&fit=crop&w=1200&q=75',
+      footerNote: `© ${new Date().getFullYear()} ${brandName}. Bản dữ liệu demo phục vụ kiểm thử.`,
+    },
   };
 
   const companiesCol = db.collection('companies');
@@ -691,14 +723,6 @@ async function seedCoreAndBootstrapAccount(db, args, pack) {
             description: '',
             slogan: '',
             fax: '',
-            logo: '',
-            favicon: '',
-            coverImage: '',
-            workingHours: '',
-            businessLicense: '',
-            bankInfo: '',
-            socialLinks: '',
-            seoDefaults: '',
             isDeleted: '',
             deletedAt: '',
           },
@@ -1010,26 +1034,188 @@ async function runModule(db, moduleId, args, pack, scale, rng) {
       await applyRecord(db, 'warehouses', { code: wh.code }, wh, opts, stats);
     }
   } else if (moduleId === 'catalog') {
+    const VERIFIED_IMG = {
+      keyboard: 'https://images.unsplash.com/photo-1595225476474-87563907a212?auto=format&fit=crop&w=800&q=75',
+      keyboard2: 'https://images.unsplash.com/photo-1587829741301-dc798b83add3?auto=format&fit=crop&w=800&q=75',
+      mouse: 'https://images.unsplash.com/photo-1527864550417-7fd91fc51a46?auto=format&fit=crop&w=800&q=75',
+      monitor: 'https://images.unsplash.com/photo-1527443224154-c4a3942d3acf?auto=format&fit=crop&w=800&q=75',
+      monitor2: 'https://images.unsplash.com/photo-1547119957-637f8679db1e?auto=format&fit=crop&w=800&q=75',
+      printer: 'https://images.unsplash.com/photo-1612815154858-60aa4c59eaa6?auto=format&fit=crop&w=800&q=75',
+      electronicsDesk: 'https://images.unsplash.com/photo-1519389950473-47ba0277781c?auto=format&fit=crop&w=800&q=75',
+      chair: 'https://images.unsplash.com/photo-1580480055273-228ff5388ef8?auto=format&fit=crop&w=800&q=75',
+      chair2: 'https://images.unsplash.com/photo-1505843490538-5133c6c7d0e1?auto=format&fit=crop&w=800&q=75',
+      desk: 'https://images.unsplash.com/photo-1518455027359-f3f8164ba6bd?auto=format&fit=crop&w=800&q=75',
+      desk2: 'https://images.unsplash.com/photo-1593642632559-0c6d3fc62b89?auto=format&fit=crop&w=800&q=75',
+      deskStanding: 'https://images.unsplash.com/photo-1593062096033-9a26b09da705?auto=format&fit=crop&w=800&q=75',
+      lamp: 'https://images.unsplash.com/photo-1507473885765-e6ed057f782c?auto=format&fit=crop&w=800&q=75',
+      lamp2: 'https://images.unsplash.com/photo-1513506003901-1e6a229e2d15?auto=format&fit=crop&w=800&q=75',
+      headphones: 'https://images.unsplash.com/photo-1505740420928-5e560c06d30e?auto=format&fit=crop&w=800&q=75',
+      headphones2: 'https://images.unsplash.com/photo-1546435770-a3e426bf472b?auto=format&fit=crop&w=800&q=75',
+      tshirt: 'https://images.unsplash.com/photo-1521572163474-6864f9cf17ab?auto=format&fit=crop&w=800&q=75',
+      shirtLinen: 'https://images.unsplash.com/photo-1596755094514-f87e34085b2c?auto=format&fit=crop&w=800&q=75',
+      menswear: 'https://images.unsplash.com/photo-1617137968427-85924c800a22?auto=format&fit=crop&w=800&q=75',
+      blazer: 'https://images.unsplash.com/photo-1594938298603-c8148c4dae35?auto=format&fit=crop&w=800&q=75',
+      trousers: 'https://images.unsplash.com/photo-1473966968600-fa801b869a1a?auto=format&fit=crop&w=800&q=75',
+      dress: 'https://images.unsplash.com/photo-1595777457583-95e059d581b8?auto=format&fit=crop&w=800&q=75',
+      jacket: 'https://images.unsplash.com/photo-1551028719-00167b16eac5?auto=format&fit=crop&w=800&q=75',
+      handbag: 'https://images.unsplash.com/photo-1548036328-c9fa89d128fa?auto=format&fit=crop&w=800&q=75',
+      fashionAcc: 'https://images.unsplash.com/photo-1523275335684-37898b6baf30?auto=format&fit=crop&w=800&q=75',
+      coffee: 'https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?auto=format&fit=crop&w=800&q=75',
+      coffeeBrew: 'https://images.unsplash.com/photo-1509042239860-f550ce710b93?auto=format&fit=crop&w=800&q=75',
+      coffeeBeans: 'https://images.unsplash.com/photo-1447933601403-0c6688de566e?auto=format&fit=crop&w=800&q=75',
+      coffeeBag: 'https://images.unsplash.com/photo-1559056199-641a0ac8b55e?auto=format&fit=crop&w=800&q=75',
+      coffeeBlack: 'https://images.unsplash.com/photo-1514432324607-a09d9b4aefdd?auto=format&fit=crop&w=800&q=75',
+      mug: 'https://images.unsplash.com/photo-1514228742587-6b1558fcca3d?auto=format&fit=crop&w=800&q=75',
+      matcha: 'https://images.unsplash.com/photo-1515823064-d6e0c04616a7?auto=format&fit=crop&w=800&q=75',
+      tea: 'https://images.unsplash.com/photo-1556679343-c7306c1976bc?auto=format&fit=crop&w=800&q=75',
+      giftBox: 'https://images.unsplash.com/photo-1549465220-1a8b9238cd48?auto=format&fit=crop&w=800&q=75',
+      smartLock: 'https://images.unsplash.com/photo-1558002038-1055907df827?auto=format&fit=crop&w=800&q=75',
+      robotVac: 'https://images.unsplash.com/photo-1558317374-067fb5f30001?auto=format&fit=crop&w=800&q=75',
+      postWorkspace: 'https://images.unsplash.com/photo-1497366216548-37526070297c?auto=format&fit=crop&w=800&q=75',
+      postEvent: 'https://images.unsplash.com/photo-1540575467063-178a50c2df87?auto=format&fit=crop&w=800&q=75',
+      postGuide: 'https://images.unsplash.com/photo-1434030216411-0b793f4b4173?auto=format&fit=crop&w=800&q=75',
+      postReport: 'https://images.unsplash.com/photo-1551288049-bebda4e38f71?auto=format&fit=crop&w=800&q=75',
+    };
+    const CAT_IMG_BY_SLUG = {
+      'thiet-bi-van-phong': VERIFIED_IMG.monitor,
+      'phu-kien-cong-nghe': VERIFIED_IMG.electronicsDesk,
+      'noi-that-lam-viec': VERIFIED_IMG.desk,
+      'vat-tu-tieu-hao': VERIFIED_IMG.printer,
+      'man-hinh-hien-thi': VERIFIED_IMG.monitor2,
+      'man-hinh-4k-do-hoa': VERIFIED_IMG.monitor,
+      'may-in-ma-vach': VERIFIED_IMG.printer,
+      'may-in-nhiet-a6': VERIFIED_IMG.printer,
+      'ban-phim-chuot': VERIFIED_IMG.keyboard,
+      'ban-phim-co-khong-day': VERIFIED_IMG.keyboard2,
+      'ghe-cong-thai-hoc-ot': VERIFIED_IMG.chair,
+      'ghe-luoi-tua-dau': VERIFIED_IMG.chair2,
+      'ao-so-mi-tops': VERIFIED_IMG.shirtLinen,
+      'quan-chan-vay': VERIFIED_IMG.trousers,
+      'ao-khoac-blazer': VERIFIED_IMG.blazer,
+      'phu-kien-thoi-trang': VERIFIED_IMG.handbag,
+      'ca-phe-dac-san': VERIFIED_IMG.coffeeBrew,
+      'tra-thu-cong-matcha': VERIFIED_IMG.matcha,
+      'banh-ngot-pastry': VERIFIED_IMG.coffee,
+      'hat-rang-dung-cu': VERIFIED_IMG.coffeeBeans,
+      'bo-dieu-khien-trung-tam': VERIFIED_IMG.electronicsDesk,
+      'cam-bien-an-ninh': VERIFIED_IMG.smartLock,
+      'chieu-sang-thong-minh': VERIFIED_IMG.lamp,
+      'cong-tac-nang-luong': VERIFIED_IMG.lamp2,
+      'tin-tuc-doanh-nghiep': VERIFIED_IMG.postWorkspace,
+      'thong-bao-su-kien': VERIFIED_IMG.postEvent,
+      'hoi-thao-cong-nghe': VERIFIED_IMG.postEvent,
+      'tuyen-dung-van-hoa': VERIFIED_IMG.postWorkspace,
+      'huong-dan-su-dung': VERIFIED_IMG.postGuide,
+      'thiet-lap-khong-gian': VERIFIED_IMG.desk2,
+      'meo-cong-thai-hoc': VERIFIED_IMG.chair,
+      'xu-ly-su-co': VERIFIED_IMG.postGuide,
+    };
+    const SKU_IMAGES = {
+      'TM-KB-001': [VERIFIED_IMG.keyboard, VERIFIED_IMG.keyboard2],
+      'TM-MS-002': [VERIFIED_IMG.mouse],
+      'TM-MN-003': [VERIFIED_IMG.monitor, VERIFIED_IMG.monitor2],
+      'TM-CH-004': [VERIFIED_IMG.chair, VERIFIED_IMG.chair2],
+      'TM-DK-005': [VERIFIED_IMG.deskStanding, VERIFIED_IMG.desk, VERIFIED_IMG.desk2],
+      'TM-HB-006': [VERIFIED_IMG.electronicsDesk],
+      'TM-PR-007': [VERIFIED_IMG.printer],
+      'TM-PP-008': [VERIFIED_IMG.printer],
+      'TM-WC-009': [VERIFIED_IMG.monitor2],
+      'TM-LP-010': [VERIFIED_IMG.lamp, VERIFIED_IMG.lamp2],
+      'TM-AM-011': [VERIFIED_IMG.monitor],
+      'TM-HD-012': [VERIFIED_IMG.headphones, VERIFIED_IMG.headphones2],
+      'TM-UP-013': [VERIFIED_IMG.electronicsDesk],
+      'TM-CB-014': [VERIFIED_IMG.electronicsDesk],
+      'SR-TP-001': [VERIFIED_IMG.shirtLinen],
+      'SR-BZ-002': [VERIFIED_IMG.blazer, VERIFIED_IMG.menswear],
+      'SR-TR-003': [VERIFIED_IMG.trousers],
+      'SR-TS-004': [VERIFIED_IMG.tshirt],
+      'SR-SK-005': [VERIFIED_IMG.dress],
+      'SR-JK-006': [VERIFIED_IMG.jacket],
+      'SR-BG-007': [VERIFIED_IMG.handbag],
+      'SR-BL-008': [VERIFIED_IMG.fashionAcc],
+      'SR-KN-009': [VERIFIED_IMG.blazer],
+      'SR-DN-010': [VERIFIED_IMG.trousers],
+      'SR-PL-011': [VERIFIED_IMG.tshirt],
+      'SR-SC-012': [VERIFIED_IMG.fashionAcc],
+      'SR-DR-013': [VERIFIED_IMG.dress],
+      'SR-CP-014': [VERIFIED_IMG.fashionAcc],
+      'KH-CF-001': [VERIFIED_IMG.coffeeBlack],
+      'KH-CF-002': [VERIFIED_IMG.coffee],
+      'KH-MT-003': [VERIFIED_IMG.matcha],
+      'KH-BK-004': [VERIFIED_IMG.coffee],
+      'KH-BN-005': [VERIFIED_IMG.coffeeBeans, VERIFIED_IMG.coffeeBag],
+      'KH-BN-006': [VERIFIED_IMG.coffeeBag, VERIFIED_IMG.coffeeBeans],
+      'KH-BK-007': [VERIFIED_IMG.coffeeBrew],
+      'KH-TE-008': [VERIFIED_IMG.tea],
+      'KH-GR-009': [VERIFIED_IMG.coffeeBlack],
+      'KH-BK-010': [VERIFIED_IMG.coffee],
+      'KH-CF-011': [VERIFIED_IMG.coffeeBrew],
+      'KH-BN-012': [VERIFIED_IMG.giftBox, VERIFIED_IMG.coffeeBag],
+      'KH-GR-013': [VERIFIED_IMG.mug],
+      'KH-BK-014': [VERIFIED_IMG.coffee],
+      'NX-HB-001': [VERIFIED_IMG.electronicsDesk],
+      'NX-CM-002': [VERIFIED_IMG.smartLock],
+      'NX-LK-003': [VERIFIED_IMG.smartLock],
+      'NX-SW-004': [VERIFIED_IMG.lamp],
+      'NX-SN-005': [VERIFIED_IMG.smartLock],
+      'NX-LT-006': [VERIFIED_IMG.lamp, VERIFIED_IMG.lamp2],
+      'NX-CT-007': [VERIFIED_IMG.robotVac],
+      'NX-PM-008': [VERIFIED_IMG.electronicsDesk],
+      'NX-SN-009': [VERIFIED_IMG.smartLock],
+      'NX-LT-010': [VERIFIED_IMG.lamp2],
+      'NX-PN-011': [VERIFIED_IMG.electronicsDesk],
+      'NX-SN-012': [VERIFIED_IMG.smartLock],
+      'NX-IR-013': [VERIFIED_IMG.electronicsDesk],
+      'NX-CB-014': [VERIFIED_IMG.electronicsDesk],
+    };
+    const brandLabel = args.brandName || pack.brandName;
     const catIds = [];
+    const prodCatIdBySlug = new Map();
+    const prodSiblingSort = new Map();
     for (let i = 0; i < pack.categories.length; i++) {
       const c = pack.categories[i];
+      const parentId = c.parentSlugVi ? (prodCatIdBySlug.get(c.parentSlugVi) ?? null) : null;
+      const siblingKey = parentId ?? 'root';
+      const sortOrder = (prodSiblingSort.get(siblingKey) ?? 0) + 1;
+      prodSiblingSort.set(siblingKey, sortOrder);
       const doc = {
         type: 'product',
         name: { vi: c.vi, en: c.en },
         slug: { vi: c.slugVi, en: c.slugEn },
         slugIndex: buildSlugIndex({ vi: c.slugVi, en: c.slugEn }),
-        parentId: null,
-        sortOrder: i + 1,
+        description: {
+          vi: `Danh mục ${c.vi} chính hãng tại ${brandLabel}, đầy đủ thông số và bảo hành minh bạch.`,
+          en: `Official ${c.en} catalog at ${brandLabel} with transparent pricing and warranty.`,
+        },
+        thumbnail: CAT_IMG_BY_SLUG[c.slugVi] ?? VERIFIED_IMG.electronicsDesk,
+        parentId,
+        sortOrder,
         active: true,
       };
       await applyRecord(db, 'categories', { type: 'product', 'slug.vi': c.slugVi }, doc, opts, stats);
       const found = await db.collection('categories').findOne({ type: 'product', 'slug.vi': c.slugVi });
-      catIds.push({ id: found?._id?.toString() ?? '', name: c.vi });
+      const idStr = found?._id?.toString() ?? '';
+      if (idStr) prodCatIdBySlug.set(c.slugVi, idStr);
+      catIds.push({ id: idStr, name: c.vi, slugVi: c.slugVi });
     }
-    for (const postCat of [
-      { vi: 'Tin tức doanh nghiệp', en: 'Company News', slugVi: 'tin-tuc-doanh-nghiep', slugEn: 'company-news', sortOrder: 1 },
-      { vi: 'Hướng dẫn sử dụng', en: 'User Guides', slugVi: 'huong-dan-su-dung', slugEn: 'user-guides', sortOrder: 2 },
-    ]) {
+    const postCatIdBySlug = new Map();
+    const postSiblingSort = new Map();
+    const postCatList = [
+      { vi: 'Tin tức doanh nghiệp', en: 'Company News', slugVi: 'tin-tuc-doanh-nghiep', slugEn: 'company-news' },
+      { vi: 'Thông báo & Sự kiện', en: 'Announcements & Events', slugVi: 'thong-bao-su-kien', slugEn: 'announcements-events', parentSlugVi: 'tin-tuc-doanh-nghiep' },
+      { vi: 'Hội thảo công nghệ', en: 'Tech Workshops', slugVi: 'hoi-thao-cong-nghe', slugEn: 'tech-workshops', parentSlugVi: 'thong-bao-su-kien' },
+      { vi: 'Tuyển dụng & Văn hóa', en: 'Careers & Culture', slugVi: 'tuyen-dung-van-hoa', slugEn: 'careers-culture', parentSlugVi: 'tin-tuc-doanh-nghiep' },
+      { vi: 'Hướng dẫn sử dụng', en: 'User Guides', slugVi: 'huong-dan-su-dung', slugEn: 'user-guides' },
+      { vi: 'Thiết lập không gian làm việc', en: 'Workspace Setup', slugVi: 'thiet-lap-khong-gian', slugEn: 'workspace-setup', parentSlugVi: 'huong-dan-su-dung' },
+      { vi: 'Mẹo công thái học', en: 'Ergonomic Tips', slugVi: 'meo-cong-thai-hoc', slugEn: 'ergonomic-tips', parentSlugVi: 'thiet-lap-khong-gian' },
+      { vi: 'Xử lý sự cố thiết bị', en: 'Troubleshooting', slugVi: 'xu-ly-su-co', slugEn: 'troubleshooting', parentSlugVi: 'huong-dan-su-dung' },
+    ];
+    for (let pi = 0; pi < postCatList.length; pi++) {
+      const postCat = postCatList[pi];
+      const parentId = postCat.parentSlugVi ? (postCatIdBySlug.get(postCat.parentSlugVi) ?? null) : null;
+      const siblingKey = parentId ?? 'root';
+      const sortOrder = (postSiblingSort.get(siblingKey) ?? 0) + 1;
+      postSiblingSort.set(siblingKey, sortOrder);
       await applyRecord(
         db,
         'categories',
@@ -1039,20 +1225,30 @@ async function runModule(db, moduleId, args, pack, scale, rng) {
           name: { vi: postCat.vi, en: postCat.en },
           slug: { vi: postCat.slugVi, en: postCat.slugEn },
           slugIndex: buildSlugIndex({ vi: postCat.slugVi, en: postCat.slugEn }),
-          parentId: null,
-          sortOrder: postCat.sortOrder,
+          description: {
+            vi: `Tổng hợp bài viết, phân tích và hướng dẫn chuyên sâu thuộc chuyên mục ${postCat.vi}.`,
+            en: `Curated articles, insights, and guides under ${postCat.en}.`,
+          },
+          thumbnail: CAT_IMG_BY_SLUG[postCat.slugVi] ?? VERIFIED_IMG.postWorkspace,
+          parentId,
+          sortOrder,
           active: true,
         },
         opts,
         stats
       );
+      const foundPost = await db.collection('categories').findOne({ type: 'post', 'slug.vi': postCat.slugVi });
+      const postIdStr = foundPost?._id?.toString() ?? '';
+      if (postIdStr) postCatIdBySlug.set(postCat.slugVi, postIdStr);
     }
 
     const list = pack.products.slice(0, scale.products);
     for (let i = 0; i < list.length; i++) {
       const p = list[i];
-      const cat = catIds[p.cat] ?? { id: '', name: '' };
+      const cat = catIds[p.cat] ?? { id: '', name: '', slugVi: '' };
       const slugBase = p.sku.toLowerCase();
+      const prodGallery = SKU_IMAGES[p.sku] ?? [CAT_IMG_BY_SLUG[cat.slugVi] ?? VERIFIED_IMG.electronicsDesk];
+      const thumb = prodGallery[0];
       await applyRecord(
         db,
         'products',
@@ -1065,7 +1261,7 @@ async function runModule(db, moduleId, args, pack, scale, rng) {
           name: { vi: p.vi, en: p.en },
           slug: { vi: slugBase, en: slugBase },
           slugIndex: buildSlugIndex({ vi: slugBase, en: slugBase }),
-          description: { vi: `<p>${p.vi} — phân phối chính hãng bởi ${args.brandName || pack.brandName}.</p>`, en: `<p>${p.en} — official catalog item.</p>` },
+          description: { vi: `<p>${p.vi} — phân phối chính hãng bởi ${brandLabel}.</p>`, en: `<p>${p.en} — official catalog item.</p>` },
           categoryId: cat.id,
           categoryName: cat.name,
           price: p.price,
@@ -1073,11 +1269,21 @@ async function runModule(db, moduleId, args, pack, scale, rng) {
           costPrice: p.cost,
           stock: p.stock,
           lowStockThreshold: 10,
+          shipping: { weight: 850, length: 28, width: 20, height: 12 },
+          seo: {
+            metaTitle: { vi: `${p.vi} — Chính hãng | ${brandLabel}`, en: `${p.en} — Official | ${brandLabel}` },
+            metaDescription: { vi: `Đặt mua ${p.vi} chính hãng, bảo hành minh bạch và giao hàng toàn quốc.`, en: `Order ${p.en} with official warranty and nationwide shipping.` },
+            keywords: [args.industry, slugBase],
+          },
           tags: [args.industry, p.stock === 0 ? 'out-of-stock' : 'featured'],
           status: p.stock === 0 ? 'out_of_stock' : 'active',
           editorPreference: 'tiptap',
-          gallery: [],
-          attributes: [],
+          thumbnail: thumb,
+          gallery: prodGallery,
+          attributes: [
+            { k: 'warranty', v: '12 tháng', g: 'policy' },
+            { k: 'origin', v: 'Chính hãng', g: 'general' },
+          ],
           options: [],
           variants: [],
         },
@@ -1385,6 +1591,13 @@ async function runModule(db, moduleId, args, pack, scale, rng) {
     }
   } else if (moduleId === 'cms') {
     const brand = args.brandName || pack.brandName;
+    const postThumbnails = [
+      'https://images.unsplash.com/photo-1497366216548-37526070297c?auto=format&fit=crop&w=800&q=75',
+      'https://images.unsplash.com/photo-1586528116311-ad8dd3c8310d?auto=format&fit=crop&w=800&q=75',
+      'https://images.unsplash.com/photo-1551288049-bebda4e38f71?auto=format&fit=crop&w=800&q=75',
+      'https://images.unsplash.com/photo-1540575467063-178a50c2df87?auto=format&fit=crop&w=800&q=75',
+      'https://images.unsplash.com/photo-1434030216411-0b793f4b4173?auto=format&fit=crop&w=800&q=75',
+    ];
     for (let i = 0; i < scale.posts; i++) {
       const slugVi = `ban-tin-${args.industry.replace(/_/g, '-')}-${i + 1}`;
       const slugEn = `news-${args.industry.replace(/_/g, '-')}-${i + 1}`;
@@ -1397,7 +1610,11 @@ async function runModule(db, moduleId, args, pack, scale, rng) {
           slug: { vi: slugVi, en: slugEn },
           slugIndex: buildSlugIndex({ vi: slugVi, en: slugEn }),
           excerpt: { vi: 'Cập nhật sản phẩm, chính sách dịch vụ và quy trình giao nhận mới.', en: 'Latest catalog, service policy, and fulfillment updates.' },
+          body: { vi: `<p>Chào mừng bạn đến với bản tin chính thức của <strong>${brand}</strong>.</p>`, en: `<p>Welcome to the official bulletin of <strong>${brand}</strong>.</p>` },
           content: { vi: `<p>Chào mừng bạn đến với bản tin chính thức của <strong>${brand}</strong>.</p>`, en: `<p>Welcome to the official bulletin of <strong>${brand}</strong>.</p>` },
+          thumbnail: postThumbnails[i % postThumbnails.length],
+          gallery: [],
+          format: 'standard',
           status: 'published',
           author: 'Admin',
           tags: [args.industry, 'news'],

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { buildDiacriticRegex } from '@/lib/search';
 import { getMongoConnection } from '@/server/db/mongodb';
 import {
   getContentRedirectModel,
@@ -13,10 +14,6 @@ import { createContentRedirectSchema } from '@/server/validation/schemas';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-
-function escapeRegex(input: string): string {
-  return input.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
 
 export async function GET(req: NextRequest) {
   const requestId = getRequestId(req);
@@ -42,18 +39,20 @@ export async function GET(req: NextRequest) {
     const query: Record<string, unknown> = { isDeleted: { $ne: true } };
 
     if (search) {
-      const rx = new RegExp(escapeRegex(search), 'i');
-      query.$or = [
-        { fromPath: rx },
-        { toPath: rx },
-        { from: rx },
-        { to: rx },
-        { source: rx },
-        { target: rx },
-        { oldPath: rx },
-        { newPath: rx },
-        { note: rx },
-      ];
+      const rx = buildDiacriticRegex(search, 160);
+      if (rx) {
+        query.$or = [
+          { fromPath: rx },
+          { toPath: rx },
+          { from: rx },
+          { to: rx },
+          { source: rx },
+          { target: rx },
+          { oldPath: rx },
+          { newPath: rx },
+          { note: rx },
+        ];
+      }
     }
 
     const docs = await ContentRedirect.find(query)

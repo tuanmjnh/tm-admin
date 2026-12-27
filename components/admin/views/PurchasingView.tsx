@@ -1,13 +1,16 @@
 'use client';
 
 import { apiFetch } from '@/lib/apiClient';
-import React, { useCallback, useMemo, useState } from 'react';
+import { matchesSearch } from '@/lib/search';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  Clock,
   Download,
   Edit3,
   Eye,
   FileJson,
+  Loader2,
   PackagePlus,
   Plus,
   Printer,
@@ -21,6 +24,7 @@ import { CopyableText } from '@/components/tm-ui/CopyButton';
 import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { useServerPaginatedResource } from '@/components/admin/useServerPaginatedResource';
+import { useDeferredSearch, useSearchAutocomplete } from '@/components/admin/useSearchAutocomplete';
 import { Page } from '@/components/tm-ui/Page';
 import {
   PrintableDocumentModal,
@@ -34,6 +38,7 @@ import {
   type OrderItem,
   type ProductItem,
   type PurchaseOrderItem,
+  type PurchaseOrderReceiptBatchItem,
   type SupplierItem,
   type WarehouseItem,
 } from '../types';
@@ -70,16 +75,30 @@ export function PurchasingView({
 }: PurchasingViewProps) {
   const { locale, t } = useI18n();
   const [subTab, setSubTab] = useState<'po' | 'suppliers'>('po');
-  const [search, setSearch] = useState('');
+  const {
+    query: search,
+    setQuery: setSearch,
+    submittedQuery: submittedSearch,
+    submit: submitSearch,
+  } = useDeferredSearch('');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
 
   const paginatedPOs = useServerPaginatedResource<PurchaseOrderItem>({
     endpoint: '/api/purchasing',
     enabled: dbConnected && subTab === 'po',
     fallbackItems: purchaseOrders,
-    query: search,
+    query: submittedSearch,
+    debounceMs: 0,
     defaultLimit: 50,
     accumulate: true,
+  });
+
+  const poAutocomplete = useSearchAutocomplete<PurchaseOrderItem>({
+    endpoint: '/api/purchasing',
+    enabled: dbConnected && subTab === 'po',
+    query: search,
+    submittedQuery: submittedSearch,
+    limit: 8,
   });
 
   const setPaginatedPOItems = paginatedPOs.setItems;
@@ -93,8 +112,47 @@ export function PurchasingView({
 
   // PO detail, print & full-page create workspace
   const [detailPO, setDetailPO] = useState<PurchaseOrderItem | null>(null);
+  const [detailBatches, setDetailBatches] = useState<PurchaseOrderReceiptBatchItem[]>([]);
+  const [loadingBatches, setLoadingBatches] = useState(false);
   const [printPO, setPrintPO] = useState<PurchaseOrderItem | null>(null);
   const [createPOOpen, setCreatePOOpen] = useState(false);
+
+  const loadPoBatches = useCallback(
+    async (poId: string) => {
+      if (!dbConnected || !poId) {
+        setDetailBatches([]);
+        return;
+      }
+      setLoadingBatches(true);
+      try {
+        const res = await apiFetch(`/api/purchasing/${encodeURIComponent(poId)}`);
+        if (!res.ok) {
+          setDetailBatches([]);
+          return;
+        }
+        const data = await res.json().catch(() => null);
+        if (Array.isArray(data?.receiptBatches)) {
+          setDetailBatches(data.receiptBatches as PurchaseOrderReceiptBatchItem[]);
+        } else {
+          setDetailBatches([]);
+        }
+      } catch {
+        setDetailBatches([]);
+      } finally {
+        setLoadingBatches(false);
+      }
+    },
+    [dbConnected]
+  );
+
+  const detailPoId = detailPO?.id ?? '';
+  useEffect(() => {
+    if (!detailPoId) {
+      setDetailBatches([]);
+      return;
+    }
+    void loadPoBatches(detailPoId);
+  }, [detailPoId, loadPoBatches]);
 
   // Goods receipt modal (with barcode scan + diff/reject)
   const [receivePO, setReceivePO] = useState<PurchaseOrderItem | null>(null);
@@ -155,7 +213,10 @@ export function PurchasingView({
     batchCost: number;
   }) => {
     setPurchaseOrders((prev) => prev.map((p) => (p.id === updatedPo.id ? updatedPo : p)));
-    if (detailPO?.id === updatedPo.id) setDetailPO(updatedPo);
+    if (detailPO?.id === updatedPo.id) {
+      setDetailPO(updatedPo);
+      void loadPoBatches(updatedPo.id);
+    }
 
     if (addedByProduct.size > 0) {
       setProducts((prev) =>
@@ -279,7 +340,10 @@ export function PurchasingView({
       ...po,
       status: 'received',
       receivedAt: new Date().toLocaleDateString(locale === 'vi' ? 'vi-VN' : 'en-US'),
-      items: po.items.map((l) => ({ ...l, receivedQuantity: l.quantity })),
+      items: po.items.map((l) => ({
+        ...l,
+        receivedQuantity: Math.max(0, l.quantity - (l.rejectedQuantity ?? 0)),
+      })),
     };
 
     setPurchaseOrders((prev) =>
@@ -287,14 +351,19 @@ export function PurchasingView({
     );
     if (detailPO?.id === po.id) {
       setDetailPO(updatedPo);
+      void loadPoBatches(updatedPo.id);
     }
 
-    // Increment product stock only for the unreceived remainder
+    // Increment product stock only for the unreceived remainder (excluding rejected)
     setProducts((prev) =>
       prev.map((p) => {
         const addedQty = po.items
           .filter((l) => l.productId === p.id)
-          .reduce((sum, l) => sum + Math.max(0, l.quantity - (l.receivedQuantity ?? 0)), 0);
+          .reduce(
+            (sum, l) =>
+              sum + Math.max(0, l.quantity - (l.receivedQuantity ?? 0) - (l.rejectedQuantity ?? 0)),
+            0
+          );
         if (!addedQty) return p;
         const nextStock = p.stock + addedQty;
         return {
@@ -400,26 +469,15 @@ export function PurchasingView({
 
   const filteredPOs = useMemo(() => {
     if (dbConnected && subTab === 'po') return paginatedPOs.items;
-    const q = search.trim().toLowerCase();
-    if (!q) return purchaseOrders;
-    return purchaseOrders.filter(
-      (po) =>
-        po.poCode.toLowerCase().includes(q) ||
-        po.supplierName.toLowerCase().includes(q) ||
-        (po.linkedOrderCode ?? '').toLowerCase().includes(q) ||
-        (po.packageCode ?? '').toLowerCase().includes(q)
+    if (!search.trim()) return purchaseOrders;
+    return purchaseOrders.filter((po) =>
+      matchesSearch(search, po.poCode, po.supplierName, po.linkedOrderCode, po.packageCode)
     );
   }, [dbConnected, subTab, paginatedPOs.items, purchaseOrders, search]);
 
   const filteredSuppliers = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return suppliers;
-    return suppliers.filter(
-      (s) =>
-        s.name.toLowerCase().includes(q) ||
-        s.supplierCode.toLowerCase().includes(q) ||
-        s.phone.toLowerCase().includes(q)
-    );
+    if (!search.trim()) return suppliers;
+    return suppliers.filter((s) => matchesSearch(search, s.name, s.supplierCode, s.phone));
   }, [suppliers, search]);
 
   const pageActions: PageAction[] = useMemo(
@@ -707,6 +765,24 @@ export function PurchasingView({
       actions={pageActions}
       search={search}
       onSearchChange={setSearch}
+      onSearchSubmit={submitSearch}
+      searchActiveQuery={submittedSearch}
+      searchLoading={dbConnected && subTab === 'po' ? poAutocomplete.loading : false}
+      searchSuggestions={
+        subTab === 'po'
+          ? (dbConnected ? poAutocomplete.items : filteredPOs).slice(0, 8).map((po) => ({
+              id: po.id,
+              label: po.poCode,
+              sublabel: [po.supplierName, po.linkedOrderCode].filter(Boolean).join(' · '),
+              value: po.poCode,
+            }))
+          : filteredSuppliers.slice(0, 8).map((s) => ({
+              id: s.id,
+              label: s.name,
+              sublabel: [s.supplierCode, s.phone].filter(Boolean).join(' · '),
+              value: s.name,
+            }))
+      }
       searchPlaceholder={
         subTab === 'po' ? t('purchasingSearchPlaceholder') : t('suppliersSearchPlaceholder')
       }
@@ -1114,6 +1190,73 @@ export function PurchasingView({
                 </div>
               );
             })()}
+
+            {/* Receipt Batch History */}
+            <div className="space-y-2 rounded-xl border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/50 p-3.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 font-medium text-slate-800 dark:text-slate-100">
+                  <Clock className="h-3.5 w-3.5 text-indigo-500" />
+                  <span>
+                    {t('poBatchHistoryTitle')} ({detailBatches.length})
+                  </span>
+                </div>
+                {loadingBatches && <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-400" />}
+              </div>
+
+              {loadingBatches && detailBatches.length === 0 ? (
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {t('poBatchHistoryLoading')}
+                </p>
+              ) : detailBatches.length === 0 ? (
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {t('poBatchHistoryEmpty')}
+                </p>
+              ) : (
+                <div className="divide-y divide-[var(--tm-hairline)] rounded-lg border border-[var(--tm-hairline)] bg-white dark:bg-[#0d1017]">
+                  {detailBatches.map((batch, idx) => (
+                    <div key={`${batch.batchKey}-${idx}`} className="space-y-1.5 px-3 py-2.5 text-[11px]">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono font-medium text-indigo-600 dark:text-indigo-400">
+                            {t('poBatchLabel')} #{detailBatches.length - idx}
+                          </span>
+                          <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                            {batch.createdAt || '—'}
+                          </span>
+                          {batch.warehouseName && (
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600 dark:bg-white/10 dark:text-slate-300">
+                              {batch.warehouseName}
+                            </span>
+                          )}
+                        </div>
+                        <span className="font-mono font-medium tabular-nums text-emerald-600 dark:text-emerald-400">
+                          {t('poBatchItemsCount')
+                            .replace('{count}', String(batch.lines.length))
+                            .replace('{qty}', String(batch.totalQty))}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-slate-600 dark:text-slate-300">
+                        {batch.lines.map((bi, biIdx) => (
+                          <span key={`${bi.movementCode}-${biIdx}`} className="font-mono">
+                            {bi.productName || bi.sku}:{' '}
+                            <strong className="text-emerald-600 dark:text-emerald-400">
+                              +{bi.quantity}
+                            </strong>
+                          </span>
+                        ))}
+                      </div>
+                      {(batch.actor || batch.note) && (
+                        <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                          {batch.actor ? `${t('poBatchByLabel')}: ${batch.actor}` : ''}
+                          {batch.actor && batch.note ? ' · ' : ''}
+                          {batch.note}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
 
             {detailPO.note && (
               <p className="text-xs text-slate-500 dark:text-slate-400">{detailPO.note}</p>

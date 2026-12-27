@@ -176,6 +176,11 @@ export interface SeedReseedReport {
   targetModules: SeedModuleId[];
   purgeReport: SeedPurgeReport;
   runReport: SeedRunReport;
+  untaggedByCollection?: Array<{
+    collection: string;
+    count: number;
+  }>;
+  totalUntaggedSkipped?: number;
   executedAt: string;
   durationMs: number;
 }

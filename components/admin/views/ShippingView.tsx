@@ -22,6 +22,8 @@ import {
 import { InHouseDispatchPanel } from './InHouseDispatchPanel';
 import { cn } from '@/lib/utils';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
+import { matchesSearch } from '@/lib/search';
+import { SHIPPING_CARRIER_PRESETS } from '@/lib/shippingCarriers';
 import { CopyableText } from '@/components/tm-ui/CopyButton';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { GridList } from '@/components/tm-ui/GridList';
@@ -38,6 +40,7 @@ import {
   formatVnd,
   type OrderItem,
   type ShipmentItem,
+  type ShipmentLineItem,
   type ShipmentStatus,
   type ShippingCarrierItem,
   type ShippingFeeQuoteItem,
@@ -84,6 +87,9 @@ export function ShippingView({ orders, staff = [], showToast }: ShippingViewProp
   const [draftFee, setDraftFee] = useState<number>(30000);
   const [draftPayer, setDraftPayer] = useState<'shop' | 'customer'>('shop');
   const [draftShipNote, setDraftShipNote] = useState('');
+  const [draftParcelItems, setDraftParcelItems] = useState<
+    Array<ShipmentLineItem & { checked: boolean; maxQty: number }>
+  >([]);
 
   // Status update inside detail slideover
   const [nextStatus, setNextStatus] = useState<ShipmentStatus>('delivering');
@@ -179,17 +185,17 @@ export function ShippingView({ orders, staff = [], showToast }: ShippingViewProp
   };
 
   const filteredShipments = useMemo(() => {
-    const q = search.trim().toLowerCase();
     return shipments.filter((item) => {
       if (statusFilter !== 'all' && item.status !== statusFilter) return false;
       if (carrierFilter !== 'all' && item.carrierCode !== carrierFilter) return false;
-      if (!q) return true;
-      return (
-        item.code.toLowerCase().includes(q) ||
-        item.orderCode.toLowerCase().includes(q) ||
-        item.trackingNumber.toLowerCase().includes(q) ||
-        item.customerName.toLowerCase().includes(q) ||
-        item.customerPhone.toLowerCase().includes(q)
+      return matchesSearch(
+        search,
+        item.code,
+        item.orderCode,
+        item.trackingNumber,
+        item.customerName,
+        item.customerPhone,
+        item.carrierName
       );
     });
   }, [shipments, search, statusFilter, carrierFilter]);
@@ -220,6 +226,7 @@ export function ShippingView({ orders, staff = [], showToast }: ShippingViewProp
     setDraftFee(defaultCarrier?.rateCard.baseFee ?? 30000);
     setDraftPayer(defaultCarrier?.settings.payer ?? 'shop');
     setDraftShipNote('');
+    setDraftParcelItems([]);
     setShipmentFormOpen(true);
   };
 
@@ -235,12 +242,34 @@ export function ShippingView({ orders, staff = [], showToast }: ShippingViewProp
         found.total - (found.paidAmount ?? (found.paymentStatus === 'paid' ? found.total : 0))
       );
       setDraftCod(unpaid);
+      setDraftParcelItems(
+        found.items.map((l) => ({
+          productId: l.productId,
+          sku: l.sku,
+          variantSku: l.variantSku ?? '',
+          productName: l.productName,
+          quantity: l.quantity,
+          maxQty: l.quantity,
+          checked: false,
+        }))
+      );
+    } else {
+      setDraftParcelItems([]);
     }
   };
 
   const handleSaveShipment = async () => {
     if (!draftOrderCode.trim() || !draftCarrierCode.trim() || !draftCustName.trim()) return;
     const carrierObj = carriers.find((c) => c.code === draftCarrierCode);
+    const selectedItems = draftParcelItems
+      .filter((row) => row.checked && row.quantity > 0)
+      .map((row) => ({
+        productId: row.productId,
+        sku: row.sku,
+        variantSku: row.variantSku ?? '',
+        productName: row.productName,
+        quantity: Math.min(Math.max(1, Math.round(row.quantity)), Math.max(1, row.maxQty)),
+      }));
     const res = await apiFetch('/api/shipping/shipments', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -258,6 +287,7 @@ export function ShippingView({ orders, staff = [], showToast }: ShippingViewProp
         shippingFee: Math.max(0, Number(draftFee) || 0),
         payer: draftPayer,
         note: draftShipNote.trim(),
+        ...(selectedItems.length > 0 ? { items: selectedItems } : {}),
       }),
     });
     if (res.ok) {
@@ -1085,13 +1115,22 @@ export function ShippingView({ orders, staff = [], showToast }: ShippingViewProp
                 className={INPUT_CLASS}
               >
                 {carriers.length > 0 ? (
-                  carriers.map((c) => (
-                    <option key={c.code} value={c.code}>
-                      {c.title} ({c.code.toUpperCase()})
+                  <>
+                    {!carriers.some((c) => c.code === 'internal') && (
+                      <option value="internal">Tự giao hàng / Đội xe nội bộ (INTERNAL)</option>
+                    )}
+                    {carriers.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.title} ({c.code.toUpperCase()})
+                      </option>
+                    ))}
+                  </>
+                ) : (
+                  SHIPPING_CARRIER_PRESETS.map((p) => (
+                    <option key={p.code} value={p.code}>
+                      {p.title} ({p.code.toUpperCase()})
                     </option>
                   ))
-                ) : (
-                  <option value="internal">Internal Delivery</option>
                 )}
               </AppSelect>
             </label>
@@ -1189,6 +1228,76 @@ export function ShippingView({ orders, staff = [], showToast }: ShippingViewProp
               <option value="customer">{t('shippingPayerCustomer')}</option>
             </AppSelect>
           </label>
+          {draftParcelItems.length > 0 && (
+            <div className="space-y-1.5 rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] p-2.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-slate-700 dark:text-slate-200">
+                  {t('shipmentParcelItemsTitle')}
+                </span>
+                {draftParcelItems.some((r) => r.checked) && (
+                  <span className="font-mono text-[10px] text-indigo-600 dark:text-indigo-400">
+                    {t('shipmentParcelItemsCount').replace(
+                      '{count}',
+                      String(draftParcelItems.filter((r) => r.checked).length)
+                    )}
+                  </span>
+                )}
+              </div>
+              <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                {t('shipmentParcelItemsHint')}
+              </p>
+              <div className="max-h-40 space-y-1 overflow-y-auto pr-0.5">
+                {draftParcelItems.map((row, idx) => (
+                  <div
+                    key={`${row.productId || row.sku}-${row.variantSku || ''}-${idx}`}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded bg-white/80 px-2 py-1.5 text-[11px] dark:bg-black/20"
+                  >
+                    <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={row.checked}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setDraftParcelItems((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, checked } : r))
+                          );
+                        }}
+                        className="h-3.5 w-3.5 shrink-0 rounded border-slate-300 accent-indigo-600 dark:border-white/20"
+                      />
+                      <span className="truncate font-medium text-slate-800 dark:text-slate-100">
+                        {row.productName}
+                      </span>
+                      {row.variantSku && (
+                        <span className="rounded bg-indigo-500/10 px-1 py-0.5 font-mono text-[10px] text-indigo-600 dark:text-indigo-300">
+                          {row.variantSku}
+                        </span>
+                      )}
+                    </label>
+                    <div className="flex shrink-0 items-center gap-1 font-mono tabular-nums">
+                      <AppInput
+                        type="number"
+                        min={1}
+                        max={row.maxQty}
+                        disabled={!row.checked}
+                        value={row.quantity}
+                        onChange={(e) => {
+                          const quantity = Math.min(
+                            row.maxQty,
+                            Math.max(1, Math.round(Number(e.target.value) || 1))
+                          );
+                          setDraftParcelItems((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, quantity } : r))
+                          );
+                        }}
+                        className="h-6 w-14 px-1.5 text-right text-[11px]"
+                      />
+                      <span className="text-[10px] text-slate-500">/ {row.maxQty}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
           <label className="block">
             <span className="text-xs text-slate-600 dark:text-slate-300">
               {t('fieldOrderNote')}
@@ -1240,6 +1349,39 @@ export function ShippingView({ orders, staff = [], showToast }: ShippingViewProp
                 </div>
               </div>
             </div>
+
+            {detailShipment.items && detailShipment.items.length > 0 && (
+              <div className="rounded-md border border-[var(--tm-hairline)] text-xs">
+                <div className="border-b border-[var(--tm-hairline)] px-3 py-2 font-medium text-slate-800 dark:text-slate-100">
+                  {t('shipmentParcelItemsCount').replace(
+                    '{count}',
+                    String(detailShipment.items.length)
+                  )}
+                </div>
+                <div className="divide-y divide-[var(--tm-hairline)]">
+                  {detailShipment.items.map((item, idx) => (
+                    <div
+                      key={`${item.productId || item.sku}-${item.variantSku || ''}-${idx}`}
+                      className="flex items-center justify-between gap-2 px-3 py-2"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-medium text-slate-900 dark:text-slate-100">
+                          {item.productName}
+                        </span>
+                        {item.variantSku && (
+                          <span className="ml-1.5 rounded bg-indigo-500/10 px-1 py-0.5 font-mono text-[10px] text-indigo-600 dark:text-indigo-300">
+                            {item.variantSku}
+                          </span>
+                        )}
+                      </div>
+                      <span className="shrink-0 font-mono tabular-nums text-slate-700 dark:text-slate-200">
+                        ×{item.quantity}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="space-y-2.5 rounded-md border border-[var(--tm-hairline)] p-3">
               <h3 className="text-xs font-medium text-slate-900 dark:text-slate-100">
@@ -1342,6 +1484,37 @@ export function ShippingView({ orders, staff = [], showToast }: ShippingViewProp
         }
       >
         <div className="space-y-3">
+          {!editingCarrier && (
+            <div className="space-y-1.5 rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] p-2.5">
+              <p className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                {t('shippingCarrierPresetsLabel')}
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {SHIPPING_CARRIER_PRESETS.map((preset) => (
+                  <Button
+                    key={preset.code}
+                    type="button"
+                    size="sm"
+                    variant={cCode === preset.code ? 'default' : 'outline'}
+                    className="h-7 px-2 text-[11px] font-normal"
+                    onClick={() => {
+                      setCCode(preset.code);
+                      setCTitle(preset.title);
+                      setCBaseFee(preset.rateCard.baseFee);
+                      setCPerKgFee(preset.rateCard.perKgFee);
+                      setCCodPct(preset.rateCard.codFeePercent);
+                      setCFreeShip(preset.rateCard.freeShipThreshold);
+                      setCDaysMin(preset.rateCard.estimatedDaysMin);
+                      setCDaysMax(preset.rateCard.estimatedDaysMax);
+                      setCAutoComplete(preset.settings.autoCompleteOrderOnDelivered);
+                    }}
+                  >
+                    {preset.shortLabel}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="block">
               <span className="text-xs text-slate-600 dark:text-slate-300">

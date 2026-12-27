@@ -1,6 +1,8 @@
 'use client';
 
 import { apiFetch } from '@/lib/apiClient';
+import { matchesSearch } from '@/lib/search';
+import { useDeferredSearch, useSearchAutocomplete } from '@/components/admin/useSearchAutocomplete';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import {
@@ -169,7 +171,12 @@ export function MediaView({
 }: MediaViewProps) {
   const { locale, t, enabledLanguages, defaultContentLocale } = useI18n();
 
-  const [search, setSearch] = useState('');
+  const {
+    query: search,
+    setQuery: setSearch,
+    submittedQuery: submittedSearch,
+    submit: submitSearch,
+  } = useDeferredSearch('');
   const [source, setSource] = useState<MediaSource>('local');
   const [folderFilter, setFolderFilter] = useState<'all' | MediaFolderKey>('all');
   const [resourceTypeFilter, setResourceTypeFilter] = useState<'all' | MediaResourceTypeKey>('all');
@@ -189,7 +196,6 @@ export function MediaView({
   const [browseLoadingMore, setBrowseLoadingMore] = useState(false);
   const [browseError, setBrowseError] = useState('');
   const [browseNonce, setBrowseNonce] = useState(0);
-  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [remoteDeleteTarget, setRemoteDeleteTarget] = useState<MediaAssetItem | null>(null);
   const browseSeqRef = useRef(0);
   const browseCursorRef = useRef<string | undefined>(undefined);
@@ -213,10 +219,21 @@ export function MediaView({
     endpoint: '/api/media',
     enabled: dbConnected && source === 'link',
     fallbackItems: assets.filter((a) => (a.provider || 'link') === 'link'),
-    query: search,
+    query: submittedSearch,
+    debounceMs: 0,
     filters: mediaFilters,
     defaultLimit: 20,
     accumulate: true,
+  });
+
+  const mediaBrowseFilters = useMemo(() => ({ provider: source }), [source]);
+  const mediaAutocomplete = useSearchAutocomplete<MediaAssetItem>({
+    endpoint: source === 'link' ? '/api/media' : '/api/media/browse',
+    enabled: source === 'link' ? dbConnected : true,
+    query: search,
+    submittedQuery: submittedSearch,
+    filters: source === 'link' ? mediaFilters : mediaBrowseFilters,
+    limit: 8,
   });
 
   const setPaginatedMediaItems = paginatedMedia.setItems;
@@ -227,11 +244,6 @@ export function MediaView({
     },
     [setParentAssets, setPaginatedMediaItems]
   );
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedSearch(search), 300);
-    return () => window.clearTimeout(timer);
-  }, [search]);
 
   const fetchBrowsePage = useCallback(
     async (mode: 'reset' | 'more') => {
@@ -259,7 +271,7 @@ export function MediaView({
         if (mode === 'more' && browseCursorRef.current) {
           params.set('cursor', browseCursorRef.current);
         }
-        if (debouncedSearch.trim()) params.set('q', debouncedSearch.trim());
+        if (submittedSearch.trim()) params.set('q', submittedSearch.trim());
         const res = await apiFetch(`/api/media/browse?${params.toString()}`, {
           cache: 'no-store',
         });
@@ -290,7 +302,7 @@ export function MediaView({
         }
       }
     },
-    [source, debouncedSearch, t]
+    [source, submittedSearch, t]
   );
 
   useEffect(() => {
@@ -301,7 +313,7 @@ export function MediaView({
     setBrowseHasMore(false);
     setBrowseError('');
     void fetchBrowsePage('reset');
-  }, [source, debouncedSearch, browseNonce, fetchBrowsePage]);
+  }, [source, submittedSearch, browseNonce, fetchBrowsePage]);
 
   const loadMoreBrowse = useCallback(() => {
     void fetchBrowsePage('more');
@@ -921,7 +933,6 @@ export function MediaView({
       });
     }
     if (dbConnected) return paginatedMedia.items;
-    const q = search.trim().toLowerCase();
     return assets.filter((a) => {
       if ((a.provider || 'link') !== 'link') return false;
       if (folderFilter !== 'all' && a.folder !== folderFilter) return false;
@@ -930,16 +941,14 @@ export function MediaView({
       }
       if (usageFilter === 'used' && (a.usageRefCount ?? a.usageCount ?? 0) === 0) return false;
       if (usageFilter === 'orphan' && (a.usageRefCount ?? a.usageCount ?? 0) > 0) return false;
-      if (!q) return true;
-      const inAlt = Object.values(a.alt || {}).some((v) => v.toLowerCase().includes(q));
-      const inTags = (a.tags || []).some((tg) => tg.toLowerCase().includes(q));
-      return (
-        a.name.toLowerCase().includes(q) ||
-        a.url.toLowerCase().includes(q) ||
-        (a.originHost || '').toLowerCase().includes(q) ||
-        (a.sourceNote || '').toLowerCase().includes(q) ||
-        inAlt ||
-        inTags
+      return matchesSearch(
+        search,
+        a.name,
+        a.url,
+        a.originHost,
+        a.sourceNote,
+        ...Object.values(a.alt || {}),
+        ...(a.tags || [])
       );
     });
   }, [
@@ -1298,6 +1307,16 @@ export function MediaView({
       fill
       search={search}
       onSearchChange={setSearch}
+      onSearchSubmit={submitSearch}
+      searchActiveQuery={submittedSearch}
+      searchLoading={source === 'link' ? (dbConnected ? mediaAutocomplete.loading : false) : mediaAutocomplete.loading}
+      searchSuggestions={(source === 'link' && !dbConnected ? filteredAssets : mediaAutocomplete.items).slice(0, 8).map((a) => ({
+        id: a.id,
+        label: a.name || a.url,
+        sublabel: [a.folder, a.originHost].filter(Boolean).join(' · '),
+        value: a.name || a.url,
+        meta: a.resourceType || undefined,
+      }))}
       searchPlaceholder={t('mediaSearchPlaceholder')}
       viewMode={viewMode}
       onViewModeChange={setViewMode}

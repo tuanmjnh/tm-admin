@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiFetch } from '@/lib/apiClient';
 import { subscribeClientDataInvalidation } from '@/lib/clientApiCache';
+import { DEFAULT_SEARCH_DEBOUNCE_MS, useDebouncedValue } from '@/lib/useDebouncedValue';
 
 export interface ServerPaginatedOptions<T> {
   endpoint: string;
@@ -10,6 +11,8 @@ export interface ServerPaginatedOptions<T> {
   fallbackItems: T[];
   defaultLimit?: number;
   query?: string;
+  /** Debounce delay in ms for `query`. Pass `0` when caller commits search explicitly (e.g. on Enter). */
+  debounceMs?: number;
   filters?: Record<string, string | number | boolean | undefined | null>;
   sortKey?: string;
   sortDir?: 'asc' | 'desc';
@@ -44,6 +47,7 @@ export function useServerPaginatedResource<T>({
   fallbackItems,
   defaultLimit = 50,
   query = '',
+  debounceMs = DEFAULT_SEARCH_DEBOUNCE_MS,
   filters,
   sortKey,
   sortDir = 'desc',
@@ -51,7 +55,8 @@ export function useServerPaginatedResource<T>({
 }: ServerPaginatedOptions<T>): ServerPaginatedState<T> {
   const [serverItems, setServerItems] = useState<T[] | null>(null);
   const [loadState, setLoadState] = useState<'pending' | 'connected' | 'fallback'>('pending');
-  const [debouncedQuery, setDebouncedQuery] = useState(query);
+  const rawDebouncedQuery = useDebouncedValue(query, debounceMs);
+  const debouncedQuery = debounceMs === 0 ? query : rawDebouncedQuery;
   const [limitState, setLimitState] = useState(defaultLimit);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
@@ -79,14 +84,6 @@ export function useServerPaginatedResource<T>({
   });
 
   const activePage = pageState.sig === criteriaSig ? pageState.page : 1;
-
-  // Debounce text search before hitting server
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setDebouncedQuery(query);
-    }, 260);
-    return () => window.clearTimeout(timer);
-  }, [query]);
 
   const setPage = useCallback(
     (next: number) => {

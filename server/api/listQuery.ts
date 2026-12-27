@@ -1,5 +1,10 @@
 import 'server-only';
 import { clampPagination } from '@tuanmjnh/tm-core';
+import {
+  buildDiacriticRegex,
+  escapeRegex as sharedEscapeRegex,
+  tokenizeSearchQuery,
+} from '@/lib/search';
 
 export type SortDirection = 1 | -1;
 export type SortSpec = Record<string, SortDirection>;
@@ -29,7 +34,7 @@ export interface PaginationMeta {
 }
 
 export function escapeRegex(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return sharedEscapeRegex(value);
 }
 
 export function buildSearchOr(
@@ -38,7 +43,8 @@ export function buildSearchOr(
 ): Array<Record<string, RegExp>> | undefined {
   const trimmed = q.trim().slice(0, 100);
   if (!trimmed || fields.length === 0) return undefined;
-  const rx = new RegExp(escapeRegex(trimmed), 'i');
+  const rx = buildDiacriticRegex(trimmed, 100);
+  if (!rx) return undefined;
   return fields.map((field) => ({ [field]: rx }));
 }
 
@@ -47,9 +53,41 @@ export function applySearchFilter(
   q: string,
   fields: readonly string[]
 ): void {
-  const orClause = buildSearchOr(q, fields);
-  if (orClause) {
-    filter.$or = orClause;
+  const trimmed = q.trim().slice(0, 100);
+  if (!trimmed || fields.length === 0) return;
+
+  const tokens = tokenizeSearchQuery(trimmed, 8);
+  const attachCondition = (condition: Record<string, unknown>) => {
+    if (filter.$or) {
+      const existingOr = filter.$or;
+      delete filter.$or;
+      const existingAnd = Array.isArray(filter.$and) ? filter.$and : [];
+      filter.$and = [...existingAnd, { $or: existingOr }, condition];
+      return;
+    }
+    if (Array.isArray(filter.$and)) {
+      filter.$and = [...filter.$and, condition];
+      return;
+    }
+    Object.assign(filter, condition);
+  };
+
+  if (tokens.length <= 1) {
+    const orClause = buildSearchOr(trimmed, fields);
+    if (orClause) attachCondition({ $or: orClause });
+    return;
+  }
+
+  const tokenClauses: Array<Record<string, unknown>> = [];
+  for (const tok of tokens) {
+    const rx = buildDiacriticRegex(tok, 64);
+    if (!rx) continue;
+    tokenClauses.push({ $or: fields.map((field) => ({ [field]: rx })) });
+  }
+  if (tokenClauses.length === 1) {
+    attachCondition(tokenClauses[0]);
+  } else if (tokenClauses.length > 1) {
+    attachCondition({ $and: tokenClauses });
   }
 }
 

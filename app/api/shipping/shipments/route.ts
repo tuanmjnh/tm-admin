@@ -110,6 +110,13 @@ export async function POST(req: NextRequest) {
       shippingFee: parsed.data.shippingFee,
       payer: parsed.data.payer,
       note: parsed.data.note,
+      items: (parsed.data.items ?? []).map((line) => ({
+        productId: line.productId ?? '',
+        sku: line.sku ?? '',
+        variantSku: (line.variantSku ?? '').trim().toUpperCase(),
+        productName: line.productName,
+        quantity: line.quantity,
+      })),
       trackingLogs: [
         {
           timestamp: now,

@@ -10,7 +10,11 @@ import {
   type DeliveryDispatchDoc,
   type DeliveryDispatchStatus,
 } from '@/server/models/DeliveryDispatch';
-import { validateDispatchItemAllocation } from '@/server/shipping/dispatchAllocation';
+import {
+  buildAllocationLineKey,
+  computeOrderAllocationSummary,
+  validateDispatchItemAllocation,
+} from '@/server/shipping/dispatchAllocation';
 import { requireWorkspacePermission } from '@/server/auth/guard';
 import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
@@ -124,7 +128,10 @@ export async function PATCH(
     if ((itemsChanged || reactivated) && existing.orderId && Types.ObjectId.isValid(existing.orderId)) {
       const orderDoc = (await Order.findById(existing.orderId).lean()) as OrderDoc | null;
       if (orderDoc) {
-        const otherDispatches = await Dispatch.find({ orderId: existing.orderId })
+        const otherDispatches = await Dispatch.find({
+          orderId: existing.orderId,
+          isDeleted: { $ne: true },
+        })
           .select({ status: 1, items: 1 })
           .lean();
         const allocCheck = validateDispatchItemAllocation(
@@ -165,6 +172,13 @@ export async function PATCH(
     if (data.driverPhone !== undefined) $set.driverPhone = data.driverPhone;
     if (data.installerNames !== undefined) $set.installerNames = data.installerNames;
     if (data.vehicleLabel !== undefined) $set.vehicleLabel = data.vehicleLabel;
+    if (data.deliveryMode !== undefined) $set.deliveryMode = data.deliveryMode;
+    if (data.carrierCode !== undefined) $set.carrierCode = data.carrierCode;
+    if (data.carrierName !== undefined) $set.carrierName = data.carrierName;
+    if (data.trackingNumber !== undefined) $set.trackingNumber = data.trackingNumber;
+    if (data.shippingFee !== undefined) $set.shippingFee = Math.max(0, Math.round(data.shippingFee));
+    if (data.feePayer !== undefined) $set.feePayer = data.feePayer;
+    if (data.feeNote !== undefined) $set.feeNote = data.feeNote;
     if (data.proofImages !== undefined) $set.proofImages = data.proofImages.filter(Boolean);
     if (data.note !== undefined) $set.note = data.note;
 
@@ -212,21 +226,53 @@ export async function PATCH(
       }
     }
 
-    // Items + deliveredQuantity auto-fill on delivered/accepted
-    const baseItems = data.items ?? existing.items;
+    // Items + deliveredQuantity preservation and partial/full delivery handling
+    const prevDeliveredByKey = new Map<string, number>();
+    for (const prevLine of existing.items ?? []) {
+      const k = buildAllocationLineKey(prevLine);
+      prevDeliveredByKey.set(k, Math.max(prevDeliveredByKey.get(k) ?? 0, Number(prevLine.deliveredQuantity ?? 0)));
+    }
+
+    const baseItems = (data.items ?? existing.items).map((line) => {
+      const qty = Math.max(1, Number(line.quantity ?? 1));
+      const key = buildAllocationLineKey(line);
+      const hasExplicitPositive = typeof line.deliveredQuantity === 'number' && line.deliveredQuantity > 0;
+      const preserved = hasExplicitPositive
+        ? Math.min(line.deliveredQuantity!, qty)
+        : Math.min(prevDeliveredByKey.get(key) ?? 0, qty);
+      return {
+        productId: line.productId ?? '',
+        sku: line.sku ?? '',
+        variantSku: (line.variantSku ?? '').trim().toUpperCase(),
+        productName: line.productName,
+        spec: line.spec ?? '',
+        uom: line.uom ?? '',
+        quantity: qty,
+        deliveredQuantity:
+          data.items !== undefined && typeof line.deliveredQuantity === 'number' && (data.status === 'delivered' || data.status === 'accepted')
+            ? Math.min(Math.max(0, line.deliveredQuantity), qty)
+            : preserved,
+      };
+    });
+
     if (data.status === 'delivered' || data.status === 'accepted') {
       $set.status = data.status;
       $set.deliveredAt = existing.deliveredAt ?? new Date();
+      // If caller sent explicit per-line items with deliveredQuantity, keep exact values;
+      // otherwise default any 0 line to full quantity (legacy 1-click complete behavior).
+      const hasExplicitPartialPayload =
+        data.items !== undefined && data.items.some((l) => typeof l.deliveredQuantity === 'number' && l.deliveredQuantity > 0);
       $set.items = baseItems.map((line) => ({
         ...line,
-        deliveredQuantity:
-          line.deliveredQuantity && line.deliveredQuantity > 0
+        deliveredQuantity: hasExplicitPartialPayload
+          ? Math.min(Math.max(0, line.deliveredQuantity), line.quantity)
+          : line.deliveredQuantity > 0
             ? Math.min(line.deliveredQuantity, line.quantity)
             : line.quantity,
       }));
     } else {
       if (data.status !== undefined) $set.status = data.status;
-      if (data.items !== undefined) $set.items = data.items;
+      if (data.items !== undefined) $set.items = baseItems;
     }
 
     const updateDoc: Record<string, unknown> = { $set };
@@ -250,11 +296,49 @@ export async function PATCH(
       return NextResponse.json({ error: 'Delivery dispatch not found' }, { status: 404, headers });
     }
 
+    // Auto-complete linked Order when all ordered quantities are delivered/accepted across active stops
+    let orderAutoCompleted = false;
+    if (
+      (nextStatus === 'delivered' || nextStatus === 'accepted') &&
+      updated.orderId &&
+      Types.ObjectId.isValid(updated.orderId)
+    ) {
+      const orderDoc = (await Order.findById(updated.orderId).select({ status: 1, items: 1 }).lean()) as
+        | (Pick<OrderDoc, 'status' | 'items'>)
+        | null;
+      if (orderDoc && orderDoc.status !== 'cancelled' && orderDoc.status !== 'completed') {
+        const allOrderStops = await Dispatch.find({
+          orderId: updated.orderId,
+          isDeleted: { $ne: true },
+        })
+          .select({ status: 1, items: 1 })
+          .lean();
+        const allocSummary = computeOrderAllocationSummary(
+          orderDoc.items ?? [],
+          allOrderStops as unknown as Array<DeliveryDispatchDoc & { _id: { toString: () => string } }>
+        );
+        const totalOrdered = allocSummary.reduce((s, a) => s + a.orderedQty, 0);
+        const totalDelivered = allocSummary.reduce((s, a) => s + a.deliveredQty, 0);
+        const hasPendingStop = allOrderStops.some(
+          (st) => st.status !== 'cancelled' && st.status !== 'delivered' && st.status !== 'accepted'
+        );
+        if (totalOrdered > 0 && totalDelivered >= totalOrdered && !hasPendingStop) {
+          await Order.findOneAndUpdate(
+            { _id: updated.orderId, status: { $nin: ['cancelled', 'completed'] } },
+            { $set: { status: 'completed' } }
+          );
+          orderAutoCompleted = true;
+        }
+      }
+    }
+
     await recordAuditLog(conn, {
       user: auth.user,
       module: 'orders',
       action: 'Cập nhật phiếu phân giao nội bộ',
-      summary: `${updated.dispatchCode} · ${updated.destinationName} (${updated.status})`,
+      summary: `${updated.dispatchCode} · ${updated.destinationName} (${updated.status})${
+        orderAutoCompleted ? ' · Tự động hoàn tất đơn' : ''
+      }`,
       targetCode: updated.dispatchCode,
       severity: 'info',
       requestId,
@@ -263,6 +347,7 @@ export async function PATCH(
     return NextResponse.json(
       {
         connected: true,
+        orderAutoCompleted,
         item: serializeDeliveryDispatch(
           updated as unknown as DeliveryDispatchDoc & { _id: { toString: () => string } }
         ),

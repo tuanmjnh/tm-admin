@@ -137,6 +137,10 @@ export function SeedStudioPanel({
   const [lastPurgeReport, setLastPurgeReport] = useState<SeedPurgeReport | null>(null);
   const [lastReseedSummary, setLastReseedSummary] = useState<{
     deleted: number;
+    inserted: number;
+    updated: number;
+    skipped: number;
+    untaggedSkipped: number;
     targetModules: SeedModuleId[];
   } | null>(null);
   const [confirmRunOpen, setConfirmRunOpen] = useState<boolean>(false);
@@ -149,6 +153,7 @@ export function SeedStudioPanel({
   const [purgePreview, setPurgePreview] = useState<SeedPurgeReport | null>(null);
   const [wipeModalOpen, setWipeModalOpen] = useState<boolean>(false);
   const [wipeScope, setWipeScope] = useState<'all' | 'selected'>('all');
+  const [wipeTargetModules, setWipeTargetModules] = useState<SeedModuleId[] | null>(null);
   const [wipePreview, setWipePreview] = useState<SeedPurgeReport | null>(null);
   const [wipePreviewError, setWipePreviewError] = useState<string>('');
   const [wipeConfirmText, setWipeConfirmText] = useState<string>('');
@@ -391,18 +396,22 @@ export function SeedStudioPanel({
       }
       const report = data as SeedRunReport;
       setLastRunReport(report);
+      const skippedPartVi =
+        report.totals.skipped > 0 ? `, =${report.totals.skipped} bỏ qua` : '';
+      const skippedPartEn =
+        report.totals.skipped > 0 ? `, =${report.totals.skipped} skipped` : '';
       showToast(
         report.dryRun
           ? isVi
-            ? `Mô phỏng xong: dự kiến +${report.totals.inserted} bản ghi mới.`
-            : `Dry-run complete: +${report.totals.inserted} records would be inserted.`
+            ? `Mô phỏng xong: dự kiến +${report.totals.inserted} bản ghi mới${skippedPartVi}.`
+            : `Dry-run complete: +${report.totals.inserted} records would be inserted${skippedPartEn}.`
           : report.mode === 'refresh_seeded'
             ? isVi
-              ? `Đồng bộ xong: ~${report.totals.updated} cập nhật, +${report.totals.inserted} bổ sung.`
-              : `Sync complete: ~${report.totals.updated} updated, +${report.totals.inserted} inserted.`
+              ? `Đồng bộ xong: ~${report.totals.updated} cập nhật, +${report.totals.inserted} bổ sung${skippedPartVi}.`
+              : `Sync complete: ~${report.totals.updated} updated, +${report.totals.inserted} inserted${skippedPartEn}.`
             : isVi
-              ? `Hoàn tất seed: +${report.totals.inserted} mới, ~${report.totals.updated} cập nhật.`
-              : `Seed complete: +${report.totals.inserted} inserted, ~${report.totals.updated} updated.`
+              ? `Hoàn tất seed: +${report.totals.inserted} mới, ~${report.totals.updated} cập nhật${skippedPartVi}.`
+              : `Seed complete: +${report.totals.inserted} inserted, ~${report.totals.updated} updated${skippedPartEn}.`
       );
       if (!report.dryRun) {
         if (onDataMutated) onDataMutated();
@@ -532,8 +541,13 @@ export function SeedStudioPanel({
       }
       const report = data as SeedReseedReport;
       setLastRunReport(report.runReport);
+      const untaggedSkipped = report.totalUntaggedSkipped ?? 0;
       setLastReseedSummary({
         deleted: report.purgeReport.totalDeleted,
+        inserted: report.runReport.totals.inserted,
+        updated: report.runReport.totals.updated,
+        skipped: report.runReport.totals.skipped,
+        untaggedSkipped,
         targetModules: report.targetModules,
       });
       if (onDataMutated) onDataMutated();
@@ -546,10 +560,22 @@ export function SeedStudioPanel({
         report.runReport.totals.updated > 0 ? `, ~${report.runReport.totals.updated} cập nhật` : '';
       const updatedPartEn =
         report.runReport.totals.updated > 0 ? `, ~${report.runReport.totals.updated} updated` : '';
+      const skippedPartVi =
+        report.runReport.totals.skipped > 0
+          ? `, =${report.runReport.totals.skipped} bỏ qua${
+              untaggedSkipped > 0 ? ` (${untaggedSkipped} chưa gắn thẻ seed)` : ''
+            }`
+          : '';
+      const skippedPartEn =
+        report.runReport.totals.skipped > 0
+          ? `, =${report.runReport.totals.skipped} skipped${
+              untaggedSkipped > 0 ? ` (${untaggedSkipped} untagged)` : ''
+            }`
+          : '';
       showToast(
         isVi
-          ? `Reseed hoàn tất: -${report.purgeReport.totalDeleted} mẫu cũ, +${report.runReport.totals.inserted} bản ghi mới${updatedPartVi}.`
-          : `Reseed complete: -${report.purgeReport.totalDeleted} old sample docs, +${report.runReport.totals.inserted} new docs${updatedPartEn}.`
+          ? `Reseed hoàn tất: -${report.purgeReport.totalDeleted} mẫu cũ, +${report.runReport.totals.inserted} bản ghi mới${updatedPartVi}${skippedPartVi}.`
+          : `Reseed complete: -${report.purgeReport.totalDeleted} old sample docs, +${report.runReport.totals.inserted} new docs${updatedPartEn}${skippedPartEn}.`
       );
     } catch {
       const msg = isVi ? 'Lỗi kết nối máy chủ khi reseed.' : 'Network error during reseed.';
@@ -640,15 +666,22 @@ export function SeedStudioPanel({
       wipeAbortRef.current = null;
     }
     setWipeModalOpen(false);
+    setWipeTargetModules(null);
     setWipePreview(null);
     setWipePreviewError('');
     setWipeConfirmText('');
     setRunning((prev) => (prev === 'wipe_preview' ? null : prev));
   };
 
-  const loadWipePreview = async (nextScope: 'all' | 'selected' = wipeScope) => {
+  const loadWipePreview = async (
+    nextScope: 'all' | 'selected' = wipeScope,
+    overrideModules?: SeedModuleId[],
+    overrideThenSeed?: boolean
+  ) => {
     if (!isRoot || running === 'wipe' || running === 'wipe_seed') return;
-    if (nextScope === 'selected' && selectedModules.length === 0) {
+    const scopedModules =
+      nextScope === 'selected' ? (overrideModules ?? selectedModules) : null;
+    if (nextScope === 'selected' && (!scopedModules || scopedModules.length === 0)) {
       setWipePreview(null);
       setWipePreviewError(
         isVi
@@ -663,7 +696,11 @@ export function SeedStudioPanel({
     const controller = new AbortController();
     wipeAbortRef.current = controller;
 
+    if (typeof overrideThenSeed === 'boolean') {
+      setWipeThenSeed(overrideThenSeed);
+    }
     setWipeScope(nextScope);
+    setWipeTargetModules(scopedModules ? [...scopedModules] : null);
     setWipeModalOpen(true);
     setWipePreview(null);
     setWipePreviewError('');
@@ -678,7 +715,7 @@ export function SeedStudioPanel({
         body: JSON.stringify({
           action: 'wipe_all',
           dryRun: true,
-          ...(nextScope === 'selected' ? { modules: selectedModules } : {}),
+          ...(scopedModules ? { modules: scopedModules } : {}),
         }),
       });
       const data = await res.json();
@@ -711,7 +748,11 @@ export function SeedStudioPanel({
 
   const executeWipeAll = async () => {
     if (!isRoot || running || !wipePreview || !isWipeConfirmed) return;
-    if (wipeThenSeed && selectedModules.length === 0) {
+    const effectiveSelectedModules =
+      wipeScope === 'selected' && wipeTargetModules && wipeTargetModules.length > 0
+        ? wipeTargetModules
+        : selectedModules;
+    if (wipeThenSeed && effectiveSelectedModules.length === 0) {
       setWipePreviewError(
         isVi
           ? 'Vui lòng chọn ít nhất 1 phân hệ trước khi bật tự động nạp lại seed mới.'
@@ -737,7 +778,7 @@ export function SeedStudioPanel({
           action: 'wipe_all',
           dryRun: false,
           confirmText: wipeConfirmText.trim(),
-          ...(wipeScope === 'selected' ? { modules: selectedModules } : {}),
+          ...(wipeScope === 'selected' ? { modules: effectiveSelectedModules } : {}),
         }),
       });
       const wipeData = await wipeRes.json();
@@ -763,10 +804,11 @@ export function SeedStudioPanel({
           body: JSON.stringify({
             action: 'run',
             ...baseOpts,
-            modules: selectedModules,
+            modules: effectiveSelectedModules,
             mode: 'upsert_missing',
             includeDemoAccounts:
-              selectedModules.includes('demo_accounts') && Boolean(baseOpts.includeDemoAccounts),
+              effectiveSelectedModules.includes('demo_accounts') &&
+              Boolean(baseOpts.includeDemoAccounts),
           }),
         });
         const seedData = await seedRes.json();
@@ -1984,23 +2026,48 @@ export function SeedStudioPanel({
       {/* Reseed Summary Banner */}
       {lastReseedSummary && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200">
-          <div className="flex items-center gap-2">
-            <RotateCcw className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-            <span>
-              {isVi
-                ? `Reseed hoàn tất cho ${lastReseedSummary.targetModules.length} phân hệ: đã xóa ${lastReseedSummary.deleted} bản ghi mẫu cũ trước khi nạp lại.`
-                : `Reseed completed for ${lastReseedSummary.targetModules.length} module(s): purged ${lastReseedSummary.deleted} old tagged sample docs before rebuild.`}
-            </span>
+          <div className="flex min-w-0 items-start gap-2">
+            <RotateCcw className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <div className="min-w-0 space-y-1">
+              <p>
+                {isVi
+                  ? `Reseed hoàn tất cho ${lastReseedSummary.targetModules.length} phân hệ: -${lastReseedSummary.deleted} mẫu cũ, +${lastReseedSummary.inserted} mới, ~${lastReseedSummary.updated} cập nhật, =${lastReseedSummary.skipped} bỏ qua.`
+                  : `Reseed completed for ${lastReseedSummary.targetModules.length} module(s): -${lastReseedSummary.deleted} old tagged, +${lastReseedSummary.inserted} inserted, ~${lastReseedSummary.updated} updated, =${lastReseedSummary.skipped} skipped.`}
+              </p>
+              {lastReseedSummary.untaggedSkipped > 0 && (
+                <p className="text-[11px] opacity-90">
+                  {isVi
+                    ? `Có ${lastReseedSummary.untaggedSkipped} bản ghi cũ chưa gắn thẻ seed (_seedTag = tm-admin-seed) được giữ nguyên nên ảnh/nội dung cũ không tự ghi đè. Dùng "Dọn sạch & Nạp mới" để thay thế toàn bộ.`
+                    : `${lastReseedSummary.untaggedSkipped} untagged legacy/manual record(s) without _seedTag = tm-admin-seed were kept untouched. Use "Wipe & Re-Seed" to replace them.`}
+                </p>
+              )}
+            </div>
           </div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => setLastReseedSummary(null)}
-            className="h-7 px-2 text-[11px]"
-          >
-            {isVi ? 'Đóng' : 'Dismiss'}
-          </Button>
+          <div className="flex items-center gap-1.5">
+            {lastReseedSummary.untaggedSkipped > 0 && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  void loadWipePreview('selected', lastReseedSummary.targetModules, true)
+                }
+                className="h-7 border-rose-500/40 px-2.5 text-[11px] text-rose-700 hover:bg-rose-500/10 dark:border-rose-400/40 dark:text-rose-300 dark:hover:bg-rose-500/15"
+              >
+                <Trash2 className="h-3 w-3" />
+                <span>{isVi ? 'Dọn sạch & Nạp mới' : 'Wipe & Re-Seed'}</span>
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setLastReseedSummary(null)}
+              className="h-7 px-2 text-[11px]"
+            >
+              {isVi ? 'Đóng' : 'Dismiss'}
+            </Button>
+          </div>
         </div>
       )}
 
@@ -2252,6 +2319,41 @@ export function SeedStudioPanel({
               </div>
             </div>
 
+            {(reseedPreview.totalUntaggedSkipped ?? 0) > 0 && (
+              <div className="flex flex-col gap-2.5 rounded-lg border border-amber-500/40 bg-amber-500/[0.09] px-3.5 py-3 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between dark:border-amber-400/35 dark:bg-amber-500/[0.12] dark:text-amber-100">
+                <div className="flex min-w-0 items-start gap-2">
+                  <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <div className="min-w-0 space-y-1">
+                    <p className="font-medium">
+                      {isVi
+                        ? `Phát hiện ${reseedPreview.totalUntaggedSkipped} bản ghi cũ chưa gắn thẻ seed sẽ bị BỎ QUA`
+                        : `${reseedPreview.totalUntaggedSkipped} untagged record(s) will be SKIPPED by safe Reseed`}
+                    </p>
+                    <p className="text-[11px] leading-relaxed opacity-90">
+                      {isVi
+                        ? `Reseed chỉ xóa bản ghi có _seedTag = tm-admin-seed nên các bản ghi cũ/import (${(reseedPreview.untaggedByCollection ?? []).map((u) => `${u.collection}: ${u.count}`).join(', ')}) sẽ giữ nguyên ảnh & dữ liệu cũ (bảng công ty vẫn có thể cập nhật 1 bản ghi).`
+                        : `Safe Reseed only purges docs tagged _seedTag = tm-admin-seed, so untagged docs (${(reseedPreview.untaggedByCollection ?? []).map((u) => `${u.collection}: ${u.count}`).join(', ')}) keep their existing images and content.`}
+                    </p>
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={Boolean(running)}
+                  onClick={() => {
+                    const targets = [...reseedPreview.targetModules];
+                    closeReseedModal();
+                    void loadWipePreview('selected', targets, true);
+                  }}
+                  className="shrink-0 border-rose-500/40 text-rose-700 hover:bg-rose-500/10 dark:border-rose-400/40 dark:text-rose-300 dark:hover:bg-rose-500/15"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>{isVi ? 'Dọn sạch & Nạp mới' : 'Wipe & Re-Seed'}</span>
+                </Button>
+              </div>
+            )}
+
             <div className="max-h-64 overflow-x-auto overflow-y-auto rounded-lg border border-[var(--tm-hairline)]">
               <table className="w-full text-left text-xs">
                 <thead className="sticky top-0 border-b border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] text-[11px] text-slate-500 dark:text-slate-400">
@@ -2259,7 +2361,8 @@ export function SeedStudioPanel({
                     <th className="px-3 py-2 font-medium">{isVi ? 'Phân hệ' : 'Module'}</th>
                     <th className="px-3 py-2 font-medium">{isVi ? 'Bảng (Collection)' : 'Collection'}</th>
                     <th className="px-3 py-2 text-right font-medium">{isVi ? 'Sẽ xóa (mẫu)' : 'Delete'}</th>
-                    <th className="px-3 py-2 text-right font-medium">{isVi ? 'Dự kiến xử lý' : 'Rebuild'}</th>
+                    <th className="px-3 py-2 text-right font-medium">{isVi ? 'Chưa gắn thẻ' : 'Untagged'}</th>
+                    <th className="px-3 py-2 text-right font-medium">{isVi ? 'Nạp mục tiêu' : 'Target'}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--tm-hairline)]">
@@ -2270,6 +2373,10 @@ export function SeedStudioPanel({
                         reseedPreview.purgeReport.deletedByCollection.find(
                           (d) => d.collection === col.collection
                         )?.deleted ?? 0;
+                      const untagged =
+                        reseedPreview.untaggedByCollection?.find(
+                          (u) => u.collection === col.collection
+                        )?.count ?? 0;
                       return (
                         <tr key={`${modRes.moduleId}-${col.collection}`}>
                           <td className="px-3 py-1.5 text-slate-700 dark:text-slate-200">
@@ -2281,8 +2388,18 @@ export function SeedStudioPanel({
                           <td className="px-3 py-1.5 text-right font-mono tabular-nums text-rose-600 dark:text-rose-400">
                             {del > 0 ? `-${del}` : '0'}
                           </td>
+                          <td
+                            className={cn(
+                              'px-3 py-1.5 text-right font-mono tabular-nums',
+                              untagged > 0
+                                ? 'text-amber-600 dark:text-amber-400'
+                                : 'text-slate-400 dark:text-slate-500'
+                            )}
+                          >
+                            {untagged}
+                          </td>
                           <td className="px-3 py-1.5 text-right font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
-                            +{col.totalProcessed}
+                            {col.totalProcessed}
                           </td>
                         </tr>
                       );
@@ -2413,8 +2530,8 @@ export function SeedStudioPanel({
                 </option>
                 <option value="selected">
                   {isVi
-                    ? `Chỉ phân hệ đang chọn (${selectedModules.length})`
-                    : `Selected modules only (${selectedModules.length})`}
+                    ? `Chỉ phân hệ đang chọn (${(wipeTargetModules ?? selectedModules).length})`
+                    : `Selected modules only (${(wipeTargetModules ?? selectedModules).length})`}
                 </option>
               </AppSelect>
             </div>

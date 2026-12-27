@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { matchesSearch } from '@/lib/search';
 import dynamic from 'next/dynamic';
 import {
   Box,
@@ -35,6 +36,7 @@ import { ServerPaginationBar } from '@/components/tm-ui/ServerPaginationBar';
 import { SmartImage } from '@/components/tm-ui/SmartImage';
 import type { EditorEngine, GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import { useServerPaginatedResource } from '../useServerPaginatedResource';
+import { useDeferredSearch, useSearchAutocomplete } from '../useSearchAutocomplete';
 import { Button } from '@/components/ui/button';
 import type { AuditLogItem, CategoryItem, ProductModel3DItem } from '../types';
 import { PostFormWorkspace, type PostFormSubmitPayload } from './content/PostFormWorkspace';
@@ -136,7 +138,14 @@ export function PostsView({
 }: PostsViewProps) {
   const { locale, t, enabledLanguages, defaultContentLocale } = useI18n();
 
-  const [search, setSearch] = useState('');
+  const {
+    query: search,
+    setQuery: setSearch,
+    submittedQuery: submittedSearch,
+    submit: submitSearch,
+    clear: clearSearch,
+    apply: applySearch,
+  } = useDeferredSearch('');
   const [statusFilter, setStatusFilter] = useState<'all' | ContentPost['status']>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [kanbanMovingId, setKanbanMovingId] = useState<string | null>(null);
@@ -327,11 +336,21 @@ export function PostsView({
     enabled: dbConnected,
     fallbackItems: posts,
     defaultLimit: 50,
-    query: search,
+    query: submittedSearch,
+    debounceMs: 0,
     filters: postFilters,
     sortKey: serverPostSort,
     sortDir,
     accumulate: true,
+  });
+
+  const postAutocomplete = useSearchAutocomplete<ContentPost>({
+    endpoint: '/api/posts',
+    enabled: dbConnected,
+    query: search,
+    submittedQuery: submittedSearch,
+    filters: postFilters,
+    limit: 8,
   });
 
   const { setItems: setPaginatedPostItems } = paginatedPosts;
@@ -355,17 +374,14 @@ export function PostsView({
       }
       return paginatedPosts.items;
     }
-    const q = search.trim().toLowerCase();
     const list = posts.filter((p) => {
       if (statusFilter !== 'all' && p.status !== statusFilter) return false;
-      if (!q) return true;
-      const inTitles = Object.values(p.title ?? {}).some((v) =>
-        String(v ?? '').toLowerCase().includes(q)
+      return matchesSearch(
+        search,
+        ...Object.values(p.title ?? {}).map((v) => String(v ?? '')),
+        ...Object.values(p.slug ?? {}).map((v) => String(v ?? '')),
+        p.category
       );
-      const inSlugs = Object.values(p.slug ?? {}).some((v) =>
-        String(v ?? '').toLowerCase().includes(q)
-      );
-      return inTitles || inSlugs || (p.category ?? '').toLowerCase().includes(q);
     });
 
     return [...list].sort((a, b) => {
@@ -622,6 +638,18 @@ export function PostsView({
       actions={contentActions}
       search={search}
       onSearchChange={setSearch}
+      onSearchSubmit={submitSearch}
+      searchActiveQuery={submittedSearch}
+      searchLoading={dbConnected ? postAutocomplete.loading : false}
+      searchSuggestions={(dbConnected ? postAutocomplete.items : filteredPosts).slice(0, 8).map((p) => {
+        const title = resolveLocalized(p.title, locale, defaultContentLocale) || p.id;
+        return {
+          id: p.id,
+          label: title,
+          sublabel: p.category || undefined,
+          value: title,
+        };
+      })}
       searchPlaceholder={t('contentSearchPlaceholder')}
       viewMode={viewMode}
       onViewModeChange={setViewMode}
@@ -677,7 +705,7 @@ export function PostsView({
         storageKey="posts"
         currentState={{ search, statusFilter, viewMode }}
         onApplyView={(next) => {
-          setSearch(next.search);
+          applySearch(next.search);
           setStatusFilter(next.statusFilter as 'all' | ContentPost['status']);
           setViewMode(next.viewMode);
         }}
@@ -940,7 +968,7 @@ export function PostsView({
             <Button
               size="md"
               onClick={() => {
-                setSearch('');
+                clearSearch();
                 setStatusFilter('all');
               }}
             >

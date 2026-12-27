@@ -1,6 +1,7 @@
 'use client';
 
 import { apiFetch } from '@/lib/apiClient';
+import { matchesSearch } from '@/lib/search';
 import React, { useMemo, useState } from 'react';
 import {
   ChevronDown,
@@ -112,15 +113,9 @@ export function PromotionsView({
   );
 
   const filteredPromotions = useMemo(() => {
-    const q = search.trim().toLowerCase();
     return promotions.filter((p) => {
       if (statusFilter !== 'all' && p.status !== statusFilter) return false;
-      if (!q) return true;
-      return (
-        p.code.toLowerCase().includes(q) ||
-        p.name.toLowerCase().includes(q) ||
-        channelLabel[p.channel].toLowerCase().includes(q)
-      );
+      return matchesSearch(search, p.code, p.name, channelLabel[p.channel]);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [promotions, search, statusFilter, locale]);

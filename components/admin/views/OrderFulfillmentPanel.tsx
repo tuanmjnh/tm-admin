@@ -10,12 +10,14 @@ import {
   Loader2,
   MapPin,
   Package,
+  PackagePlus,
   Plus,
   RefreshCw,
   ShoppingCart,
   Truck,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/apiClient';
+import { SHIPPING_CARRIER_PRESETS } from '@/lib/shippingCarriers';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Button } from '@/components/ui/button';
@@ -27,14 +29,21 @@ import {
   type OrderFulfillmentReport,
   type OrderItem,
   type OrderType,
+  type ProductItem,
   type PurchaseOrderItem,
+  type ShipmentItem,
   type SupplierItem,
+  type WarehouseItem,
 } from '../types';
+import { PurchaseOrderReceiveModal } from './purchasing/PurchaseOrderReceiveModal';
 
 interface OrderFulfillmentPanelProps {
   order: OrderItem;
   dbConnected: boolean;
   suppliers?: SupplierItem[];
+  products?: ProductItem[];
+  warehouses?: WarehouseItem[];
+  onProductsUpdated?: React.Dispatch<React.SetStateAction<ProductItem[]>>;
   onOrderUpdated: (updated: OrderItem) => void;
   onOpenShipping?: () => void;
   showToast: (msg: string) => void;
@@ -81,6 +90,9 @@ export function OrderFulfillmentPanel({
   order,
   dbConnected,
   suppliers = [],
+  products = [],
+  warehouses = [],
+  onProductsUpdated,
   onOrderUpdated,
   onOpenShipping,
   showToast,
@@ -88,6 +100,9 @@ export function OrderFulfillmentPanel({
   const { locale, t } = useI18n();
   const [report, setReport] = useState<OrderFulfillmentReport | null>(null);
   const [loading, setLoading] = useState(false);
+
+  // In-place PO batch receiving
+  const [receivePoTarget, setReceivePoTarget] = useState<PurchaseOrderItem | null>(null);
 
   // Inline tender metadata editing
   const [editingTender, setEditingTender] = useState(false);
@@ -106,6 +121,9 @@ export function OrderFulfillmentPanel({
   const [quickPoSupplierName, setQuickPoSupplierName] = useState(suppliers[0]?.name ?? '');
   const [quickPoExpectedDate, setQuickPoExpectedDate] = useState('');
   const [quickPoNote, setQuickPoNote] = useState('');
+  const [quickPoLines, setQuickPoLines] = useState<
+    Array<{ checked: boolean; quantity: number; unitCost: number }>
+  >([]);
 
   // Quick Create Delivery Stop
   const [showQuickStop, setShowQuickStop] = useState(false);
@@ -115,6 +133,24 @@ export function OrderFulfillmentPanel({
   const [stopRecipient, setStopRecipient] = useState('');
   const [stopPhone, setStopPhone] = useState('');
   const [stopScheduledDate, setStopScheduledDate] = useState('');
+  const [stopDeliveryMode, setStopDeliveryMode] = useState<'internal' | 'hired_vehicle' | 'carrier'>('internal');
+  const [stopCarrierCode, setStopCarrierCode] = useState('ghn');
+  const [stopTrackingNumber, setStopTrackingNumber] = useState('');
+  const [stopShippingFee, setStopShippingFee] = useState('0');
+  const [stopFeePayer, setStopFeePayer] = useState<'shop' | 'customer'>('shop');
+  const [stopFeeNote, setStopFeeNote] = useState('');
+  const [quickStopLines, setQuickStopLines] = useState<
+    Array<{
+      key: string;
+      productId: string;
+      sku: string;
+      variantSku: string;
+      productName: string;
+      maxQty: number;
+      checked: boolean;
+      quantity: number;
+    }>
+  >([]);
 
   useEffect(() => {
     setDraftOrderType(order.orderType ?? 'retail');
@@ -130,7 +166,67 @@ export function OrderFulfillmentPanel({
     setStopRecipient(order.customerName || '');
     setStopPhone(order.customerPhone || '');
     setStopScheduledDate(order.dueDate || '');
+    setStopDeliveryMode('internal');
+    setStopCarrierCode('ghn');
+    setStopTrackingNumber('');
+    setStopShippingFee('0');
+    setStopFeePayer('shop');
+    setStopFeeNote('');
+    setQuickPoLines([]);
+    setQuickStopLines([]);
   }, [order]);
+
+  const initQuickPoLines = () => {
+    setQuickPoLines(
+      order.items.map((line) => {
+        const prod = line.productId
+          ? products.find((p) => p.id === line.productId)
+          : undefined;
+        const unitCost =
+          prod && typeof prod.costPrice === 'number' && prod.costPrice > 0
+            ? Math.round(prod.costPrice)
+            : Math.round(line.unitPrice * 0.7);
+        return {
+          checked: true,
+          quantity: line.quantity,
+          unitCost,
+        };
+      })
+    );
+  };
+
+  const initQuickStopLines = () => {
+    const allocationList = report?.allocation ?? [];
+    if (allocationList.length > 0) {
+      setQuickStopLines(
+        allocationList
+          .filter((a) => a.remainingQty > 0)
+          .map((a) => ({
+            key: a.key,
+            productId: a.productId,
+            sku: a.sku,
+            variantSku: a.variantSku ?? '',
+            productName: a.productName,
+            maxQty: a.remainingQty,
+            checked: true,
+            quantity: a.remainingQty,
+          }))
+      );
+      return;
+    }
+    setQuickStopLines(
+      order.items.map((l, idx) => ({
+        key: `${l.productId || l.sku}|${l.variantSku || ''}|${idx}`,
+        productId: l.productId,
+        sku: l.sku,
+        variantSku: l.variantSku ?? '',
+        productName: l.productName,
+        maxQty: l.quantity,
+        checked: true,
+        quantity: l.quantity,
+      }))
+    );
+  };
 
   useEffect(() => {
     if (!quickPoSupplierId && suppliers.length > 0) {
@@ -187,6 +283,19 @@ export function OrderFulfillmentPanel({
     cancelled: { text: t('dispatchStatusCancelled'), cls: 'text-slate-400' },
   };
 
+  const shipmentStatusLabel: Record<ShipmentItem['status'], { text: string; cls: string }> = {
+    draft: { text: t('shippingStatusDraft'), cls: 'text-slate-500 dark:text-slate-400' },
+    ready_to_pick: { text: t('shippingStatusReady'), cls: 'text-slate-600 dark:text-slate-300' },
+    picking: { text: t('shippingStatusPicking'), cls: 'text-indigo-600 dark:text-indigo-400' },
+    picked: { text: t('shippingStatusPicked'), cls: 'text-sky-600 dark:text-sky-400' },
+    delivering: { text: t('shippingStatusDelivering'), cls: 'text-sky-600 dark:text-sky-400' },
+    delivered: { text: t('shippingStatusDelivered'), cls: 'text-emerald-600 dark:text-emerald-400' },
+    delivery_failed: { text: t('shippingStatusFailed'), cls: 'text-rose-600 dark:text-rose-400' },
+    returning: { text: t('shippingStatusReturning'), cls: 'text-amber-600 dark:text-amber-400' },
+    returned: { text: t('shippingStatusReturned'), cls: 'text-slate-500 dark:text-slate-400' },
+    cancelled: { text: t('shippingStatusCancelled'), cls: 'text-slate-400' },
+  };
+
   const handleSaveTender = async () => {
     if (!dbConnected || savingTender) return;
     setSavingTender(true);
@@ -228,6 +337,29 @@ export function OrderFulfillmentPanel({
     const supName = (matched?.name ?? quickPoSupplierName).trim();
     if (!supName) return;
 
+    const selectedPoItems = order.items
+      .map((line, idx) => {
+        const draft = quickPoLines[idx];
+        const checked = draft ? draft.checked : true;
+        const quantity = Math.max(0, Math.round(draft?.quantity ?? line.quantity));
+        const unitCost = Math.max(0, Math.round(draft?.unitCost ?? line.unitPrice * 0.7));
+        if (!checked || quantity <= 0) return null;
+        return {
+          productId: line.productId,
+          sku: line.sku,
+          variantSku: line.variantSku ?? '',
+          productName: line.productName,
+          quantity,
+          unitCost,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+
+    if (selectedPoItems.length === 0) {
+      showToast(t('orderFulfillmentPickAtLeastOne'));
+      return;
+    }
+
     setCreatingPo(true);
     try {
       const todayIso = new Date().toISOString().slice(0, 10);
@@ -243,14 +375,10 @@ export function OrderFulfillmentPanel({
           orderedDate: todayIso,
           expectedDeliveryDate: quickPoExpectedDate.trim(),
           status: 'ordered',
-          note: quickPoNote.trim() || `${order.orderCode}${order.packageCode ? ` · ${order.packageCode}` : ''}`,
-          items: order.items.map((line) => ({
-            productId: line.productId,
-            sku: line.sku,
-            productName: line.productName,
-            quantity: line.quantity,
-            unitCost: Math.round(line.unitPrice * 0.7),
-          })),
+          note:
+            quickPoNote.trim() ||
+            `${order.orderCode}${order.packageCode ? ` · ${order.packageCode}` : ''}`,
+          items: selectedPoItems,
         }),
       });
       if (res.ok) {
@@ -258,6 +386,7 @@ export function OrderFulfillmentPanel({
         setShowQuickPo(false);
         setQuickPoNote('');
         setQuickPoExpectedDate('');
+        setQuickPoLines([]);
         void loadFulfillment();
       }
     } finally {
@@ -267,29 +396,20 @@ export function OrderFulfillmentPanel({
 
   const handleQuickCreateStop = async () => {
     if (!dbConnected || creatingStop || !stopDestName.trim()) return;
-    const allocationList = report?.allocation ?? [];
-    const remainingItems =
-      allocationList.length > 0
-        ? allocationList
-            .filter((a) => a.remainingQty > 0)
-            .map((a) => ({
-              productId: a.productId,
-              sku: a.sku,
-              productName: a.productName,
-              quantity: a.remainingQty,
-            }))
-        : [];
-    const itemsToDispatch =
-      remainingItems.length > 0
-        ? remainingItems
-        : order.items.map((l) => ({
-            productId: l.productId,
-            sku: l.sku,
-            productName: l.productName,
-            quantity: l.quantity,
-          }));
+    const itemsToDispatch = quickStopLines
+      .filter((row) => row.checked && row.quantity > 0)
+      .map((row) => ({
+        productId: row.productId,
+        sku: row.sku,
+        variantSku: row.variantSku,
+        productName: row.productName,
+        quantity: Math.min(Math.max(1, Math.round(row.quantity)), Math.max(1, row.maxQty)),
+      }));
 
-    if (itemsToDispatch.length === 0) return;
+    if (itemsToDispatch.length === 0) {
+      showToast(t('orderFulfillmentPickAtLeastOne'));
+      return;
+    }
 
     setCreatingStop(true);
     try {
@@ -306,12 +426,30 @@ export function OrderFulfillmentPanel({
           recipientName: stopRecipient.trim(),
           recipientPhone: stopPhone.trim(),
           scheduledDate: stopScheduledDate.trim(),
+          deliveryMode: stopDeliveryMode,
+          carrierCode: stopDeliveryMode === 'carrier' ? stopCarrierCode : 'internal',
+          carrierName:
+            stopDeliveryMode === 'carrier'
+              ? SHIPPING_CARRIER_PRESETS.find((c) => c.code === stopCarrierCode)?.shortLabel ||
+                stopCarrierCode.toUpperCase()
+              : stopDeliveryMode === 'hired_vehicle'
+                ? t('dispatchModeHired')
+                : t('dispatchModeInternal'),
+          trackingNumber: stopDeliveryMode === 'carrier' ? stopTrackingNumber.trim() : '',
+          shippingFee: Math.max(0, Math.round(Number(stopShippingFee) || 0)),
+          feePayer: stopFeePayer,
+          feeNote: stopFeeNote.trim(),
           items: itemsToDispatch,
         }),
       });
       if (res.ok) {
         showToast(t('orderFulfillmentToastStopCreated'));
         setShowQuickStop(false);
+        setStopDeliveryMode('internal');
+        setStopTrackingNumber('');
+        setStopShippingFee('0');
+        setStopFeeNote('');
+        setQuickStopLines([]);
         void loadFulfillment();
       }
     } finally {
@@ -564,30 +702,42 @@ export function OrderFulfillmentPanel({
                 />
               </div>
 
-              {/* Estimated Cost & Gross Margin when POs exist */}
-              {report.totals.poCount > 0 && (
-                <div className="grid grid-cols-2 gap-2.5 rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] p-2.5">
+              {/* Estimated Cost, Gross Margin & Total Shipping Cost */}
+              {(report.totals.poCount > 0 || (report.totals.totalShippingCost ?? 0) > 0) && (
+                <div className="grid grid-cols-2 gap-2.5 rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] p-2.5 sm:grid-cols-3">
+                  {report.totals.poCount > 0 && (
+                    <>
+                      <div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {t('orderFulfillmentCost')}
+                        </p>
+                        <p className="mt-0.5 font-mono text-xs font-medium tabular-nums text-slate-900 dark:text-slate-100">
+                          {formatVnd(report.totals.estimatedCost, locale)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {t('orderFulfillmentMargin')}
+                        </p>
+                        <p
+                          className={cn(
+                            'mt-0.5 font-mono text-xs font-medium tabular-nums',
+                            report.totals.estimatedGrossMargin >= 0
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-red-600 dark:text-red-400'
+                          )}
+                        >
+                          {formatVnd(report.totals.estimatedGrossMargin, locale)}
+                        </p>
+                      </div>
+                    </>
+                  )}
                   <div>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      {t('orderFulfillmentCost')}
+                      {t('orderFulfillmentShippingCost')}
                     </p>
                     <p className="mt-0.5 font-mono text-xs font-medium tabular-nums text-slate-900 dark:text-slate-100">
-                      {formatVnd(report.totals.estimatedCost, locale)}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      {t('orderFulfillmentMargin')}
-                    </p>
-                    <p
-                      className={cn(
-                        'mt-0.5 font-mono text-xs font-medium tabular-nums',
-                        report.totals.estimatedGrossMargin >= 0
-                          ? 'text-emerald-600 dark:text-emerald-400'
-                          : 'text-red-600 dark:text-red-400'
-                      )}
-                    >
-                      {formatVnd(report.totals.estimatedGrossMargin, locale)}
+                      {formatVnd(report.totals.totalShippingCost ?? 0, locale)}
                     </p>
                   </div>
                 </div>
@@ -606,10 +756,17 @@ export function OrderFulfillmentPanel({
                         key={item.key}
                         className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 text-[11px]"
                       >
-                        <span className="min-w-0 flex-1 truncate font-medium text-slate-800 dark:text-slate-200">
-                          {item.productName}
-                        </span>
-                        <div className="flex items-center gap-2 font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                          <span className="truncate font-medium text-slate-800 dark:text-slate-200">
+                            {item.productName}
+                          </span>
+                          {item.variantSku && (
+                            <span className="rounded bg-indigo-500/10 px-1 py-0.5 font-mono text-[10px] text-indigo-600 dark:text-indigo-300">
+                              {item.variantSku}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums text-slate-600 dark:text-slate-300">
                           <span>
                             {t('orderFulfillmentAllocatedShort')}: {item.allocatedQty}/{item.orderedQty}
                           </span>
@@ -621,6 +778,12 @@ export function OrderFulfillmentPanel({
                               {t('orderFulfillmentRemainingShort')}: {item.remainingQty}
                             </span>
                           )}
+                          {(item.undeliveredQty ?? 0) > 0 &&
+                            item.undeliveredQty !== item.remainingQty && (
+                              <span className="text-slate-500 dark:text-slate-400">
+                                {t('orderFulfillmentUndeliveredShort')}: {item.undeliveredQty}
+                              </span>
+                            )}
                         </div>
                       </div>
                     ))}
@@ -642,7 +805,12 @@ export function OrderFulfillmentPanel({
                       type="button"
                       variant="outline"
                       size="sm"
-                      onClick={() => setShowQuickPo((v) => !v)}
+                      onClick={() => {
+                        setShowQuickPo((prev) => {
+                          if (!prev) initQuickPoLines();
+                          return !prev;
+                        });
+                      }}
                       className="h-7 rounded-md px-2 text-xs font-normal"
                     >
                       <Plus className="h-3 w-3" />
@@ -705,6 +873,113 @@ export function OrderFulfillmentPanel({
                       placeholder={t('fieldOrderNote')}
                       className="h-8 text-xs"
                     />
+                    <div className="space-y-1.5 rounded-md border border-[var(--tm-hairline)] bg-white/80 p-2 dark:bg-black/20">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-500 dark:text-slate-400">
+                        <span>{t('orderFulfillmentPickLinesHint')}</span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setQuickPoLines((prev) => prev.map((r) => ({ ...r, checked: true })))
+                            }
+                            className="text-indigo-600 hover:underline dark:text-indigo-400"
+                          >
+                            {t('orderFulfillmentSelectAll')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setQuickPoLines((prev) => prev.map((r) => ({ ...r, checked: false })))
+                            }
+                            className="text-slate-500 hover:underline dark:text-slate-400"
+                          >
+                            {t('orderFulfillmentClearAll')}
+                          </button>
+                        </div>
+                      </div>
+                      <div className="max-h-44 space-y-1 overflow-y-auto pr-0.5">
+                        {order.items.map((line, idx) => {
+                          const draft = quickPoLines[idx] ?? {
+                            checked: true,
+                            quantity: line.quantity,
+                            unitCost: Math.round(line.unitPrice * 0.7),
+                          };
+                          return (
+                            <div
+                              key={`${line.productId || line.sku}-${line.variantSku || ''}-${idx}`}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded bg-[var(--tm-surface-subtle)] px-2 py-1.5 text-[11px]"
+                            >
+                              <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                                <input
+                                  type="checkbox"
+                                  checked={draft.checked}
+                                  onChange={(e) => {
+                                    const checked = e.target.checked;
+                                    setQuickPoLines((prev) => {
+                                      const next = prev.length
+                                        ? [...prev]
+                                        : order.items.map((l) => ({
+                                            checked: true,
+                                            quantity: l.quantity,
+                                            unitCost: Math.round(l.unitPrice * 0.7),
+                                          }));
+                                      next[idx] = { ...next[idx], checked };
+                                      return next;
+                                    });
+                                  }}
+                                  className="h-3.5 w-3.5 shrink-0 rounded border-slate-300 accent-indigo-600 dark:border-white/20"
+                                />
+                                <div className="min-w-0">
+                                  <span className="truncate font-medium text-slate-800 dark:text-slate-100">
+                                    {line.productName}
+                                  </span>
+                                  {line.variantSku && (
+                                    <span className="ml-1.5 rounded bg-indigo-500/10 px-1 py-0.5 font-mono text-[10px] text-indigo-600 dark:text-indigo-300">
+                                      {line.variantSku}
+                                    </span>
+                                  )}
+                                </div>
+                              </label>
+                              <div className="flex shrink-0 items-center gap-1.5 font-mono tabular-nums">
+                                <AppInput
+                                  type="number"
+                                  min={1}
+                                  disabled={!draft.checked}
+                                  value={draft.quantity}
+                                  onChange={(e) => {
+                                    const quantity = Math.max(
+                                      1,
+                                      Math.round(Number(e.target.value) || 1)
+                                    );
+                                    setQuickPoLines((prev) =>
+                                      prev.map((r, i) => (i === idx ? { ...r, quantity } : r))
+                                    );
+                                  }}
+                                  className="h-6 w-14 px-1.5 text-right text-[11px]"
+                                />
+                                <AppInput
+                                  type="number"
+                                  min={0}
+                                  disabled={!draft.checked}
+                                  value={draft.unitCost}
+                                  onChange={(e) => {
+                                    const unitCost = Math.max(
+                                      0,
+                                      Math.round(Number(e.target.value) || 0)
+                                    );
+                                    setQuickPoLines((prev) =>
+                                      prev.map((r, i) => (i === idx ? { ...r, unitCost } : r))
+                                    );
+                                  }}
+                                  placeholder={t('orderFulfillmentUnitCostShort')}
+                                  className="h-6 w-24 px-1.5 text-right text-[11px]"
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
                     <div className="flex justify-end gap-1.5">
                       <Button
                         type="button"
@@ -737,10 +1012,18 @@ export function OrderFulfillmentPanel({
                   <div className="divide-y divide-[var(--tm-hairline)] rounded-md border border-[var(--tm-hairline)]">
                     {report.purchaseOrders.map((po) => {
                       const st = poStatusLabel[po.status] ?? poStatusLabel.draft;
+                      const canReceiveBatch =
+                        po.status === 'draft' || po.status === 'ordered' || po.status === 'partial';
+                      const orderedQty = po.items.reduce((s, l) => s + l.quantity, 0);
+                      const receivedQty = po.items.reduce(
+                        (s, l) =>
+                          s + (po.status === 'received' ? l.quantity : (l.receivedQuantity ?? 0)),
+                        0
+                      );
                       return (
                         <div
                           key={po.id}
-                          className="flex items-center justify-between gap-2 px-2.5 py-2 text-[11px]"
+                          className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 text-[11px]"
                         >
                           <div className="min-w-0">
                             <div className="flex items-center gap-2">
@@ -748,15 +1031,32 @@ export function OrderFulfillmentPanel({
                                 {po.poCode}
                               </span>
                               <span className={cn('font-medium', st.cls)}>{st.text}</span>
+                              <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                                {receivedQty}/{orderedQty}
+                              </span>
                             </div>
                             <p className="truncate text-slate-600 dark:text-slate-300">
                               {po.supplierName}
                               {po.expectedDeliveryDate ? ` · ${po.expectedDeliveryDate}` : ''}
                             </p>
                           </div>
-                          <span className="shrink-0 font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
-                            {formatVnd(po.total, locale)}
-                          </span>
+                          <div className="flex shrink-0 items-center gap-2">
+                            <span className="font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
+                              {formatVnd(po.total, locale)}
+                            </span>
+                            {canReceiveBatch && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => setReceivePoTarget(po)}
+                                className="h-7 gap-1 rounded-md px-2 text-[11px] font-normal"
+                              >
+                                <PackagePlus className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                                <span>{t('orderFulfillmentReceiveBatchBtn')}</span>
+                              </Button>
+                            )}
+                          </div>
                         </div>
                       );
                     })}
@@ -778,7 +1078,12 @@ export function OrderFulfillmentPanel({
                       type="button"
                       variant="outline"
                       size="sm"
-                      onClick={() => setShowQuickStop((v) => !v)}
+                      onClick={() => {
+                        setShowQuickStop((prev) => {
+                          if (!prev) initQuickStopLines();
+                          return !prev;
+                        });
+                      }}
                       className="h-7 rounded-md px-2 text-xs font-normal"
                     >
                       <Plus className="h-3 w-3" />
@@ -815,6 +1120,172 @@ export function OrderFulfillmentPanel({
                         className="h-8 font-mono text-xs"
                       />
                     </div>
+                    <div className="space-y-2 rounded-md border border-[var(--tm-hairline)] bg-white/75 p-2 dark:bg-black/20">
+                      <div className="flex flex-wrap gap-1.5">
+                        {(
+                          [
+                            { key: 'internal', label: t('dispatchModeInternal') },
+                            { key: 'hired_vehicle', label: t('dispatchModeHired') },
+                            { key: 'carrier', label: t('dispatchModeCarrier') },
+                          ] as const
+                        ).map((opt) => (
+                          <Button
+                            key={opt.key}
+                            type="button"
+                            size="sm"
+                            variant={stopDeliveryMode === opt.key ? 'default' : 'outline'}
+                            onClick={() => setStopDeliveryMode(opt.key)}
+                            className="h-6 rounded-md px-2 text-[11px] font-normal"
+                          >
+                            {opt.label}
+                          </Button>
+                        ))}
+                      </div>
+                      {stopDeliveryMode === 'carrier' && (
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          <AppSelect
+                            value={stopCarrierCode}
+                            onValueChange={(val) => {
+                              setStopCarrierCode(val);
+                              const preset = SHIPPING_CARRIER_PRESETS.find((c) => c.code === val);
+                              if (preset && Number(stopShippingFee) === 0 && preset.rateCard.baseFee > 0) {
+                                setStopShippingFee(String(preset.rateCard.baseFee));
+                              }
+                            }}
+                            className="h-7 text-xs"
+                          >
+                            {SHIPPING_CARRIER_PRESETS.filter((c) => !c.isInternal).map((c) => (
+                              <option key={c.code} value={c.code}>
+                                {c.title}
+                              </option>
+                            ))}
+                          </AppSelect>
+                          <AppInput
+                            value={stopTrackingNumber}
+                            onChange={(e) => setStopTrackingNumber(e.target.value)}
+                            placeholder={t('dispatchTrackingNumber')}
+                            className="h-7 font-mono text-xs"
+                          />
+                        </div>
+                      )}
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                        <div className="flex items-center gap-1">
+                          <AppInput
+                            type="number"
+                            min={0}
+                            step={1000}
+                            value={stopShippingFee}
+                            onChange={(e) => setStopShippingFee(e.target.value)}
+                            placeholder={t('dispatchShippingFee')}
+                            className="h-7 flex-1 font-mono text-xs tabular-nums"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setStopShippingFee('0')}
+                            className="shrink-0 text-[10px] text-emerald-600 hover:underline dark:text-emerald-400"
+                          >
+                            0đ
+                          </button>
+                        </div>
+                        <AppSelect
+                          value={stopFeePayer}
+                          onValueChange={(v) => setStopFeePayer(v as 'shop' | 'customer')}
+                          className="h-7 text-xs"
+                        >
+                          <option value="shop">{t('dispatchFeePayerShop')}</option>
+                          <option value="customer">{t('dispatchFeePayerCustomer')}</option>
+                        </AppSelect>
+                        <AppInput
+                          value={stopFeeNote}
+                          onChange={(e) => setStopFeeNote(e.target.value)}
+                          placeholder={t('dispatchFeeNote')}
+                          className="h-7 text-xs"
+                        />
+                      </div>
+                    </div>
+                    {quickStopLines.length > 0 && (
+                      <div className="space-y-1.5 rounded-md border border-[var(--tm-hairline)] bg-white/80 p-2 dark:bg-black/20">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-500 dark:text-slate-400">
+                          <span>{t('orderFulfillmentPickLinesHint')}</span>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setQuickStopLines((prev) =>
+                                  prev.map((r) => ({ ...r, checked: true }))
+                                )
+                              }
+                              className="text-emerald-600 hover:underline dark:text-emerald-400"
+                            >
+                              {t('orderFulfillmentSelectAll')}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setQuickStopLines((prev) =>
+                                  prev.map((r) => ({ ...r, checked: false }))
+                                )
+                              }
+                              className="text-slate-500 hover:underline dark:text-slate-400"
+                            >
+                              {t('orderFulfillmentClearAll')}
+                            </button>
+                          </div>
+                        </div>
+                        <div className="max-h-44 space-y-1 overflow-y-auto pr-0.5">
+                          {quickStopLines.map((row, idx) => (
+                            <div
+                              key={row.key}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded bg-[var(--tm-surface-subtle)] px-2 py-1.5 text-[11px]"
+                            >
+                              <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                                <input
+                                  type="checkbox"
+                                  checked={row.checked}
+                                  onChange={(e) => {
+                                    const checked = e.target.checked;
+                                    setQuickStopLines((prev) =>
+                                      prev.map((r, i) => (i === idx ? { ...r, checked } : r))
+                                    );
+                                  }}
+                                  className="h-3.5 w-3.5 shrink-0 rounded border-slate-300 accent-emerald-600 dark:border-white/20"
+                                />
+                                <div className="min-w-0">
+                                  <span className="truncate font-medium text-slate-800 dark:text-slate-100">
+                                    {row.productName}
+                                  </span>
+                                  {row.variantSku && (
+                                    <span className="ml-1.5 rounded bg-indigo-500/10 px-1 py-0.5 font-mono text-[10px] text-indigo-600 dark:text-indigo-300">
+                                      {row.variantSku}
+                                    </span>
+                                  )}
+                                </div>
+                              </label>
+                              <div className="flex shrink-0 items-center gap-1.5 font-mono tabular-nums">
+                                <AppInput
+                                  type="number"
+                                  min={1}
+                                  max={row.maxQty}
+                                  disabled={!row.checked}
+                                  value={row.quantity}
+                                  onChange={(e) => {
+                                    const quantity = Math.min(
+                                      row.maxQty,
+                                      Math.max(1, Math.round(Number(e.target.value) || 1))
+                                    );
+                                    setQuickStopLines((prev) =>
+                                      prev.map((r, i) => (i === idx ? { ...r, quantity } : r))
+                                    );
+                                  }}
+                                  className="h-6 w-14 px-1.5 text-right text-[11px]"
+                                />
+                                <span className="text-[10px] text-slate-500">/ {row.maxQty}</span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                     <div className="flex items-center justify-between gap-2">
                       <AppInput
                         type="date"
@@ -861,7 +1332,7 @@ export function OrderFulfillmentPanel({
                           className="flex items-center justify-between gap-2 px-2.5 py-2 text-[11px]"
                         >
                           <div className="min-w-0">
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                               <span className="font-mono font-medium text-slate-900 dark:text-slate-100">
                                 {stop.dispatchCode}
                               </span>
@@ -871,17 +1342,87 @@ export function OrderFulfillmentPanel({
                                 )}
                                 {st.text}
                               </span>
+                              <span className="rounded bg-slate-200/70 px-1.5 py-0.5 text-[10px] text-slate-700 dark:bg-white/10 dark:text-slate-300">
+                                {stop.deliveryMode === 'carrier'
+                                  ? stop.carrierName || stop.carrierCode?.toUpperCase()
+                                  : stop.deliveryMode === 'hired_vehicle'
+                                    ? t('dispatchModeHired')
+                                    : t('dispatchModeInternal')}
+                              </span>
+                              {stop.trackingNumber && (
+                                <span className="font-mono text-[10px] text-indigo-600 dark:text-indigo-400">
+                                  #{stop.trackingNumber}
+                                </span>
+                              )}
                             </div>
                             <p className="truncate text-slate-600 dark:text-slate-300">
                               {stop.destinationName}
                               {stop.area ? ` · ${stop.area}` : ''}
                               {stop.scheduledDate ? ` · ${stop.scheduledDate}` : ''}
                               {stop.driverName ? ` · ${stop.driverName}` : ''}
+                              {stop.feeNote ? ` · ${stop.feeNote}` : ''}
                             </p>
                           </div>
-                          <span className="shrink-0 font-mono tabular-nums text-slate-700 dark:text-slate-200">
-                            {stop.totalDelivered}/{stop.totalQuantity} {t('dispatchUnitsLabel')}
-                          </span>
+                          <div className="shrink-0 text-right font-mono tabular-nums">
+                            <div className="text-slate-700 dark:text-slate-200">
+                              {stop.totalDelivered}/{stop.totalQuantity} {t('dispatchUnitsLabel')}
+                            </div>
+                            <div className="text-[10px] text-emerald-600 dark:text-emerald-400">
+                              {(stop.shippingFee ?? 0) > 0
+                                ? formatVnd(stop.shippingFee ?? 0, locale)
+                                : t('dispatchFreeLabel')}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+              {/* Linked 3PL Shipments */}
+              <div className="space-y-2 border-t border-[var(--tm-hairline)] pt-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-200">
+                    <Truck className="h-3.5 w-3.5 text-sky-500" />
+                    <span>
+                      {t('orderFulfillmentShipmentsTitle')} ({report.shipments?.length ?? 0})
+                    </span>
+                  </span>
+                </div>
+                {!report.shipments || report.shipments.length === 0 ? (
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {t('orderFulfillmentEmptyShipments')}
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[var(--tm-hairline)] rounded-md border border-[var(--tm-hairline)]">
+                    {report.shipments.map((sh) => {
+                      const st = shipmentStatusLabel[sh.status] ?? shipmentStatusLabel.ready_to_pick;
+                      return (
+                        <div key={sh.id} className="space-y-1 px-2.5 py-2 text-[11px]">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono font-medium text-slate-900 dark:text-slate-100">
+                                {sh.trackingNumber || sh.code}
+                              </span>
+                              <span className={cn('font-medium', st.cls)}>{st.text}</span>
+                              <span className="text-slate-500 dark:text-slate-400">
+                                {sh.carrierName}
+                              </span>
+                            </div>
+                            <span className="font-mono tabular-nums text-slate-700 dark:text-slate-200">
+                              {formatVnd(sh.codAmount, locale)}
+                            </span>
+                          </div>
+                          {sh.items && sh.items.length > 0 && (
+                            <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                              {sh.items
+                                .map(
+                                  (li) =>
+                                    `${li.productName}${li.variantSku ? ` [${li.variantSku}]` : ''} ×${li.quantity}`
+                                )
+                                .join(' · ')}
+                            </p>
+                          )}
                         </div>
                       );
                     })}
@@ -892,6 +1433,32 @@ export function OrderFulfillmentPanel({
           ) : null}
         </div>
       )}
+
+      <PurchaseOrderReceiveModal
+        po={receivePoTarget}
+        products={products}
+        warehouses={warehouses}
+        onClose={() => setReceivePoTarget(null)}
+        onReceived={({ addedByProduct }) => {
+          if (onProductsUpdated && addedByProduct.size > 0) {
+            onProductsUpdated((prev) =>
+              prev.map((p) => {
+                const add = addedByProduct.get(p.id);
+                if (!add) return p;
+                const nextStock = p.stock + add;
+                return {
+                  ...p,
+                  stock: nextStock,
+                  status: nextStock > 0 && p.status === 'out_of_stock' ? 'active' : p.status,
+                };
+              })
+            );
+          }
+          showToast(t('toastPartialReceivedPO'));
+          setReceivePoTarget(null);
+          void loadFulfillment();
+        }}
+      />
     </div>
   );
 }

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { matchesSearch } from '@/lib/search';
 import { useRouter } from 'next/navigation';
 import {
   Clock,
@@ -305,16 +306,9 @@ export function AccountsPanel({ showToast, onRecordAudit }: AccountsPanelProps) 
   );
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
     return accounts.filter((acc) => {
       if (roleFilter !== 'all' && acc.role !== roleFilter) return false;
-      if (!q) return true;
-      return (
-        acc.displayName.toLowerCase().includes(q) ||
-        acc.email.toLowerCase().includes(q) ||
-        (acc.username ?? '').toLowerCase().includes(q) ||
-        acc.linkedEntityCode.toLowerCase().includes(q)
-      );
+      return matchesSearch(search, acc.displayName, acc.email, acc.username, acc.linkedEntityCode);
     });
   }, [accounts, roleFilter, search]);
 

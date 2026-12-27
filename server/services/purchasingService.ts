@@ -403,11 +403,11 @@ export async function updatePurchaseOrder(
 
     const preItems = before.items ?? [];
     const remainingPerLine = preItems.map((line) =>
-      Math.max(0, (line.quantity ?? 0) - (line.receivedQuantity ?? 0))
+      Math.max(0, (line.quantity ?? 0) - (line.receivedQuantity ?? 0) - (line.rejectedQuantity ?? 0))
     );
     const completedItems = preItems.map((line) => ({
       ...line,
-      receivedQuantity: line.quantity,
+      receivedQuantity: Math.max(0, (line.quantity ?? 0) - (line.rejectedQuantity ?? 0)),
     }));
 
     const updated = await PurchaseOrder.findOneAndUpdate(
@@ -436,7 +436,7 @@ export async function updatePurchaseOrder(
       warehouseName: params.patch.warehouseName || poDoc.warehouseName || '',
     });
 
-    const batchSuffix = String(Date.now()).slice(-4);
+    const batchSuffix = `${String(Date.now()).slice(-6)}${Math.random().toString(36).slice(2, 4).toUpperCase()}`;
     const actor = resolveActorLabel(params.user);
     await applyPurchaseReceiptSideEffects(conn, {
       poCode: poDoc.poCode,
@@ -618,7 +618,7 @@ export async function receivePurchaseOrderItems(
   }
 
   const actor = resolveActorLabel(params.user);
-  const batchSuffix = String(Date.now()).slice(-4);
+  const batchSuffix = `${String(Date.now()).slice(-6)}${Math.random().toString(36).slice(2, 4).toUpperCase()}`;
   const totalQtyReceived = appliedLines.reduce((sum, l) => sum + l.quantity, 0);
 
   let receivedValue = 0;

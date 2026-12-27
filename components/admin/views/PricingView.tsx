@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { matchesSearch } from '@/lib/search';
 import {
   BadgeDollarSign,
   Download,
@@ -173,17 +174,11 @@ export function PricingView({ showToast }: { showToast: (msg: string) => void })
   );
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
     let rows = products.filter((item) => {
       if (allowedStatuses && !allowedStatuses.has(item.status)) return false;
       if (statusFilter !== 'all' && item.status !== statusFilter) return false;
-      if (!q) return true;
-      const name = resolveLocalized(item.name, locale, defaultContentLocale).toLowerCase();
-      return (
-        name.includes(q) ||
-        item.sku.toLowerCase().includes(q) ||
-        (item.barcode ?? '').toLowerCase().includes(q)
-      );
+      const name = resolveLocalized(item.name, locale, defaultContentLocale);
+      return matchesSearch(search, name, ...Object.values(item.name), item.sku, item.barcode);
     });
     rows = [...rows].sort((a, b) => {
       const dir = sortDir === 'asc' ? 1 : -1;

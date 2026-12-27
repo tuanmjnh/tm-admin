@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
+import { matchesSearch } from '@/lib/search';
 import {
   AlertTriangle,
   ArrowDownToLine,
@@ -338,11 +339,15 @@ export function StockVoucherWorkspace({
         (p) =>
           p.sku.toLowerCase() === raw ||
           (p.barcode && p.barcode.toLowerCase() === raw) ||
-          resolveLocalized(p.name, locale, defaultContentLocale).toLowerCase().includes(raw) ||
-          Boolean(p.variants?.some((v) => v.label.toLowerCase().includes(raw)))
+          matchesSearch(
+            raw,
+            resolveLocalized(p.name, locale, defaultContentLocale),
+            ...Object.values(p.name),
+            ...(p.variants ?? []).map((v) => v.label)
+          )
       );
       if (matched) {
-        const labelVar = matched.variants?.find((v) => v.label.toLowerCase().includes(raw));
+        const labelVar = matched.variants?.find((v) => matchesSearch(raw, v.label));
         matchedVarSku = labelVar?.sku ?? matched.variants?.[0]?.sku ?? '';
       }
     }

@@ -66,18 +66,150 @@ function daysOffset(days: number): Date {
   return d;
 }
 
-export function pickDemoImageForKeyword(keyword: string, fallbackIndex: number): string {
-  const lower = keyword.toLowerCase();
-  const matched = CURATED_DEMO_IMAGES.find((img) =>
-    img.tags.some((tag) => lower.includes(tag)) || lower.includes(img.key)
+function normalizeKeyword(input: string): string {
+  return input
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase();
+}
+
+function tokenizeKeyword(input: string): string[] {
+  return normalizeKeyword(input)
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length > 0);
+}
+
+const DEMO_IMAGE_BY_KEY = new Map(CURATED_DEMO_IMAGES.map((img) => [img.key, img]));
+
+export function resolveDemoImageByKey(key?: string): string | null {
+  if (!key) return null;
+  return DEMO_IMAGE_BY_KEY.get(key.trim())?.url ?? null;
+}
+
+export function resolveDemoImagesByKeys(primaryKey?: string, extraKeys?: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const rawKey of [primaryKey, ...(extraKeys ?? [])]) {
+    const url = resolveDemoImageByKey(rawKey);
+    if (url && !seen.has(url)) {
+      seen.add(url);
+      out.push(url);
+    }
+  }
+  return out;
+}
+
+function matchesTokenOrPhrase(normalizedText: string, tokens: Set<string>, candidate: string): boolean {
+  const normCandidate = normalizeKeyword(candidate);
+  if (!normCandidate) return false;
+  if (normCandidate.includes('-')) {
+    return normalizedText.includes(normCandidate);
+  }
+  return tokens.has(normCandidate);
+}
+
+export function pickDemoAvatar(index: number): string {
+  const avatars = CURATED_DEMO_IMAGES.filter((img) => img.tags.includes('avatar'));
+  if (avatars.length === 0) return CURATED_DEMO_IMAGES[0].url;
+  return avatars[Math.abs(index) % avatars.length].url;
+}
+
+export function pickDemoImageForKeyword(
+  keyword: string,
+  fallbackIndex: number,
+  folder?: 'products' | 'posts' | 'banners' | 'general'
+): string {
+  const lower = normalizeKeyword(keyword);
+  const tokens = new Set(tokenizeKeyword(keyword));
+  const pool = folder
+    ? CURATED_DEMO_IMAGES.filter((img) => img.folder === folder)
+    : CURATED_DEMO_IMAGES.filter((img) => !img.tags.includes('avatar'));
+  const searchPool = pool.length > 0 ? pool : CURATED_DEMO_IMAGES;
+
+  const exact = searchPool.find((img) => matchesTokenOrPhrase(lower, tokens, img.key));
+  if (exact) return exact.url;
+
+  const byTag = searchPool.find((img) =>
+    img.tags.some((tag) => matchesTokenOrPhrase(lower, tokens, tag))
   );
-  if (matched) return matched.url;
-  const prodImgs = CURATED_DEMO_IMAGES.filter((img) => img.folder === 'products');
-  return prodImgs[fallbackIndex % prodImgs.length].url;
+  if (byTag) return byTag.url;
+
+  return searchPool[Math.abs(fallbackIndex) % searchPool.length].url;
+}
+
+export function pickDemoImagesForKeyword(
+  keyword: string,
+  count: number,
+  fallbackIndex: number,
+  folder: 'products' | 'posts' = 'products'
+): string[] {
+  const targetCount = Math.max(1, Math.min(4, count));
+  const lower = normalizeKeyword(keyword);
+  const tokens = new Set(tokenizeKeyword(keyword));
+  const pool = CURATED_DEMO_IMAGES.filter((img) => img.folder === folder);
+  if (pool.length === 0) return [];
+
+  const scored = pool.map((img, idx) => {
+    let score = 0;
+    if (matchesTokenOrPhrase(lower, tokens, img.key)) score += 4;
+    for (const tag of img.tags) {
+      if (matchesTokenOrPhrase(lower, tokens, tag)) score += 2;
+    }
+    return { img, score, idx };
+  });
+  scored.sort(
+    (a, b) =>
+      b.score - a.score ||
+      ((a.idx + fallbackIndex) % pool.length) - ((b.idx + fallbackIndex) % pool.length)
+  );
+
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of scored) {
+    if (item.score <= 0) break;
+    if (!seen.has(item.img.url)) {
+      seen.add(item.img.url);
+      out.push(item.img.url);
+    }
+    if (out.length >= targetCount) return out;
+  }
+
+  // Strictly avoid padding with unrelated stock photos when no additional matches exist.
+  if (out.length === 0) {
+    return [pool[Math.abs(fallbackIndex) % pool.length].url];
+  }
+  return out;
+}
+
+function estimateShippingByCategory(categorySlugVi: string) {
+  const norm = normalizeKeyword(categorySlugVi);
+  if (norm.includes('ghe') || norm.includes('ban-lam-viec') || norm.includes('noi-that')) {
+    return { weight: 14500, length: 78, width: 62, height: 34 };
+  }
+  if (norm.includes('man-hinh') || norm.includes('gia-dung')) {
+    return { weight: 5200, length: 68, width: 46, height: 18 };
+  }
+  if (norm.includes('cam-trai') || norm.includes('balo') || norm.includes('o-to')) {
+    return { weight: 2100, length: 48, width: 34, height: 20 };
+  }
+  if (norm.includes('thoi-trang') || norm.includes('ao-') || norm.includes('quan-') || norm.includes('vay-')) {
+    return { weight: 450, length: 32, width: 24, height: 5 };
+  }
+  if (norm.includes('ca-phe') || norm.includes('tra') || norm.includes('thuc-pham')) {
+    return { weight: 550, length: 22, width: 14, height: 9 };
+  }
+  if (norm.includes('cham-soc-da') || norm.includes('serum') || norm.includes('sac-dep')) {
+    return { weight: 320, length: 18, width: 12, height: 8 };
+  }
+  return { weight: 850, length: 26, width: 19, height: 10 };
 }
 
 export function buildRichProductMeta(params: {
   sku: string;
+  nameVi?: string;
+  nameEn?: string;
   basePrice: number;
   baseCompareAt: number;
   baseCost: number;
@@ -85,15 +217,54 @@ export function buildRichProductMeta(params: {
   index: number;
   tags: string[];
   categorySlugVi: string;
+  imageKey?: string;
+  galleryKeys?: readonly string[];
   stock: number;
   shouldBeVariable: boolean;
 }) {
-  const { sku, basePrice, baseCompareAt, baseCost, seedNumber, index, tags, categorySlugVi, stock, shouldBeVariable } = params;
-  const thumbnail = pickDemoImageForKeyword(`${tags.join(' ')} ${categorySlugVi}`, index);
-  const altThumb = pickDemoImageForKeyword(categorySlugVi, index + 3);
-  const gallery = thumbnail === altThumb ? [thumbnail] : [thumbnail, altThumb];
+  const {
+    sku,
+    nameVi,
+    nameEn,
+    basePrice,
+    baseCompareAt,
+    baseCost,
+    seedNumber,
+    index,
+    tags,
+    categorySlugVi,
+    imageKey,
+    galleryKeys,
+    stock,
+    shouldBeVariable,
+  } = params;
+  const explicitGallery = resolveDemoImagesByKeys(imageKey, galleryKeys);
+  const gallery =
+    explicitGallery.length > 0
+      ? explicitGallery
+      : pickDemoImagesForKeyword(
+          `${tags.join(' ')} ${categorySlugVi} ${nameVi ?? ''} ${nameEn ?? ''}`,
+          3,
+          index,
+          'products'
+        );
+  const thumbnail = gallery[0] ?? pickDemoImageForKeyword(categorySlugVi, index, 'products');
   const barcode = buildValidEan13(seedNumber, index + 1, 0);
-  const hasImei = tags.includes('imei') || categorySlugVi === 'dien-tu' && index % 4 === 0;
+  const hasImei = tags.includes('imei') || (categorySlugVi.includes('dien-tu') && index % 4 === 0);
+  const shipping = estimateShippingByCategory(categorySlugVi);
+  const seoLabelVi = (nameVi || sku).trim();
+  const seoLabelEn = (nameEn || sku).trim();
+  const seo = {
+    metaTitle: {
+      vi: `${seoLabelVi} — Chính hãng | TM Admin`,
+      en: `${seoLabelEn} — Official | TM Admin`,
+    },
+    metaDescription: {
+      vi: `Đặt mua ${seoLabelVi} chính hãng, hỗ trợ bảo hành minh bạch và giao hàng toàn quốc.`,
+      en: `Shop ${seoLabelEn} with official warranty coverage and fast nationwide delivery.`,
+    },
+    keywords: Array.from(new Set([...tags, categorySlugVi, sku.toLowerCase()])).slice(0, 8),
+  };
 
   const prices = [
     { k: 'retail', v: basePrice },
@@ -106,12 +277,19 @@ export function buildRichProductMeta(params: {
       k: 'material',
       v: categorySlugVi.includes('thoi-trang')
         ? 'Cotton'
-        : categorySlugVi.includes('nha-cua')
+        : categorySlugVi.includes('nha-cua') || categorySlugVi.includes('ban-lam-viec')
           ? 'Gỗ tự nhiên'
-          : 'Nhôm CNC',
+          : categorySlugVi.includes('thuc-pham') || categorySlugVi.includes('ca-phe')
+            ? 'Hữu cơ'
+            : 'Nhôm CNC',
       g: 'general',
     },
     { k: 'warranty', v: hasImei ? '12 tháng (IMEI)' : '6 tháng', g: 'policy' },
+    {
+      k: 'origin',
+      v: categorySlugVi.includes('ca-phe') || categorySlugVi.includes('tra') ? 'Việt Nam' : 'Chính hãng',
+      g: 'general',
+    },
   ];
 
   if (!shouldBeVariable) {
@@ -122,6 +300,8 @@ export function buildRichProductMeta(params: {
       productType: 'simple' as const,
       thumbnail,
       gallery,
+      shipping,
+      seo,
       prices,
       attributes,
       options: [] as Array<{ title: string; code: string; values: string[] }>,
@@ -179,7 +359,7 @@ export function buildRichProductMeta(params: {
       compareAtPrice: baseCompareAt + (vi > 0 ? vi * 50000 : 0),
       costPrice: baseCost,
       stock: varStock,
-      thumbnail: vi === 0 ? thumbnail : altThumb,
+      thumbnail: gallery.length > 0 ? gallery[vi % gallery.length] : thumbnail,
     };
   });
 
@@ -192,6 +372,8 @@ export function buildRichProductMeta(params: {
     productType: 'variable' as const,
     thumbnail,
     gallery,
+    shipping,
+    seo,
     prices,
     attributes,
     options: [
@@ -486,7 +668,10 @@ export async function seedDeliveryDispatch(
         installerNames: ['Phan Tuấn Kiệt'],
         vehicleLabel: trip?.vehicleLabel ?? 'Xe tải 1.5T',
         status,
-        proofImages: status === 'delivered' || status === 'accepted' ? [CURATED_DEMO_IMAGES[20].url] : [],
+        proofImages:
+          status === 'delivered' || status === 'accepted'
+            ? [resolveDemoImageByKey('post-warehouse') ?? CURATED_DEMO_IMAGES[0].url]
+            : [],
         note: 'Phiếu điều phối giao hàng nội bộ tạo từ Seed Studio.',
         activityLogs: [
           {
@@ -825,13 +1010,21 @@ export async function seedMediaAndSeo(
   applySeedRecord: ApplySeedFn
 ): Promise<SeedCollectionDelta[]> {
   const mediaDelta = makeDelta('media_assets');
-  const count = scaleDef.counts.mediaAssets;
+  const count =
+    scaleDef.counts.mediaAssets >= 20
+      ? Math.max(scaleDef.counts.mediaAssets, CURATED_DEMO_IMAGES.length)
+      : scaleDef.counts.mediaAssets;
 
   for (let i = 0; i < count; i++) {
     const img = CURATED_DEMO_IMAGES[i % CURATED_DEMO_IMAGES.length];
     const part = Math.floor(i / CURATED_DEMO_IMAGES.length);
     const suffix = part > 0 ? ` #${part + 1}` : '';
     const storageKey = `seed-link-${img.key}-${i + 1}`;
+    const isBanner = img.folder === 'banners';
+    const isAvatar = img.tags.includes('avatar');
+    const width = isBanner ? 1200 : isAvatar ? 256 : 800;
+    const height = isBanner ? 675 : isAvatar ? 256 : 600;
+    const sizeKb = isAvatar ? 14 + (i % 6) * 2 : isBanner ? 58 + (i % 5) * 11 : 64 + (i % 9) * 13;
     await applySeedRecord(
       db,
       'media_assets',
@@ -844,17 +1037,17 @@ export async function seedMediaAndSeo(
         folder: img.folder,
         resourceType: 'image',
         mimeType: 'image/jpeg',
-        sizeKb: 180 + (i % 9) * 24,
-        sizeBytes: (180 + (i % 9) * 24) * 1024,
+        sizeKb,
+        sizeBytes: sizeKb * 1024,
         extension: 'jpg',
         format: 'jpg',
-        width: img.folder === 'banners' ? 1200 : 800,
-        height: img.folder === 'banners' ? 675 : 600,
+        width,
+        height,
         checksum: '',
         originHost: 'images.unsplash.com',
-        sourceNote: 'Ảnh tham chiếu công khai (Unsplash) tạo từ Seed Studio.',
-        isFavorite: i < 4,
-        usageCount: i % 5,
+        sourceNote: 'Ảnh tham chiếu CDN Unsplash (Fastly Asia PoPs, auto=format&q=75) từ Seed Studio.',
+        isFavorite: i < 6,
+        usageCount: (i % 6) + 1,
         lastUsedAt: new Date(),
         status: 'ready',
         version: 1,

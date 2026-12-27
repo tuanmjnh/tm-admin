@@ -1294,6 +1294,14 @@ export const calculateShippingFeeSchema = z.object({
   serviceTier: z.enum(['standard', 'express']).optional().default('standard'),
 });
 
+export const shipmentLineSchema = z.object({
+  productId: z.string().trim().max(64).optional().default(''),
+  sku: z.string().trim().max(64).optional().default(''),
+  variantSku: z.string().trim().max(64).optional().default(''),
+  productName: z.string().trim().min(1).max(240),
+  quantity: z.number().int().min(1).max(1_000_000),
+});
+
 export const createShipmentSchema = z.object({
   orderId: z.string().trim().max(64).optional().default(''),
   orderCode: z.string().trim().min(1).max(64),
@@ -1314,6 +1322,7 @@ export const createShipmentSchema = z.object({
   shippingFee: z.number().int().min(0).max(99_999_999).optional().default(0),
   payer: shippingPayerSchema.optional().default('shop'),
   note: z.string().trim().max(600).optional().default(''),
+  items: z.array(shipmentLineSchema).max(100).optional().default([]),
 });
 
 export const updateShipmentSchema = z.object({
@@ -1324,6 +1333,7 @@ export const updateShipmentSchema = z.object({
   shippingFee: z.number().int().min(0).max(99_999_999).optional(),
   codAmount: z.number().int().min(0).max(9_999_999_999).optional(),
   note: z.string().trim().max(600).optional(),
+  items: z.array(shipmentLineSchema).max(100).optional(),
 });
 
 export const recordFinancePaymentSchema = z.object({
@@ -1496,6 +1506,7 @@ const isoDateOptionalSchema = z
 export const deliveryDispatchLineSchema = z.object({
   productId: z.string().trim().max(64).optional().default(''),
   sku: z.string().trim().max(64).optional().default(''),
+  variantSku: z.string().trim().max(64).optional().default(''),
   productName: z.string().trim().min(1).max(240),
   spec: z.string().trim().max(600).optional().default(''),
   uom: z.string().trim().max(40).optional().default(''),
@@ -1524,6 +1535,13 @@ export const createDeliveryDispatchSchema = z.object({
   driverPhone: z.string().trim().max(40).optional().default(''),
   installerNames: z.array(z.string().trim().max(120)).max(15).optional().default([]),
   vehicleLabel: z.string().trim().max(120).optional().default(''),
+  deliveryMode: z.enum(['internal', 'hired_vehicle', 'carrier']).optional().default('internal'),
+  carrierCode: z.string().trim().toLowerCase().max(64).optional().default('internal'),
+  carrierName: z.string().trim().max(160).optional().default(''),
+  trackingNumber: z.string().trim().max(120).optional().default(''),
+  shippingFee: z.number().finite().min(0).max(1_000_000_000).optional().default(0),
+  feePayer: z.enum(['shop', 'customer']).optional().default('shop'),
+  feeNote: z.string().trim().max(500).optional().default(''),
   status: deliveryDispatchStatusSchema.optional(),
   proofImages: z.array(optionalSafeUrlSchema).max(12).optional().default([]),
   note: z.string().trim().max(1000).optional().default(''),
@@ -1548,6 +1566,13 @@ export const updateDeliveryDispatchSchema = z.object({
   driverPhone: z.string().trim().max(40).optional(),
   installerNames: z.array(z.string().trim().max(120)).max(15).optional(),
   vehicleLabel: z.string().trim().max(120).optional(),
+  deliveryMode: z.enum(['internal', 'hired_vehicle', 'carrier']).optional(),
+  carrierCode: z.string().trim().toLowerCase().max(64).optional(),
+  carrierName: z.string().trim().max(160).optional(),
+  trackingNumber: z.string().trim().max(120).optional(),
+  shippingFee: z.number().finite().min(0).max(1_000_000_000).optional(),
+  feePayer: z.enum(['shop', 'customer']).optional(),
+  feeNote: z.string().trim().max(500).optional(),
   status: deliveryDispatchStatusSchema.optional(),
   proofImages: z.array(optionalSafeUrlSchema).max(12).optional(),
   note: z.string().trim().max(1000).optional(),

@@ -18,6 +18,7 @@ import {
   type SeedRunOptions,
   type SeedRunReport,
 } from '@/lib/seedCatalog';
+import { SHIPPING_CARRIER_PRESETS } from '@/lib/shippingCarriers';
 import {
   INDUSTRY_PACKS,
   VIETNAMESE_CUSTOMERS_POOL,
@@ -27,7 +28,11 @@ import {
 } from './industryData';
 import {
   buildRichProductMeta,
+  pickDemoAvatar,
   pickDemoImageForKeyword,
+  pickDemoImagesForKeyword,
+  resolveDemoImageByKey,
+  resolveDemoImagesByKeys,
   seedCatalogTaxonomy,
   seedDeliveryDispatch,
   seedMediaAndSeo,
@@ -36,6 +41,7 @@ import {
   seedWarehouseStocks,
 } from './extendedSeeders';
 import {
+  CURATED_DEMO_IMAGES,
   SHOWCASE_EXTENDED_CUSTOMERS,
   SHOWCASE_STAFF_POOL,
 } from './showcaseData';
@@ -84,14 +90,6 @@ const LEGACY_COMPANY_UNSET_FIELDS: Record<string, ''> = {
   description: '',
   slogan: '',
   fax: '',
-  logo: '',
-  favicon: '',
-  coverImage: '',
-  workingHours: '',
-  businessLicense: '',
-  bankInfo: '',
-  socialLinks: '',
-  seoDefaults: '',
   isDeleted: '',
   deletedAt: '',
 };
@@ -604,6 +602,34 @@ export async function runCustomSeed(
           },
         ],
         logoUrl: '/tenants/default/logo.svg',
+        logo: '/tenants/default/logo.svg',
+        favicon: '/tenants/default/favicon.svg',
+        coverImage:
+          CURATED_DEMO_IMAGES.find((img) => img.key === 'banner-office')?.url ??
+          CURATED_DEMO_IMAGES[0].url,
+        workingHours: 'Thứ 2 – Thứ 7: 08:00 – 18:00 (Hỗ trợ online 24/7)',
+        businessLicense: '0316888999 — Cấp bởi Sở KH&ĐT TP.HCM',
+        bankInfo: {
+          bankName: 'Vietcombank (VCB)',
+          accountNumber: '0071001234567',
+          accountHolder: pack.legalName,
+          branch: 'Chi nhánh TP.HCM',
+        },
+        socialLinks: {
+          facebook: 'https://facebook.com/tmadmin.demo',
+          zalo: 'https://zalo.me/19006886',
+          youtube: 'https://youtube.com/@tmadmin-demo',
+          instagram: 'https://instagram.com/tmadmin.demo',
+          linkedin: 'https://linkedin.com/company/tmadmin-demo',
+        },
+        seoDefaults: {
+          metaTitle: `${brandName} — Quản trị Thương mại đa kênh & CMS`,
+          metaDescription: `${brandName} cung cấp nền tảng quản trị sản phẩm, đơn hàng, kho đa chi nhánh và nội dung song ngữ.`,
+          ogImage:
+            CURATED_DEMO_IMAGES.find((img) => img.key === 'banner-hero')?.url ??
+            CURATED_DEMO_IMAGES[0].url,
+          footerNote: `© ${new Date().getFullYear()} ${brandName}. Bản dữ liệu demo phục vụ kiểm thử.`,
+        },
       };
 
       const compDelta = createDelta('companies');
@@ -956,43 +982,101 @@ export async function runCustomSeed(
 
     if (moduleId === 'catalog') {
       const catDelta = createDelta('categories');
-      let productSort = 0;
-      let postSort = 0;
+      // Group categories by tree depth (0 = root, 1 = child, 2 = grandchild, ...) with cycle guard
+      const byTypeSlug = new Map<string, (typeof pack.categories)[number]>();
       for (const c of pack.categories) {
-        const sortOrder = c.type === 'product' ? ++productSort : ++postSort;
-        const slug = { vi: c.slugVi, en: c.slugEn };
-        await applySeedRecord(
-          db,
-          'categories',
-          { type: c.type, 'slug.vi': c.slugVi },
-          {
-            type: c.type,
-            name: { vi: c.vi, en: c.en },
-            slug,
-            slugIndex: buildSlugIndex(slug),
-            parentId: null,
-            sortOrder,
-            active: true,
-          },
-          mode,
-          catDelta,
-          { moduleId, industry }
-        );
+        byTypeSlug.set(`${c.type}:${c.slugVi}`, c);
+      }
+      const getDepth = (c: (typeof pack.categories)[number], seen = new Set<string>()): number => {
+        if (!c.parentSlugVi) return 0;
+        const key = `${c.type}:${c.slugVi}`;
+        if (seen.has(key)) return 0;
+        seen.add(key);
+        const parent = byTypeSlug.get(`${c.type}:${c.parentSlugVi}`);
+        return parent ? 1 + getDepth(parent, seen) : 0;
+      };
+      const categoriesByDepth = new Map<number, (typeof pack.categories)[number][]>();
+      let maxDepth = 0;
+      for (const c of pack.categories) {
+        const depth = getDepth(c);
+        if (depth > maxDepth) maxDepth = depth;
+        const list = categoriesByDepth.get(depth) ?? [];
+        list.push(c);
+        categoriesByDepth.set(depth, list);
+      }
+
+      const catIdByTypeSlug = new Map<string, string>();
+      const siblingSortCounters = new Map<string, number>();
+
+      for (let depth = 0; depth <= maxDepth; depth++) {
+        const levelItems = categoriesByDepth.get(depth) ?? [];
+        if (levelItems.length === 0) continue;
+
+        for (const c of levelItems) {
+          const parentKey = c.parentSlugVi ? `${c.type}:${c.parentSlugVi}` : '';
+          const parentId = parentKey ? (catIdByTypeSlug.get(parentKey) ?? null) : null;
+          const siblingKey = `${c.type}:${parentId ?? 'root'}`;
+          const sortOrder = (siblingSortCounters.get(siblingKey) ?? 0) + 1;
+          siblingSortCounters.set(siblingKey, sortOrder);
+          const slug = { vi: c.slugVi, en: c.slugEn };
+          const catFolder = c.type === 'post' ? 'posts' : 'products';
+          const catThumb =
+            resolveDemoImageByKey(c.imageKey) ??
+            pickDemoImageForKeyword(`${c.slugVi} ${c.slugEn} ${c.vi} ${c.en}`, sortOrder + depth, catFolder);
+          const catDescription =
+            c.type === 'post'
+              ? {
+                  vi: `Tổng hợp bài viết, phân tích và hướng dẫn chuyên sâu thuộc chuyên mục ${c.vi}.`,
+                  en: `Curated articles, insights, and guides under ${c.en}.`,
+                }
+              : {
+                  vi: `Danh mục ${c.vi} chính hãng tại ${brandName}, đầy đủ thông số, biến thể và bảo hành minh bạch.`,
+                  en: `Official ${c.en} catalog at ${brandName} with transparent pricing, variants, and warranty.`,
+                };
+          await applySeedRecord(
+            db,
+            'categories',
+            { type: c.type, 'slug.vi': c.slugVi },
+            {
+              type: c.type,
+              name: { vi: c.vi, en: c.en },
+              slug,
+              slugIndex: buildSlugIndex(slug),
+              description: catDescription,
+              thumbnail: catThumb,
+              parentId,
+              sortOrder,
+              active: true,
+            },
+            mode,
+            catDelta,
+            { moduleId, industry }
+          );
+        }
+
+        if (mode !== 'dry_run') {
+          await batcher.flush('categories');
+        }
+        const levelDocs = await db
+          .collection('categories')
+          .find({ type: { $in: ['product', 'post'] } })
+          .project({ _id: 1, type: 1, 'slug.vi': 1 })
+          .toArray();
+        for (const doc of levelDocs) {
+          const docType = String(doc.type ?? '');
+          const viSlug = (doc.slug as Record<string, string> | undefined)?.vi;
+          if (docType && viSlug && doc._id) {
+            catIdByTypeSlug.set(`${docType}:${viSlug}`, doc._id.toString());
+          }
+        }
       }
       deltas.push(catDelta);
 
-      if (mode !== 'dry_run') {
-        await batcher.flush('categories');
-      }
-      const dbCategories = await db
-        .collection('categories')
-        .find({ type: 'product' })
-        .project({ _id: 1, 'slug.vi': 1 })
-        .toArray();
       const catIdBySlug = new Map<string, string>();
-      for (const doc of dbCategories) {
-        const viSlug = (doc.slug as Record<string, string> | undefined)?.vi;
-        if (viSlug) catIdBySlug.set(viSlug, doc._id.toString());
+      for (const [key, id] of catIdByTypeSlug.entries()) {
+        if (key.startsWith('product:')) {
+          catIdBySlug.set(key.slice('product:'.length), id);
+        }
       }
 
       const prodDelta = createDelta('products');
@@ -1034,15 +1118,44 @@ export async function runCustomSeed(
           tpl.tags.includes('variant') ||
           (targetProducts >= 60 ? i % 3 === 1 && i < 63 : i % 3 === 1);
 
+        const catNameBySlug = new Map<string, string>();
+        for (const c of pack.categories) {
+          if (c.type === 'product') catNameBySlug.set(c.slugVi, c.vi);
+        }
+        const leafSlugByProdSlug: Record<string, string> = {
+          'dien-thoai-nova-x1-pro': 'smartphone-cao-cap',
+          'tai-nghe-chong-on-khong-day': 'tai-nghe-khong-day',
+          'ghe-van-phong-cong-thai-hoc': 'ghe-cong-thai-hoc',
+          'dong-ho-thong-minh-fitpulse-gps': 'thiet-bi-deo-tay',
+          'ao-thun-cotton-huu-co': 'ao-nam',
+          'ao-khoac-da-co-dien': 'ao-nam',
+          'giay-chay-bo-velocity': 'chay-bo-fitness',
+          'ban-lam-viec-go-soi-140cm': 'ban-lam-viec',
+          'bo-duong-da-thao-moc-3-buoc': 'serum-duong-am',
+        };
+        const targetCategorySlug =
+          leafSlugByProdSlug[tpl.slugVi] && catIdBySlug.has(leafSlugByProdSlug[tpl.slugVi])
+            ? leafSlugByProdSlug[tpl.slugVi]
+            : tpl.categorySlugVi;
+        const resolvedCategoryName =
+          catNameBySlug.get(targetCategorySlug) ?? tpl.categoryNameVi;
+
+        const productNameVi = `${tpl.vi}${suffix}`;
+        const productNameEn = `${tpl.en}${suffix}`;
+
         const richMeta = buildRichProductMeta({
           sku,
+          nameVi: productNameVi,
+          nameEn: productNameEn,
           basePrice: price,
           baseCompareAt: compareAtPrice,
           baseCost: costPrice,
           seedNumber,
           index: i,
           tags: tpl.tags,
-          categorySlugVi: tpl.categorySlugVi,
+          categorySlugVi: targetCategorySlug,
+          imageKey: tpl.imageKey,
+          galleryKeys: tpl.galleryKeys,
           stock,
           shouldBeVariable,
         });
@@ -1057,8 +1170,8 @@ export async function runCustomSeed(
             uom: tpl.uom,
             productType: richMeta.productType,
             name: {
-              vi: `${tpl.vi}${suffix}`,
-              en: `${tpl.en}${suffix}`,
+              vi: productNameVi,
+              en: productNameEn,
             },
             slug,
             slugIndex: buildSlugIndex(slug),
@@ -1066,8 +1179,8 @@ export async function runCustomSeed(
               vi: tpl.descVi,
               en: tpl.descEn,
             },
-            categoryId: catIdBySlug.get(tpl.categorySlugVi) ?? '',
-            categoryName: tpl.categoryNameVi,
+            categoryId: catIdBySlug.get(targetCategorySlug) ?? '',
+            categoryName: resolvedCategoryName,
             price,
             compareAtPrice,
             costPrice,
@@ -1076,6 +1189,8 @@ export async function runCustomSeed(
             lowStockThreshold,
             manageStock: richMeta.manageStock,
             hasImei: richMeta.hasImei,
+            shipping: richMeta.shipping,
+            seo: richMeta.seo,
             tags: [...tpl.tags, ...(i === 2 ? ['low-stock'] : [])],
             status,
             editorPreference: 'tiptap',
@@ -1145,6 +1260,14 @@ export async function runCustomSeed(
         const segmentCode = c.segment.toUpperCase();
         const totalOrders = c.segment === 'wholesale' ? randInt(rng, 3, 8) : c.segment === 'vip' ? randInt(rng, 2, 5) : randInt(rng, 1, 3);
         const totalSpent = totalOrders * randInt(rng, 15, 110) * 100000;
+        const isOrg =
+          c.name.startsWith('Công ty') ||
+          c.name.startsWith('Tập đoàn') ||
+          c.name.startsWith('Chuỗi');
+        const addressParts = c.address.split(',').map((s) => s.trim());
+        const city = addressParts[addressParts.length - 1] || 'TP.HCM';
+        const district = addressParts.length >= 2 ? addressParts[addressParts.length - 2] : '';
+        const street = addressParts[0] || c.address;
         await applySeedRecord(
           db,
           'customers',
@@ -1154,13 +1277,54 @@ export async function runCustomSeed(
             name: c.name,
             phone: c.phone,
             email: c.email,
+            avatar: isOrg ? '' : pickDemoAvatar(i),
+            gender: isOrg ? '' : i % 2 === 0 ? 'male' : 'female',
+            birthday: isOrg ? '' : `199${i % 8}-${String((i % 12) + 1).padStart(2, '0')}-${String(((i * 3) % 27) + 1).padStart(2, '0')}`,
             segment: c.segment,
             segmentCode,
             loyaltyPoints: Math.floor(totalSpent / 50000),
             address: c.address,
+            addresses: [
+              {
+                id: `${customerCode.toLowerCase()}-addr-1`,
+                label: isOrg ? 'Văn phòng chính' : 'Địa chỉ mặc định',
+                recipientName: c.name,
+                phone: c.phone,
+                street,
+                ward: '',
+                district,
+                city,
+                country: 'Vietnam',
+                isDefault: true,
+              },
+            ],
+            bankAccounts:
+              c.segment === 'wholesale' || c.segment === 'vip'
+                ? [
+                    {
+                      bankName: i % 2 === 0 ? 'Vietcombank' : 'Techcombank',
+                      accountNumber: `007100${String(2345000 + i * 73)}`,
+                      accountHolder: c.name,
+                      branch: city,
+                      isDefault: true,
+                    },
+                  ]
+                : [],
+            socialLinks: {
+              zalo: c.phone.replace(/\s+/g, ''),
+              facebook: `https://facebook.com/${customerCode.toLowerCase()}.demo`,
+              website: isOrg ? `https://${customerCode.toLowerCase()}.demo.local` : '',
+              instagram: '',
+              linkedin: '',
+            },
             totalOrders,
             totalSpent,
-            note: c.segment === 'wholesale' ? 'Xuất hóa đơn VAT điện tử.' : '',
+            note:
+              c.segment === 'wholesale'
+                ? 'Xuất hóa đơn VAT điện tử, ưu tiên công nợ 15 ngày.'
+                : c.segment === 'vip'
+                  ? 'Khách hàng thân thiết — ưu tiên giao nhanh trong ngày.'
+                  : 'Khách mua lẻ qua website và cửa hàng.',
             active: true,
           },
           mode,
@@ -1569,41 +1733,17 @@ export async function runCustomSeed(
 
     if (moduleId === 'shipping') {
       const carDelta = createDelta('shipping_carriers');
-      const carriers = [
-        {
-          code: 'ghn',
-          title: 'Giao Hàng Nhanh (GHN)',
-          logo: '',
-          environment: 'sandbox',
-          isConnected: false,
-          isActive: true,
-          isDefault: true,
-          rateCard: { baseFee: 28000, perKgFee: 6000, codFeePercent: 0.5, freeShipThreshold: 3000000, estimatedDaysMin: 1, estimatedDaysMax: 3 },
-          settings: { defaultServiceCode: 'STANDARD', payer: 'shop', autoCompleteOrderOnDelivered: true, defaultNote: 'Cho khách kiểm tra hàng trước khi thanh toán' },
-        },
-        {
-          code: 'ghtk',
-          title: 'Giao Hàng Tiết Kiệm (GHTK)',
-          logo: '',
-          environment: 'sandbox',
-          isConnected: false,
-          isActive: true,
-          isDefault: false,
-          rateCard: { baseFee: 24000, perKgFee: 5000, codFeePercent: 0.5, freeShipThreshold: 2500000, estimatedDaysMin: 2, estimatedDaysMax: 4 },
-          settings: { defaultServiceCode: 'ROAD', payer: 'customer', autoCompleteOrderOnDelivered: true, defaultNote: 'Giao giờ hành chính' },
-        },
-        {
-          code: 'viettelpost',
-          title: 'Viettel Post',
-          logo: '',
-          environment: 'sandbox',
-          isConnected: false,
-          isActive: true,
-          isDefault: false,
-          rateCard: { baseFee: 30000, perKgFee: 7000, codFeePercent: 0.8, freeShipThreshold: 5000000, estimatedDaysMin: 2, estimatedDaysMax: 5 },
-          settings: { defaultServiceCode: 'VCN', payer: 'shop', autoCompleteOrderOnDelivered: false, defaultNote: 'Hàng dễ vỡ, nhẹ tay' },
-        },
-      ];
+      const carriers = SHIPPING_CARRIER_PRESETS.map((preset) => ({
+        code: preset.code,
+        title: preset.title,
+        logo: '',
+        environment: 'sandbox',
+        isConnected: preset.isInternal ? true : false,
+        isActive: true,
+        isDefault: preset.code === 'ghn',
+        rateCard: { ...preset.rateCard },
+        settings: { ...preset.settings },
+      }));
       for (const car of carriers) {
         await applySeedRecord(db, 'shipping_carriers', { code: car.code }, car, mode, carDelta, {
           moduleId,
@@ -1782,9 +1922,10 @@ export async function runCustomSeed(
           {
             ...st,
             workStatus: 'official',
+            jobDescription: `Phụ trách vị trí ${st.position} tại bộ phận ${st.department}.`,
             allowances: [{ title: 'Phụ cấp ăn trưa & trách nhiệm', amount: st.allowance }],
             status: 'active',
-            note: '',
+            note: `Nhân sự mẫu bộ phận ${st.department} phục vụ kiểm thử chấm công & bảng lương.`,
           },
           mode,
           staffDelta,
@@ -1882,26 +2023,67 @@ export async function runCustomSeed(
         const suffix = part > 0 ? ` (Phần ${part + 1})` : '';
         const slugSuffix = part > 0 ? `-phan-${part + 1}` : '';
         const slug = { vi: `${tpl.slugVi}${slugSuffix}`, en: `${tpl.slugEn}${slugSuffix}` };
+        const explicitPostImages = resolveDemoImagesByKeys(tpl.imageKey, tpl.galleryKeys);
+        const postImages =
+          explicitPostImages.length > 0
+            ? explicitPostImages
+            : pickDemoImagesForKeyword(
+                `${tpl.category} ${tpl.tags.join(' ')} ${tpl.titleVi}`,
+                3,
+                i,
+                'posts'
+              );
+        const postAuthor =
+          SHOWCASE_STAFF_POOL.find((s) => s.department === 'Nội dung & SEO')?.fullName &&
+          i % 2 === 0
+            ? SHOWCASE_STAFF_POOL[7].fullName
+            : i % 3 === 1
+              ? SHOWCASE_STAFF_POOL[11].fullName
+              : actorName || 'Quản trị hệ thống';
+        const postFormat =
+          i === 1 ? 'quote' : postImages.length >= 2 ? 'gallery' : 'standard';
+        const postTitleVi = `${tpl.titleVi}${suffix}`;
+        const postTitleEn = `${tpl.titleEn}${part > 0 ? ` (Part ${part + 1})` : ''}`;
         await applySeedRecord(
           db,
           'posts',
           { 'slug.vi': slug.vi },
           {
-            title: { vi: `${tpl.titleVi}${suffix}`, en: `${tpl.titleEn}${part > 0 ? ` (Part ${part + 1})` : ''}` },
+            title: { vi: postTitleVi, en: postTitleEn },
             slug,
             slugIndex: buildSlugIndex(slug),
             excerpt: { vi: tpl.excerptVi, en: tpl.excerptEn },
             body: { vi: tpl.bodyVi, en: tpl.bodyEn },
             category: tpl.category,
-            format: 'standard',
+            format: postFormat,
+            ...(postFormat === 'quote'
+              ? {
+                  quote: {
+                    text: {
+                      vi: 'Dữ liệu đồng bộ thời gian thực là nền tảng giúp doanh nghiệp mở rộng đa kênh bền vững.',
+                      en: 'Real-time synchronized data is the foundation for scalable omnichannel growth.',
+                    },
+                    author: brandName,
+                  },
+                }
+              : {}),
             tags: tpl.tags,
+            seoTitle: {
+              vi: `${postTitleVi} | ${brandName}`,
+              en: `${postTitleEn} | ${brandName}`,
+            },
+            seoDescription: {
+              vi: tpl.excerptVi,
+              en: tpl.excerptEn,
+            },
+            seoKeywords: [...tpl.tags, tpl.category.toLowerCase()].slice(0, 6),
             status: 'published',
             editorPreference: 'tiptap',
-            views: randInt(rng, 120, 680),
-            author: actorName || 'Quản trị hệ thống',
-            gallery: [],
+            views: randInt(rng, 120, 980),
+            author: postAuthor,
+            gallery: postImages.slice(1),
             media: [],
-            thumbnail: pickDemoImageForKeyword(`${tpl.category} ${tpl.tags.join(' ')}`, i),
+            thumbnail: postImages[0] ?? pickDemoImageForKeyword(`${tpl.category} ${tpl.tags.join(' ')}`, i, 'posts'),
             linkUrl: '',
             createdAt: daysAgo(Math.min(dateRangeDays, Math.floor((i * dateRangeDays) / Math.max(1, scaleDef.counts.posts)))),
           },
@@ -1944,8 +2126,24 @@ export async function runCustomSeed(
           actor: 'Hệ thống',
         },
         {
+          title: `Đơn hàng B2B mới đang chờ xử lý`,
+          message: `Hệ thống ghi nhận đơn hàng dự án ORD-${year}-0001 cần xác nhận lịch giao hàng.`,
+          category: 'orders',
+          severity: 'info',
+          read: false,
+          actor: 'Nguyễn Ngọc Linh',
+        },
+        {
+          title: `Đối soát thu chi tuần hiện tại`,
+          message: `Các phiếu thu đơn hàng đã hoàn tất được đồng bộ sang sổ quỹ tài chính của ${brandName}.`,
+          category: 'finance',
+          severity: 'success',
+          read: true,
+          actor: 'Đỗ Thanh Mai',
+        },
+        {
           title: `Bộ dữ liệu ngành ${industry} đã sẵn sàng`,
-          message: `Seed Studio đã chuẩn bị dữ liệu mẫu (${scale}) cho ${brandName}.`,
+          message: `Seed Studio đã chuẩn bị dữ liệu mẫu (${scale}) cho ${brandName} kèm ảnh CDN tối ưu tốc độ khu vực châu Á.`,
           category: 'system',
           severity: 'success',
           read: false,
@@ -2224,6 +2422,46 @@ export async function wipeAllBusinessData(
  * 2) Rebuilds the targeted modules with `upsert_missing` (and optionally auto-ensures
  *    missing upstream dependencies without deleting them).
  */
+async function countUntaggedInTargetModules(
+  conn: Connection,
+  targetModules: readonly SeedModuleId[]
+): Promise<{
+  untaggedByCollection: Array<{ collection: string; count: number }>;
+  totalUntaggedSkipped: number;
+}> {
+  const db = conn.db;
+  if (!db) {
+    return { untaggedByCollection: [], totalUntaggedSkipped: 0 };
+  }
+
+  const targetCollections = new Set<string>();
+  for (const mod of SEED_MODULES) {
+    if (mod.protectedFromPurge) continue;
+    if (!targetModules.includes(mod.id)) continue;
+    for (const colName of mod.collections) {
+      if (!NEVER_PURGE_COLLECTIONS.has(colName)) {
+        targetCollections.add(colName);
+      }
+    }
+  }
+
+  const entries = await Promise.all(
+    Array.from(targetCollections).map(async (colName) => {
+      const col = db.collection(colName);
+      const [totalCount, taggedCount] = await Promise.all([
+        col.countDocuments({}),
+        col.countDocuments({ _seedTag: SEED_TAG }),
+      ]);
+      const count = Math.max(0, totalCount - taggedCount);
+      return { collection: colName, count };
+    })
+  );
+
+  const untaggedByCollection = entries.filter((item) => item.count > 0);
+  const totalUntaggedSkipped = untaggedByCollection.reduce((sum, item) => sum + item.count, 0);
+  return { untaggedByCollection, totalUntaggedSkipped };
+}
+
 export async function reseedSeededData(
   conn: Connection,
   rawOptions: Omit<SeedRunOptions, 'mode'>,
@@ -2236,12 +2474,16 @@ export async function reseedSeededData(
 
   let purgeReport: SeedPurgeReport;
   let runReport: SeedRunReport;
+  let untaggedInfo: {
+    untaggedByCollection: Array<{ collection: string; count: number }>;
+    totalUntaggedSkipped: number;
+  };
 
   const refreshCoreCompany = targetModules.includes('core_system');
 
   if (dryRun) {
-    // Preview mode makes zero DB writes, so count tagged deletions and compute dry-run plan concurrently.
-    [purgeReport, runReport] = await Promise.all([
+    // Preview mode makes zero DB writes, so count tagged deletions, untagged rows, and compute dry-run plan concurrently.
+    [purgeReport, runReport, untaggedInfo] = await Promise.all([
       purgeSeededData(
         conn,
         {
@@ -2260,8 +2502,10 @@ export async function reseedSeededData(
         },
         actorName
       ),
+      countUntaggedInTargetModules(conn, targetModules),
     ]);
   } else {
+    untaggedInfo = await countUntaggedInTargetModules(conn, targetModules);
     purgeReport = await purgeSeededData(
       conn,
       {
@@ -2288,6 +2532,8 @@ export async function reseedSeededData(
     targetModules,
     purgeReport,
     runReport,
+    untaggedByCollection: untaggedInfo.untaggedByCollection,
+    totalUntaggedSkipped: untaggedInfo.totalUntaggedSkipped,
     executedAt: new Date().toISOString(),
     durationMs: Date.now() - startedAt,
   };

@@ -1,6 +1,7 @@
 'use client';
 
 import { apiFetch } from '@/lib/apiClient';
+import { matchesSearch } from '@/lib/search';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CalendarCheck2,
@@ -22,6 +23,7 @@ import {
 import { cn } from '@/lib/utils';
 import { downloadCsv, downloadJson } from '@/lib/csvExport';
 import { useServerPaginatedResource } from '@/components/admin/useServerPaginatedResource';
+import { useDeferredSearch, useSearchAutocomplete } from '@/components/admin/useSearchAutocomplete';
 import { useAuth } from '@/components/tm-ui/AuthProvider';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
@@ -66,7 +68,12 @@ export function StaffView({
   const { locale, t } = useI18n();
   const { isRoot } = useAuth();
   const [subTab, setSubTab] = useState<'profiles' | 'attendance' | 'payroll'>('profiles');
-  const [search, setSearch] = useState('');
+  const {
+    query: search,
+    setQuery: setSearch,
+    submittedQuery: submittedSearch,
+    submit: submitSearch,
+  } = useDeferredSearch('');
   const [statusFilter, setStatusFilter] = useState<'all' | StaffItem['status']>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [detailStaff, setDetailStaff] = useState<StaffItem | null>(null);
@@ -82,10 +89,20 @@ export function StaffView({
     endpoint: '/api/staff',
     enabled: dbConnected && subTab === 'profiles',
     fallbackItems: staff,
-    query: search,
+    query: submittedSearch,
+    debounceMs: 0,
     filters: staffFilters,
     defaultLimit: 50,
     accumulate: true,
+  });
+
+  const staffAutocomplete = useSearchAutocomplete<StaffItem>({
+    endpoint: '/api/staff',
+    enabled: dbConnected && subTab === 'profiles',
+    query: search,
+    submittedQuery: submittedSearch,
+    filters: staffFilters,
+    limit: 8,
   });
 
   const setPaginatedStaffItems = paginatedStaff.setItems;
@@ -443,16 +460,9 @@ export function StaffView({
 
   const filtered = useMemo(() => {
     if (dbConnected && subTab === 'profiles') return paginatedStaff.items;
-    const q = search.trim().toLowerCase();
     return staff.filter((s) => {
       if (statusFilter !== 'all' && s.status !== statusFilter) return false;
-      if (!q) return true;
-      return (
-        s.fullName.toLowerCase().includes(q) ||
-        s.staffCode.toLowerCase().includes(q) ||
-        s.department.toLowerCase().includes(q) ||
-        s.position.toLowerCase().includes(q)
-      );
+      return matchesSearch(search, s.fullName, s.staffCode, s.department, s.position);
     });
   }, [dbConnected, subTab, paginatedStaff.items, staff, search, statusFilter]);
 
@@ -593,6 +603,20 @@ export function StaffView({
       actions={pageActions}
       search={search}
       onSearchChange={setSearch}
+      onSearchSubmit={submitSearch}
+      searchActiveQuery={submittedSearch}
+      searchLoading={dbConnected && subTab === 'profiles' ? staffAutocomplete.loading : false}
+      searchSuggestions={
+        subTab === 'profiles'
+          ? (dbConnected ? staffAutocomplete.items : filtered).slice(0, 8).map((s) => ({
+              id: s.id,
+              label: s.fullName,
+              sublabel: [s.staffCode, s.department].filter(Boolean).join(' · '),
+              value: s.fullName,
+              meta: s.position || undefined,
+            }))
+          : undefined
+      }
       searchPlaceholder={t('staffSearchPlaceholder')}
       viewMode={viewMode}
       onViewModeChange={setViewMode}

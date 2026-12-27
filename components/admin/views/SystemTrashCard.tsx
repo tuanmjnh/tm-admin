@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { matchesSearch } from '@/lib/search';
 import { RefreshCw, RotateCcw, Search, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/components/tm-ui/AuthProvider';
@@ -119,14 +120,8 @@ export function SystemTrashCard({ showToast }: SystemTrashCardProps) {
   };
 
   const filteredItems = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return items;
-    return items.filter(
-      (item) =>
-        item.title.toLowerCase().includes(q) ||
-        item.code.toLowerCase().includes(q) ||
-        item.deletedBy.toLowerCase().includes(q)
-    );
+    if (!query.trim()) return items;
+    return items.filter((item) => matchesSearch(query, item.title, item.code, item.deletedBy));
   }, [items, query]);
 
   const runTrashAction = async (action: 'restore' | 'purge', item: TrashItem) => {

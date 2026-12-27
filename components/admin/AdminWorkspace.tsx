@@ -2110,6 +2110,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
             products={products}
             setProducts={setProducts}
             suppliers={suppliers}
+            warehouses={warehouses}
             onOpenShipping={() => setActiveTab('shipping')}
             dbConnected={dbConnected}
             showToast={showToast}

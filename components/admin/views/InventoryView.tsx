@@ -1,6 +1,7 @@
 'use client';
 
 import { apiFetch } from '@/lib/apiClient';
+import { matchesSearch } from '@/lib/search';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
@@ -36,6 +37,7 @@ import { RowActions } from '@/components/tm-ui/RowActions';
 import { StatusBadge } from '@/components/tm-ui/StatusBadge';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import { useServerPaginatedResource } from '../useServerPaginatedResource';
+import { useDeferredSearch, useSearchAutocomplete } from '../useSearchAutocomplete';
 import type {
   ProductItem,
   StaffItem,
@@ -79,7 +81,12 @@ export function InventoryView({
 }: InventoryViewProps) {
   const { locale, t } = useI18n();
   const [activeSubTab, setActiveSubTab] = useState<'ledger' | 'balances' | 'warehouses'>('ledger');
-  const [search, setSearch] = useState('');
+  const {
+    query: search,
+    setQuery: setSearch,
+    submittedQuery: submittedSearch,
+    submit: submitSearch,
+  } = useDeferredSearch('');
   const [typeFilter, setTypeFilter] = useState<'all' | StockMovementItem['type']>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [detailMovement, setDetailMovement] = useState<StockMovementItem | null>(null);
@@ -212,9 +219,19 @@ export function InventoryView({
     enabled: dbConnected && activeSubTab === 'ledger',
     fallbackItems: movements,
     defaultLimit: 50,
-    query: search,
+    query: submittedSearch,
+    debounceMs: 0,
     filters: movementFilters,
     accumulate: true,
+  });
+
+  const movementAutocomplete = useSearchAutocomplete<StockMovementItem>({
+    endpoint: '/api/inventory/movements',
+    enabled: dbConnected && activeSubTab === 'ledger',
+    query: search,
+    submittedQuery: submittedSearch,
+    filters: movementFilters,
+    limit: 8,
   });
 
   const { setItems: setPaginatedMovementItems } = paginatedMovements;
@@ -228,17 +245,16 @@ export function InventoryView({
 
   const filteredMovements = useMemo(() => {
     if (dbConnected) return paginatedMovements.items;
-    const q = search.trim().toLowerCase();
     return movements.filter((m) => {
       if (typeFilter !== 'all' && m.type !== typeFilter) return false;
-      if (!q) return true;
-      return (
-        m.movementCode.toLowerCase().includes(q) ||
-        m.productSku.toLowerCase().includes(q) ||
-        (m.variantSku && m.variantSku.toLowerCase().includes(q)) ||
-        m.productName.toLowerCase().includes(q) ||
-        m.warehouseName.toLowerCase().includes(q) ||
-        m.referenceCode.toLowerCase().includes(q)
+      return matchesSearch(
+        search,
+        m.movementCode,
+        m.productSku,
+        m.variantSku,
+        m.productName,
+        m.warehouseName,
+        m.referenceCode
       );
     });
   }, [dbConnected, paginatedMovements.items, movements, search, typeFilter]);
@@ -639,15 +655,10 @@ export function InventoryView({
   }, [products]);
 
   const filteredBalances = useMemo(() => {
-    const q = search.trim().toLowerCase();
     return balanceItems.filter((b) => {
-      if (q) {
+      if (search.trim()) {
         const varKeys = b.byVariantWarehouse ? Object.keys(b.byVariantWarehouse) : [];
-        const matchQ =
-          b.sku.toLowerCase().includes(q) ||
-          b.productName.toLowerCase().includes(q) ||
-          varKeys.some((vk) => vk.toLowerCase().includes(q));
-        if (!matchQ) return false;
+        if (!matchesSearch(search, b.sku, b.productName, ...varKeys)) return false;
       }
       if (balanceWarehouseFilter !== 'all') {
         const whQty = b.byWarehouse[balanceWarehouseFilter] ?? 0;
@@ -821,6 +832,34 @@ export function InventoryView({
       actions={pageActions}
       search={activeSubTab !== 'warehouses' ? search : undefined}
       onSearchChange={activeSubTab !== 'warehouses' ? setSearch : undefined}
+      onSearchSubmit={activeSubTab !== 'warehouses' ? submitSearch : undefined}
+      searchActiveQuery={activeSubTab !== 'warehouses' ? submittedSearch : undefined}
+      searchLoading={
+        activeSubTab === 'ledger'
+          ? dbConnected && movementAutocomplete.loading
+          : activeSubTab === 'balances'
+            ? loadingBalances
+            : false
+      }
+      searchSuggestions={
+        activeSubTab === 'ledger'
+          ? (dbConnected ? movementAutocomplete.items : filteredMovements).slice(0, 8).map((m) => ({
+              id: m.id,
+              label: m.movementCode,
+              sublabel: [m.productName, m.productSku].filter(Boolean).join(' · '),
+              value: m.movementCode,
+              meta: m.referenceCode || undefined,
+            }))
+          : activeSubTab === 'balances'
+            ? filteredBalances.slice(0, 8).map((b) => ({
+                id: b.sku,
+                label: b.productName,
+                sublabel: b.sku,
+                value: b.sku,
+                meta: String(b.totalStock),
+              }))
+            : undefined
+      }
       searchPlaceholder={t('invSearchPlaceholder')}
       viewMode={activeSubTab !== 'warehouses' ? viewMode : undefined}
       onViewModeChange={activeSubTab !== 'warehouses' ? setViewMode : undefined}

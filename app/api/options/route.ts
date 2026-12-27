@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { buildDiacriticRegex } from '@/lib/search';
 import { getMongoConnection } from '@/server/db/mongodb';
 import {
   cleanOptionValues,
@@ -20,10 +21,6 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const UI_TYPES = ['text', 'color', 'image', 'dropdown', 'radio', 'checkbox'];
-
-function escapeRegex(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
 
 export async function GET(req: NextRequest) {
   const requestId = getRequestId(req);
@@ -48,8 +45,10 @@ export async function GET(req: NextRequest) {
       filter.ui_type = uiType;
     }
     if (q) {
-      const rx = new RegExp(escapeRegex(q), 'i');
-      filter.$or = [{ title: rx }, { code: rx }, { 'values.label': rx }, { 'values.value': rx }];
+      const rx = buildDiacriticRegex(q, 120);
+      if (rx) {
+        filter.$or = [{ title: rx }, { code: rx }, { 'values.label': rx }, { 'values.value': rx }];
+      }
     }
 
     const Option = getOptionModel(conn);

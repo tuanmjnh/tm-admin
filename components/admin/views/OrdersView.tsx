@@ -1,6 +1,7 @@
 'use client';
 
 import { apiFetch } from '@/lib/apiClient';
+import { matchesSearch } from '@/lib/search';
 import dynamic from 'next/dynamic';
 import React, { useCallback, useMemo, useState } from 'react';
 import {
@@ -36,12 +37,14 @@ import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover, type SlideoverTab } from '@/components/tm-ui/ResponsiveSlideover';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import { useServerPaginatedResource } from '../useServerPaginatedResource';
+import { useDeferredSearch, useSearchAutocomplete } from '../useSearchAutocomplete';
 import {
   formatVnd,
   type OrderItem,
   type OrderType,
   type ProductItem,
   type SupplierItem,
+  type WarehouseItem,
 } from '../types';
 import { OrderFulfillmentPanel } from './OrderFulfillmentPanel';
 import { OrderPaymentPanel } from './orders/OrderPaymentPanel';
@@ -59,6 +62,7 @@ interface OrdersViewProps {
   products: ProductItem[];
   setProducts: React.Dispatch<React.SetStateAction<ProductItem[]>>;
   suppliers?: SupplierItem[];
+  warehouses?: WarehouseItem[];
   onOpenShipping?: () => void;
   dbConnected: boolean;
   showToast: (msg: string) => void;
@@ -70,12 +74,19 @@ export function OrdersView({
   products,
   setProducts,
   suppliers = [],
+  warehouses = [],
   onOpenShipping,
   dbConnected,
   showToast,
 }: OrdersViewProps) {
   const { locale, t } = useI18n();
-  const [search, setSearch] = useState('');
+  const {
+    query: search,
+    setQuery: setSearch,
+    submittedQuery: submittedSearch,
+    submit: submitSearch,
+    apply: applySearch,
+  } = useDeferredSearch('');
   const [statusFilter, setStatusFilter] = useState<'all' | OrderItem['status']>('all');
   const [orderTypeFilter, setOrderTypeFilter] = useState<'all' | OrderType>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
@@ -192,9 +203,19 @@ export function OrdersView({
     enabled: dbConnected,
     fallbackItems: orders,
     defaultLimit: 50,
-    query: search,
+    query: submittedSearch,
+    debounceMs: 0,
     filters: orderFilters,
     accumulate: true,
+  });
+
+  const orderAutocomplete = useSearchAutocomplete<OrderItem>({
+    endpoint: '/api/orders',
+    enabled: dbConnected,
+    query: search,
+    submittedQuery: submittedSearch,
+    filters: orderFilters,
+    limit: 8,
   });
 
   const { setItems: setPaginatedOrderItems } = paginatedOrders;
@@ -208,18 +229,17 @@ export function OrdersView({
 
   const filtered = useMemo(() => {
     if (dbConnected) return paginatedOrders.items;
-    const q = search.trim().toLowerCase();
     return orders.filter((o) => {
       if (statusFilter !== 'all' && o.status !== statusFilter) return false;
       if (orderTypeFilter !== 'all' && (o.orderType ?? 'retail') !== orderTypeFilter) return false;
-      if (!q) return true;
-      return (
-        o.orderCode.toLowerCase().includes(q) ||
-        o.customerName.toLowerCase().includes(q) ||
-        o.customerPhone.toLowerCase().includes(q) ||
-        (o.packageCode ?? '').toLowerCase().includes(q) ||
-        (o.investorName ?? '').toLowerCase().includes(q) ||
-        (o.receivingUnit ?? '').toLowerCase().includes(q)
+      return matchesSearch(
+        search,
+        o.orderCode,
+        o.customerName,
+        o.customerPhone,
+        o.packageCode,
+        o.investorName,
+        o.receivingUnit
       );
     });
   }, [dbConnected, paginatedOrders.items, orders, search, statusFilter, orderTypeFilter]);
@@ -648,6 +668,16 @@ export function OrdersView({
       actions={pageActions}
       search={search}
       onSearchChange={setSearch}
+      onSearchSubmit={submitSearch}
+      searchActiveQuery={submittedSearch}
+      searchLoading={dbConnected ? orderAutocomplete.loading : false}
+      searchSuggestions={(dbConnected ? orderAutocomplete.items : filtered).slice(0, 8).map((o) => ({
+        id: o.id,
+        label: o.orderCode,
+        sublabel: [o.customerName, o.customerPhone].filter(Boolean).join(' · '),
+        value: o.orderCode,
+        meta: formatVnd(o.total, locale),
+      }))}
       searchPlaceholder={t('ordersSearchPlaceholder')}
       viewMode={viewMode}
       onViewModeChange={setViewMode}
@@ -741,7 +771,7 @@ export function OrdersView({
           },
         ]}
         onApplyView={(next) => {
-          setSearch(next.search);
+          applySearch(next.search);
           setStatusFilter(next.statusFilter as 'all' | OrderItem['status']);
           setOrderTypeFilter((next.orderTypeFilter ?? 'all') as 'all' | OrderType);
           setViewMode(next.viewMode);
@@ -888,7 +918,7 @@ export function OrdersView({
             : undefined
         }
         icon={ShoppingBag}
-        size="lg"
+        size={detailTab === 'fulfillment' ? 'xl' : 'lg'}
         tabs={detailSlideoverTabs}
         activeTab={detailTab}
         onTabChange={(id) => setDetailTab(id as 'items' | 'payment' | 'fulfillment')}
@@ -1177,6 +1207,9 @@ export function OrdersView({
             order={detailOrder}
             dbConnected={dbConnected}
             suppliers={suppliers}
+            products={products}
+            warehouses={warehouses}
+            onProductsUpdated={setProducts}
             onOrderUpdated={(updated) => {
               setDetailOrder(updated);
               setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));

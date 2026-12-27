@@ -1,6 +1,7 @@
 'use client';
 
 import { apiFetch } from '@/lib/apiClient';
+import { matchesSearch } from '@/lib/search';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
@@ -149,16 +150,14 @@ export function MenusView({
   );
 
   const filteredGroups = useMemo(() => {
-    const q = groupSearch.trim().toLowerCase();
-    if (!q) return menuGroups;
+    if (!groupSearch.trim()) return menuGroups;
     return menuGroups.filter((g) => {
-      const ttl = resolveLocalized(g.title, locale, defaultContentLocale).toLowerCase();
-      return ttl.includes(q) || g.position.toLowerCase().includes(q);
+      const ttl = resolveLocalized(g.title, locale, defaultContentLocale);
+      return matchesSearch(groupSearch, ttl, ...Object.values(g.title), g.position);
     });
   }, [menuGroups, groupSearch, locale, defaultContentLocale]);
 
   const locationItems = useMemo(() => {
-    const q = search.trim().toLowerCase();
     return menus
       .filter((m) => {
         if (hasMenuGroups && selectedMenuId) {
@@ -166,10 +165,9 @@ export function MenusView({
         } else if (m.location !== locationTab) {
           return false;
         }
-        if (!q) return true;
-        const lbl = resolveLocalized(m.label, locale, defaultContentLocale).toLowerCase();
-        const href = resolveLocalized(m.href, locale, defaultContentLocale).toLowerCase();
-        return lbl.includes(q) || href.includes(q);
+        const lbl = resolveLocalized(m.label, locale, defaultContentLocale);
+        const href = resolveLocalized(m.href, locale, defaultContentLocale);
+        return matchesSearch(search, lbl, ...Object.values(m.label), href, ...Object.values(m.href));
       })
       .sort((a, b) => a.sortOrder - b.sortOrder);
   }, [menus, hasMenuGroups, selectedMenuId, locationTab, search, locale, defaultContentLocale]);
@@ -703,7 +701,6 @@ export function MenusView({
     : t('menuSelectGroupFallback');
 
   const sourceList = useMemo(() => {
-    const q = sourceSearch.trim().toLowerCase();
     if (sourceTab === 'pages') {
       return staticPages
         .map((p) => ({
@@ -711,7 +708,7 @@ export function MenusView({
           title: resolveLocalized(p.title, locale, defaultContentLocale),
           sub: `/${resolveLocalized(p.slug, locale, defaultContentLocale)}`,
         }))
-        .filter((x) => !q || x.title.toLowerCase().includes(q) || x.sub.toLowerCase().includes(q));
+        .filter((x) => matchesSearch(sourceSearch, x.title, x.sub));
     }
     if (sourceTab === 'posts') {
       return posts
@@ -720,7 +717,7 @@ export function MenusView({
           title: resolveLocalized(p.title, locale, defaultContentLocale),
           sub: `/posts/${resolveLocalized(p.slug, locale, defaultContentLocale)}`,
         }))
-        .filter((x) => !q || x.title.toLowerCase().includes(q) || x.sub.toLowerCase().includes(q));
+        .filter((x) => matchesSearch(sourceSearch, x.title, x.sub));
     }
     if (sourceTab === 'categories') {
       return categories
@@ -729,7 +726,7 @@ export function MenusView({
           title: resolveLocalized(c.name, locale, defaultContentLocale),
           sub: `/category/${resolveLocalized(c.slug, locale, defaultContentLocale)}`,
         }))
-        .filter((x) => !q || x.title.toLowerCase().includes(q) || x.sub.toLowerCase().includes(q));
+        .filter((x) => matchesSearch(sourceSearch, x.title, x.sub));
     }
     return [];
   }, [sourceTab, sourceSearch, staticPages, posts, categories, locale, defaultContentLocale]);

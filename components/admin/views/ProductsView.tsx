@@ -1,6 +1,7 @@
 'use client';
 
 import { apiFetch } from '@/lib/apiClient';
+import { matchesSearch } from '@/lib/search';
 import React, { useCallback, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import {
@@ -30,6 +31,7 @@ import { SmartImage } from '@/components/tm-ui/SmartImage';
 import { StatusBadge } from '@/components/tm-ui/StatusBadge';
 import type { EditorEngine, GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import { useServerPaginatedResource } from '../useServerPaginatedResource';
+import { useDeferredSearch, useSearchAutocomplete } from '../useSearchAutocomplete';
 import {
   formatVnd,
   type CategoryItem,
@@ -91,7 +93,12 @@ export function ProductsView({
     () => categories.filter((c) => c.type === 'product'),
     [categories]
   );
-  const [search, setSearch] = useState('');
+  const {
+    query: search,
+    setQuery: setSearch,
+    submittedQuery: submittedSearch,
+    submit: submitSearch,
+  } = useDeferredSearch('');
   const [statusFilter, setStatusFilter] = useState<'all' | ProductItem['status']>('all');
   const [productTypeFilter, setProductTypeFilter] = useState<'all' | 'variable' | 'simple'>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
@@ -254,11 +261,21 @@ export function ProductsView({
     enabled: dbConnected,
     fallbackItems: products,
     defaultLimit: 50,
-    query: search,
+    query: submittedSearch,
+    debounceMs: 0,
     filters: productFilters,
     sortKey,
     sortDir,
     accumulate: true,
+  });
+
+  const productAutocomplete = useSearchAutocomplete<ProductItem>({
+    endpoint: '/api/products',
+    enabled: dbConnected,
+    query: search,
+    submittedQuery: submittedSearch,
+    filters: productFilters,
+    limit: 8,
   });
 
   const { setItems: setPaginatedProductItems } = paginatedProducts;
@@ -272,7 +289,6 @@ export function ProductsView({
 
   const filtered = useMemo(() => {
     if (dbConnected) return paginatedProducts.items;
-    const q = search.trim().toLowerCase();
     const list = products.filter((p) => {
       if (statusFilter !== 'all' && p.status !== statusFilter) return false;
       if (productTypeFilter === 'variable' && (p.variants?.length ?? 0) === 0 && p.productType !== 'variable') {
@@ -282,12 +298,7 @@ export function ProductsView({
         return false;
       }
       if (categoryFilter !== 'all' && p.categoryId !== categoryFilter) return false;
-      if (!q) return true;
-      return (
-        p.sku.toLowerCase().includes(q) ||
-        p.categoryName.toLowerCase().includes(q) ||
-        Object.values(p.name).some((v) => v.toLowerCase().includes(q))
-      );
+      return matchesSearch(search, p.sku, p.categoryName, ...Object.values(p.name));
     });
     return [...list].sort((a, b) => {
       const dir = sortDir === 'asc' ? 1 : -1;
@@ -688,6 +699,19 @@ export function ProductsView({
       actions={pageActions}
       search={search}
       onSearchChange={setSearch}
+      onSearchSubmit={submitSearch}
+      searchActiveQuery={submittedSearch}
+      searchLoading={dbConnected ? productAutocomplete.loading : false}
+      searchSuggestions={(dbConnected ? productAutocomplete.items : filtered).slice(0, 8).map((p) => {
+        const name = resolveLocalized(p.name, locale, defaultContentLocale) || p.sku;
+        return {
+          id: p.id,
+          label: name,
+          sublabel: [p.sku, p.categoryName].filter(Boolean).join(' · '),
+          value: p.sku || name,
+          meta: formatVnd(p.price, locale),
+        };
+      })}
       searchPlaceholder={t('productsSearchPlaceholder')}
       viewMode={viewMode}
       onViewModeChange={setViewMode}

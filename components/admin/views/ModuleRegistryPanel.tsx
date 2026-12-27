@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { matchesSearch } from '@/lib/search';
 import {
   Blocks,
   Lock,
@@ -200,21 +201,17 @@ export function ModuleRegistryPanel({
   );
 
   const filteredItems = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
     return items.filter((item) => {
       if (groupFilter !== 'all' && item.group !== groupFilter) return false;
-      if (!q) return true;
       const def = MODULE_REGISTRY_BY_KEY[item.key];
-      const hay = [
+      return matchesSearch(
+        searchQuery,
         item.key,
-        def?.title.vi ?? '',
-        def?.title.en ?? '',
-        def?.description.vi ?? '',
-        def?.description.en ?? '',
-      ]
-        .join(' ')
-        .toLowerCase();
-      return hay.includes(q);
+        def?.title.vi,
+        def?.title.en,
+        def?.description.vi,
+        def?.description.en
+      );
     });
   }, [groupFilter, items, searchQuery]);
 

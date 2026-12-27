@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { matchesSearch } from '@/lib/search';
 import {
   Bot,
   Check,
@@ -191,19 +192,18 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
   const availableToAdd = useMemo(() => items.filter((it) => !isProviderConnected(it)), [items]);
 
   const filteredConnectedRows = useMemo<ProviderGridRow[]>(() => {
-    const q = search.trim().toLowerCase();
     return connectedItems
-      .filter((item) => {
-        if (!q) return true;
-        return (
-          item.name.toLowerCase().includes(q) ||
-          item.key.toLowerCase().includes(q) ||
-          item.badge.toLowerCase().includes(q) ||
-          item.description.toLowerCase().includes(q) ||
-          item.descriptionVi.toLowerCase().includes(q) ||
-          (item.config.defaultModel || '').toLowerCase().includes(q)
-        );
-      })
+      .filter((item) =>
+        matchesSearch(
+          search,
+          item.name,
+          item.key,
+          item.badge,
+          item.description,
+          item.descriptionVi,
+          item.config.defaultModel
+        )
+      )
       .map((item) => ({ ...item, id: item.key }));
   }, [connectedItems, search]);
 
@@ -586,14 +586,9 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
   }, [activePickerItem, draft.modelsSyncedAt, modelPicker]);
 
   const filteredPickerModels = useMemo(() => {
-    const q = modelSearch.trim().toLowerCase();
-    if (!q) return activePickerModels;
-    return activePickerModels.filter(
-      (m) =>
-        m.id.toLowerCase().includes(q) ||
-        (m.name && m.name.toLowerCase().includes(q)) ||
-        (m.ownedBy && m.ownedBy.toLowerCase().includes(q)) ||
-        (m.description && m.description.toLowerCase().includes(q))
+    if (!modelSearch.trim()) return activePickerModels;
+    return activePickerModels.filter((m) =>
+      matchesSearch(modelSearch, m.id, m.name, m.ownedBy, m.description)
     );
   }, [activePickerModels, modelSearch]);
 

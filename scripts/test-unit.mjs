@@ -3961,6 +3961,16 @@ test('Phase 2 Project/Tender Orders, Procurement Linkage & Unified Fulfillment P
         updatedAt: '',
       }),
     },
+    '@/server/models/Shipment': {
+      getShipmentModel: () => ({
+        find: () => ({
+          sort: () => ({
+            lean: async () => [],
+          }),
+        }),
+      }),
+      serializeShipment: (doc) => doc,
+    },
   });
 
   const { schemas, orderSvc, poSvc, fulfillmentRoute } = harness.withStubs((load) => ({
@@ -5937,7 +5947,7 @@ test('39. Seed Studio v2: catalog, EAN-13 check digits, full_showcase counts, op
   assert.ok(mem.getDocs('orders').some((o) => o.orderType === 'project_tender'));
   assert.equal(mem.getDocs('delivery_trips').length, 6);
   assert.equal(mem.getDocs('delivery_dispatches').length, 16);
-  assert.equal(mem.getDocs('media_assets').length, 48);
+  assert.equal(mem.getDocs('media_assets').length, 70);
   assert.ok(mem.getDocs('media_assets').every((m) => m.provider === 'link'));
   assert.equal(mem.getDocs('content_redirects').length, 12);
   assert.equal(mem.getDocs('staff').length, 14);
@@ -6128,6 +6138,8 @@ test('40. Seed Studio standalone route (/seed) is Root-only and reseedSeededData
   );
   assert.equal(preview.dryRun, true);
   assert.equal(preview.purgeReport.totalDeleted, getCol('customers').filter((c) => c._seedTag === seedCatalog.SEED_TAG).length + getCol('customer_segments').filter((s) => s._seedTag === seedCatalog.SEED_TAG).length + getCol('inquiries').filter((i) => i._seedTag === seedCatalog.SEED_TAG).length);
+  assert.equal(preview.totalUntaggedSkipped, 1);
+  assert.deepEqual(preview.untaggedByCollection, [{ collection: 'customers', count: 1 }]);
   assert.equal(getCol('customers').filter((c) => c._seedTag === seedCatalog.SEED_TAG).length, initialTaggedCustomers);
 
   // Real reseed ONLY customers_crm to standard scale: rebuilds customers, leaves products & real data untouched
@@ -6147,6 +6159,8 @@ test('40. Seed Studio standalone route (/seed) is Root-only and reseedSeededData
   );
   assert.equal(res.dryRun, false);
   assert.ok(res.purgeReport.totalDeleted > 0);
+  assert.equal(res.totalUntaggedSkipped, 1);
+  assert.deepEqual(res.untaggedByCollection, [{ collection: 'customers', count: 1 }]);
   assert.equal(getCol('customers').filter((c) => c.code === 'REAL-KH').length, 1);
   assert.equal(getCol('customers').filter((c) => c._seedTag === seedCatalog.SEED_TAG).length, 6);
   assert.equal(getCol('accounts').length, 1);
@@ -6373,9 +6387,9 @@ test('42. core_system replaces legacy Sen Tuan company (incl. legacy fields) and
   assert.equal(replaced._seedTag, seedCatalog.SEED_TAG);
   assert.equal('name' in replaced, false);
   assert.equal('shortName' in replaced, false);
-  assert.equal('logo' in replaced, false);
-  assert.equal('bankInfo' in replaced, false);
-  assert.equal('seoDefaults' in replaced, false);
+  assert.equal(replaced.logo, '/tenants/default/logo.svg');
+  assert.equal(replaced.bankInfo?.accountHolder, 'Công ty TNHH Giải pháp TM Admin');
+  assert.equal(replaced.seoDefaults?.metaTitle.includes('TM Admin'), true);
 
   // 2) Non-legacy untagged custom company is skipped on plain upsert_missing
   store.set('companies', [
@@ -6465,7 +6479,455 @@ test('42. core_system replaces legacy Sen Tuan company (incl. legacy fields) and
   assert.equal(getCol('companies')[0].brandName, 'TM Admin Demo');
 });
 
+test('Seed Studio: enriched demo data, exact image-to-entity accuracy, and Asia-CDN integrity', async () => {
+  const harness = createTsHarness({ 'server-only': {} });
+  const { showcaseData, industryData, extendedSeeders } = harness.withStubs((load) => ({
+    showcaseData: load('server/seed/showcaseData.ts'),
+    industryData: load('server/seed/industryData.ts'),
+    extendedSeeders: load('server/seed/extendedSeeders.ts'),
+  }));
 
+  const allowedFolders = new Set(['products', 'posts', 'branding', 'banners', 'documents', 'general']);
+  const images = showcaseData.CURATED_DEMO_IMAGES;
+  assert.ok(images.length >= 60, 'should provide a broad visually verified image set');
 
+  const uniqueKeys = new Set();
+  const uniqueUrls = new Set();
+  const urlByKey = new Map();
+  for (const img of images) {
+    assert.ok(!uniqueKeys.has(img.key), `duplicate image key: ${img.key}`);
+    assert.ok(!uniqueUrls.has(img.url), `duplicate image url: ${img.url}`);
+    uniqueKeys.add(img.key);
+    uniqueUrls.add(img.url);
+    urlByKey.set(img.key, img.url);
+    assert.ok(allowedFolders.has(img.folder), `invalid MediaFolder enum value: ${img.folder}`);
+    assert.ok(img.url.startsWith('https://images.unsplash.com/photo-'), `unexpected CDN host: ${img.url}`);
+    assert.ok(img.url.includes('auto=format'), `missing auto=format optimization: ${img.url}`);
+    assert.ok(img.url.includes('q=75'), `missing q=75 optimization: ${img.url}`);
+  }
 
+  // EVERY category, product, and post across ALL 5 packs must declare valid explicit imageKey/galleryKeys
+  for (const [packId, pack] of Object.entries(industryData.INDUSTRY_PACKS)) {
+    for (const c of pack.categories) {
+      assert.ok(c.imageKey && urlByKey.has(c.imageKey), `${packId} category ${c.slugVi} missing valid imageKey: ${c.imageKey}`);
+    }
+    for (const p of pack.products) {
+      assert.ok(p.imageKey && urlByKey.has(p.imageKey), `${packId} product ${p.skuPrefix} missing valid imageKey: ${p.imageKey}`);
+      for (const gk of p.galleryKeys ?? []) {
+        assert.ok(urlByKey.has(gk), `${packId} product ${p.skuPrefix} has unknown galleryKey: ${gk}`);
+      }
+    }
+    for (const post of pack.posts) {
+      assert.ok(post.imageKey && urlByKey.has(post.imageKey), `${packId} post ${post.slugVi} missing valid imageKey: ${post.imageKey}`);
+      for (const gk of post.galleryKeys ?? []) {
+        assert.ok(urlByKey.has(gk), `${packId} post ${post.slugVi} has unknown galleryKey: ${gk}`);
+      }
+    }
+  }
+
+  // Regression: Solid Oak Studio Desk 140cm (HOME-DK) MUST only contain desk URLs, never skincare/serum
+  const deskTpl = showcaseData.SHOWCASE_MULTI_CATEGORY_PACK.products.find((p) => p.skuPrefix === 'HOME-DK');
+  assert.ok(deskTpl, 'HOME-DK product template must exist');
+  const deskProd = extendedSeeders.buildRichProductMeta({
+    sku: 'HOME-DK-011',
+    nameVi: deskTpl.vi,
+    nameEn: deskTpl.en,
+    basePrice: deskTpl.price,
+    baseCompareAt: deskTpl.compareAtPrice,
+    baseCost: deskTpl.costPrice,
+    seedNumber: 2026,
+    index: 10,
+    tags: deskTpl.tags,
+    categorySlugVi: 'ban-lam-viec',
+    imageKey: deskTpl.imageKey,
+    galleryKeys: deskTpl.galleryKeys,
+    stock: 15,
+    shouldBeVariable: false,
+  });
+  assert.deepEqual(deskProd.gallery, [urlByKey.get('desk'), urlByKey.get('desk-2'), urlByKey.get('desk-standing')]);
+  assert.ok(!deskProd.gallery.includes(urlByKey.get('skincare')), 'desk gallery must never include skincare image');
+  assert.ok(!deskProd.gallery.includes(urlByKey.get('serum')), 'desk gallery must never include serum image');
+
+  // Strict zero random padding: a product with 1 exact imageKey returns strictly 1 image
+  const teeProd = extendedSeeders.buildRichProductMeta({
+    sku: 'APRL-TS-005',
+    nameVi: 'Áo thun Cotton hữu cơ tối giản',
+    nameEn: 'Organic Cotton Minimal Tee',
+    basePrice: 320000,
+    baseCompareAt: 390000,
+    baseCost: 175000,
+    seedNumber: 2026,
+    index: 4,
+    tags: ['cotton', 'variant'],
+    categorySlugVi: 'ao-nam',
+    imageKey: 'tshirt',
+    stock: 30,
+    shouldBeVariable: true,
+  });
+  assert.deepEqual(teeProd.gallery, [urlByKey.get('tshirt')], 'single-image product must not be padded with unrelated photos');
+  assert.ok(teeProd.variants.every((v) => v.thumbnail === urlByKey.get('tshirt')), 'variants must only use product gallery images');
+
+  // Distinct multi-image gallery + shipping + SEO metadata for flagship smartphone
+  const richProd = extendedSeeders.buildRichProductMeta({
+    sku: 'TECH-SP-001',
+    nameVi: 'Điện thoại thông minh Nova X1 Pro',
+    nameEn: 'Nova X1 Pro Smartphone',
+    basePrice: 18990000,
+    baseCompareAt: 20990000,
+    baseCost: 14500000,
+    seedNumber: 2026,
+    index: 0,
+    tags: ['imei', 'flagship', 'smartphone'],
+    categorySlugVi: 'smartphone-cao-cap',
+    imageKey: 'smartphone',
+    galleryKeys: ['smartphone-2', 'smartphone-3'],
+    stock: 25,
+    shouldBeVariable: true,
+  });
+  assert.equal(richProd.gallery.length, 3, 'smartphone should have 3 exact verified photos');
+  assert.equal(new Set(richProd.gallery).size, richProd.gallery.length, 'gallery URLs must be distinct');
+  assert.ok(richProd.shipping && richProd.shipping.weight > 0, 'product should include shipping weight');
+  assert.ok(richProd.seo && richProd.seo.metaTitle.vi.includes('Nova X1 Pro'), 'product should include SEO metaTitle');
+  assert.ok(richProd.variants.length >= 2, 'variable product should include variants');
+
+  // Token boundary safety: "tai-nghe" must not falsely match tag "ai"
+  // Use fallbackIndex=1 so pool[0] (`post-ai`) would ONLY appear if it score-matched.
+  const headphonePosts = extendedSeeders.pickDemoImagesForKeyword('tai-nghe khong day', 3, 1, 'posts');
+  assert.ok(!headphonePosts.includes(urlByKey.get('post-ai')), 'substring "ai" inside "tai-nghe" must not match AI post image');
+  assert.deepEqual(headphonePosts, [urlByKey.get('post-workspace')], 'no-match keyword returns single fallback without padding');
+
+  // Avatars resolve strictly to portrait images in general folder
+  const avatarUrl = extendedSeeders.pickDemoAvatar(0);
+  assert.ok(avatarUrl.includes('w=256'), 'avatar should use lightweight 256px width');
+});
+
+test('Partial receiving, variant-aware multi-stop dispatch allocation, shortfall release & 3PL parcel items', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { resolve } = await import('node:path');
+  const { withStubs } = createTsHarness();
+  const { alloc, schemas } = withStubs((load) => ({
+    alloc: load('server/shipping/dispatchAllocation.ts'),
+    schemas: load('server/validation/schemas.ts'),
+  }));
+
+  // 1. Two variants of the SAME productId must track allocation independently
+  const variantOrderLines = [
+    { productId: 'p-tee', sku: 'TEE-01', variantSku: 'TEE-01-RED-M', productName: 'Áo thun', quantity: 5 },
+    { productId: 'p-tee', sku: 'TEE-01', variantSku: 'TEE-01-BLK-L', productName: 'Áo thun', quantity: 5 },
+  ];
+  const variantDispatches = [
+    {
+      _id: 'd-v1',
+      status: 'scheduled',
+      items: [
+        {
+          productId: 'p-tee',
+          sku: 'TEE-01',
+          variantSku: 'TEE-01-RED-M',
+          productName: 'Áo thun',
+          quantity: 3,
+        },
+      ],
+    },
+  ];
+  const varSummary = alloc.computeOrderAllocationSummary(variantOrderLines, variantDispatches);
+  assert.equal(varSummary.length, 2, 'variants must not merge into one allocation row');
+  const red = varSummary.find((x) => x.variantSku === 'TEE-01-RED-M');
+  const blk = varSummary.find((x) => x.variantSku === 'TEE-01-BLK-L');
+  assert.equal(red.allocatedQty, 3);
+  assert.equal(red.remainingQty, 2);
+  assert.equal(blk.allocatedQty, 0);
+  assert.equal(blk.remainingQty, 5);
+
+  // Over-allocating RED-M by 3 (only 2 left) must fail even though BLK-L has 5 left
+  const redOver = alloc.validateDispatchItemAllocation(
+    variantOrderLines,
+    [{ productId: 'p-tee', sku: 'TEE-01', variantSku: 'TEE-01-RED-M', productName: 'Áo thun', quantity: 3 }],
+    variantDispatches
+  );
+  assert.equal(redOver.ok, false);
+  assert.equal(redOver.overAllocated[0].remaining, 2);
+
+  // 2. Partial handover (7/10 delivered on completed stop) releases 3 units back to remainingQty
+  const partialOrderLines = [
+    { productId: 'p-chair', sku: 'CHAIR-01', productName: 'Ghế văn phòng', quantity: 10 },
+  ];
+  const partialDispatches = [
+    {
+      _id: 'd-p1',
+      status: 'delivered',
+      items: [
+        {
+          productId: 'p-chair',
+          sku: 'CHAIR-01',
+          productName: 'Ghế văn phòng',
+          quantity: 10,
+          deliveredQuantity: 7,
+        },
+      ],
+    },
+  ];
+  const partialSummary = alloc.computeOrderAllocationSummary(partialOrderLines, partialDispatches);
+  assert.equal(partialSummary[0].deliveredQty, 7);
+  assert.equal(partialSummary[0].allocatedQty, 7, 'shortfall of 3 must be released from allocatedQty');
+  assert.equal(partialSummary[0].remainingQty, 3, 'shortfall of 3 must return to remainingQty');
+  assert.equal(partialSummary[0].undeliveredQty, 3);
+
+  // Legacy completed stop with deliveredQuantity = 0 still counts full qty delivered
+  const legacySummary = alloc.computeOrderAllocationSummary(partialOrderLines, [
+    {
+      _id: 'd-legacy',
+      status: 'accepted',
+      items: [{ productId: 'p-chair', sku: 'CHAIR-01', productName: 'Ghế văn phòng', quantity: 10, deliveredQuantity: 0 }],
+    },
+  ]);
+  assert.equal(legacySummary[0].deliveredQty, 10);
+  assert.equal(legacySummary[0].remainingQty, 0);
+  assert.equal(legacySummary[0].undeliveredQty, 0);
+
+  // 3. Zod schemas accept variantSku on dispatch lines and optional items[] on shipments
+  assert.equal(
+    schemas.createDeliveryDispatchSchema.safeParse({
+      destinationName: 'Kho A',
+      items: [{ productId: 'p-tee', sku: 'TEE-01', variantSku: 'TEE-01-RED-M', productName: 'Áo thun', quantity: 2 }],
+    }).success,
+    true
+  );
+  assert.equal(
+    schemas.createShipmentSchema.safeParse({
+      orderCode: 'DH-2612-001',
+      carrierCode: 'ghn',
+      carrierName: 'GHN',
+      customerName: 'Nguyễn A',
+      items: [{ productId: 'p-tee', sku: 'TEE-01', variantSku: 'TEE-01-RED-M', productName: 'Áo thun', quantity: 2 }],
+    }).success,
+    true
+  );
+  assert.equal(
+    schemas.updateShipmentSchema.safeParse({
+      items: [{ productId: 'p-tee', sku: 'TEE-01', productName: 'Áo thun', quantity: 1 }],
+    }).success,
+    true
+  );
+
+  // 4. Soft-deleted dispatches must be excluded from allocation & fulfillment queries
+  for (const relPath of [
+    'app/api/shipping/dispatches/route.ts',
+    'app/api/shipping/dispatches/[id]/route.ts',
+    'app/api/orders/[id]/fulfillment/route.ts',
+  ]) {
+    const src = readFileSync(resolve(process.cwd(), relPath), 'utf8');
+    assert.ok(src.includes('isDeleted: { $ne: true }'), `${relPath} must exclude soft-deleted dispatches`);
+  }
+
+  // 5. purchasingService.updatePurchaseOrder('received') must respect prior rejectedQuantity
+  const poSvcSrc = readFileSync(resolve(process.cwd(), 'server/services/purchasingService.ts'), 'utf8');
+  assert.ok(
+    poSvcSrc.includes('(line.quantity ?? 0) - (line.receivedQuantity ?? 0) - (line.rejectedQuantity ?? 0)'),
+    'PO closeout must subtract rejectedQuantity when computing remaining stock to import'
+  );
+  assert.ok(
+    poSvcSrc.includes('Math.max(0, (line.quantity ?? 0) - (line.rejectedQuantity ?? 0))'),
+    'PO closeout must preserve rejectedQuantity on final receivedQuantity'
+  );
+});
+
+test('45. Shipping carrier presets (internal + spx) & Vietnamese accent-insensitive search', () => {
+  const { withStubs } = createTsHarness();
+  withStubs((compile) => {
+    const carrierMod = compile('lib/shippingCarriers.ts');
+    const codes = carrierMod.SHIPPING_CARRIER_PRESETS.map((p) => p.code);
+    for (const expected of ['internal', 'ghn', 'ghtk', 'viettelpost', 'spx']) {
+      assert.ok(codes.includes(expected), `Missing carrier preset: ${expected}`);
+    }
+    const internal = carrierMod.SHIPPING_CARRIER_PRESETS.find((p) => p.code === 'internal');
+    assert.equal(internal.isInternal, true, 'internal carrier must be marked isInternal: true');
+    assert.equal(internal.rateCard.baseFee, 0);
+    const spx = carrierMod.SHIPPING_CARRIER_PRESETS.find((p) => p.code === 'spx');
+    assert.ok(spx && spx.title.toLowerCase().includes('spx'), 'SPX preset must exist with valid title');
+
+    const searchMod = compile('lib/search.ts');
+    assert.equal(searchMod.foldVietnamese('Đường Nguyễn Huệ, TP.HCM'), 'duong nguyen hue, tp.hcm');
+    assert.equal(searchMod.matchesSearch('ban go 140', 'Bàn làm việc gỗ sồi tự nhiên 140cm'), true);
+    assert.equal(searchMod.matchesSearch('Bàn gỗ', 'Ban lam viec go soi'), true);
+    assert.equal(searchMod.matchesSearch('dien thoai', 'Điện thoại thông minh'), true);
+    assert.equal(searchMod.matchesSearch('duong nguyen', 'Đường Nguyễn Trãi'), true);
+    assert.equal(searchMod.matchesSearch('khong ton tai', 'Bàn làm việc gỗ sồi'), false);
+    assert.equal(searchMod.matchesSearch('   ', 'Bất kỳ chuỗi nào'), true);
+
+    const specialRx = searchMod.buildDiacriticRegex('SKU-[100]+(test)?');
+    assert.ok(specialRx instanceof RegExp, 'buildDiacriticRegex must safely escape regex metacharacters');
+    assert.equal(specialRx.test('SKU-[100]+(test)?'), true);
+    assert.equal(specialRx.test('SKU-100-test'), false);
+
+    const vnRx = searchMod.buildDiacriticRegex('ban go');
+    assert.equal(vnRx.test('Bàn gỗ sồi'), true);
+    assert.equal(vnRx.test('BAN GO'), true);
+
+    const listQuery = compile('server/api/listQuery.ts');
+    const existingOrFilter = { $or: [{ orderType: 'retail' }, { orderType: { $exists: false } }] };
+    listQuery.applySearchFilter(existingOrFilter, 'ban go', ['customerName', 'orderCode']);
+    assert.ok(Array.isArray(existingOrFilter.$and), 'applySearchFilter must preserve existing $or via $and');
+    assert.equal(existingOrFilter.$or, undefined, 'top-level $or should be moved into $and');
+    assert.equal(
+      existingOrFilter.$and.length,
+      2,
+      'expected 1 existing $or clause + 1 grouped search $and clause'
+    );
+    assert.ok(Array.isArray(existingOrFilter.$and[0].$or), 'first entry must preserve existing $or');
+    const searchAnd = existingOrFilter.$and[1].$and;
+    assert.ok(Array.isArray(searchAnd) && searchAnd.length === 2, 'expected 2 search token clauses');
+    assert.ok(
+      searchAnd[0].$or.some((cond) => cond.customerName instanceof RegExp && cond.customerName.test('Bàn')),
+      'token regex must match accented Vietnamese strings'
+    );
+  });
+});
+
+test('46. Per-batch delivery modes, custom shipping fees/notes & 300ms debounce standard', () => {
+  const { withStubs } = createTsHarness();
+  withStubs((compile) => {
+    const schemas = compile('server/validation/schemas.ts');
+    const baseStop = {
+      orderId: 'ord-1',
+      orderCode: 'DH-001',
+      destinationName: 'Khach A',
+      items: [{ productName: 'Bàn gỗ sồi 140cm', quantity: 2 }],
+    };
+
+    // Internal fleet with 0đ fee
+    const internalParsed = schemas.createDeliveryDispatchSchema.parse({
+      ...baseStop,
+      deliveryAddress: 'Quan 1, TP.HCM',
+      deliveryMode: 'internal',
+      carrierCode: 'internal',
+      shippingFee: 0,
+      feePayer: 'shop',
+      feeNote: 'Xe tải nhà đi miễn phí',
+    });
+    assert.equal(internalParsed.deliveryMode, 'internal');
+    assert.equal(internalParsed.shippingFee, 0);
+    assert.equal(internalParsed.feePayer, 'shop');
+
+    // Hired external vehicle with custom fee & note
+    const hiredParsed = schemas.createDeliveryDispatchSchema.parse({
+      ...baseStop,
+      deliveryAddress: 'Binh Duong',
+      deliveryMode: 'hired_vehicle',
+      shippingFee: 450000,
+      feePayer: 'customer',
+      feeNote: 'Thuê xe 1.5T ngoài',
+    });
+    assert.equal(hiredParsed.deliveryMode, 'hired_vehicle');
+    assert.equal(hiredParsed.shippingFee, 450000);
+    assert.equal(hiredParsed.feePayer, 'customer');
+
+    // 3PL carrier batch with tracking number
+    const carrierParsed = schemas.createDeliveryDispatchSchema.parse({
+      ...baseStop,
+      deliveryAddress: 'Ha Noi',
+      deliveryMode: 'carrier',
+      carrierCode: 'spx',
+      carrierName: 'SPX Express',
+      trackingNumber: 'SPXVN012345',
+      shippingFee: 32000,
+      feePayer: 'shop',
+    });
+    assert.equal(carrierParsed.deliveryMode, 'carrier');
+    assert.equal(carrierParsed.carrierCode, 'spx');
+    assert.equal(carrierParsed.trackingNumber, 'SPXVN012345');
+
+    // Reject negative shippingFee on both create and update
+    assert.throws(() =>
+      schemas.createDeliveryDispatchSchema.parse({
+        ...baseStop,
+        deliveryAddress: 'HCM',
+        shippingFee: -1,
+      })
+    );
+    assert.throws(() =>
+      schemas.updateDeliveryDispatchSchema.parse({ shippingFee: -5000 })
+    );
+
+    const patchParsed = schemas.updateDeliveryDispatchSchema.parse({
+      deliveryMode: 'hired_vehicle',
+      shippingFee: 250000,
+      feePayer: 'customer',
+      feeNote: 'Thuê xe ba gác',
+    });
+    assert.equal(patchParsed.shippingFee, 250000);
+
+    // 300ms standardized debounce
+    const debounceMod = compile('lib/useDebouncedValue.ts');
+    assert.equal(debounceMod.DEFAULT_SEARCH_DEBOUNCE_MS, 300);
+
+    // Fulfillment API includes totalShippingCost across dispatches + shipments
+    const fulfillmentSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'app/api/orders/[id]/fulfillment/route.ts'),
+      'utf8'
+    );
+    assert.ok(
+      fulfillmentSrc.includes('totalShippingCost'),
+      'fulfillment route must compute and return totalShippingCost'
+    );
+  });
+});
+
+test('47. Decoupled Enter-to-search & 300ms API autocomplete contract', () => {
+  // 1. useSearchAutocomplete hook exists, uses 300ms debounce, AbortController, and bounded cache
+  const acSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'components/admin/useSearchAutocomplete.ts'),
+    'utf8'
+  );
+  assert.ok(acSrc.includes('DEFAULT_SEARCH_DEBOUNCE_MS'), 'must use shared 300ms debounce constant');
+  assert.ok(acSrc.includes('new AbortController()'), 'must abort stale autocomplete requests');
+  assert.ok(acSrc.includes('trimmedQuery === trimmedSubmitted'), 'must skip duplicate fetch after submit');
+  assert.ok(acSrc.includes('export function useDeferredSearch'), 'must export useDeferredSearch helper');
+
+  // 2. useServerPaginatedResource supports debounceMs = 0 for immediate fetch on Enter / pick
+  const pagSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'components/admin/useServerPaginatedResource.ts'),
+    'utf8'
+  );
+  assert.ok(
+    pagSrc.includes('debounceMs === 0 ? query : rawDebouncedQuery'),
+    'must bypass debounce timer when debounceMs === 0'
+  );
+
+  // 3. Page.tsx handles Enter submit, custom clear button, and empty/loading states
+  const pageSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'components/tm-ui/Page.tsx'),
+    'utf8'
+  );
+  assert.ok(pageSrc.includes('onSearchSubmit'), 'Page must expose onSearchSubmit');
+  assert.ok(pageSrc.includes('searchActiveQuery'), 'Page must expose searchActiveQuery');
+  assert.ok(pageSrc.includes('role="searchbox"'), 'Page search input must use role="searchbox"');
+  assert.ok(pageSrc.includes('searchPressEnterAction'), 'Page dropdown must show Enter action row');
+
+  // 4. All 12 API-backed views decouple list fetch (`submittedSearch` + `debounceMs: 0`) from autocomplete
+  const views = [
+    'OrdersView.tsx',
+    'ProductsView.tsx',
+    'CustomersView.tsx',
+    'PurchasingView.tsx',
+    'QuotationsView.tsx',
+    'PostsView.tsx',
+    'InventoryView.tsx',
+    'StaffView.tsx',
+    'FinanceView.tsx',
+    'AuditLogView.tsx',
+    'NotificationsView.tsx',
+    'MediaView.tsx',
+  ];
+  for (const name of views) {
+    const src = fs.readFileSync(
+      path.resolve(process.cwd(), 'components/admin/views', name),
+      'utf8'
+    );
+    assert.ok(src.includes('useDeferredSearch'), `${name} must use useDeferredSearch`);
+    assert.ok(src.includes('useSearchAutocomplete'), `${name} must use useSearchAutocomplete`);
+    assert.ok(src.includes('debounceMs: 0'), `${name} must pass debounceMs: 0 for Enter-committed search`);
+    assert.ok(src.includes('onSearchSubmit='), `${name} must wire onSearchSubmit`);
+  }
+});
 

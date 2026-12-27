@@ -1,6 +1,7 @@
 'use client';
 
 import { apiFetch } from '@/lib/apiClient';
+import { matchesSearch } from '@/lib/search';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BellRing,
@@ -27,6 +28,7 @@ import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import { StatusBadge, type StatusTone } from '@/components/tm-ui/StatusBadge';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import { useServerPaginatedResource } from '../useServerPaginatedResource';
+import { useDeferredSearch, useSearchAutocomplete } from '../useSearchAutocomplete';
 import type { NotificationItem } from '../types';
 import { AppSelect } from '@/components/ui/select';
 import { AppInput } from '@/components/ui/input';
@@ -82,7 +84,12 @@ export function NotificationsView({
   showToast,
 }: NotificationsViewProps) {
   const { locale, t } = useI18n();
-  const [search, setSearch] = useState('');
+  const {
+    query: search,
+    setQuery: setSearch,
+    submittedQuery: submittedSearch,
+    submit: submitSearch,
+  } = useDeferredSearch('');
   const [categoryFilter, setCategoryFilter] = useState<'all' | NotificationItem['category']>('all');
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [viewMode, setViewMode] = useState<ViewMode>('list');
@@ -273,9 +280,19 @@ export function NotificationsView({
     enabled: dbConnected,
     fallbackItems: notifications,
     defaultLimit: 50,
-    query: search,
+    query: submittedSearch,
+    debounceMs: 0,
     filters: notificationFilters,
     accumulate: true,
+  });
+
+  const notificationAutocomplete = useSearchAutocomplete<NotificationItem>({
+    endpoint: '/api/notifications',
+    enabled: dbConnected,
+    query: search,
+    submittedQuery: submittedSearch,
+    filters: notificationFilters,
+    limit: 8,
   });
 
   const { setItems: setPaginatedNotificationItems } = paginatedNotifications;
@@ -291,17 +308,11 @@ export function NotificationsView({
     if (dbConnected) {
       return paginatedNotifications.items.filter((n) => categoryPrefs[n.category]);
     }
-    const q = search.trim().toLowerCase();
     return notifications.filter((n) => {
       if (!categoryPrefs[n.category]) return false;
       if (unreadOnly && n.read) return false;
       if (categoryFilter !== 'all' && n.category !== categoryFilter) return false;
-      if (!q) return true;
-      return (
-        n.title.toLowerCase().includes(q) ||
-        n.message.toLowerCase().includes(q) ||
-        n.actor.toLowerCase().includes(q)
-      );
+      return matchesSearch(search, n.title, n.message, n.actor);
     });
   }, [dbConnected, paginatedNotifications.items, notifications, search, categoryFilter, unreadOnly, categoryPrefs]);
 
@@ -487,6 +498,16 @@ export function NotificationsView({
       actions={pageActions}
       search={search}
       onSearchChange={setSearch}
+      onSearchSubmit={submitSearch}
+      searchActiveQuery={submittedSearch}
+      searchLoading={dbConnected ? notificationAutocomplete.loading : false}
+      searchSuggestions={(dbConnected ? notificationAutocomplete.items : filtered).slice(0, 8).map((n) => ({
+        id: n.id,
+        label: n.title,
+        sublabel: n.actor || undefined,
+        value: n.title,
+        meta: n.category,
+      }))}
       searchPlaceholder={t('notificationsSearchPlaceholder')}
       viewMode={viewMode}
       onViewModeChange={setViewMode}

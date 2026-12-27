@@ -2033,3 +2033,229 @@ Running TypeScript Compiler API (`ts.createProgram` + per-file syntactic/semanti
 | `eslint components/admin/views/SeedStudioPanel.tsx` | 0 | **0 errors, 0 warnings** |
 | Scoped TypeScript API check (`SeedStudioPanel.tsx`) | 0 | **`SCOPED_TS_ERRORS=0`** |
 | `npm run check:boundary` | 0 | **Passed** (`181` files, `0` violations) |
+
+---
+
+## Entry 075 — Add 1–3 Level Hierarchical Product & Content Categories to Seed Data (`2026-12-26`)
+
+### Root cause
+Previously all category templates across `server/seed/industryData.ts`, `server/seed/showcaseData.ts`, and `scripts/seed.mjs` were flat (`parentId: null`), and `server/seed/engine.ts` inserted all categories in a single pass with `parentId: null`.
+
+### Changes made
+| Area / Files | Change |
+|---|---|
+| `server/seed/industryData.ts` | Added optional `parentSlugVi?: string` to `SeedCategoryTemplate`; added Level 2 & Level 3 product and post categories across `office_tech` (14 product / 8 post), `fashion_retail` (9 / 6), `fnb_cafe` (9 / 6), and `electronics_iot` (8 / 5) while keeping all existing Level 1 slugs intact. |
+| `server/seed/showcaseData.ts` | Expanded `multi_category_showcase` with Level 2 & Level 3 branches for both product (31 total) and post (16 total) categories while keeping a natural mix of 1-, 2-, and 3-level trees and preserving all existing Level 1 slugs. |
+| `server/seed/engine.ts` | Replaced flat category pass with depth-by-depth seeding (cycle-guarded) resolving `parentId` from `parentSlugVi` (matching same `type`) and numbering `sortOrder` per `(type, parentId)` sibling group. |
+| `scripts/seed.mjs` | Synced `office_tech` Level 1–3 product and post categories with `parentSlugVi` -> `parentId` resolution and per-sibling `sortOrder` (preserving `catIds[0..3]` indices). |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `eslint` (4 modified files) + `node --check scripts/seed.mjs` | 0 | **0 errors, 0 warnings** |
+| Scoped TypeScript API check (3 modified `.ts` files) | 0 | **`SCOPED_TS_ERRORS=0`** |
+| `npm run check:boundary` | 0 | **Passed** (`181` files, `0` violations) |
+| `node --test scripts/test-unit.mjs` | 0 | **42/42 passed** (`0` fail, `0` skipped) |
+| All-5-pack taxonomy integrity check (dup slugs, missing parents, cycles, L1–L3 coverage) | 0 | **Passed** (`5/5` packs, both `product` & `post` have levels 1–3) |
+
+---
+
+## Entry 076 — Upgrade Full Demo Seed Completeness & Asia-CDN Image Optimization (`2026-12-26`)
+
+### Root cause
+Several seeded collections had empty/minimal fields (`categories` lacked `description`/`thumbnail`, `products` lacked `shipping`/`seo` and only linked to Level-1 categories, `posts` lacked `gallery`/`seo*`/format variety, `customers` lacked `avatar`/`addresses[]`/`bankAccounts[]`/`socialLinks`, `staff` lacked `jobDescription`/`note`, `companies` lacked enriched TM Admin `bankInfo`/`socialLinks`/`seoDefaults`/`workingHours`/`coverImage`), and the demo image pool had only 22 URLs at `q=80` without `preconnect` hints for Asia CDN loading.
+
+### Changes made
+| Area / Files | Change |
+|---|---|
+| `app/layout.tsx`, `next.config.ts` | Added `dns-prefetch` + `preconnect` hints for `https://images.unsplash.com` (Fastly global CDN with Asia PoPs) and allowed `images.pexels.com` as backup host in `images.remotePatterns`. |
+| `server/seed/showcaseData.ts` | Expanded `CURATED_DEMO_IMAGES` from 22 to **43 verified HTTP-200** `images.unsplash.com` URLs covering L1–L3 product/post topics, banners (`1200px`), and lightweight portraits (`256px`), all optimized with `auto=format&fit=crop&q=75`; enriched `SHOWCASE_STATIC_PAGES` with fuller HTML content and `seoKeywords`. |
+| `server/seed/extendedSeeders.ts` | Added Vietnamese-normalized keyword matcher, `pickDemoImagesForKeyword` (distinct multi-image galleries), `pickDemoAvatar`, category-based `shipping` dimensions, product `seo`, `origin` attribute, and accurate `media_assets` dimensions/sizes covering all 43 curated assets on standard/showcase scales. |
+| `server/seed/engine.ts` | Enriched `companies` (`logo`, `favicon`, `coverImage`, `workingHours`, `businessLicense`, `bankInfo`, `socialLinks`, `seoDefaults` — TM Admin only, removed colliding keys from `LEGACY_COMPANY_UNSET_FIELDS`), `categories` (`description`, `thumbnail`), `products` (`shipping`, `seo`, 3-image `gallery`, leaf L2/L3 category linking for showcase), `customers` (`avatar`, `gender`, `birthday`, `addresses[]`, `bankAccounts[]`, `socialLinks`, richer `note`), `staff` (`jobDescription`, `note`), `posts` (`gallery`, `seoTitle`, `seoDescription`, `seoKeywords`, varied authors & `standard`/`quote`/`gallery` formats), and `notifications` (added `orders` & `finance` alerts). |
+| `scripts/seed.mjs` | Synced CLI seed company metadata, `$unset` cleanup, category `description`/`thumbnail`, and product `thumbnail`/`gallery`/`shipping`/`seo`/`attributes`. |
+| `scripts/test-unit.mjs` | Updated Test 42 assertions for enriched TM Admin company replacement; added Test 43 verifying all 43 `CURATED_DEMO_IMAGES` URLs, valid `MediaFolder` values, `auto=format`/`q=75` params, distinct multi-image galleries, product shipping/SEO, and 256px avatar URLs. |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| Live HTTP `HEAD` check on all 43 `CURATED_DEMO_IMAGES` URLs | 0 | **`43/43` HTTP 200** (`min 219ms`, `avg 263ms`, `max 488ms`) |
+| `eslint` (5 modified files) + `node --check scripts/seed.mjs` | 0 | **0 errors, 0 warnings** |
+| Scoped TypeScript API check (5 modified `.ts`/`.tsx` files) | 0 | **`SCOPED_TS_ERRORS=0`** |
+| `npm run check:boundary` | 0 | **Passed** (`181` files, `0` violations) |
+| `node --test scripts/test-unit.mjs` | 0 | **43/43 passed** (`0` fail, `0` skipped) |
+
+---
+
+## Entry 077 — Fix Image-to-Entity Accuracy Across All 5 Seed Packs & Eliminate Random Fallback Padding (`2026-12-26`)
+
+### Root cause
+Product screenshot reported by user showed `"Bàn làm việc gỗ sồi tự nhiên 140cm"` (`HOME-DK`) rendering a wooden desk as image `1/2` and a Curology purple skincare bottle as image `2/2`. Three root causes were found:
+1. **Random fallback padding**: `buildRichProductMeta` and `pickDemoImagesForKeyword` filled remaining gallery slots (up to `count = 3`) by cycling arbitrary unrelated images from the entire pool (e.g., desk → skincare, posts → unrelated stock photos).
+2. **Substring keyword collisions**: `lower.includes(tag)` caused short tags like `ai`, `ao`, `tra` to falsely match unrelated Vietnamese slugs (`tai-nghe`, `bao-cao`, `trang-phuc`).
+3. **Mislabeled Unsplash stock IDs** (identified via `sharp` visual contact sheets): removed 3 wrong photos (`photo-1696446701796-da61225697cc` beach cans labeled `smartphone`, `photo-1557324232-b8917d3c3dcb` code screen labeled `smart-camera`, `photo-1625842268584-8f3296236761` Pikachu monitor labeled `hub-usbc`) and relabeled 3 misnamed photos (`photo-1585771724684-38269d6639fd` → `headphones-3`, `photo-1549298916-b41d501d3772` → `sneaker-tan`, `photo-1548036328-c9fa89d128fa` → `handbag`).
+4. **CLI parity gap**: `scripts/seed.mjs` rotated `catImages[i % catImages.length]` / `postCatImages[pi % postCatImages.length]` across unrelated categories/SKUs and omitted post thumbnails.
+*(Note: `StaticPage` schema has no `thumbnail`/`gallery` fields; copy/SEO verified only.)*
+
+### Changes made
+| Area / Files | Change |
+|---|---|
+| `server/seed/showcaseData.ts` | Replaced `CURATED_DEMO_IMAGES` with **70 visually verified**, accurately labeled, unique `images.unsplash.com` URLs (`auto=format&fit=crop&q=75`). Added explicit exact `imageKey` / `galleryKeys` to all 31 product categories, 16 post categories, 18 products (e.g., `HOME-DK` → `['desk', 'desk-2', 'desk-standing']`), and 6 posts in `SHOWCASE_MULTI_CATEGORY_PACK`. |
+| `server/seed/industryData.ts` | Added optional `imageKey?: string` on `SeedCategoryTemplate`, and `imageKey?: string; galleryKeys?: string[]` on `SeedProductTemplate` / `SeedPostTemplate`. Mapped every category, product, and post across `office_tech`, `fashion_retail`, `fnb_cafe`, and `electronics_iot`. |
+| `server/seed/extendedSeeders.ts` | Added `resolveDemoImageByKey` & `resolveDemoImagesByKeys`. Replaced substring checks with token/word-boundary matching. **Removed random fallback padding** from `pickDemoImagesForKeyword`. Updated `buildRichProductMeta` to resolve strictly via `imageKey`/`galleryKeys` and assign `variants[].thumbnail` strictly from that product's exact gallery. Updated `proofImages` to lookup `post-warehouse` by key instead of array index `[20]`. |
+| `server/seed/engine.ts` | Passed `c.imageKey` when seeding `categories`, `tpl.imageKey`/`tpl.galleryKeys` to `buildRichProductMeta`, and `tpl.imageKey`/`tpl.galleryKeys` when seeding `posts` (setting `format: 'gallery'` only when `postImages.length >= 2`). |
+| `scripts/seed.mjs` | Replaced rotating `catImages`/`postCatImages` arrays with exact 1-to-1 `CAT_IMG_BY_SLUG` and `SKU_IMAGES` maps across all 4 CLI industries and added verified `thumbnail`/`body`/`format` on CLI-seeded posts. |
+| `scripts/test-unit.mjs` | Updated Test 39 `media_assets` count (`48` → `70`) and expanded Test 43 to assert valid `imageKey`/`galleryKeys` on every category, product, and post across all 5 packs, regression-check `HOME-DK` excludes skincare/serum, verify zero padding on single-image products, and verify token-boundary safety (`tai-nghe` does not match `post-ai`). |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| Live HTTP `HEAD` check on all 70 `CURATED_DEMO_IMAGES` URLs | 0 | **`70/70` HTTP 200** (`avg 155ms`, `max 435ms`) |
+| `eslint` (4 modified `.ts` files) + `node --check scripts/seed.mjs` | 0 | **0 errors, 0 warnings** |
+| Scoped TypeScript API check (4 modified `.ts` files) | 0 | **`SCOPED_TS_ERRORS=0`** |
+| `npm run check:boundary` | 0 | **Passed** (`181` files, `0` violations) |
+| `node --test scripts/test-unit.mjs` | 0 | **43/43 passed** (`0` fail, `0` skipped) |
+
+
+---
+
+## Entry 078 — Surface Skipped Untagged Legacy Records in Seed Studio Reseed/Sync & Add 1-Click Wipe & Re-Seed (`2026-12-26`)
+
+### Root cause
+After running Reseed on the live Atlas database, the user reported that product images (e.g., `"Bàn làm việc gỗ sồi tự nhiên 140cm"` showing a Curology bottle) were still unchanged and the notification only reported updating `1` record:
+1. **`~1` updated = `companies` only**: In `server/seed/engine.ts`, `compDelta.updated = 1` inside `core_system` is the only counter that increments `updated` during `reseed` (`mode: 'upsert_missing'` + `refreshCoreCompany: true`) and during `refresh_seeded` when other records are untagged.
+2. **Safe purge & upsert skip untagged records**: `purgeSeededData` deletes **only** documents tagged `{ _seedTag: 'tm-admin-seed' }` inside targeted non-protected collections, and `createSeedBatcher` skips every existing untagged record (`products`, `categories`, `posts`, `media_assets` from older clones/imports/untagged data). As a result, old wrong images remain untouched on disk/Atlas.
+3. **Misleading preview & toasts**: The Reseed preview modal previously showed `+{col.totalProcessed}` in green without counting untagged records, and the Reseed / Sync Baseline toasts omitted `skipped` counts altogether.
+
+### Changes made
+| Area / Files | Change |
+|---|---|
+| `lib/seedCatalog.ts` | Added optional non-breaking fields `untaggedByCollection?: Array<{ collection: string; count: number }>` and `totalUntaggedSkipped?: number` to `SeedReseedReport`. |
+| `server/seed/engine.ts` | Added `countUntaggedInTargetModules(conn, targetModules)` to count `{}` minus `{ _seedTag: SEED_TAG }` on non-protected collections of targeted modules (without touching `NEVER_PURGE_COLLECTIONS` or deleting real data). Wired into `reseedSeededData` for both dry-run previews and real runs. |
+| `components/admin/views/SeedStudioPanel.tsx` | Extended `lastReseedSummary` to track `skipped`, `untaggedSkipped`, and `targetModules`. Updated Seed/Sync Baseline and Reseed toasts to report skipped & untagged counts. Added amber warning banner + **`Chưa gắn thẻ` / `Untagged`** column + **`Nạp mục tiêu` / `Target`** label (removing misleading green `+`) inside the Reseed Preview Modal. Added 1-click **"Dọn sạch & Nạp mới" (`Wipe & Re-Seed`)** button in both the Reseed Preview Modal and Reseed Summary Banner that pre-scopes `loadWipePreview('selected', targets, true)` (`overrideModules` / `overrideThenSeed` / `wipeTargetModules` state) and updates Wipe modal selection counts. |
+| `scripts/test-unit.mjs` | Extended **Test 40** to assert `totalUntaggedSkipped === 1` and `untaggedByCollection` equals `[{ collection: 'customers', count: 1 }]` for both dry-run preview and real `reseedSeededData` while preserving untagged real data. |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `npx eslint lib/seedCatalog.ts server/seed/engine.ts components/admin/views/SeedStudioPanel.tsx` | 0 | **0 errors, 0 warnings** (`ESLINT_OK`) |
+| Scoped TypeScript Compiler API check (3 modified `.ts`/`.tsx` files) | 0 | **`SCOPED_TS_OK`** (`0` errors) |
+| `npm run check:boundary` | 0 | **Passed** (`181` files, `0` violations) |
+| `node --test scripts/test-unit.mjs` | 0 | **43/43 passed** (`0` fail, `0` skipped) |
+
+
+---
+
+## Entry 079 — Complete Partial PO Receiving, Variant-Aware Multi-Stop Dispatch Handover, Order Fulfillment Pickers & 3PL Parcel Splitting (`2026-12-26`)
+
+### Scope
+Implemented all 3 priority tiers for high-volume, multi-batch inbound PO receiving and outbound order deliveries while keeping all screens crisp, searchable, and uncluttered.
+
+### Changes made
+| Area / Files | Change |
+|---|---|
+| `server/shipping/dispatchAllocation.ts` | Added `variantSku` isolation to allocation line keys (backward compatible when empty). Completed stops (`delivered`/`accepted`) now use actual `deliveredQuantity` (legacy `0` fallback preserved), release shortfalls back to `remainingQty`, and report `undeliveredQty`. |
+| `server/models/DeliveryDispatch.ts`, `server/models/Shipment.ts`, `server/validation/schemas.ts` | Added `variantSku` on dispatch lines and optional `items[]` (`productId`, `sku`, `variantSku?`, `productName`, `quantity`) on 3PL `Shipment` documents and Zod schemas. |
+| `server/services/purchasingService.ts`, `app/api/purchasing/[id]/route.ts` | Fixed PO closeout (`status: 'received'`) to subtract prior `rejectedQuantity` instead of overwriting rejected units; widened batch movement suffix to prevent collisions on rapid consecutive receipts; added `GET /api/purchasing/[id]` returning grouped `receiptBatches` from `stock_movements`. |
+| `app/api/shipping/dispatches/route.ts`, `app/api/shipping/dispatches/[id]/route.ts`, `app/api/orders/[id]/fulfillment/route.ts` | Excluded soft-deleted dispatches (`isDeleted: { $ne: true }`) from allocation and fulfillment queries; preserved `deliveredQuantity` on stop edits; supported per-line partial handover completion with automatic `Order.status = 'completed'` when all active stops deliver full ordered quantities (`orderAutoCompleted`); linked 3PL `shipments` into fulfillment report. |
+| `app/api/shipping/shipments/route.ts`, `app/api/shipping/shipments/[id]/route.ts` | Persisted optional parcel `items[]` and guarded order auto-complete on 3PL delivery until no sibling open shipments remain. |
+| `components/admin/views/purchasing/PurchaseOrderReceiveModal.tsx`, `components/admin/views/PurchasingView.tsx` | Added line search, **Remaining only** filter, **Small batch (start at 0)** mode (default on POs > 8 lines), sticky scrollable table, and barcode scan auto-clear search; fixed local fallback to respect `rejectedQuantity`; added **Receipt Batch History** section in PO detail slideover. |
+| `components/admin/views/InHouseDispatchPanel.tsx` | Preserved `variantSku` & `deliveredQuantity` across edits/saves/print slips; upgraded Live Order Allocation panel with search, **Remaining only** filter, checkboxes, inline batch qty input, and **Add selected** action; added per-line actual **Delivered** inputs (`Full 100%` + shortfall hint) on handover with auto-complete toast. |
+| `components/admin/views/OrderFulfillmentPanel.tsx`, `components/admin/views/OrdersView.tsx`, `components/admin/AdminWorkspace.tsx`, `components/admin/views/ShippingView.tsx` | Widened Order detail slideover to `xl` on Fulfillment tab and passed `products`/`warehouses`; upgraded Quick Create PO & Quick Create Stop with per-line checkboxes, quantities, cost prefill from `product.costPrice`, and `variantSku`; added in-place **Receive Batch** action reusing `PurchaseOrderReceiveModal`; added linked 3PL shipments card with parcel items and optional parcel item picker when creating 3PL shipments. |
+| `components/admin/types.ts`, `lib/i18n/messages.ts` | Synced shared TS types and added full `vi`/`en` i18n keys for all new labels/hints/toasts. |
+| `scripts/test-unit.mjs` | Stubbed `@/server/models/Shipment` in **Test 27** and added **Test 44** covering `variantSku` allocation isolation, partial delivery shortfall release, legacy `deliveredQuantity = 0` compatibility, Zod schemas, soft-delete filtering, and `rejectedQuantity`-safe PO closeout. |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `npx eslint` (20 modified `.ts`/`.tsx` files) | 0 | **0 errors, 0 warnings** |
+| Scoped TypeScript Compiler API check (20 modified files) | 0 | **`SCOPED_TS_OK (20 files)`** |
+| `npm run check:boundary` | 0 | **Passed** (`181` files, `0` violations) |
+| `node --test scripts/test-unit.mjs` | 0 | **44/44 passed** (`0` fail, `0` skipped) |
+
+---
+
+## Entry 080 — 2026-12-26 — In-House Self-Delivery Verification, SPX Express Carrier & Full Vietnamese Accent-Insensitive Search
+
+### Summary
+- Verified that self-managed/in-house delivery (`inhouse` tab / `InHouseDispatchPanel`) remains fully independent of external carriers (GHN/GHTK/ViettelPost/SPX), and added the `internal` preset (`Tự giao hàng / Đội xe nội bộ`, `isInternal: true`, `0đ`) to shared presets, carrier modal quick-picks, shipment fallback dropdown, and seed engine.
+- Added **SPX Express (`spx`)** alongside `internal`, `ghn`, `ghtk`, and `viettelpost` in shared presets, carrier quick-select presets, fallback carrier list, i18n hints (`vi`/`en`), and seed engine. Fee calculator (`/api/shipping/calculate`) and webhooks (`/api/v1/webhooks/shipping/[carrierCode]`) already work dynamically by DB carrier documents/`carrierCode`.
+- Audited and upgraded both **Backend/MongoDB search** and **all frontend Admin list/modal search filters** to support **Vietnamese accented (`có dấu`) and unaccented (`không dấu`)** queries, including multi-word matching, safe regex escaping, and flat non-nested character classes (no ReDoS, no Atlas Search index migration required).
+- Fixed a subtle MongoDB filter bug in `server/api/listQuery.ts` where `applySearchFilter` previously overwrote pre-existing `filter.$or` conditions (notably in `app/api/orders/route.ts` and `app/api/notifications/route.ts`); now safely merged via `filter.$and`.
+
+### Changes
+| Area / File | Details |
+|---|---|
+| `lib/shippingCarriers.ts` | Added shared client/server-safe `SHIPPING_CARRIER_PRESETS` containing `internal` (`isInternal: true`, `baseFee: 0`), `ghn`, `ghtk`, `viettelpost`, and `spx`. |
+| `server/seed/engine.ts`, `components/admin/views/ShippingView.tsx`, `lib/i18n/messages.ts` | Seeded all 5 carriers from `SHIPPING_CARRIER_PRESETS` (`internal` connected by default, `ghn` default). Added 1-click quick carrier presets in Create Carrier modal, ensured `internal` is always offered in Create Shipment carrier dropdown, and updated `vi`/`en` i18n hints (`shippingCarrierCode`, `shippingCarrierPresetsLabel`). |
+| `lib/search.ts` | Added shared pure utility (`foldVietnamese`, `escapeRegex`, `tokenizeSearchQuery`, `matchesSearch`, `buildDiacriticRegexPattern`, `buildDiacriticRegex`) covering Vietnamese lowercase/uppercase diacritics and `đ/Đ` with ReDoS-safe flat character classes. |
+| `server/api/listQuery.ts` | Upgraded `escapeRegex`, `buildSearchOr`, and `applySearchFilter` to support accent-insensitive multi-word `$and` of `$or` regex clauses and preserve existing `filter.$or` via `filter.$and` (automatically upgrades all 15 routes using `applySearchFilter`: `audit`, `inventory/movements`, `inventory/balances`, `products`, `staff`, `orders`, `shipping/trips`, `shipping/dispatches`, `notifications`, `customers`, `quotations`, `purchasing`, `finance`, `media`, `posts`). |
+| `app/api/options/route.ts`, `app/api/attributes/route.ts`, `app/api/redirects/route.ts`, `app/api/ai/chat/route.ts` | Replaced raw `escapeRegex` regex searches with accent-insensitive `buildDiacriticRegex` / `buildDiacriticRegexPattern`. Fixed early-return type bug in `app/api/ai/chat/route.ts` when keyword regex is null (`if (regex)` guard). |
+| Frontend Views (29 files) | Upgraded all client-side/local search filters to `matchesSearch` from `@/lib/search`: `ShippingView`, `InHouseDispatchPanel` (list + allocation picker), `InventoryView` (movements + balances), `PosView`, `QuotationsView`, `PurchaseOrderReceiveModal`, `ProductsView`, `OrdersView`, `CustomersView` (customers + segments), `PurchasingView` (POs + suppliers), `PricingView`, `PromotionsView`, `StockVoucherWorkspace`, `CategoriesView`, `PostsView`, `PagesView`, `MenusView` (groups + items + sources), `MediaView`, `RedirectsView` (redirects + audit issues), `AttributesView`, `OptionsView`, `FinanceView`, `InquiriesView`, `StaffView`, `AccountsPanel`, `AuditLogView`, `NotificationsView`, `ProvidersView` (connected + model picker), `SystemTrashCard`, `ModuleRegistryPanel`, and `MediaPickerModal`. |
+| `scripts/test-unit.mjs` | Added **Test 45** verifying `SHIPPING_CARRIER_PRESETS` (`internal` + `ghn` + `ghtk` + `viettelpost` + `spx`), `foldVietnamese`, `matchesSearch`, regex-metacharacter escaping, `buildDiacriticRegex`, and `listQuery.applySearchFilter` `$or` preservation. |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `npx eslint` (40 modified/new `.ts`/`.tsx` files incl. follow-up `app/api/ai/chat/route.ts`) | 0 | **0 errors, 0 warnings** |
+| Scoped TypeScript Compiler API check (40 modified/new files) | 0 | **`SCOPED_TS_OK (40 files)`** |
+| `npm run check:boundary` | 0 | **Passed** (`183` files, `0` violations) |
+| `node --test scripts/test-unit.mjs` | 0 | **45/45 passed** (`0` fail, `0` skipped) |
+
+---
+
+## Entry 081 — 2026-12-26 — Per-Batch Delivery Mode/Carrier, Custom Hired Vehicle Fee & 300ms Debounced API Autocomplete
+
+### Summary
+- Extended partial delivery batches (`DeliveryDispatch`) so **every batch within a single order** can independently choose its delivery mode/unit: **`internal`** (in-house fleet, default `0đ`), **`hired_vehicle`** (self-arranged hired external truck/driver with custom fee), or **`carrier`** (3PL: GHN / GHTK / Viettel Post / SPX Express with `trackingNumber`).
+- Added custom **`shippingFee`** (including a `0đ` quick button), **`feePayer`** (`shop` | `customer`), and **`feeNote`** (e.g., own van 0đ vs hired 1.5T truck 450k) across schema, API, `InHouseDispatchPanel`, and `OrderFulfillmentPanel`, and aggregated **`totalShippingCost`** across non-cancelled dispatches and shipments in `/api/orders/[id]/fulfillment`.
+- Standardized **all API-backed search debouncing to `300ms`** via a shared `useDebouncedValue` hook (`DEFAULT_SEARCH_DEBOUNCE_MS = 300`).
+- Added a clean, keyboard-accessible **autocomplete suggestions dropdown (`ArrowDown` / `ArrowUp` / `Enter` / `Escape`, click-outside close) + inline loading spinner** to the shared `Page` search bar and wired it across all API-backed admin list views, reusing already-debounced results so zero duplicate API calls are emitted.
+
+### Changes
+| Area / File | Details |
+|---|---|
+| `server/models/DeliveryDispatch.ts`, `server/validation/schemas.ts`, `components/admin/types.ts` | Added `DeliveryMode = 'internal' | 'hired_vehicle' | 'carrier'` and optional backward-compatible fields (`deliveryMode`, `carrierCode`, `carrierName`, `trackingNumber`, `shippingFee`, `feePayer`, `feeNote`) across Mongoose model, serializer, Zod create/update schemas, and TS types; added `totalShippingCost?: number` to `OrderFulfillmentTotals`. |
+| `app/api/shipping/dispatches/route.ts`, `app/api/shipping/dispatches/[id]/route.ts`, `app/api/orders/[id]/fulfillment/route.ts` | Added `carrierName`/`trackingNumber`/`feeNote` to GET search fields, persisted all 7 new fields in POST/PATCH (forcing `carrierCode: 'internal'` when mode !== `'carrier'`, rounding `shippingFee >= 0`), and computed `totalShippingCost` across non-cancelled dispatches and shipments. |
+| `lib/i18n/messages.ts` | Added 15 `vi`/`en` keys covering delivery modes, 3PL carrier selection, tracking number, fee, payer, fee note, free label, total shipping cost, and search suggestions. |
+| `components/admin/views/InHouseDispatchPanel.tsx`, `components/admin/views/OrderFulfillmentPanel.tsx` | Added per-batch mode toggle (`internal`/`hired_vehicle`/`carrier`), 3PL carrier selector + tracking number, custom fee + `0đ` button, payer selector, and fee note in Stop Create/Edit slideover and Quick Create Stop; displayed mode/carrier, fee, and note in table/card/detail views and `totalShippingCost` in order fulfillment summary; switched stop search filter to `useDebouncedValue(search, 300)`. |
+| `lib/useDebouncedValue.ts` (new), `components/admin/useServerPaginatedResource.ts`, `components/tm-ui/MediaPickerModal.tsx`, `components/admin/views/MediaView.tsx` | Created shared `useDebouncedValue` (`DEFAULT_SEARCH_DEBOUNCE_MS = 300`) and standardized `useServerPaginatedResource` (previously `260ms`), `MediaPickerModal` (previously `280ms`), and `MediaView` (`300ms`). |
+| `components/tm-ui/Page.tsx` | Added `PageSearchSuggestion`, `searchSuggestions`, `searchLoading`, and `onSelectSearchSuggestion` props with inline loading spinner and keyboard-accessible autocomplete dropdown. |
+| API-backed Admin Views (12 views) | Wired `searchLoading` and top-8 `searchSuggestions` reusing already-debounced results in `OrdersView`, `ProductsView`, `CustomersView`, `PurchasingView`, `QuotationsView`, `PostsView`, `InventoryView`, `StaffView`, `FinanceView`, `AuditLogView`, `NotificationsView`, and `MediaView`. |
+| `scripts/test-unit.mjs` | Added **Test 46** validating `internal`/`hired_vehicle`/`carrier` Zod payloads, negative fee rejection, `DEFAULT_SEARCH_DEBOUNCE_MS === 300`, and `totalShippingCost` computation in `/api/orders/[id]/fulfillment`. |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `npx eslint` (25 modified/new `.ts`/`.tsx` files) | 0 | **0 errors, 0 warnings** |
+| Scoped TypeScript Compiler API check (25 modified/new files) | 0 | **`SCOPED_TS_OK (25 files)`** |
+| `npm run check:boundary` | 0 | **Passed** (`184` files, `0` violations) |
+| `node --test scripts/test-unit.mjs` | 0 | **46/46 passed** (`0` fail, `0` skipped) |
+
+---
+
+## Entry 082 — 2026-12-26 — Decoupled Enter-to-Search & Dedicated 300ms API Autocomplete
+
+### Summary
+- Decoupled **typing autocomplete** from **main list API searching** across all 12 API-backed admin list views so typing never flashes or reloads the table/grid on every keystroke.
+- Typing in the search bar (debounced **`300ms`**) now calls a lightweight **`limit=8`** autocomplete request with `AbortController` cancellation, bounded in-memory caching (`24` entries, invalidated on data mutation), and duplicate-request suppression when the query equals the already-committed query.
+- Main list API requests (`?q=...`) now fire **only** when the user presses **`Enter`**, selects an item from the **autocomplete dropdown**, taps the dropdown's **`Tìm "{q}" [Enter]`** footer row, or clears the search (`×` / empty input).
+
+### Changes
+| Area / File | Details |
+|---|---|
+| `components/admin/useSearchAutocomplete.ts` (new) | Added `useSearchAutocomplete<T>` (300ms debounce, `limit=8`, `AbortController`, bounded 24-entry cache synced with `subscribeClientDataInvalidation`, skips duplicate fetch when `trimmedQuery === trimmedSubmitted`) and `useDeferredSearch` (`query`, `submittedQuery`, `submit`, `clear`, `apply`). |
+| `components/admin/useServerPaginatedResource.ts` | Added optional `debounceMs` prop (defaults to `300ms`); when `debounceMs === 0`, bypasses the debounce timer completely so Enter / autocomplete picks fetch immediately on the same commit. |
+| `components/tm-ui/Page.tsx` | Added `onSearchSubmit` and `searchActiveQuery` props; switched input to `type="text" role="searchbox" inputMode="search"` with custom clear (`×`) button, inline loading spinner, active border indicator, empty-suggestions message, and clickable `Tìm "{q}" [Enter]` footer row. Full keyboard support (`ArrowDown`/`ArrowUp`/`Enter`/`Escape`). |
+| `lib/i18n/messages.ts` | Added `vi`/`en` keys: `searchPressEnterAction`, `searchNoSuggestions`, `searchClearLabel`. |
+| 12 API-backed Admin Views | Wired `useDeferredSearch`, `useSearchAutocomplete`, `debounceMs: 0`, `onSearchSubmit`, and `searchActiveQuery` across `OrdersView`, `ProductsView`, `CustomersView`, `PurchasingView` (`po` tab), `QuotationsView`, `PostsView`, `InventoryView` (`ledger` tab), `StaffView` (`profiles` tab), `FinanceView` (`cashbook` tab), `AuditLogView`, `NotificationsView`, and `MediaView` (both `link` `/api/media` and remote `/api/media/browse`). Updated `SavedViewsBar` `onApplyView` (`OrdersView`, `QuotationsView`, `PostsView`) and empty-state reset (`PostsView`) to commit both draft & submitted queries. |
+| `scripts/test-unit.mjs` | Added **Test 47** locking in `useSearchAutocomplete`, `useDeferredSearch`, `debounceMs: 0`, `Page` `onSearchSubmit` UX, and all 12 views wired cleanly. |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `npx eslint` (16 modified/new `.ts`/`.tsx` files) | 0 | **0 errors, 0 warnings** |
+| Scoped TypeScript Compiler API check (16 modified/new files) | 0 | **`SCOPED_TS_OK (16 files)`** |
+| `npm run check:boundary` | 0 | **Passed** (`185` files, `0` violations) |
+| `node --test scripts/test-unit.mjs` | 0 | **47/47 passed** (`0` fail, `0` skipped) |
+
+

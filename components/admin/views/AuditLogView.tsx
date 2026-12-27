@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
+import { matchesSearch } from '@/lib/search';
 import { ChevronDown, Download, Eye, FileJson, Filter } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { downloadCsv, downloadJson } from '@/lib/csvExport';
@@ -11,6 +12,7 @@ import { Page } from '@/components/tm-ui/Page';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import { useServerPaginatedResource } from '../useServerPaginatedResource';
+import { useDeferredSearch, useSearchAutocomplete } from '../useSearchAutocomplete';
 import type { AuditLogItem } from '../types';
 
 interface AuditLogViewProps {
@@ -21,7 +23,12 @@ interface AuditLogViewProps {
 
 export function AuditLogView({ logs, dbConnected = false, showToast }: AuditLogViewProps) {
   const { locale, t } = useI18n();
-  const [search, setSearch] = useState('');
+  const {
+    query: search,
+    setQuery: setSearch,
+    submittedQuery: submittedSearch,
+    submit: submitSearch,
+  } = useDeferredSearch('');
   const [moduleFilter, setModuleFilter] = useState<'all' | AuditLogItem['module']>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [detailLog, setDetailLog] = useState<AuditLogItem | null>(null);
@@ -51,28 +58,38 @@ export function AuditLogView({ logs, dbConnected = false, showToast }: AuditLogV
     enabled: dbConnected,
     fallbackItems: logs,
     defaultLimit: 50,
-    query: search,
+    query: submittedSearch,
+    debounceMs: 0,
     filters: auditFilters,
     accumulate: true,
   });
 
+  const auditAutocomplete = useSearchAutocomplete<AuditLogItem>({
+    endpoint: '/api/audit',
+    enabled: dbConnected,
+    query: search,
+    submittedQuery: submittedSearch,
+    filters: auditFilters,
+    limit: 8,
+  });
+
   const filteredLogs = useMemo(() => {
     if (dbConnected) return paginatedLogs.items;
-    const q = search.trim().toLowerCase();
     return logs.filter((l) => {
       if (moduleFilter !== 'all' && l.module !== moduleFilter) return false;
-      if (!q) return true;
+      if (!search.trim()) return true;
       const actorStr =
         typeof l.actor === 'string'
           ? l.actor
           : typeof l.actor === 'object' && l.actor !== null
             ? String((l.actor as { name?: string; email?: string }).name ?? (l.actor as { email?: string }).email ?? '')
             : '';
-      return (
-        String(l.action ?? '').toLowerCase().includes(q) ||
-        String(l.summary ?? '').toLowerCase().includes(q) ||
-        actorStr.toLowerCase().includes(q) ||
-        String(l.targetCode ?? '').toLowerCase().includes(q)
+      return matchesSearch(
+        search,
+        String(l.action ?? ''),
+        String(l.summary ?? ''),
+        actorStr,
+        String(l.targetCode ?? '')
       );
     });
   }, [dbConnected, paginatedLogs.items, logs, search, moduleFilter]);
@@ -210,6 +227,16 @@ export function AuditLogView({ logs, dbConnected = false, showToast }: AuditLogV
       actions={pageActions}
       search={search}
       onSearchChange={setSearch}
+      onSearchSubmit={submitSearch}
+      searchActiveQuery={submittedSearch}
+      searchLoading={dbConnected ? auditAutocomplete.loading : false}
+      searchSuggestions={(dbConnected ? auditAutocomplete.items : filteredLogs).slice(0, 8).map((log) => ({
+        id: log.id,
+        label: log.summary,
+        sublabel: [log.actor, log.targetCode].filter(Boolean).join(' · '),
+        value: log.targetCode || log.actor || log.summary,
+        meta: log.module,
+      }))}
       searchPlaceholder={t('auditSearchPlaceholder')}
       viewMode={viewMode}
       onViewModeChange={setViewMode}

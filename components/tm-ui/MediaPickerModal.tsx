@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { matchesSearch } from '@/lib/search';
+import { DEFAULT_SEARCH_DEBOUNCE_MS, useDebouncedValue } from '@/lib/useDebouncedValue';
 import {
   Box,
   Check,
@@ -122,7 +124,7 @@ export function MediaPickerModal({
   const [sourceFilter, setSourceFilter] = useState<'local' | 'cloudinary' | 's3' | 'link' | 'favorite'>('local');
   const [folderFilter, setFolderFilter] = useState<'all' | MediaFolderKey>('all');
   const [search, setSearch] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, DEFAULT_SEARCH_DEBOUNCE_MS);
   const [pickedIds, setPickedIds] = useState<string[]>([]);
   const [linkCount, setLinkCount] = useState(0);
   const [hasMore, setHasMore] = useState(false);
@@ -175,11 +177,6 @@ export function MediaPickerModal({
   );
 
   const selectedUrlsKey = selectedUrls.join('\n');
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedSearch(search), 280);
-    return () => window.clearTimeout(timer);
-  }, [search]);
 
   const fetchSourcePage = useCallback(
     async (mode: 'reset' | 'more') => {
@@ -348,7 +345,6 @@ export function MediaPickerModal({
   }, [cloudinaryReady, s3Ready, locale]);
 
   const filteredAssets = useMemo(() => {
-    const q = search.trim().toLowerCase();
     return assets.filter((a) => {
       if (resourceTypeFilter !== 'all') {
         const type = a.resourceType || 'image';
@@ -360,13 +356,7 @@ export function MediaPickerModal({
         if (p !== sourceFilter) return false;
       }
       if (folderFilter !== 'all' && a.folder !== folderFilter) return false;
-      if (!q) return true;
-      return (
-        a.name.toLowerCase().includes(q) ||
-        a.url.toLowerCase().includes(q) ||
-        (a.originHost || '').toLowerCase().includes(q) ||
-        a.tags.some((tg) => tg.toLowerCase().includes(q))
-      );
+      return matchesSearch(search, a.name, a.url, a.originHost, ...a.tags);
     });
   }, [assets, resourceTypeFilter, sourceFilter, folderFilter, search]);
 

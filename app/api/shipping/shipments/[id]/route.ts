@@ -60,6 +60,15 @@ export async function PATCH(
     if (parsed.data.shippingFee !== undefined) setFields.shippingFee = parsed.data.shippingFee;
     if (parsed.data.codAmount !== undefined) setFields.codAmount = parsed.data.codAmount;
     if (parsed.data.note !== undefined) setFields.note = parsed.data.note;
+    if (parsed.data.items !== undefined) {
+      setFields.items = parsed.data.items.map((line) => ({
+        productId: line.productId ?? '',
+        sku: line.sku ?? '',
+        variantSku: (line.variantSku ?? '').trim().toUpperCase(),
+        productName: line.productName,
+        quantity: line.quantity,
+      }));
+    }
     if (Object.keys(setFields).length > 0) updateOps.$set = setFields;
 
     if (parsed.data.status && (parsed.data.status !== existing.status || parsed.data.description || parsed.data.location)) {
@@ -84,16 +93,23 @@ export async function PATCH(
       return NextResponse.json({ error: 'Shipment not found' }, { status: 404, headers });
     }
 
-    // Auto-complete linked Order on delivered if carrier setting allows
+    // Auto-complete linked Order on delivered if carrier setting allows AND no other active parcel is still pending
     if (parsed.data.status === 'delivered' && updated.orderId && Types.ObjectId.isValid(updated.orderId)) {
       const Carrier = getShippingCarrierModel(conn);
       const carrier = await Carrier.findOne({ code: updated.carrierCode }).lean();
       if (carrier?.settings?.autoCompleteOrderOnDelivered !== false) {
-        const Order = getOrderModel(conn);
-        await Order.findOneAndUpdate(
-          { _id: updated.orderId, status: { $ne: 'cancelled' } },
-          { $set: { status: 'completed' } }
-        );
+        const siblingOpenCount = await Shipment.countDocuments({
+          orderId: updated.orderId,
+          _id: { $ne: updated._id },
+          status: { $nin: ['delivered', 'cancelled', 'returned'] },
+        });
+        if (siblingOpenCount === 0) {
+          const Order = getOrderModel(conn);
+          await Order.findOneAndUpdate(
+            { _id: updated.orderId, status: { $ne: 'cancelled' } },
+            { $set: { status: 'completed' } }
+          );
+        }
       }
     }
 

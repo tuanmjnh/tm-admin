@@ -2,6 +2,7 @@
 
 import { apiFetch } from '@/lib/apiClient';
 import { fetchJsonCached, invalidateClientApiCache } from '@/lib/clientApiCache';
+import { matchesSearch } from '@/lib/search';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Download,
@@ -103,15 +104,9 @@ export function AttributesView({ showToast }: AttributesViewProps) {
   }, [load]);
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
     const list = items.filter((item) => {
       if (typeFilter !== 'all' && item.type !== typeFilter) return false;
-      if (!q) return true;
-      return (
-        item.title.toLowerCase().includes(q) ||
-        item.slug.toLowerCase().includes(q) ||
-        item.values.some((value) => value.toLowerCase().includes(q))
-      );
+      return matchesSearch(search, item.title, item.slug, ...item.values);
     });
     const dir = sortDir === 'asc' ? 1 : -1;
     return [...list].sort((a, b) => {

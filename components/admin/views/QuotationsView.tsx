@@ -1,6 +1,7 @@
 'use client';
 
 import { apiFetch } from '@/lib/apiClient';
+import { matchesSearch } from '@/lib/search';
 import React, { useCallback, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import {
@@ -20,6 +21,7 @@ import { cn } from '@/lib/utils';
 import { downloadCsv, downloadJson } from '@/lib/csvExport';
 import { resolveLocalized } from '@/lib/i18n/messages';
 import { useServerPaginatedResource } from '@/components/admin/useServerPaginatedResource';
+import { useDeferredSearch, useSearchAutocomplete } from '@/components/admin/useSearchAutocomplete';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { GridList } from '@/components/tm-ui/GridList';
@@ -97,7 +99,13 @@ export function QuotationsView({
   showToast,
 }: QuotationsViewProps) {
   const { locale, t, defaultContentLocale } = useI18n();
-  const [search, setSearch] = useState('');
+  const {
+    query: search,
+    setQuery: setSearch,
+    submittedQuery: submittedSearch,
+    submit: submitSearch,
+    apply: applySearch,
+  } = useDeferredSearch('');
   const [statusFilter, setStatusFilter] = useState<'all' | QuotationStatus>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [detailItem, setDetailItem] = useState<QuotationItem | null>(null);
@@ -114,10 +122,20 @@ export function QuotationsView({
     endpoint: '/api/quotations',
     enabled: dbConnected,
     fallbackItems: quotations,
-    query: search,
+    query: submittedSearch,
+    debounceMs: 0,
     filters: quotationFilters,
     defaultLimit: 50,
     accumulate: true,
+  });
+
+  const quotationAutocomplete = useSearchAutocomplete<QuotationItem>({
+    endpoint: '/api/quotations',
+    enabled: dbConnected,
+    query: search,
+    submittedQuery: submittedSearch,
+    filters: quotationFilters,
+    limit: 8,
   });
 
   const setPaginatedQuotationItems = paginatedQuotations.setItems;
@@ -529,16 +547,15 @@ export function QuotationsView({
 
   const filtered = useMemo(() => {
     if (dbConnected) return paginatedQuotations.items;
-    const q = search.trim().toLowerCase();
     return quotations.filter((item) => {
       if (statusFilter !== 'all' && item.status !== statusFilter) return false;
-      if (!q) return true;
-      return (
-        item.quotationCode.toLowerCase().includes(q) ||
-        item.title.toLowerCase().includes(q) ||
-        item.customerName.toLowerCase().includes(q) ||
-        item.customerPhone.toLowerCase().includes(q) ||
-        item.convertedOrderCode.toLowerCase().includes(q)
+      return matchesSearch(
+        search,
+        item.quotationCode,
+        item.title,
+        item.customerName,
+        item.customerPhone,
+        item.convertedOrderCode
       );
     });
   }, [dbConnected, paginatedQuotations.items, quotations, search, statusFilter]);
@@ -797,6 +814,16 @@ export function QuotationsView({
       actions={pageActions}
       search={search}
       onSearchChange={setSearch}
+      onSearchSubmit={submitSearch}
+      searchActiveQuery={submittedSearch}
+      searchLoading={dbConnected ? quotationAutocomplete.loading : false}
+      searchSuggestions={(dbConnected ? quotationAutocomplete.items : filtered).slice(0, 8).map((item) => ({
+        id: item.id,
+        label: item.quotationCode,
+        sublabel: [item.customerName, item.title].filter(Boolean).join(' · '),
+        value: item.quotationCode,
+        meta: formatVnd(item.total, locale),
+      }))}
       searchPlaceholder={t('quotationsSearchPlaceholder')}
       viewMode={viewMode}
       onViewModeChange={setViewMode}
@@ -883,7 +910,7 @@ export function QuotationsView({
           storageKey="quotations"
           currentState={{ search, statusFilter, viewMode }}
           onApplyView={(next) => {
-            setSearch(next.search);
+            applySearch(next.search);
             setStatusFilter(next.statusFilter as 'all' | QuotationStatus);
             setViewMode(next.viewMode);
           }}

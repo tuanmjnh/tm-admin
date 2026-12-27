@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { buildDiacriticRegexPattern } from '@/lib/search';
 import { generateChatWithConfiguredAI } from '@/server/ai/client';
 import { requireAuthenticatedUser } from '@/server/auth/guard';
 import { getMongoConnection } from '@/server/db/mongodb';
@@ -29,10 +30,6 @@ const aiChatRequestSchema = z.object({
 });
 
 const PORTAL_ONLY_ROLES = new Set(['customer', 'supplier', 'portal']);
-
-function escapeRegex(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
 
 function extractLocalizedProductName(rawName: unknown, fallback: string): string {
   if (!rawName) return fallback;
@@ -163,43 +160,46 @@ async function buildLiveWorkspaceContext(
   // Targeted lookup by keywords in the latest user message (SKU, order code, product/customer name)
   const keywords = extractLookupKeywords(latestUserMessage);
   if (keywords.length > 0) {
-    const regex = new RegExp(keywords.map(escapeRegex).join('|'), 'i');
-    const [matchedProducts, matchedOrders] = await Promise.all([
-      canProducts
-        ? Product.find({
-            $or: [{ sku: regex }, { 'name.vi': regex }, { 'name.en': regex }],
-          })
-            .select('sku name stock price status categoryName')
-            .limit(6)
-            .lean()
-        : Promise.resolve([]),
-      canOrders
-        ? Order.find({
-            $or: [{ orderCode: regex }, { customerName: regex }, { packageCode: regex }],
-          })
-            .select('orderCode customerName packageCode total status paymentStatus')
-            .limit(6)
-            .lean()
-        : Promise.resolve([]),
-    ]);
+    const patterns = keywords.map((kw) => buildDiacriticRegexPattern(kw, 64)).filter(Boolean);
+    const regex = patterns.length > 0 ? new RegExp(patterns.join('|'), 'i') : null;
+    if (regex) {
+      const [matchedProducts, matchedOrders] = await Promise.all([
+        canProducts
+          ? Product.find({
+              $or: [{ sku: regex }, { 'name.vi': regex }, { 'name.en': regex }],
+            })
+              .select('sku name stock price status categoryName')
+              .limit(6)
+              .lean()
+          : Promise.resolve([]),
+        canOrders
+          ? Order.find({
+              $or: [{ orderCode: regex }, { customerName: regex }, { packageCode: regex }],
+            })
+              .select('orderCode customerName packageCode total status paymentStatus')
+              .limit(6)
+              .lean()
+          : Promise.resolve([]),
+      ]);
 
-    if (matchedProducts.length > 0) {
-      lines.push(
-        'Matched products for query:',
-        ...matchedProducts.map((p) => {
-          const name = extractLocalizedProductName(p.name, p.sku);
-          return `  * ${p.sku} | ${name} | stock=${p.stock} | price=${p.price} VND | status=${p.status}`;
-        })
-      );
-    }
-    if (matchedOrders.length > 0) {
-      lines.push(
-        'Matched orders for query:',
-        ...matchedOrders.map(
-          (o) =>
-            `  * ${o.orderCode}${o.packageCode ? ` (${o.packageCode})` : ''} | ${o.customerName} | total=${o.total} VND | status=${o.status}/${o.paymentStatus}`
-        )
-      );
+      if (matchedProducts.length > 0) {
+        lines.push(
+          'Matched products for query:',
+          ...matchedProducts.map((p) => {
+            const name = extractLocalizedProductName(p.name, p.sku);
+            return `  * ${p.sku} | ${name} | stock=${p.stock} | price=${p.price} VND | status=${p.status}`;
+          })
+        );
+      }
+      if (matchedOrders.length > 0) {
+        lines.push(
+          'Matched orders for query:',
+          ...matchedOrders.map(
+            (o) =>
+              `  * ${o.orderCode}${o.packageCode ? ` (${o.packageCode})` : ''} | ${o.customerName} | total=${o.total} VND | status=${o.status}/${o.paymentStatus}`
+          )
+        );
+      }
     }
   }
 

@@ -6,6 +6,7 @@
 export interface OrderLineInput {
   productId?: string;
   sku?: string;
+  variantSku?: string;
   productName: string;
   quantity: number;
 }
@@ -13,6 +14,7 @@ export interface OrderLineInput {
 export interface DispatchLineInput {
   productId?: string;
   sku?: string;
+  variantSku?: string;
   productName: string;
   quantity: number;
   deliveredQuantity?: number;
@@ -29,23 +31,29 @@ export interface OrderLineAllocation {
   key: string;
   productId: string;
   sku: string;
+  variantSku: string;
   productName: string;
   orderedQty: number;
   allocatedQty: number;
   deliveredQty: number;
   remainingQty: number;
+  undeliveredQty: number;
 }
 
 export function buildAllocationLineKey(line: {
   productId?: string;
   sku?: string;
+  variantSku?: string;
   productName: string;
 }): string {
+  const variantSku = (line.variantSku ?? '').trim().toUpperCase();
   const pid = (line.productId ?? '').trim();
-  if (pid) return `pid:${pid}`;
+  if (pid) return variantSku ? `pid:${pid}|v:${variantSku}` : `pid:${pid}`;
   const sku = (line.sku ?? '').trim().toUpperCase();
-  if (sku) return `sku:${sku}`;
-  return `name:${line.productName.trim().toLowerCase()}`;
+  if (sku) return variantSku ? `sku:${sku}|v:${variantSku}` : `sku:${sku}`;
+  return variantSku
+    ? `name:${line.productName.trim().toLowerCase()}|v:${variantSku}`
+    : `name:${line.productName.trim().toLowerCase()}`;
 }
 
 export function computeOrderAllocationSummary(
@@ -62,16 +70,19 @@ export function computeOrderAllocationSummary(
     if (existing) {
       existing.orderedQty += qty;
       existing.remainingQty = Math.max(0, existing.orderedQty - existing.allocatedQty);
+      existing.undeliveredQty = Math.max(0, existing.orderedQty - existing.deliveredQty);
     } else {
       map.set(key, {
         key,
         productId: (item.productId ?? '').trim(),
         sku: (item.sku ?? '').trim().toUpperCase(),
+        variantSku: (item.variantSku ?? '').trim().toUpperCase(),
         productName: item.productName.trim(),
         orderedQty: qty,
         allocatedQty: 0,
         deliveredQty: 0,
         remainingQty: qty,
+        undeliveredQty: qty,
       });
     }
   }
@@ -87,12 +98,19 @@ export function computeOrderAllocationSummary(
       const target = map.get(key);
       if (!target) continue;
       const qty = Math.max(0, Number(line.quantity ?? 0));
+      const rawDelivered = Math.max(0, Number(line.deliveredQuantity ?? 0));
       const delivered = isCompletedStop
-        ? Math.max(qty, Number(line.deliveredQuantity ?? qty))
-        : Math.max(0, Number(line.deliveredQuantity ?? 0));
-      target.allocatedQty += qty;
-      target.deliveredQty += Math.min(delivered, qty);
+        ? rawDelivered > 0
+          ? Math.min(rawDelivered, qty)
+          : qty
+        : Math.min(rawDelivered, qty);
+      // On completed stops, only the actually delivered units consume allocation so
+      // shortfalls (e.g. planned 10, customer accepted 7) release 3 units back to remainingQty.
+      const effectiveAllocated = isCompletedStop ? delivered : qty;
+      target.allocatedQty += effectiveAllocated;
+      target.deliveredQty += delivered;
       target.remainingQty = Math.max(0, target.orderedQty - target.allocatedQty);
+      target.undeliveredQty = Math.max(0, target.orderedQty - target.deliveredQty);
     }
   }
 

@@ -11,6 +11,11 @@ import {
   getPurchaseOrderModel,
   type PurchaseOrderDoc,
 } from '@/server/models/PurchaseOrder';
+import {
+  getShipmentModel,
+  serializeShipment,
+  type ShipmentDoc,
+} from '@/server/models/Shipment';
 import { computeOrderAllocationSummary } from '@/server/shipping/dispatchAllocation';
 import { serializeOrder } from '@/server/services/orderService';
 import { serializePurchaseOrder } from '@/server/services/purchasingService';
@@ -71,9 +76,17 @@ export async function GET(
       ],
     };
 
-    const [dispatchDocs, poDocs] = await Promise.all([
-      Dispatch.find({ orderId: id }).sort({ scheduledDate: 1, stopOrder: 1, createdAt: 1 }).lean(),
+    const Shipment = getShipmentModel(conn);
+    const [dispatchDocs, poDocs, shipmentDocs] = await Promise.all([
+      Dispatch.find({ orderId: id, isDeleted: { $ne: true } })
+        .sort({ scheduledDate: 1, stopOrder: 1, createdAt: 1 })
+        .lean(),
       PurchaseOrder.find(poFilter).sort({ createdAt: -1 }).lean(),
+      Shipment.find({
+        $or: [{ orderId: id }, ...(orderDoc.orderCode ? [{ orderCode: orderDoc.orderCode }] : [])],
+      })
+        .sort({ createdAt: -1 })
+        .lean(),
     ]);
 
     const order = serializeOrder(orderDoc);
@@ -92,6 +105,10 @@ export async function GET(
       serializePurchaseOrder(
         p as unknown as PurchaseOrderDoc & { _id: { toString: () => string } }
       )
+    );
+
+    const shipments = shipmentDocs.map((s) =>
+      serializeShipment(s as unknown as ShipmentDoc & { _id: { toString: () => string } })
     );
 
     const activePos = purchaseOrders.filter((p) => p.status !== 'cancelled');
@@ -129,6 +146,11 @@ export async function GET(
         ? Math.min(100, Math.round((totalDeliveredQty / totalOrderedQty) * 100))
         : 0;
 
+    const activeShipments = shipments.filter((s) => s.status !== 'cancelled');
+    const totalShippingCost =
+      activeStops.reduce((sum, s) => sum + (s.shippingFee || 0), 0) +
+      activeShipments.reduce((sum, s) => sum + (s.shippingFee || 0), 0);
+
     return NextResponse.json(
       {
         connected: true,
@@ -136,6 +158,7 @@ export async function GET(
         allocation,
         dispatches,
         purchaseOrders,
+        shipments,
         totals: {
           totalOrderedQty,
           totalPurchasedQty,
@@ -147,9 +170,11 @@ export async function GET(
           deliveryPct,
           estimatedCost,
           estimatedGrossMargin,
+          totalShippingCost,
           stopCount: activeStops.length,
           completedStopCount,
           poCount: activePos.length,
+          shipmentCount: activeShipments.length,
         },
       },
       { headers }

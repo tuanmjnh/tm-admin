@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Barcode, CheckCircle2, RotateCcw } from 'lucide-react';
+import { AlertTriangle, Barcode, CheckCircle2, RotateCcw, Search } from 'lucide-react';
 import { apiFetch } from '@/lib/apiClient';
+import { matchesSearch } from '@/lib/search';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
@@ -51,6 +52,9 @@ export function PurchaseOrderReceiveModal({
     text: string;
   } | null>(null);
   const [flashedIdx, setFlashedIdx] = useState<number | null>(null);
+  const [lineSearch, setLineSearch] = useState('');
+  const [remainingOnly, setRemainingOnly] = useState(true);
+  const [startZeroMode, setStartZeroMode] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -65,14 +69,21 @@ export function PurchaseOrderReceiveModal({
     setNote('');
     setScanInput('');
     setScanFeedback(null);
+    setLineSearch('');
     setErrorMsg(null);
+    const hasRemaining = po.items.some(
+      (l) => Math.max(0, l.quantity - (l.receivedQuantity ?? 0) - (l.rejectedQuantity ?? 0)) > 0
+    );
+    const defaultZero = po.items.length > 8;
+    setRemainingOnly(hasRemaining);
+    setStartZeroMode(defaultZero);
     setLineStates(
       po.items.map((l) => {
         const remaining = Math.max(
           0,
           l.quantity - (l.receivedQuantity ?? 0) - (l.rejectedQuantity ?? 0)
         );
-        return { receiveQty: remaining, rejectQty: 0, rejectNote: '' };
+        return { receiveQty: defaultZero ? 0 : remaining, rejectQty: 0, rejectNote: '' };
       })
     );
   }, [po, warehouses]);
@@ -109,8 +120,23 @@ export function PurchaseOrderReceiveModal({
     return { receiving, rejecting, value, remainingAfter };
   }, [po, lineStates]);
 
+  const visibleRows = useMemo(() => {
+    if (!po) return [];
+    return po.items
+      .map((line, idx) => ({ line, idx }))
+      .filter(({ line }) => {
+        const rem = Math.max(
+          0,
+          line.quantity - (line.receivedQuantity ?? 0) - (line.rejectedQuantity ?? 0)
+        );
+        if (remainingOnly && rem <= 0) return false;
+        return matchesSearch(lineSearch, line.productName, line.sku, line.variantSku);
+      });
+  }, [po, lineSearch, remainingOnly]);
+
   const handleFillAllRemaining = () => {
     if (!po) return;
+    setStartZeroMode(false);
     setLineStates(
       po.items.map((l) => ({
         receiveQty: Math.max(
@@ -125,7 +151,28 @@ export function PurchaseOrderReceiveModal({
 
   const handleResetZero = () => {
     if (!po) return;
+    setStartZeroMode(true);
     setLineStates(po.items.map(() => ({ receiveQty: 0, rejectQty: 0, rejectNote: '' })));
+  };
+
+  const handleToggleStartZero = () => {
+    if (!po) return;
+    const next = !startZeroMode;
+    setStartZeroMode(next);
+    if (next) {
+      setLineStates(po.items.map(() => ({ receiveQty: 0, rejectQty: 0, rejectNote: '' })));
+    } else {
+      setLineStates(
+        po.items.map((l) => ({
+          receiveQty: Math.max(
+            0,
+            l.quantity - (l.receivedQuantity ?? 0) - (l.rejectedQuantity ?? 0)
+          ),
+          rejectQty: 0,
+          rejectNote: '',
+        }))
+      );
+    }
   };
 
   const handleBarcodeScan = (e: React.FormEvent) => {
@@ -176,6 +223,7 @@ export function PurchaseOrderReceiveModal({
     setLineStates((prev) =>
       prev.map((x, i) => (i === matchedIdx ? { ...x, receiveQty: x.receiveQty + 1 } : x))
     );
+    if (lineSearch.trim()) setLineSearch('');
     setScanFeedback({
       tone: 'ok',
       text: `+1 ${lineLabel} (${current.receiveQty + 1}/${maxReceivable})`,
@@ -389,11 +437,51 @@ export function PurchaseOrderReceiveModal({
             </label>
           </div>
 
+          {/* Search & Large-PO Filter Toolbar */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <AppInput
+              type="text"
+              value={lineSearch}
+              onChange={(e) => setLineSearch(e.target.value)}
+              placeholder={t('poReceiveSearchPlaceholder')}
+              startAdornment={<Search className="h-3.5 w-3.5" />}
+              wrapperClassName="min-w-[200px] flex-1"
+              className="h-8 text-xs"
+            />
+            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600 dark:text-slate-300">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 select-none">
+                <input
+                  type="checkbox"
+                  checked={remainingOnly}
+                  onChange={(e) => setRemainingOnly(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-slate-300 accent-indigo-600 dark:border-white/20"
+                />
+                <span>{t('poReceiveRemainingOnly')}</span>
+              </label>
+              <label className="inline-flex cursor-pointer items-center gap-1.5 select-none">
+                <input
+                  type="checkbox"
+                  checked={startZeroMode}
+                  onChange={handleToggleStartZero}
+                  className="h-3.5 w-3.5 rounded border-slate-300 accent-indigo-600 dark:border-white/20"
+                />
+                <span>{t('poReceiveStartZeroMode')}</span>
+              </label>
+              {(lineSearch.trim() || remainingOnly) && (
+                <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                  {t('poReceiveMatchedShown')
+                    .replace('{shown}', String(visibleRows.length))
+                    .replace('{total}', String(po.items.length))}
+                </span>
+              )}
+            </div>
+          </div>
+
           {/* Per-line Receive + Reject + Diff Table */}
-          <div className="overflow-x-auto rounded-lg border border-[var(--tm-hairline)]">
+          <div className="max-h-[44vh] overflow-auto rounded-lg border border-[var(--tm-hairline)]">
             <table className="w-full border-collapse text-left text-xs">
-              <thead>
-                <tr className="border-b border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              <thead className="sticky top-0 z-10 bg-[var(--tm-surface-subtle)]">
+                <tr className="border-b border-[var(--tm-hairline)] text-[11px] font-medium text-slate-500 dark:text-slate-400">
                   <th className="px-3 py-2">{t('colProduct')}</th>
                   <th className="px-3 py-2 text-right">{t('poReceivedProgress')}</th>
                   <th className="px-3 py-2 text-right">{t('poFieldRemaining')}</th>
@@ -403,12 +491,27 @@ export function PurchaseOrderReceiveModal({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--tm-hairline)]">
-                {po.items.map((line, idx) => {
-                  const alreadyReceived = line.receivedQuantity ?? 0;
-                  const alreadyRejected = line.rejectedQuantity ?? 0;
-                  const remaining = Math.max(0, line.quantity - alreadyReceived - alreadyRejected);
-                  const st = lineStates[idx] ?? { receiveQty: 0, rejectQty: 0, rejectNote: '' };
-                  const diffAfter = Math.max(0, remaining - st.receiveQty - st.rejectQty);
+                {visibleRows.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={6}
+                      className="px-3 py-8 text-center text-xs text-slate-500 dark:text-slate-400"
+                    >
+                      {remainingOnly && !lineSearch.trim()
+                        ? t('poReceiveAllCompletedHint')
+                        : t('emptyTitle')}
+                    </td>
+                  </tr>
+                ) : (
+                  visibleRows.map(({ line, idx }) => {
+                    const alreadyReceived = line.receivedQuantity ?? 0;
+                    const alreadyRejected = line.rejectedQuantity ?? 0;
+                    const remaining = Math.max(
+                      0,
+                      line.quantity - alreadyReceived - alreadyRejected
+                    );
+                    const st = lineStates[idx] ?? { receiveQty: 0, rejectQty: 0, rejectNote: '' };
+                    const diffAfter = Math.max(0, remaining - st.receiveQty - st.rejectQty);
 
                   return (
                     <React.Fragment key={`${line.sku}-${idx}`}>
@@ -520,7 +623,8 @@ export function PurchaseOrderReceiveModal({
                       )}
                     </React.Fragment>
                   );
-                })}
+                })
+                )}
               </tbody>
             </table>
           </div>

@@ -22,6 +22,14 @@ export interface ShipmentTrackingLog {
   source: 'manual' | 'webhook';
 }
 
+export interface ShipmentLineDoc {
+  productId: string;
+  sku: string;
+  variantSku?: string;
+  productName: string;
+  quantity: number;
+}
+
 export interface ShipmentDoc {
   _id: string;
   code: string;
@@ -39,6 +47,7 @@ export interface ShipmentDoc {
   shippingFee: number;
   payer: 'shop' | 'customer';
   note: string;
+  items?: ShipmentLineDoc[];
   trackingLogs: ShipmentTrackingLog[];
   lastWebhookDigest: string;
   createdAt: Date;
@@ -105,6 +114,21 @@ const shipmentSchema = new Schema<ShipmentDoc>(
     shippingFee: { type: Number, default: 0, min: 0 },
     payer: { type: String, enum: ['shop', 'customer'], default: 'shop' },
     note: { type: String, default: '', trim: true },
+    items: {
+      type: [
+        new Schema<ShipmentLineDoc>(
+          {
+            productId: { type: String, default: '', trim: true },
+            sku: { type: String, default: '', trim: true, uppercase: true },
+            variantSku: { type: String, default: '', trim: true, uppercase: true },
+            productName: { type: String, required: true, trim: true },
+            quantity: { type: Number, required: true, min: 1 },
+          },
+          { _id: false }
+        ),
+      ],
+      default: [],
+    },
     trackingLogs: { type: [trackingLogSchema], default: [] },
     lastWebhookDigest: { type: String, default: '' },
   },
@@ -149,6 +173,15 @@ export function serializeShipment(doc: ShipmentDoc & { _id: { toString: () => st
     shippingFee: doc.shippingFee ?? 0,
     payer: doc.payer ?? 'shop',
     note: doc.note ?? '',
+    items: Array.isArray(doc.items)
+      ? doc.items.map((line) => ({
+          productId: line.productId ?? '',
+          sku: line.sku ?? '',
+          variantSku: line.variantSku ?? '',
+          productName: line.productName ?? '',
+          quantity: Number(line.quantity ?? 0),
+        }))
+      : [],
     trackingLogs: (doc.trackingLogs ?? []).map((l) => ({
       timestamp: l.timestamp ? new Date(l.timestamp).toISOString() : '',
       timeLabel: formatDateTime(l.timestamp),

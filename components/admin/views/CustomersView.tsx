@@ -1,6 +1,7 @@
 'use client';
 
 import { apiFetch } from '@/lib/apiClient';
+import { matchesSearch } from '@/lib/search';
 import dynamic from 'next/dynamic';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -32,6 +33,7 @@ import { ResponsiveSlideover, type SlideoverTab } from '@/components/tm-ui/Respo
 import { SmartImage } from '@/components/tm-ui/SmartImage';
 import type { GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import { useServerPaginatedResource } from '../useServerPaginatedResource';
+import { useDeferredSearch, useSearchAutocomplete } from '../useSearchAutocomplete';
 import {
   formatVnd,
   type CustomerItem,
@@ -83,7 +85,12 @@ export function CustomersView({
 }: CustomersViewProps) {
   const { locale, t } = useI18n();
   const [subTab, setSubTab] = useState<'customers' | 'segments'>('customers');
-  const [search, setSearch] = useState('');
+  const {
+    query: search,
+    setQuery: setSearch,
+    submittedQuery: submittedSearch,
+    submit: submitSearch,
+  } = useDeferredSearch('');
   const [segmentFilter, setSegmentFilter] = useState<'all' | CustomerItem['segment']>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [detailCustomer, setDetailCustomer] = useState<CustomerItem | null>(null);
@@ -364,9 +371,19 @@ export function CustomersView({
     enabled: dbConnected && subTab === 'customers',
     fallbackItems: customers,
     defaultLimit: 50,
-    query: search,
+    query: submittedSearch,
+    debounceMs: 0,
     filters: customerFilters,
     accumulate: true,
+  });
+
+  const customerAutocomplete = useSearchAutocomplete<CustomerItem>({
+    endpoint: '/api/customers',
+    enabled: dbConnected && subTab === 'customers',
+    query: search,
+    submittedQuery: submittedSearch,
+    filters: customerFilters,
+    limit: 8,
   });
 
   const { setItems: setPaginatedCustomerItems } = paginatedCustomers;
@@ -380,16 +397,9 @@ export function CustomersView({
 
   const filtered = useMemo(() => {
     if (dbConnected) return paginatedCustomers.items;
-    const q = search.trim().toLowerCase();
     return customers.filter((c) => {
       if (segmentFilter !== 'all' && c.segment !== segmentFilter) return false;
-      if (!q) return true;
-      return (
-        c.name.toLowerCase().includes(q) ||
-        c.customerCode.toLowerCase().includes(q) ||
-        c.phone.toLowerCase().includes(q) ||
-        c.email.toLowerCase().includes(q)
-      );
+      return matchesSearch(search, c.name, c.customerCode, c.phone, c.email);
     });
   }, [dbConnected, paginatedCustomers.items, customers, search, segmentFilter]);
 
@@ -437,14 +447,8 @@ export function CustomersView({
   }, [detailCustomer, detailSummary, matchedOrders, detailQuotations]);
 
   const filteredSegments = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return customerSegments;
-    return customerSegments.filter(
-      (s) =>
-        s.code.toLowerCase().includes(q) ||
-        s.title.toLowerCase().includes(q) ||
-        s.description.toLowerCase().includes(q)
-    );
+    if (!search.trim()) return customerSegments;
+    return customerSegments.filter((s) => matchesSearch(search, s.code, s.title, s.description));
   }, [customerSegments, search]);
 
   const pageActions: PageAction[] = useMemo(
@@ -726,6 +730,16 @@ export function CustomersView({
       actions={pageActions}
       search={search}
       onSearchChange={setSearch}
+      onSearchSubmit={submitSearch}
+      searchActiveQuery={submittedSearch}
+      searchLoading={dbConnected && subTab === 'customers' ? customerAutocomplete.loading : false}
+      searchSuggestions={(dbConnected && subTab === 'customers' ? customerAutocomplete.items : filtered).slice(0, 8).map((c) => ({
+        id: c.id,
+        label: c.name,
+        sublabel: [c.customerCode, c.phone].filter(Boolean).join(' · '),
+        value: c.name,
+        meta: formatVnd(c.totalSpent, locale),
+      }))}
       searchPlaceholder={t('customersSearchPlaceholder')}
       viewMode={viewMode}
       onViewModeChange={setViewMode}

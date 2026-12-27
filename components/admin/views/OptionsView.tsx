@@ -2,6 +2,7 @@
 
 import { apiFetch } from '@/lib/apiClient';
 import { fetchJsonCached, invalidateClientApiCache } from '@/lib/clientApiCache';
+import { matchesSearch } from '@/lib/search';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
@@ -129,17 +130,13 @@ export function OptionsView({ showToast }: OptionsViewProps) {
   }, [load]);
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
     const list = items.filter((item) => {
       if (uiTypeFilter !== 'all' && item.uiType !== uiTypeFilter) return false;
-      if (!q) return true;
-      return (
-        item.title.toLowerCase().includes(q) ||
-        item.code.toLowerCase().includes(q) ||
-        item.values.some(
-          (value) =>
-            value.label.toLowerCase().includes(q) || value.value.toLowerCase().includes(q)
-        )
+      return matchesSearch(
+        search,
+        item.title,
+        item.code,
+        ...item.values.flatMap((value) => [value.label, value.value])
       );
     });
     const dir = sortDir === 'asc' ? 1 : -1;

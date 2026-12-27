@@ -1,6 +1,7 @@
 'use client';
 
 import { apiFetch } from '@/lib/apiClient';
+import { matchesSearch } from '@/lib/search';
 import React, { useCallback, useMemo, useState } from 'react';
 import {
   Download,
@@ -230,16 +231,15 @@ export function CategoriesView({
   );
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
     return scopedCategories
-      .filter((c) => {
-        if (!q) return true;
-        return (
-          Object.values(c.name).some((v) => v.toLowerCase().includes(q)) ||
-          Object.values(c.slug).some((v) => v.toLowerCase().includes(q)) ||
-          Object.values(c.description ?? {}).some((v) => v.toLowerCase().includes(q))
-        );
-      })
+      .filter((c) =>
+        matchesSearch(
+          search,
+          ...Object.values(c.name),
+          ...Object.values(c.slug),
+          ...Object.values(c.description ?? {})
+        )
+      )
       .sort((a, b) => a.sortOrder - b.sortOrder);
   }, [scopedCategories, search]);
 

@@ -104,6 +104,9 @@ export async function GET(req: NextRequest) {
       'recipientPhone',
       'driverName',
       'tripCode',
+      'carrierName',
+      'trackingNumber',
+      'feeNote',
     ]);
 
     const Dispatch = getDeliveryDispatchModel(conn);
@@ -206,7 +209,10 @@ export async function POST(req: NextRequest) {
       if (!resolvedOrderCode) resolvedOrderCode = orderDoc.orderCode;
       if (!resolvedInvestorName) resolvedInvestorName = orderDoc.customerName;
 
-      const existingDispatches = await Dispatch.find({ orderId: data.orderId })
+      const existingDispatches = await Dispatch.find({
+        orderId: data.orderId,
+        isDeleted: { $ne: true },
+      })
         .select({ status: 1, items: 1 })
         .lean();
       const allocCheck = validateDispatchItemAllocation(
@@ -302,6 +308,13 @@ export async function POST(req: NextRequest) {
       driverPhone,
       installerNames,
       vehicleLabel,
+      deliveryMode: data.deliveryMode,
+      carrierCode: data.deliveryMode === 'carrier' ? data.carrierCode || 'ghn' : 'internal',
+      carrierName: data.carrierName,
+      trackingNumber: data.trackingNumber,
+      shippingFee: Math.max(0, Math.round(data.shippingFee ?? 0)),
+      feePayer: data.feePayer,
+      feeNote: data.feeNote,
       status: initialStatus,
       proofImages: data.proofImages.filter(Boolean),
       note: data.note,

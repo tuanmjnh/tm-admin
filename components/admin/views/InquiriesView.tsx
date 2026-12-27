@@ -1,6 +1,7 @@
 'use client';
 
 import { apiFetch } from '@/lib/apiClient';
+import { matchesSearch } from '@/lib/search';
 import React, { useMemo, useState } from 'react';
 import {
   Building2,
@@ -132,18 +133,17 @@ export function InquiriesView({
   }, [inquiries]);
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
     return inquiries.filter((item) => {
       if (statusFilter !== 'all' && item.status !== statusFilter) return false;
       if (typeFilter !== 'all' && item.type !== typeFilter) return false;
-      if (!q) return true;
-      return (
-        item.ticketCode.toLowerCase().includes(q) ||
-        item.customerName.toLowerCase().includes(q) ||
-        item.company.toLowerCase().includes(q) ||
-        item.subject.toLowerCase().includes(q) ||
-        item.phone.toLowerCase().includes(q) ||
-        item.email.toLowerCase().includes(q)
+      return matchesSearch(
+        search,
+        item.ticketCode,
+        item.customerName,
+        item.company,
+        item.subject,
+        item.phone,
+        item.email
       );
     });
   }, [inquiries, search, statusFilter, typeFilter]);

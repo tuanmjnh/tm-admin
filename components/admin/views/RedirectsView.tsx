@@ -1,6 +1,7 @@
 'use client';
 
 import { apiFetch } from '@/lib/apiClient';
+import { matchesSearch } from '@/lib/search';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
@@ -212,17 +213,11 @@ export function RedirectsView({
   }, [subTab, auditReport, t]);
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
     return items.filter((item) => {
       if (statusFilter !== 'all' && String(item.statusCode) !== statusFilter) return false;
       if (activeFilter === 'active' && !item.active) return false;
       if (activeFilter === 'inactive' && item.active) return false;
-      if (!q) return true;
-      return (
-        item.fromPath.toLowerCase().includes(q) ||
-        item.toPath.toLowerCase().includes(q) ||
-        item.note.toLowerCase().includes(q)
-      );
+      return matchesSearch(search, item.fromPath, item.toPath, item.note);
     });
   }, [items, search, statusFilter, activeFilter]);
 
@@ -421,18 +416,11 @@ export function RedirectsView({
 
   const filteredAuditIssues = useMemo(() => {
     const list = auditReport?.issues ?? [];
-    const q = search.trim().toLowerCase();
     return list.filter((issue) => {
       if (auditEntityFilter !== 'all' && issue.entityType !== auditEntityFilter) return false;
       if (auditSeverityFilter !== 'all' && issue.severity !== auditSeverityFilter) return false;
-      if (!q) return true;
       const msg = locale === 'vi' ? issue.messageVi : issue.messageEn;
-      return (
-        issue.title.toLowerCase().includes(q) ||
-        issue.pathOrSlug.toLowerCase().includes(q) ||
-        msg.toLowerCase().includes(q) ||
-        issue.code.toLowerCase().includes(q)
-      );
+      return matchesSearch(search, issue.title, issue.pathOrSlug, msg, issue.code);
     });
   }, [auditReport, search, auditEntityFilter, auditSeverityFilter, locale]);
 

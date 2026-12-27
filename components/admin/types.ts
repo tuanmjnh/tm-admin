@@ -335,6 +335,25 @@ export interface PurchaseOrderItem {
   createdAt: string;
 }
 
+export interface PurchaseOrderReceiptBatchLineItem {
+  productId: string;
+  sku: string;
+  variantSku?: string;
+  productName: string;
+  quantity: number;
+  movementCode: string;
+}
+
+export interface PurchaseOrderReceiptBatchItem {
+  batchKey: string;
+  warehouseName: string;
+  actor: string;
+  note: string;
+  createdAt: string;
+  totalQty: number;
+  lines: PurchaseOrderReceiptBatchLineItem[];
+}
+
 export interface WarehouseSummaryItem {
   warehouseId: string;
   warehouseCode: string;
@@ -778,6 +797,14 @@ export interface ShipmentTrackingLogItem {
   source: 'manual' | 'webhook';
 }
 
+export interface ShipmentLineItem {
+  productId: string;
+  sku: string;
+  variantSku?: string;
+  productName: string;
+  quantity: number;
+}
+
 export interface ShipmentItem {
   id: string;
   code: string;
@@ -795,6 +822,7 @@ export interface ShipmentItem {
   shippingFee: number;
   payer: 'shop' | 'customer';
   note: string;
+  items?: ShipmentLineItem[];
   trackingLogs: ShipmentTrackingLogItem[];
   createdAt: string;
   updatedAt: string;
@@ -821,6 +849,7 @@ export type DeliveryDispatchStatus =
 export interface DeliveryDispatchLineItem {
   productId: string;
   sku: string;
+  variantSku?: string;
   productName: string;
   spec: string;
   uom: string;
@@ -865,6 +894,13 @@ export interface DeliveryDispatchItem {
   driverPhone: string;
   installerNames: string[];
   vehicleLabel: string;
+  deliveryMode?: 'internal' | 'hired_vehicle' | 'carrier';
+  carrierCode?: string;
+  carrierName?: string;
+  trackingNumber?: string;
+  shippingFee?: number;
+  feePayer?: 'shop' | 'customer';
+  feeNote?: string;
   status: DeliveryDispatchStatus;
   proofImages: string[];
   note: string;
@@ -899,11 +935,13 @@ export interface OrderLineAllocationItem {
   key: string;
   productId: string;
   sku: string;
+  variantSku?: string;
   productName: string;
   orderedQty: number;
   allocatedQty: number;
   deliveredQty: number;
   remainingQty: number;
+  undeliveredQty?: number;
 }
 
 export interface OrderFulfillmentTotals {
@@ -917,9 +955,11 @@ export interface OrderFulfillmentTotals {
   deliveryPct: number;
   estimatedCost: number;
   estimatedGrossMargin: number;
+  totalShippingCost?: number;
   stopCount: number;
   completedStopCount: number;
   poCount: number;
+  shipmentCount?: number;
 }
 
 export interface OrderFulfillmentReport {
@@ -928,6 +968,7 @@ export interface OrderFulfillmentReport {
   allocation: OrderLineAllocationItem[];
   dispatches: DeliveryDispatchItem[];
   purchaseOrders: PurchaseOrderItem[];
+  shipments?: ShipmentItem[];
   totals: OrderFulfillmentTotals;
 }
 
