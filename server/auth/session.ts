@@ -21,7 +21,7 @@ export interface SessionUser {
   role: AccountRole;
   roleCodes: string[];
   linkedEntityCode: string;
-  provider: 'local';
+  provider: 'local' | 'google';
 }
 
 export type MfaChallengeMode = 'mfa_verify' | 'mfa_setup';
@@ -46,7 +46,7 @@ interface TokenPayload {
   role: AccountRole;
   roles?: string[];
   code: string;
-  prv: 'local';
+  prv: 'local' | 'google';
   jti: string;
   iat: number;
   exp: number;
@@ -102,7 +102,7 @@ export function toTmAuthSession(
   if (!user) return unauthenticatedSession(false);
   const authUser: TmAuthUser = {
     id: user.id,
-    provider: 'local',
+    provider: user.provider,
     email: user.email,
     name: user.displayName,
     avatarUrl: user.avatar || undefined,
@@ -143,7 +143,7 @@ export function signSessionToken(user: SessionUser): {
     role: user.role,
     roles: normalizedRoles,
     code: user.linkedEntityCode,
-    prv: 'local',
+    prv: user.provider,
     jti,
     iat: nowSec,
     exp,
@@ -180,7 +180,7 @@ export function verifySessionToken(
     const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as TokenPayload;
     const nowSec = Math.floor(Date.now() / 1000);
     if (!parsed.exp || parsed.exp <= nowSec) return null;
-    if (parsed.prv !== 'local') return null;
+    if (parsed.prv !== 'local' && parsed.prv !== 'google') return null;
     // Reject any MFA challenge token presented as a regular session token.
     if ((parsed as unknown as { typ?: string }).typ) return null;
 
@@ -200,7 +200,7 @@ export function verifySessionToken(
         role: parsed.role,
         roleCodes,
         linkedEntityCode: parsed.code ?? '',
-        provider: 'local',
+        provider: parsed.prv,
       },
     };
   } catch {

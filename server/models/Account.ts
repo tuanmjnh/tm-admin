@@ -20,6 +20,8 @@ export interface AccountDoc {
   phone?: string;
   bio?: string;
   passwordHash: string;
+  authProvider?: 'local' | 'google';
+  providerSubject?: string;
   role: AccountRole;
   roleCodes?: string[];
   linkedEntityCode: string;
@@ -68,6 +70,16 @@ const AccountSchema = new Schema<AccountDoc>(
     phone: { type: String, default: '', trim: true },
     bio: { type: String, default: '', trim: true },
     passwordHash: { type: String, required: true },
+    authProvider: {
+      type: String,
+      enum: ['local', 'google'],
+      default: 'local',
+    },
+    providerSubject: {
+      type: String,
+      default: undefined,
+      trim: true,
+    },
     role: {
       type: String,
       enum: ['root', 'admin', 'staff', 'customer', 'supplier'],
@@ -91,6 +103,14 @@ const AccountSchema = new Schema<AccountDoc>(
     mfa: { type: AccountMfaSchema, default: () => ({ enabled: false, recoveryCodeHashes: [] }) },
   },
   { timestamps: true }
+);
+
+AccountSchema.index(
+  { authProvider: 1, providerSubject: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { providerSubject: { $type: 'string', $gt: '' } },
+  }
 );
 
 export function getAccountModel(conn: Connection): Model<AccountDoc> {
