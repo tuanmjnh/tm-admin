@@ -50,6 +50,17 @@ export interface SecurityPolicyConfig {
   baseLockMinutes: number;
 }
 
+export type InventoryMode = 'off' | 'simple' | 'full';
+
+export interface InventoryPolicyConfig {
+  mode: InventoryMode;
+  allowNegativeStock: boolean;
+  autoOutOfStockStatus: boolean;
+  requireVoucherForStockAdjustment: boolean;
+  defaultLowStockThreshold: number;
+  defaultWarehouseId: string;
+}
+
 export interface SystemConfigData {
   defaultEditor: 'tiptap' | 'tinymce';
   allowEditorSwitch: boolean;
@@ -60,6 +71,7 @@ export interface SystemConfigData {
   localization: LocalizationConfig;
   dateTime: DateTimeConfig;
   finance: FinanceConfig;
+  inventory?: InventoryPolicyConfig;
   securityPolicy?: SecurityPolicyConfig;
 }
 
@@ -178,6 +190,14 @@ export const DEFAULT_SYSTEM_CONFIG: SystemConfigData = {
     financePrefix: 'TC-',
     currencies: DEFAULT_CURRENCIES,
   },
+  inventory: {
+    mode: 'full',
+    allowNegativeStock: false,
+    autoOutOfStockStatus: true,
+    requireVoucherForStockAdjustment: false,
+    defaultLowStockThreshold: 10,
+    defaultWarehouseId: '',
+  },
   securityPolicy: {
     mfaEnforcement: 'off',
     maxFailedAttempts: 5,
@@ -215,6 +235,35 @@ export function mergeSystemConfig(partial?: Partial<SystemConfigData> | null): S
         Array.isArray(partial.finance?.currencies) && partial.finance.currencies.length > 0
           ? partial.finance.currencies
           : DEFAULT_SYSTEM_CONFIG.finance.currencies,
+    },
+    inventory: {
+      mode:
+        partial.inventory?.mode === 'off' ||
+        partial.inventory?.mode === 'simple' ||
+        partial.inventory?.mode === 'full'
+          ? partial.inventory.mode
+          : DEFAULT_SYSTEM_CONFIG.inventory?.mode ?? 'full',
+      allowNegativeStock:
+        typeof partial.inventory?.allowNegativeStock === 'boolean'
+          ? partial.inventory.allowNegativeStock
+          : DEFAULT_SYSTEM_CONFIG.inventory?.allowNegativeStock ?? false,
+      autoOutOfStockStatus:
+        typeof partial.inventory?.autoOutOfStockStatus === 'boolean'
+          ? partial.inventory.autoOutOfStockStatus
+          : DEFAULT_SYSTEM_CONFIG.inventory?.autoOutOfStockStatus ?? true,
+      requireVoucherForStockAdjustment:
+        typeof partial.inventory?.requireVoucherForStockAdjustment === 'boolean'
+          ? partial.inventory.requireVoucherForStockAdjustment
+          : DEFAULT_SYSTEM_CONFIG.inventory?.requireVoucherForStockAdjustment ?? false,
+      defaultLowStockThreshold:
+        typeof partial.inventory?.defaultLowStockThreshold === 'number' &&
+        Number.isFinite(partial.inventory.defaultLowStockThreshold)
+          ? Math.max(0, Math.round(partial.inventory.defaultLowStockThreshold))
+          : DEFAULT_SYSTEM_CONFIG.inventory?.defaultLowStockThreshold ?? 10,
+      defaultWarehouseId:
+        typeof partial.inventory?.defaultWarehouseId === 'string'
+          ? partial.inventory.defaultWarehouseId
+          : DEFAULT_SYSTEM_CONFIG.inventory?.defaultWarehouseId ?? '',
     },
     securityPolicy: {
       mfaEnforcement:

@@ -5,6 +5,26 @@ import { resolveSafeLocalFile } from '@/server/media/storage';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
+function isCrossOriginPublicMime(mimeType: string): boolean {
+  const lower = mimeType.toLowerCase();
+  return (
+    lower.startsWith('image/') ||
+    lower.startsWith('video/') ||
+    lower.startsWith('audio/') ||
+    lower === 'model/gltf-binary' ||
+    lower === 'model/gltf+json' ||
+    lower === 'model/vnd.usdz+zip'
+  );
+}
+
+const PUBLIC_CORS_HEADERS: Record<string, string> = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Range, If-None-Match',
+  'Access-Control-Max-Age': '86400',
+  'Cross-Origin-Resource-Policy': 'cross-origin',
+};
+
 async function buildFileHeaders(resolved: {
   absolutePath: string;
   mimeType: string;
@@ -14,6 +34,7 @@ async function buildFileHeaders(resolved: {
   const mtimeMs = Math.trunc(stat.mtimeMs);
   const etag = `W/"${stat.size}-${mtimeMs}"`;
   const lastModified = stat.mtime.toUTCString();
+  const allowCrossOrigin = isCrossOriginPublicMime(resolved.mimeType);
   const baseHeaders: Record<string, string> = {
     'Content-Type': resolved.mimeType,
     'Content-Length': String(stat.size),
@@ -22,7 +43,9 @@ async function buildFileHeaders(resolved: {
     'X-Content-Type-Options': 'nosniff',
     'Content-Security-Policy': "default-src 'none'; sandbox",
     'Cache-Control': 'public, max-age=31536000, immutable',
-    'Cross-Origin-Resource-Policy': 'same-origin',
+    ...(allowCrossOrigin
+      ? PUBLIC_CORS_HEADERS
+      : { 'Cross-Origin-Resource-Policy': 'same-origin' }),
   };
   if (resolved.mimeType === 'model/vnd.usdz+zip') {
     baseHeaders['Content-Disposition'] = 'attachment';
@@ -31,6 +54,13 @@ async function buildFileHeaders(resolved: {
     etag,
     headers: baseHeaders,
   };
+}
+
+export async function OPTIONS() {
+  return new NextResponse(null, {
+    status: 204,
+    headers: PUBLIC_CORS_HEADERS,
+  });
 }
 
 function isNotModified(req: NextRequest, etag: string): boolean {

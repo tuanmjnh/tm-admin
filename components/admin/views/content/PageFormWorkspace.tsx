@@ -6,9 +6,11 @@ import { cn } from '@/lib/utils';
 import { CHROME_AI_ERROR_KEY_MAP, translateCmsContentHybrid } from '@/lib/hybridAi';
 import type { LocalizedText } from '@/lib/i18n/messages';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
+import { EditLocaleDropdown } from '@/components/tm-ui/EditLocaleDropdown';
 import { FormField, FormSection, FormWorkspace } from '@/components/tm-ui/FormWorkspace';
 import { Model3DFieldSection } from '@/components/tm-ui/Model3DFieldSection';
 import { RichTextEditor } from '@/components/tm-ui/RichTextEditor';
+import { SeoPreviewUrl } from '@/components/tm-ui/SeoPreviewUrl';
 import { StatusBadge } from '@/components/tm-ui/StatusBadge';
 import type { EditorEngine } from '@/components/tm-ui/types';
 import { Button } from '@/components/ui/button';
@@ -223,41 +225,34 @@ export function PageFormWorkspace({
       saveDisabled={!hasAnyTitle}
       dirty={dirty}
       headerExtra={
-        <div className="flex flex-wrap items-center gap-1.5">
-          <div className="inline-flex items-center rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] p-0.5">
-            {enabledLanguages.map((lang) => (
-              <button
-                key={lang.code}
-                type="button"
-                onClick={() => setEditLocale(lang.code)}
-                className={cn(
-                  'h-7 rounded-[5px] px-2 font-mono text-[11px] uppercase transition-colors',
-                  editLocale === lang.code
-                    ? 'bg-[var(--tm-surface-solid)] text-slate-900 shadow-xs dark:bg-indigo-500/20 dark:text-indigo-200'
-                    : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
-                )}
-              >
-                {lang.code}
-              </button>
-            ))}
-          </div>
+        <div className="flex shrink-0 items-center gap-1.5">
           <Button
             type="button"
             variant="outline"
             size="sm"
             disabled={isTranslating}
             onClick={() => void handleTranslate()}
-            className="h-8 gap-1.5 rounded-md font-normal"
+            aria-label={editLocale === 'en' ? t('aiTranslateToViBtn') : t('aiTranslateToEnBtn')}
+            title={editLocale === 'en' ? t('aiTranslateToViBtn') : t('aiTranslateToEnBtn')}
+            className="h-7 w-7 shrink-0 rounded-md p-0 font-normal sm:w-auto sm:gap-1.5 sm:px-2.5"
           >
             {isTranslating ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
               <Sparkles className="h-3.5 w-3.5 text-indigo-500" />
             )}
-            <span>
+            <span className="hidden sm:inline">
               {editLocale === 'en' ? t('aiTranslateToViBtn') : t('aiTranslateToEnBtn')}
             </span>
           </Button>
+          <EditLocaleDropdown
+            value={editLocale}
+            languages={enabledLanguages}
+            onChange={setEditLocale}
+            filledMap={Object.fromEntries(
+              enabledLanguages.map((l) => [l.code, Boolean(title[l.code]?.trim())])
+            )}
+          />
         </div>
       }
       sidebar={
@@ -571,9 +566,10 @@ export function PageFormWorkspace({
             <Search className="h-3 w-3" />
             <span>{t('seoSerpPreviewTitle')}</span>
           </div>
-          <p className="truncate font-mono text-[11px] text-emerald-700 dark:text-emerald-400">
-            https://storefront.vn/{serpSlug}
-          </p>
+          <SeoPreviewUrl
+            path={serpSlug}
+            adminDetailPath={initialPage ? `/pages/${initialPage.id}` : undefined}
+          />
           <p className="mt-0.5 line-clamp-1 text-sm font-medium text-indigo-700 dark:text-indigo-300">
             {serpTitle}
           </p>

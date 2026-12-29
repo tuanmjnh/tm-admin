@@ -1280,11 +1280,11 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
         description={t('provAddDesc')}
         footer={
           <>
-            <Button variant="outline" size="lg" onClick={() => setAddModalOpen(false)}>
+            <Button variant="outline" size="md" onClick={() => setAddModalOpen(false)}>
               {t('provCancel')}
             </Button>
             <Button
-              size="lg"
+              size="md"
               disabled={saving || !selectedAddKey}
               onClick={() => {
                 if (!selectedAddKey) return;
@@ -1355,11 +1355,11 @@ export function ProvidersView({ group, showToast }: ProvidersViewProps) {
         }
         footer={
           <>
-            <Button variant="outline" size="lg" onClick={() => setEditingKey(null)}>
+            <Button variant="outline" size="md" onClick={() => setEditingKey(null)}>
               {t('provClose')}
             </Button>
             <Button
-              size="lg"
+              size="md"
               disabled={saving || !editingItem}
               onClick={() => {
                 if (!editingItem) return;

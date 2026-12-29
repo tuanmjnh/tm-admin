@@ -31,6 +31,15 @@
   --tm-accent-soft: rgba(79, 70, 229, 0.085);
   --tm-page-max-w: 1800px;
   --tm-prose-max-w: 1280px;
+  --tm-mobile-nav-height: calc(3.25rem + max(0.75rem, env(safe-area-inset-bottom, 0px)) + 1px);
+  --tm-mobile-nav-offset: calc(4.75rem + env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 768px) {
+  :root {
+    --tm-mobile-nav-height: 0px;
+    --tm-mobile-nav-offset: 0px;
+  }
 }
 
 .dark {
@@ -304,7 +313,8 @@ html[data-reduce-motion='true'] *::after {
 
   .btn-glass-ghost {
     background: transparent;
-    border: 1px solid transparent;
+    border: 0;
+    box-shadow: none;
     color: #475569;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
@@ -503,6 +513,47 @@ body {
   color: var(--tm-accent);
   text-decoration: underline;
 }
+.tm-editor-prose h3 {
+  font-size: 1.05rem;
+  font-weight: 600;
+  line-height: 1.4;
+  margin-top: 0.95rem;
+  margin-bottom: 0.4rem;
+  font-family: var(--font-display);
+}
+.tm-editor-prose h4 {
+  font-size: 0.95rem;
+  font-weight: 600;
+  line-height: 1.45;
+  margin-top: 0.8rem;
+  margin-bottom: 0.35rem;
+}
+.tm-editor-prose pre {
+  overflow-x: auto;
+  padding: 0.75rem 0.9rem;
+  margin: 0.75rem 0;
+  border-radius: 0.5rem;
+  background-color: var(--tm-surface-subtle);
+  border: 1px solid var(--tm-hairline);
+  font-family: var(--font-mono);
+  font-size: 0.82em;
+  line-height: 1.55;
+}
+.tm-editor-prose pre code {
+  padding: 0;
+  background: transparent;
+}
+.tm-editor-prose img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 0.5rem;
+  margin: 0.65rem 0;
+}
+.tm-editor-prose hr {
+  border: 0;
+  border-top: 1px solid var(--tm-hairline-strong);
+  margin: 1rem 0;
+}
 .tm-editor-prose code {
   font-family: var(--font-mono);
   font-size: 0.85em;
@@ -578,7 +629,6 @@ select option {
 [role='dialog']:not([data-lightbox='true']) footer button {
   height: 2rem !important;
   min-height: 2rem !important;
-  padding-inline: 0.75rem;
   font-size: 0.75rem;
 }
 
@@ -634,6 +684,18 @@ select option {
 
 *::-webkit-scrollbar-corner {
   background: transparent;
+}
+
+/* Hide scrollbars cleanly where horizontal swipe/drag tabs or compact footers are used */
+.no-scrollbar {
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
 }
 
 @keyframes tm-lightbox-progress {

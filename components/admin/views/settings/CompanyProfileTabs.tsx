@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
+import { EditLocaleDropdown } from '@/components/tm-ui/EditLocaleDropdown';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { MediaPickerModal } from '@/components/tm-ui/MediaPickerModal';
 import { SmartImage } from '@/components/tm-ui/SmartImage';
@@ -94,23 +95,11 @@ export function CompanyProfileTabs({
   };
 
   const localeSwitcher = (
-    <div className="inline-flex items-center rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] p-0.5">
-      {enabledLanguages.map((lang) => (
-        <button
-          key={lang.code}
-          type="button"
-          onClick={() => setCompanyLocale(lang.code)}
-          className={cn(
-            'h-6 rounded-[5px] px-2 font-mono text-[11px] uppercase transition-colors',
-            companyLocale === lang.code
-              ? 'bg-[var(--tm-surface-solid)] text-slate-900 shadow-xs dark:bg-indigo-500/20 dark:text-indigo-200'
-              : 'text-slate-500 dark:text-slate-400'
-          )}
-        >
-          {lang.code}
-        </button>
-      ))}
-    </div>
+    <EditLocaleDropdown
+      value={companyLocale}
+      languages={enabledLanguages}
+      onChange={setCompanyLocale}
+    />
   );
 
   const mediaSlots: Array<{
@@ -163,7 +152,7 @@ export function CompanyProfileTabs({
 
       {/* Tablet & Desktop Balanced 7-Tab Navigation Bar */}
       <div
-        className="hidden w-full items-center gap-1 rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] p-1 md:flex md:overflow-x-auto xl:grid xl:grid-cols-7"
+        className="no-scrollbar hidden w-full touch-pan-x items-center gap-1 overscroll-x-contain rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] p-1 md:flex md:overflow-x-auto xl:grid xl:grid-cols-7"
         role="tablist"
       >
         {tabs.map((tab) => {

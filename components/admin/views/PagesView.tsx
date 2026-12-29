@@ -3,9 +3,7 @@
 import { apiFetch } from '@/lib/apiClient';
 import { matchesSearch } from '@/lib/search';
 import React, { useMemo, useState } from 'react';
-import dynamic from 'next/dynamic';
 import {
-  Box,
   ChevronDown,
   Download,
   Edit3,
@@ -13,16 +11,18 @@ import {
   FileJson,
   Filter,
   Globe,
-  Loader2,
   Plus,
-  Search,
   Trash2,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { downloadCsv, downloadJson } from '@/lib/csvExport';
-import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
 import { resolveLocalized } from '@/lib/i18n/messages';
-import { useBrand } from '@/components/tm-ui/BrandProvider';
+import {
+  buildCompanyLegalTokens,
+  resolveLegalTokens,
+  type CompanyTokenSource,
+} from '@/lib/legalPlaceholders';
+import { Button } from '@/components/ui/button';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { GridList } from '@/components/tm-ui/GridList';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
@@ -31,21 +31,13 @@ import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import type { EditorEngine, GridColumn, PageAction, ViewMode } from '@/components/tm-ui/types';
 import type { StaticPageItem } from '../types';
+import { PageDetailPreview } from './content/PageDetailPreview';
 import { PageFormWorkspace, type PageFormSubmitPayload } from './content/PageFormWorkspace';
-
-const Model3DPreview = dynamic(() => import('@/components/tm-ui/Model3DPreview'), {
-  ssr: false,
-  loading: () => (
-    <div className="flex h-56 items-center justify-center rounded-xl border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] text-xs text-slate-400">
-      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-      Loading 3D...
-    </div>
-  ),
-});
 
 interface PagesViewProps {
   pages: StaticPageItem[];
   setPages: React.Dispatch<React.SetStateAction<StaticPageItem[]>>;
+  company?: CompanyTokenSource | null;
   defaultEditor: EditorEngine;
   allowEditorSwitch: boolean;
   dbConnected: boolean;
@@ -61,6 +53,7 @@ interface PagesViewProps {
 export function PagesView({
   pages,
   setPages,
+  company,
   defaultEditor,
   allowEditorSwitch,
   dbConnected,
@@ -68,15 +61,26 @@ export function PagesView({
   onRecordAudit,
 }: PagesViewProps) {
   const { locale, t, enabledLanguages, defaultContentLocale } = useI18n();
-  const { brand } = useBrand();
-  const brandShortSlug = (brand.shortName || brand.name || 'tm-admin')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | StaticPageItem['status']>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [previewPage, setPreviewPage] = useState<StaticPageItem | null>(null);
+
+  const legalTokens = useMemo(
+    () =>
+      company
+        ? buildCompanyLegalTokens(company, locale, defaultContentLocale, {
+            brandName: company.brandName?.trim() || '',
+            email: company.email?.trim() || '',
+          })
+        : null,
+    [company, locale, defaultContentLocale]
+  );
+
+  const resolvePageTitle = (item: StaticPageItem) => {
+    const raw = resolveLocalized(item.title, locale, defaultContentLocale);
+    return legalTokens ? resolveLegalTokens(raw, legalTokens) : raw;
+  };
 
   // Full-Page 2-Column Workspace Editor
   const [formOpen, setFormOpen] = useState(false);
@@ -285,7 +289,7 @@ export function PagesView({
       key: 'title',
       label: t('colTitle'),
       render: (item) => {
-        const displayTitle = resolveLocalized(item.title, locale, defaultContentLocale);
+        const displayTitle = resolvePageTitle(item);
         const displaySlug = resolveLocalized(item.slug, locale, defaultContentLocale);
         return (
           <div className="min-w-0">
@@ -304,12 +308,12 @@ export function PagesView({
     {
       key: 'template',
       label: t('pagesColTemplate'),
-      widthClass: 'w-36',
+      widthClass: 'w-52',
       render: (item) => (
-        <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
-          <span>{templateLabel[item.template]}</span>
+        <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap text-xs text-slate-600 dark:text-slate-300">
+          <span className="truncate">{templateLabel[item.template]}</span>
           {item.showInSitemap && (
-            <span className="rounded-full border border-emerald-200/80 bg-emerald-50/70 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">
+            <span className="shrink-0 rounded-md border border-emerald-200/80 bg-emerald-50/70 px-1.5 py-0.5 text-[10px] font-medium leading-none text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">
               {t('pagesSitemapBadge')}
             </span>
           )}
@@ -451,7 +455,7 @@ export function PagesView({
           },
         ]}
         renderCard={(item, actionsMenu) => {
-          const displayTitle = resolveLocalized(item.title, locale, defaultContentLocale);
+          const displayTitle = resolvePageTitle(item);
           const displaySlug = resolveLocalized(item.slug, locale, defaultContentLocale);
           return (
             <article className="glass-panel flex h-full flex-col justify-between p-4 transition-colors hover:border-indigo-500/35">
@@ -491,137 +495,36 @@ export function PagesView({
       <ResponsiveSlideover
         open={Boolean(previewPage)}
         onClose={() => setPreviewPage(null)}
-        title={
-          previewPage
-            ? resolveLocalized(previewPage.title, locale, defaultContentLocale)
-            : ''
-        }
+        title={previewPage ? resolvePageTitle(previewPage) : ''}
         description={
           previewPage
             ? `${templateLabel[previewPage.template]} · ${statusMeta[previewPage.status].text} · ${previewPage.updatedAt}`
             : undefined
         }
-        size="md"
+        size="lg"
         footer={
           previewPage && (
             <>
-              <button
-                type="button"
-                onClick={() => setPreviewPage(null)}
-                className="min-h-[40px] rounded-md border border-slate-200 px-4 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
-              >
+              <Button variant="outline" size="md" onClick={() => setPreviewPage(null)}>
                 {t('close')}
-              </button>
-              <button
-                type="button"
-                onClick={() => openEdit(previewPage)}
-                className="btn-glass-primary min-h-[40px] gap-1.5 px-4"
-              >
+              </Button>
+              <Button size="md" onClick={() => openEdit(previewPage)}>
                 <Edit3 className="h-3.5 w-3.5" />
                 <span>{t('actionEdit')}</span>
-              </button>
+              </Button>
             </>
           )
         }
       >
         {previewPage && (
-          <div className="space-y-5">
-            {/* Search Result Preview */}
-            <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 dark:border-white/10 dark:bg-white/[0.025]">
-              <p className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                <Search className="h-3.5 w-3.5" />
-                <span>{t('pagesSeoPreview')}</span>
-              </p>
-              <p className="mt-2 font-mono text-[11px] text-emerald-700 dark:text-emerald-400">
-                {`${(brandShortSlug || 'tm-admin')}.local/`}
-                {resolveLocalized(previewPage.slug, locale, defaultContentLocale)}
-              </p>
-              <p className="mt-0.5 text-sm font-semibold text-indigo-700 dark:text-indigo-300">
-                {resolveLocalized(
-                  previewPage.seoTitle,
-                  locale,
-                  defaultContentLocale,
-                  resolveLocalized(previewPage.title, locale, defaultContentLocale)
-                )}
-              </p>
-              <p className="mt-1 line-clamp-2 text-xs text-slate-600 dark:text-slate-400">
-                {resolveLocalized(previewPage.seoDescription, locale, defaultContentLocale) || '—'}
-              </p>
-            </div>
-
-            {/* Translation Coverage */}
-            <div>
-              <h4 className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                {t('colLanguages')}
-              </h4>
-              <div className="mt-2 divide-y divide-slate-200/70 rounded-xl border border-slate-200/80 dark:divide-white/[0.06] dark:border-white/10">
-                {enabledLanguages.map((lang) => (
-                  <div
-                    key={lang.code}
-                    className="flex items-center justify-between gap-3 px-3.5 py-2.5"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-xs font-medium text-slate-900 dark:text-slate-100">
-                        {lang.nativeName}{' '}
-                        <span className="font-mono text-[11px] font-normal text-slate-400">
-                          ({lang.code})
-                        </span>
-                      </p>
-                      <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
-                        {previewPage.title[lang.code]?.trim() || t('missingTranslationHint')}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => openEdit(previewPage)}
-                      className="shrink-0 rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-200 dark:hover:bg-white/8"
-                    >
-                      {t('actionEdit')}
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Interactive 3D Model Preview */}
-            {previewPage.model3d?.url && (
-              <div>
-                <h4 className="mb-2 flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">
-                  <Box className="h-3.5 w-3.5 text-indigo-500" />
-                  <span>{t('contentModel3dHeading')}</span>
-                </h4>
-                <Model3DPreview
-                  url={previewPage.model3d.url}
-                  posterUrl={previewPage.model3d.posterUrl}
-                  usdzUrl={previewPage.model3d.usdzUrl}
-                  autoRotate={previewPage.model3d.autoRotate}
-                  cameraControls={previewPage.model3d.cameraControls}
-                  autoPlayAnimation={previewPage.model3d.autoPlayAnimation}
-                  className="h-64 w-full"
-                />
-              </div>
-            )}
-
-            {/* Sanitized Content Preview */}
-            <div>
-              <h4 className="mb-2 text-xs font-medium text-slate-500 dark:text-slate-400">
-                {t('fieldContent')} ({locale.toUpperCase()})
-              </h4>
-              <div
-                className="tm-editor-prose rounded-xl border border-slate-200/80 bg-slate-50/50 p-4 text-sm text-slate-700 dark:border-white/10 dark:bg-white/[0.02] dark:text-slate-200"
-                dangerouslySetInnerHTML={{
-                  __html: sanitizeRichHtml(
-                    resolveLocalized(
-                      previewPage.body,
-                      locale,
-                      defaultContentLocale,
-                      `<p>${t('missingTranslationHint')}</p>`
-                    )
-                  ),
-                }}
-              />
-            </div>
-          </div>
+          <PageDetailPreview
+            key={previewPage.id}
+            page={previewPage}
+            company={company}
+            templateLabel={templateLabel}
+            statusMeta={statusMeta}
+            onEdit={openEdit}
+          />
         )}
       </ResponsiveSlideover>
 

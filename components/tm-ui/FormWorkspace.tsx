@@ -1,11 +1,15 @@
 'use client';
 
-import React, { useEffect } from 'react';
-import { ArrowLeft, Loader2, Save } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { ArrowLeft, ArrowRight, Loader2, Save } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { BentoCard } from './BentoGrid';
 import { useI18n } from './I18nProvider';
+import { MOBILE_CUSTOM_FOOTER_SLOT_ID, useOptionalMobileBar } from './MobileBarContext';
+import { useTheme } from './ThemeProvider';
 import { Button } from '@/components/ui/button';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 
 export interface FormWorkspaceProps {
   /** Page heading title (rendered as Page h1) */
@@ -42,9 +46,7 @@ export function FormWorkspace({
   subtitle,
   onBack,
   onSave,
-  onCancel,
   saveLabel,
-  cancelLabel,
   saving = false,
   saveDisabled = false,
   dirty = false,
@@ -54,6 +56,20 @@ export function FormWorkspace({
   className,
 }: FormWorkspaceProps) {
   const { t } = useI18n();
+  const { appearance } = useTheme();
+  const mobileBar = useOptionalMobileBar();
+  const registerCustomFooter = mobileBar?.registerCustomFooter;
+  const isRightHand = appearance.mobileHandMode === 'right';
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    if (!registerCustomFooter) return;
+    return registerCustomFooter();
+  }, [registerCustomFooter]);
 
   useEffect(() => {
     if (!onSave || saving || saveDisabled) return;
@@ -67,23 +83,103 @@ export function FormWorkspace({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [onSave, saving, saveDisabled]);
 
+  const backText = t('formBackBtn');
+  const mobileBackText = t('mobileBackBtn');
+  const saveText = saving ? t('formSavingBtn') : (saveLabel ?? t('save'));
+
+  const mobileFooterSlot =
+    mounted && typeof document !== 'undefined'
+      ? document.getElementById(MOBILE_CUSTOM_FOOTER_SLOT_ID)
+      : null;
+
+  const mobileBarContent = (
+    <div
+      role="region"
+      aria-label={title}
+      className={cn(
+        'flex min-h-10 items-center justify-between gap-2',
+        isRightHand ? 'flex-row-reverse' : 'flex-row'
+      )}
+    >
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        disabled={saving}
+        onClick={onBack}
+        aria-label={mobileBackText}
+        title={mobileBackText}
+        className="h-7 w-7 shrink-0 border-0 bg-transparent p-0 font-normal text-slate-600 shadow-none hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-white/10 dark:hover:text-white"
+      >
+        {isRightHand ? (
+          <ArrowRight className="h-4 w-4" />
+        ) : (
+          <ArrowLeft className="h-4 w-4" />
+        )}
+      </Button>
+
+      <div className="no-scrollbar flex min-w-0 flex-1 touch-pan-x items-center justify-end gap-1.5 overflow-x-auto overscroll-x-contain">
+        {onSave && (
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => void onSave()}
+            disabled={saving || saveDisabled}
+            aria-label={saveText}
+            className="h-7 shrink-0 gap-1.5 whitespace-nowrap rounded-md px-2.5 font-normal"
+          >
+            {saving ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Save className="h-3.5 w-3.5" />
+            )}
+            <span>{saveText}</span>
+          </Button>
+        )}
+        {headerExtra}
+      </div>
+    </div>
+  );
+
+  const mobileBottomBar =
+    mounted && typeof document !== 'undefined'
+      ? mobileFooterSlot
+        ? createPortal(mobileBarContent, mobileFooterSlot)
+        : createPortal(
+            <div className="tm-chrome-glass fixed inset-x-0 bottom-0 z-30 border-t border-[var(--tm-hairline-strong)] px-3.5 pt-2 pb-safe md:hidden">
+              {mobileBarContent}
+            </div>,
+            document.body
+          )
+      : null;
+
   return (
-    <div className={cn('mx-auto w-full max-w-[1600px] space-y-4 pb-8', className)}>
-      {/* Sticky Top Action Bar */}
-      <header className="sticky top-0 z-20 -mx-1 border-b border-[var(--tm-hairline)] bg-[var(--tm-canvas)]/90 px-1 py-2.5 backdrop-blur-md">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={onBack}
-              className="h-8 shrink-0 gap-1.5 rounded-md font-normal"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">{t('formBackBtn')}</span>
-            </Button>
-            <div className="min-w-0">
+    <div
+      className={cn(
+        'mx-auto w-full max-w-[1600px] space-y-4 px-3.5 pb-4 sm:px-6 md:pb-8',
+        className
+      )}
+    >
+      {/* Sticky Top Header (actions move to bottom bar on mobile) */}
+      <header className="sticky top-0 z-10 -mx-3.5 border-b border-[var(--tm-hairline)] bg-[var(--tm-canvas)]/90 px-3.5 py-2.5 backdrop-blur-md sm:-mx-6 sm:px-6 md:z-20">
+        <div className="flex items-center justify-between gap-2 sm:gap-3">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  onClick={onBack}
+                  aria-label={backText}
+                  className="hidden shrink-0 rounded-md border-0 bg-transparent text-slate-600 shadow-none hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-white/10 dark:hover:text-white md:inline-flex"
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">{backText}</TooltipContent>
+            </Tooltip>
+            <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
                 <h1 className="truncate text-sm font-medium text-slate-900 sm:text-base dark:text-slate-100">
                   {title}
@@ -100,34 +196,25 @@ export function FormWorkspace({
             </div>
           </div>
 
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
-            {headerExtra}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={onCancel ?? onBack}
-              disabled={saving}
-              className="h-8 whitespace-nowrap rounded-md font-normal"
-            >
-              {cancelLabel ?? t('cancel')}
-            </Button>
+          <div className="hidden shrink-0 items-center justify-end gap-1.5 md:flex">
             {onSave && (
               <Button
                 type="button"
                 size="sm"
                 onClick={() => void onSave()}
                 disabled={saving || saveDisabled}
-                className="h-8 gap-1.5 whitespace-nowrap rounded-md font-normal"
+                aria-label={saveText}
+                className="h-7 shrink-0 gap-1.5 whitespace-nowrap rounded-md px-2.5 font-normal"
               >
                 {saving ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
                   <Save className="h-3.5 w-3.5" />
                 )}
-                <span>{saving ? t('formSavingBtn') : (saveLabel ?? t('save'))}</span>
+                <span>{saveText}</span>
               </Button>
             )}
+            {headerExtra}
           </div>
         </div>
       </header>
@@ -141,6 +228,8 @@ export function FormWorkspace({
           <aside className="space-y-4 lg:sticky lg:top-16 lg:col-span-4">{sidebar}</aside>
         )}
       </div>
+
+      {mobileBottomBar}
     </div>
   );
 }

@@ -372,9 +372,14 @@ export function TreeMenu<TNode extends Record<string, unknown>>({
             onClick={() => {
               if (cardClickable) onNodeClick?.(node);
             }}
-            style={{ paddingLeft: `${depth * 20 + 8}px` }}
+            style={
+              {
+                '--tm-tree-pl': `${Math.min(depth, 3) * 12 + 4}px`,
+                '--tm-tree-pl-sm': `${depth * 20 + 8}px`,
+              } as React.CSSProperties
+            }
             className={cn(
-              'group relative flex items-center gap-1.5 rounded-md border border-transparent py-1.5 pr-2 text-xs transition-colors hover:bg-[var(--tm-surface-subtle)]',
+              'group relative flex items-center gap-1 rounded-md border border-transparent py-1.5 pr-1 pl-[var(--tm-tree-pl)] text-xs transition-colors hover:bg-[var(--tm-surface-subtle)] sm:gap-1.5 sm:pr-2 sm:pl-[var(--tm-tree-pl-sm)]',
               cardClickable && 'cursor-pointer',
               draggingId === id && 'opacity-50',
               isDropInside && 'border-indigo-500/40 bg-indigo-500/10',
@@ -384,7 +389,7 @@ export function TreeMenu<TNode extends Record<string, unknown>>({
           >
             {draggable && (
               <span
-                className="inline-flex h-5 w-4 shrink-0 cursor-grab items-center justify-center text-slate-400 opacity-60 group-hover:opacity-100 active:cursor-grabbing"
+                className="hidden h-5 w-4 shrink-0 cursor-grab items-center justify-center text-slate-400 opacity-60 group-hover:opacity-100 active:cursor-grabbing sm:inline-flex"
                 aria-hidden="true"
               >
                 <GripVertical className="h-3.5 w-3.5" />
@@ -438,7 +443,8 @@ export function TreeMenu<TNode extends Record<string, unknown>>({
                 }
               }}
               className={cn(
-                'min-w-0 flex-1 truncate font-normal text-slate-800 dark:text-slate-200',
+                'min-w-0 flex-1 font-normal text-slate-800 dark:text-slate-200',
+                !renderLabel && 'truncate',
                 !cardClickable && onNodeClick && 'cursor-pointer hover:text-indigo-600 dark:hover:text-indigo-300'
               )}
             >

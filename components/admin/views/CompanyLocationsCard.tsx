@@ -25,6 +25,7 @@ import {
 import { cn } from '@/lib/utils';
 import { BentoCard } from '@/components/tm-ui/BentoGrid';
 import { CopyableText, CopyButton } from '@/components/tm-ui/CopyButton';
+import { EditLocaleDropdown } from '@/components/tm-ui/EditLocaleDropdown';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
@@ -463,23 +464,11 @@ export function CompanyLocationsCard({
             <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
               {t('companyLocLocaleLabel')}
             </span>
-            <div className="inline-flex items-center rounded-md border border-[var(--tm-hairline)] p-0.5">
-              {enabledLanguages.map((lang) => (
-                <button
-                  key={lang.code}
-                  type="button"
-                  onClick={() => setDraftLocale(lang.code)}
-                  className={cn(
-                    'h-6 rounded px-2 font-mono text-[11px] uppercase transition-colors',
-                    draftLocale === lang.code
-                      ? 'bg-indigo-600 text-white'
-                      : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
-                  )}
-                >
-                  {lang.code}
-                </button>
-              ))}
-            </div>
+            <EditLocaleDropdown
+              value={draftLocale}
+              languages={enabledLanguages}
+              onChange={setDraftLocale}
+            />
           </div>
 
           <label className="block">

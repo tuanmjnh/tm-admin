@@ -22,6 +22,9 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { downloadCsv, downloadJson } from '@/lib/csvExport';
+import { resolveInventoryCapabilities } from '@/lib/inventoryPolicy';
+import type { InventoryPolicyConfig } from '@/lib/systemConfig';
+import { useAuth } from '@/components/tm-ui/AuthProvider';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { GridList } from '@/components/tm-ui/GridList';
@@ -58,6 +61,7 @@ interface InventoryViewProps {
   setMovements: React.Dispatch<React.SetStateAction<StockMovementItem[]>>;
   products: ProductItem[];
   setProducts: React.Dispatch<React.SetStateAction<ProductItem[]>>;
+  inventoryPolicy?: InventoryPolicyConfig;
   dbConnected: boolean;
   showToast: (msg: string) => void;
   onRecordAudit?: (
@@ -75,12 +79,29 @@ export function InventoryView({
   setMovements: setParentMovements,
   products,
   setProducts,
+  inventoryPolicy,
   dbConnected,
   showToast,
   onRecordAudit,
 }: InventoryViewProps) {
   const { locale, t } = useI18n();
+  const { isRoot, isAdminOrRoot, can } = useAuth();
+  const invCaps = useMemo(
+    () =>
+      resolveInventoryCapabilities({
+        policy: inventoryPolicy,
+        isAdmin: isAdminOrRoot,
+        canInventoryView: can('inventory', 'view'),
+        canInventoryCreate: can('inventory', 'create'),
+        canInventoryEdit: can('inventory', 'edit'),
+        canInventoryDelete: can('inventory', 'delete'),
+        canProductEdit: can('products', 'edit'),
+      }),
+    [inventoryPolicy, isAdminOrRoot, can]
+  );
   const [activeSubTab, setActiveSubTab] = useState<'ledger' | 'balances' | 'warehouses'>('ledger');
+  const effectiveSubTab =
+    !invCaps.isMultiWarehouse && activeSubTab === 'warehouses' ? 'ledger' : activeSubTab;
   const {
     query: search,
     setQuery: setSearch,
@@ -496,21 +517,29 @@ export function InventoryView({
 
   const pageActions: PageAction[] = useMemo(
     () => [
-      {
-        id: 'new-movement',
-        label: t('invActionNewMovement'),
-        icon: ArrowLeftRight,
-        primary: true,
-        onSelect: () => openNewMovement(),
-      },
-      {
-        id: 'add-warehouse',
-        label: t('invActionAddWarehouse'),
-        icon: Plus,
-        primary: true,
-        tone: 'neutral',
-        onSelect: openCreateWh,
-      },
+      ...(invCaps.canCreateVouchers
+        ? [
+            {
+              id: 'new-movement',
+              label: t('invActionNewMovement'),
+              icon: ArrowLeftRight,
+              primary: true,
+              onSelect: () => openNewMovement(),
+            },
+          ]
+        : []),
+      ...(invCaps.isMultiWarehouse && invCaps.canManageWarehouses
+        ? [
+            {
+              id: 'add-warehouse',
+              label: t('invActionAddWarehouse'),
+              icon: Plus,
+              primary: true,
+              tone: 'neutral' as const,
+              onSelect: openCreateWh,
+            },
+          ]
+        : []),
       {
         id: 'export-ledger',
         label: t('actionExportCsv'),
@@ -525,7 +554,15 @@ export function InventoryView({
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [locale, products, warehouses, filteredMovements]
+    [
+      locale,
+      products,
+      warehouses,
+      filteredMovements,
+      invCaps.canCreateVouchers,
+      invCaps.isMultiWarehouse,
+      invCaps.canManageWarehouses,
+    ]
   );
 
   const typeFilterActions: PageAction[] = useMemo(
@@ -533,11 +570,19 @@ export function InventoryView({
       { id: 'all', label: t('invTypeAll'), onSelect: () => setTypeFilter('all') },
       { id: 'import', label: t('invTypeImport'), onSelect: () => setTypeFilter('import') },
       { id: 'export', label: t('invTypeExport'), onSelect: () => setTypeFilter('export') },
-      { id: 'transfer', label: t('invTypeTransfer'), onSelect: () => setTypeFilter('transfer') },
+      ...(invCaps.isMultiWarehouse
+        ? [
+            {
+              id: 'transfer',
+              label: t('invTypeTransfer'),
+              onSelect: () => setTypeFilter('transfer'),
+            },
+          ]
+        : []),
       { id: 'adjust', label: t('invTypeAdjust'), onSelect: () => setTypeFilter('adjust') },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [locale]
+    [locale, invCaps.isMultiWarehouse]
   );
 
   const columns: GridColumn<StockMovementItem>[] = [
@@ -808,7 +853,7 @@ export function InventoryView({
   const activeTypeLabel =
     typeFilter === 'all' ? t('invTypeAll') : typeMeta[typeFilter].text;
 
-  if (voucherPrefill) {
+  if (voucherPrefill && invCaps.canCreateVouchers) {
     return (
       <StockVoucherWorkspace
         products={products}
@@ -830,10 +875,10 @@ export function InventoryView({
       title={t('invTitle')}
       subtitle={t('invSubtitle')}
       actions={pageActions}
-      search={activeSubTab !== 'warehouses' ? search : undefined}
-      onSearchChange={activeSubTab !== 'warehouses' ? setSearch : undefined}
-      onSearchSubmit={activeSubTab !== 'warehouses' ? submitSearch : undefined}
-      searchActiveQuery={activeSubTab !== 'warehouses' ? submittedSearch : undefined}
+      search={effectiveSubTab !== 'warehouses' ? search : undefined}
+      onSearchChange={effectiveSubTab !== 'warehouses' ? setSearch : undefined}
+      onSearchSubmit={effectiveSubTab !== 'warehouses' ? submitSearch : undefined}
+      searchActiveQuery={effectiveSubTab !== 'warehouses' ? submittedSearch : undefined}
       searchLoading={
         activeSubTab === 'ledger'
           ? dbConnected && movementAutocomplete.loading
@@ -861,8 +906,8 @@ export function InventoryView({
             : undefined
       }
       searchPlaceholder={t('invSearchPlaceholder')}
-      viewMode={activeSubTab !== 'warehouses' ? viewMode : undefined}
-      onViewModeChange={activeSubTab !== 'warehouses' ? setViewMode : undefined}
+      viewMode={effectiveSubTab !== 'warehouses' ? viewMode : undefined}
+      onViewModeChange={effectiveSubTab !== 'warehouses' ? setViewMode : undefined}
       filters={
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex rounded-lg border border-slate-200/90 bg-white/80 p-0.5 dark:border-white/10 dark:bg-white/[0.04]">
@@ -890,18 +935,20 @@ export function InventoryView({
             >
               {t('invTabBalances')}
             </button>
-            <button
-              type="button"
-              onClick={() => setActiveSubTab('warehouses')}
-              className={cn(
-                'h-8 rounded-md px-3 text-xs font-normal transition-colors whitespace-nowrap',
-                activeSubTab === 'warehouses'
-                  ? 'bg-indigo-600 text-white'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
-              )}
-            >
-              {t('invTabWarehouses')} ({warehouses.length})
-            </button>
+            {invCaps.isMultiWarehouse && (
+              <button
+                type="button"
+                onClick={() => setActiveSubTab('warehouses')}
+                className={cn(
+                  'h-8 rounded-md px-3 text-xs font-normal transition-colors whitespace-nowrap',
+                  effectiveSubTab === 'warehouses'
+                    ? 'bg-indigo-600 text-white'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                )}
+              >
+                {t('invTabWarehouses')} ({warehouses.length})
+              </button>
+            )}
           </div>
 
           {activeSubTab === 'balances' && (
@@ -1171,21 +1218,27 @@ export function InventoryView({
               viewMode={viewMode}
               loading={loadingBalances}
               emptyTitle={t('invBalancesEmpty')}
-              rowActions={(item) => [
-                {
-                  id: 'transfer',
-                  label: t('invTransferQuickAction'),
-                  icon: ArrowLeftRight,
-                  onSelect: () =>
-                    openNewMovement({
-                      type: 'transfer',
-                      productId: item.productId,
-                      variantSku: item.variantSku,
-                      warehouseId:
-                        balanceWarehouseFilter !== 'all' ? balanceWarehouseFilter : undefined,
-                    }),
-                },
-              ]}
+              rowActions={(item) =>
+                invCaps.isMultiWarehouse && invCaps.canCreateVouchers
+                  ? [
+                      {
+                        id: 'transfer',
+                        label: t('invTransferQuickAction'),
+                        icon: ArrowLeftRight,
+                        onSelect: () =>
+                          openNewMovement({
+                            type: 'transfer',
+                            productId: item.productId,
+                            variantSku: item.variantSku,
+                            warehouseId:
+                              balanceWarehouseFilter !== 'all'
+                                ? balanceWarehouseFilter
+                                : undefined,
+                          }),
+                      },
+                    ]
+                  : []
+              }
               renderCard={(item, actionsMenu) => (
                 <article
                   className={cn(
@@ -1231,31 +1284,39 @@ export function InventoryView({
         )}
 
         {/* Sub-tab 3: Warehouses Directory */}
-        {activeSubTab === 'warehouses' && (
+        {effectiveSubTab === 'warehouses' && invCaps.isMultiWarehouse && (
           <BentoGrid>
             {warehouses.map((wh) => {
               const whActions: PageAction[] = [
-                {
-                  id: 'edit',
-                  label: t('actionEdit'),
-                  icon: Edit3,
-                  onSelect: () => openEditWh(wh),
-                },
-                {
-                  id: 'default',
-                  label: t('invWarehouseDefault'),
-                  icon: Star,
-                  disabled: wh.isDefault,
-                  onSelect: () => void handleSetDefaultWh(wh),
-                },
-                {
-                  id: 'delete',
-                  label: t('actionDelete'),
-                  icon: Trash2,
-                  tone: 'danger',
-                  disabled: wh.isDefault,
-                  onSelect: () => setDeleteWhTarget(wh),
-                },
+                ...(invCaps.canManageWarehouses
+                  ? [
+                      {
+                        id: 'edit',
+                        label: t('actionEdit'),
+                        icon: Edit3,
+                        onSelect: () => openEditWh(wh),
+                      },
+                      {
+                        id: 'default',
+                        label: t('invWarehouseDefault'),
+                        icon: Star,
+                        disabled: wh.isDefault,
+                        onSelect: () => void handleSetDefaultWh(wh),
+                      },
+                    ]
+                  : []),
+                ...(invCaps.canDeleteWarehouses && isRoot
+                  ? [
+                      {
+                        id: 'delete',
+                        label: t('actionDelete'),
+                        icon: Trash2,
+                        tone: 'danger' as const,
+                        disabled: wh.isDefault,
+                        onSelect: () => setDeleteWhTarget(wh),
+                      },
+                    ]
+                  : []),
               ];
 
               return (

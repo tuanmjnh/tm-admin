@@ -2569,7 +2569,7 @@ export function InHouseDispatchPanel({ orders, staff, showToast }: InHouseDispat
               {detailDispatch.installationNote && (
                 <div className="sm:col-span-2 border-t border-[var(--tm-hairline)] pt-2">
                   <p className="text-[11px] text-slate-500">{t('dispatchFieldInstallNote')}</p>
-                  <p className="mt-0.5 whitespace-pre-line text-slate-800 dark:text-slate-200">
+                  <p className="mt-0.5 max-h-[200px] overflow-y-auto whitespace-pre-line text-slate-800 dark:text-slate-200">
                     {detailDispatch.installationNote}
                   </p>
                 </div>

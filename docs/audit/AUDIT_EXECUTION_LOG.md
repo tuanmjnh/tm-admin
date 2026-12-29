@@ -2258,4 +2258,504 @@ Implemented all 3 priority tiers for high-volume, multi-batch inbound PO receivi
 | `npm run check:boundary` | 0 | **Passed** (`185` files, `0` violations) |
 | `node --test scripts/test-unit.mjs` | 0 | **47/47 passed** (`0` fail, `0` skipped) |
 
+---
+
+## Entry 083 — Dynamic `/privacy` & `/terms`, Slug Aliases & Live `Company` Token Substitution (2026-12-27)
+
+### Mục tiêu
+Đồng bộ động `/privacy` và `/terms` (cùng alias `/privacy-policy`, `/terms-of-service`) từ MongoDB `StaticPage` thông qua nguồn dữ liệu duy nhất `GET /api/v1/public/pages` (có fallback Markdown để luôn trả `200 OK` cho Google OAuth), đồng thời tự động thay thế thông tin thương hiệu/pháp nhân/email/SĐT/địa chỉ/website từ cấu hình công ty (`Company`).
+
+### Thay đổi
+| File | Nội dung |
+|---|---|
+| `lib/legalPlaceholders.ts` (new) | Helper pure dùng chung `expandLegalSlugAliases` (`privacy`/`privacy-policy`/`chinh-sach-bao-mat` & `terms`/`terms-of-service`/`dieu-khoan-su-dung`), `buildCompanyLegalTokens` (ưu tiên `addresses[]` mặc định đang hoạt động & `hotline || phone`), và `resolveLegalTokens` hỗ trợ `escapeHtml: true` chống XSS. |
+| `lib/legalDocs.server.ts` | Gỡ import trực tiếp `@/server/*` để tuân thủ ranh giới Client/Server; `loadLegalDocumentAsync` đọc trực tiếp từ loopback `GET /api/v1/public/pages` (`timeout 3s`, `cache: 'no-store'`) và fallback an toàn về Markdown local. |
+| `app/privacy/page.tsx` & `app/terms/page.tsx` | Chuyển `generateMetadata` và component sang `async` dùng `loadLegalDocumentAsync` (`force-dynamic`). |
+| `app/api/v1/public/pages/route.ts` | Nạp `loadCompatCompany(conn)` song song, mở rộng slug alias bằng `$in`, chạy `sanitizeRichHtml(...)` TRƯỚC rồi mới `resolveLegalTokens(..., { escapeHtml: true })` cho `body` và plain-text cho `title`/`seo`. |
+| `server/seed/showcaseData.ts` | Dùng placeholder `{{TOKEN}}` và mục Google OAuth Limited Use trong seed; thay 2 redirect `302` `/privacy`, `/terms` thành alias tiếng Việt cũ (`/chinh-sach-rieng-tu`, `/dieu-khoan-dich-vu` `301`) giữ nguyên tổng 12 redirect. |
+| `scripts/test-unit.mjs` | Thêm **Test 48** kiểm tra slug alias, `buildCompanyLegalTokens`, XSS escape trong `resolveLegalTokens`, và wiring của `/privacy`, `/terms`, `/api/v1/public/pages`. |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `npm run check:boundary` | 0 | **Passed** (`186` files -> `189` files, `0` violations) |
+| `npx eslint` (6 legal files) | 0 | **0 errors, 0 warnings** |
+| `ts.transpileModule` syntax check | 0 | **`TRANSPILE_OK`** |
+| `node --test scripts/test-unit.mjs` | 0 | **48/48 passed** (mở rộng lên 49/49 ở Entry 084) |
+
+---
+
+## Entry 084 — Format-Specific Post Details & Direct Video/Audio Inline Playback (2026-12-27)
+
+### Mục tiêu
+Nâng cấp toàn diện phần chi tiết xem nhanh (`PostDetailPreview`) và trình soạn thảo (`PostFormWorkspace`) của module Bài viết để mỗi định dạng (`standard`, `gallery`, `video`, `audio`, `quote`, `link`, `dynamic`, `3d`) có cấu trúc hiển thị & nhập liệu riêng biệt, đồng thời hỗ trợ xem video & nghe audio trực tiếp.
+
+### Thay đổi
+| File | Nội dung |
+|---|---|
+| `lib/mediaEmbed.ts` (new) | Resolver an toàn (`resolveMediaEmbed`, `sanitizeSafeMediaUrl`, `sanitizeSafeHttpUrl`, `extractUrlHostname`) cho YouTube (`youtube-nocookie.com/embed`), Vimeo, Spotify, SoundCloud, HTML5 video/audio trực tiếp (`.mp4`/`.webm`/`.mov`/`.mp3`/`.wav`/`.m4a`/`.ogg`...), và iframe chỉ chấp nhận `https://`; từ chối `javascript:`, `data:`, `//evil.com`. |
+| `components/tm-ui/PostMediaEmbedPlayer.tsx` (new) | Player tái sử dụng cho cả preview & form: `<video controls playsInline>`, `<audio controls>`, và `<iframe>` có `sandbox` + `referrerPolicy` chuẩn, header nhà cung cấp + nút mở nguồn gốc. |
+| `components/admin/views/content/PostDetailPreview.tsx` (new) | Slideover xem chi tiết bài viết theo từng định dạng: switcher ngôn ngữ nội tuyến, thanh meta (format icon, status, author, date, views, slug), ảnh bìa lightbox, **khối media ưu tiên theo format** (player video/audio trực tiếp, lưới gallery có zoom lightbox, blockquote Card, link Card, 3D Model), excerpt, tags, HTML body sanitized, bản xem trước Google SERP/SEO keywords và bảng tiến độ dịch. |
+| `components/admin/views/PostsView.tsx` | Thay slideover cũ bằng `PostDetailPreview` (`size="lg"`), thêm icon theo format ở bảng/thẻ và thêm bộ lọc **Định dạng** (`formatFilter`) đồng bộ API `/api/posts?format=...`. |
+| `components/admin/views/content/PostFormWorkspace.tsx` | Thêm thanh chọn **Định dạng** trực quan 8 lựa chọn; tách section Gallery cho `gallery`/`dynamic`; bổ sung nút **Chọn từ Thư viện** (`MediaPickerModal` lọc `video`/`audio`) và **preview player trực tiếp** ngay dưới mỗi dòng URL video/audio; preview blockquote & link card trực tiếp; tự động làm nổi bật section 3D cho `3d`/`dynamic` (hoặc bài đã gắn mô hình). |
+| `lib/i18n/messages.ts` | Thêm 16 khóa `vi`/`en` mới cho chi tiết định dạng bài viết, media picker & player. |
+| `scripts/test-unit.mjs` | Thêm **Test 49** khóa logic `lib/mediaEmbed.ts` (YouTube, Vimeo, Spotify, SoundCloud, MP4/MP3, từ chối URL nguy hiểm) và kiểm tra wiring trong `PostDetailPreview`, `PostFormWorkspace`, `PostsView`. |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `npm run check:boundary` | 0 | **Passed** (`189` files, `0` violations) |
+| `npx eslint` (11 modified/new files) | 0 | **0 errors, 0 warnings** |
+| `ts.transpileModule` diagnostics (11 files) | 0 | **`TRANSPILE_OK (11 files)`** |
+| i18n parity check (`vi` & `en`) | 0 | **`I18N_OK (136 unique keys checked)`** |
+| `node --test scripts/test-unit.mjs` | 0 | **49/49 passed** (`0` fail, `0` skipped) |
+
+---
+
+## Entry 085 — Fix Sitemap Badge Clipping & Standardize `FormWorkspace` Ghost Back / Mobile Icon-Only Actions (2026-12-27)
+
+### Mục tiêu
+Khắc phục badge `Sitemap` bị cắt chữ trong bảng Trang tĩnh & SEO, chuẩn hóa nút **Quay lại** trên base `FormWorkspace` sang dạng `ghost` icon-only cho cả desktop và mobile, và ẩn nhãn chữ trên các nút hành động của header chỉnh sửa khi ở mobile (`< sm`) chỉ hiển thị icon.
+
+### Thay đổi
+| File | Nội dung |
+|---|---|
+| `components/admin/views/PagesView.tsx` | Mở rộng cột `Mẫu trang` (`w-36` → `w-52`), thêm `flex-nowrap whitespace-nowrap`, `truncate` cho tên mẫu và `shrink-0 rounded-md leading-none` cho badge `Sitemap` để không còn bị cắt chữ. |
+| `components/tm-ui/FormWorkspace.tsx` | Chuyển nút **Quay lại** sang `variant="ghost"` icon-only (`h-8 w-8 p-0`) kèm `Tooltip` & `aria-label` trên cả desktop lẫn mobile; trên mobile (`< sm`) ẩn label của nút `Hủy` (`X` icon) và `Lưu` (`Save`/`Loader2` icon) kèm `Tooltip` & `aria-label`; sắp xếp lại header (`sm:flex-nowrap`, `flex-1` bên trái) để gọn gàng trên một hàng. |
+| `components/admin/views/content/PageFormWorkspace.tsx` | Ẩn label nút `Dịch sang EN/VI` trên mobile (`hidden sm:inline`), chỉ giữ icon vuông `h-8 w-8` kèm `aria-label` & `title`. |
+| `components/admin/views/content/PostFormWorkspace.tsx` | Đồng bộ nút `Dịch sang EN/VI` sang icon-only vuông trên mobile (`< sm`). |
+| `components/admin/views/products/ProductFormWorkspace.tsx` | Đồng bộ nút `AI Hỗ trợ` sang icon-only vuông trên mobile (`< sm`) khớp với `FormWorkspace`. |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `npx eslint` (5 modified files) | 0 | **0 errors, 0 warnings** |
+| `npm run check:boundary` | 0 | **Passed** (`189` files, `0` violations) |
+| `ts.transpileModule` diagnostics (5 files) | 0 | **`TRANSPILE_OK (5 files)`** |
+
+
+
+
+
+---
+
+## Entry 086 — Fix `SmartImage` Crash, Mobile Bottom Nav Clearance, Unified Storefront SEO URL, Scrollable Textareas & Rich HTML `PageDetailPreview` (2026-12-27)
+
+### Mục tiêu
+1. Khắc phục lỗi runtime `Cannot read properties of undefined (reading 'width')` khi mở chi tiết bài viết (`PostsView` → `PostDetailPreview` → `SmartImage`).
+2. Cấu hình tập trung khoảng trống đáy trên mobile để thanh điều hướng cố định phía dưới (`bottom navbar`) không còn che nội dung ở mọi trang và form.
+3. Đồng bộ URL xem trước SEO/SERP giữa màn hình chỉnh sửa và chi tiết của cả Bài viết và Trang tĩnh thông qua helper tập trung `lib/storefrontUrl.ts` (hỗ trợ biến môi trường tùy chọn `NEXT_PUBLIC_STOREFRONT_URL`).
+4. Giới hạn chiều cao và bật cuộn (`max-h-* overflow-y-auto`) cho toàn bộ `AppTextarea` và các khối nội dung/HTML nhiều dòng trong trang chi tiết các module.
+5. Nâng cấp slideover chi tiết Trang tĩnh (`PageDetailPreview.tsx`) hỗ trợ đầy đủ rich HTML (sanitized + `tm-editor-prose`), đổi ngôn ngữ xem trước, badge `Sitemap`, 3D model preview, SERP preview thống nhất và bảng tiến độ bản dịch.
+
+### Thay đổi
+| File | Nội dung |
+|---|---|
+| `lib/storefrontUrl.ts` | Helper mới `resolveStorefrontBaseUrl` / `buildStorefrontUrl` theo thứ tự ưu tiên: `companyForm.website` → `NEXT_PUBLIC_STOREFRONT_URL` → `NEXT_PUBLIC_SITE_URL` → `https://storefront.vn`. |
+| `.env.example` | Bổ sung biến tùy chọn `NEXT_PUBLIC_STOREFRONT_URL=`. |
+| `lib/imageUrl.ts` | Bảo vệ an toàn `IMAGE_PRESETS[preset] ?? IMAGE_PRESETS.preview` tránh crash nếu nhận preset ngoài danh sách. |
+| `components/admin/views/content/PostDetailPreview.tsx` | Sửa `preset="sm"`/`"md"` sang `'card'`/`'preview'`; thêm `max-h-[420px] overflow-y-auto` cho HTML body; dùng `buildStorefrontUrl` với prop `storefrontUrl`. |
+| `components/admin/views/content/PageDetailPreview.tsx` | Component mới hiển thị đầy đủ chi tiết Trang tĩnh: bộ chuyển ngôn ngữ, metadata (template, trạng thái, badge `Sitemap`, tác giả, ngày cập nhật, editor, slug), `Model3DPreview`, HTML body `sanitizeRichHtml` + `tm-editor-prose max-h-[420px] overflow-y-auto`, SERP preview dùng `buildStorefrontUrl`, và bảng tiến độ bản dịch. |
+| `components/admin/views/PagesView.tsx` | Truyền `storefrontUrl` vào `PageFormWorkspace` & `PageDetailPreview`, nâng slideover lên `size="lg"`, gỡ bỏ `brandShortSlug` / `tm-admin.local` hardcoded, dùng `Button` chuẩn trong footer. |
+| `components/admin/views/PostsView.tsx` | Tiếp nhận và truyền `storefrontUrl` vào `PostFormWorkspace` & `PostDetailPreview`. |
+| `components/admin/views/content/PageFormWorkspace.tsx`, `PostFormWorkspace.tsx` | Dùng `buildStorefrontUrl` thống nhất URL xem trước SERP với màn hình chi tiết. |
+| `app/globals.css` | Thêm biến `--tm-mobile-nav-offset` (mobile `calc(4.75rem + env(safe-area-inset-bottom, 0px))`, desktop `0px`) và bổ sung CSS `.tm-editor-prose` cho `h3`, `h4`, `pre`, `pre code`, `img`, `hr`. |
+| `components/admin/AdminWorkspace.tsx`, `components/tm-ui/Page.tsx` | Áp dụng `pb-[var(--tm-mobile-nav-offset)] md:pb-0` tập trung trên viewport cuộn chính, bỏ double-padding `pb-20` thừa trong `Page.tsx`, và truyền `storefrontUrl={companyForm.website}` cho `PagesView` & `PostsView`. |
+| `components/ui/textarea.tsx`, `components/tm-ui/RichTextEditor.tsx`, `components/admin/views/products/ProductPreviewSlideover.tsx`, `components/admin/views/InquiriesView.tsx`, `components/admin/views/InHouseDispatchPanel.tsx` | Bổ sung `max-h-*` và `overflow-y-auto` cho `AppTextarea`, gallery URL textarea trong editor, mô tả HTML sản phẩm, nội dung/phản hồi yêu cầu tư vấn, và ghi chú lắp đặt phiếu giao nội bộ. |
+| `scripts/test-unit.mjs` | Thêm **Test 50** kiểm tra ưu tiên `storefrontUrl`, fallback `IMAGE_PRESETS`, `--tm-mobile-nav-offset`, scrollable textarea/HTML, và wiring `PageDetailPreview` + `PostsView` + `PagesView`. |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `npm run check:boundary` | 0 | **Passed** (`191` files, `0` violations) |
+| `npx eslint` (15 modified/new files) | 0 | **0 errors, 0 warnings** |
+| `ts.transpileModule` diagnostics (15 files) | 0 | **`0` errors** |
+| i18n parity check (`PageDetailPreview.tsx`) | 0 | **12/12 keys exist in `vi` & `en`** |
+| `node --test scripts/test-unit.mjs` | 0 | **50/50 passed** (`0` fail, `0` skipped) |
+
+---
+
+## Entry 087 — Single-Key `NEXT_PUBLIC_STOREFRONT_URL`, Borderless Ghost Back Button & Clickable `SeoPreviewUrl` (2026-12-27)
+
+### Mục tiêu
+1. Đơn giản hóa `lib/storefrontUrl.ts` chỉ dùng đúng **1 biến môi trường** `NEXT_PUBLIC_STOREFRONT_URL` (nếu bỏ trống trả về mặc định `https://storefront.vn`), gỡ bỏ chuỗi fallback thừa và bỏ prop drilling `storefrontUrl` qua 7 component.
+2. Đảm bảo nút **Quay lại** trong `FormWorkspace` là nút `ghost` hoàn toàn **không có border** (`border: 0; box-shadow: none; size="icon"`).
+3. Bổ sung link bấm được trên phần xem trước SEO/SERP của **Trang tĩnh**, **Bài viết** và **Sản phẩm** (`SeoPreviewUrl`): có `NEXT_PUBLIC_STOREFRONT_URL` thì mở trực tiếp storefront ở tab mới, chưa có thì quay về xem chi tiết nội bộ (`onPreview`) từ màn hình chỉnh sửa.
+
+### Thay đổi
+| File | Nội dung |
+|---|---|
+| `lib/storefrontUrl.ts`, `.env.example` | Rút gọn chỉ đọc `NEXT_PUBLIC_STOREFRONT_URL` → mặc định `https://storefront.vn`; bổ sung `isStorefrontUrlConfigured()` và `getStorefrontLinkHref()`. |
+| `app/globals.css`, `components/tm-ui/FormWorkspace.tsx` | Đặt `.btn-glass-ghost` sang `border: 0; box-shadow: none;` và chuyển nút **Quay lại** sang `size="icon"` kèm `border-0 bg-transparent shadow-none`. |
+| `components/tm-ui/SeoPreviewUrl.tsx` | Component dùng chung hiển thị link mở trực tiếp storefront khi đã cấu hình env, hoặc nút quay về trang chi tiết nội bộ (`onFallbackClick`) khi chưa cấu hình. |
+| `lib/i18n/messages.ts` | Thêm `seoOpenStorefrontHint` và `seoOpenDetailHint` (`vi`/`en`). |
+| `components/admin/AdminWorkspace.tsx`, `PagesView.tsx`, `PostsView.tsx`, `ProductsView.tsx`, `PageFormWorkspace.tsx`, `PostFormWorkspace.tsx`, `ProductFormWorkspace.tsx`, `PageDetailPreview.tsx`, `PostDetailPreview.tsx`, `ProductPreviewSlideover.tsx` | Gỡ prop `storefrontUrl`, tích hợp `SeoPreviewUrl` vào cả Edit và Detail của cả 3 module, bổ sung khối SERP preview vào `ProductPreviewSlideover` và nối `onPreview` fallback từ `PagesView`/`PostsView`/`ProductsView`. |
+| `scripts/test-unit.mjs` | Cập nhật **Test 50** kiểm tra logic 1-key `NEXT_PUBLIC_STOREFRONT_URL`, `getStorefrontLinkHref()`, `.btn-glass-ghost` không border, `FormWorkspace` `size="icon"`, và wiring `SeoPreviewUrl` + `onPreview` trên cả 3 module. |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `npm run check:boundary` | 0 | **Passed** (`192` files, `0` violations) |
+| `npx eslint` (13 modified/new files) | 0 | **0 errors, 0 warnings** |
+| `ts.transpileModule` diagnostics (13 files) | 0 | **`0` errors** |
+| `node --test scripts/test-unit.mjs` | 0 | **50/50 passed** (`0` fail, `0` skipped) |
+
+---
+
+## Entry 088 — Standardize on Single Key `NEXT_PUBLIC_SITE_URL`, Standalone Admin Detail Routes & Warning Tooltip `_blank` Links (2026-12-28)
+
+### Mục tiêu
+1. Chuẩn hóa duy nhất 1 biến môi trường `NEXT_PUBLIC_SITE_URL` (gỡ bỏ hoàn toàn `NEXT_PUBLIC_STOREFRONT_URL`).
+2. Khi chưa cấu hình `NEXT_PUBLIC_SITE_URL`, phần xem trước kết quả SEO tự động trỏ thẳng về URL chi tiết nội bộ của trang quản trị (`/pages/[id]`, `/posts/[id]`, `/products/[id]`).
+3. Xây dựng đầy đủ 3 trang chi tiết quản trị độc lập (kèm API `GET /api/pages/[id]` và `GET /api/posts/[id]` có bảo vệ phân quyền RBAC).
+4. Hiển thị icon cảnh báo màu vàng (`AlertTriangle`) kèm `Tooltip` giải thích khi thiếu `NEXT_PUBLIC_SITE_URL`, và hỗ trợ click mở trực tiếp ở tab mới (`target="_blank"`).
+
+### Thay đổi
+| File | Nội dung |
+|---|---|
+| `lib/storefrontUrl.ts`, `.env.example` | Đổi sang duy nhất `NEXT_PUBLIC_SITE_URL`; thêm `isSiteUrlConfigured()`, `getConfiguredSiteOrigin()`, `buildSiteUrl()` và `resolvePreviewTarget(storefrontPath, adminDetailPath, currentOrigin)` an toàn chống URL độc hại. |
+| `app/api/pages/[id]/route.ts`, `app/api/posts/[id]/route.ts` | Bổ sung handler `GET` có guard `requireWorkspacePermission(..., 'content', 'view')` và validate `ObjectId`, trả đúng payload chuẩn hóa cho trang chi tiết độc lập. |
+| `components/admin/detail/AdminEntityDetailPage.tsx` | Component trang chi tiết quản trị đầy đủ cho `page`, `post`, `product` (header dính với nút back `ghost` không viền, loading/auth/404 states, tái sử dụng `PageDetailPreview`, `PostDetailPreview`, và chi tiết sản phẩm đầy đủ gallery, 3D, giá/lợi nhuận/tồn kho, mô tả HTML cuộn, thuộc tính, biến thể, SEO preview). |
+| `app/(admin)/pages/[id]/page.tsx`, `app/(admin)/posts/[id]/page.tsx`, `app/(admin)/products/[id]/page.tsx` | 3 route App Router chi tiết độc lập (không đè `/products/pricing`). |
+| `components/tm-ui/SeoPreviewUrl.tsx` | Hiển thị icon cảnh báo `AlertTriangle` kèm `Tooltip` khi thiếu `NEXT_PUBLIC_SITE_URL`, và luôn render link `<a target="_blank" rel="noopener noreferrer">` tới storefront (khi đã cấu hình) hoặc URL chi tiết nội bộ (khi chưa cấu hình). |
+| `lib/i18n/messages.ts` | Bổ sung & cập nhật các key `vi`/`en`: `seoSiteUrlMissingWarning`, `seoUnsavedDetailHint`, `seoOpenStorefrontHint`, `seoOpenDetailHint`, `detail*`. |
+| `PageDetailPreview.tsx`, `PostDetailPreview.tsx`, `ProductPreviewSlideover.tsx`, `PageFormWorkspace.tsx`, `PostFormWorkspace.tsx`, `ProductFormWorkspace.tsx`, `PagesView.tsx`, `PostsView.tsx`, `ProductsView.tsx` | Truyền `adminDetailPath` vào `SeoPreviewUrl` và gỡ prop `onPreview` không còn cần thiết (click mở tab mới `_blank` không làm mất dữ liệu đang soạn). |
+| `scripts/test-unit.mjs` | Cập nhật **Test 50** kiểm tra `NEXT_PUBLIC_SITE_URL`, fallback URL nội bộ, chống URL nguy hiểm, icon cảnh báo + `_blank`, 2 endpoint `GET`, và 3 route chi tiết độc lập. |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `grep NEXT_PUBLIC_STOREFRONT_URL` | 0 | **`CLEAN_NO_OLD_KEY`** |
+| `npm run check:boundary` | 0 | **Passed** (`196` files, `0` violations) |
+| `npx eslint` (17 modified/new files) | 0 | **0 errors, 0 warnings** |
+| `ts.transpileModule` diagnostics (17 files) | 0 | **`0` errors** |
+| i18n parity check (`SeoPreviewUrl` + `AdminEntityDetailPage`) | 0 | **50/50 keys exist in `vi` & `en`** |
+| `node --test scripts/test-unit.mjs` | 0 | **50/50 passed** (`0` fail, `0` skipped) |
+
+---
+
+## Entry 089 — Rewrite Privacy Policy & Terms of Service v2.0 (Bilingual, Dynamic `{{TOKEN}}`, Sticky TOC & Print/PDF) (2026-12-28)
+
+### Mục tiêu
+1. Viết lại đầy đủ nội dung **Chính sách bảo mật** (`/privacy`, `/privacy-policy`) và **Điều khoản sử dụng** (`/terms`, `/terms-of-service`) phiên bản **2.0** (hiệu lực `2026-12-28`), song ngữ Việt – Anh (`vi` / `en`), đồng bộ với pháp luật Việt Nam (Nghị định 13/2023/NĐ-CP) và các tích hợp thực tế của hệ thống.
+2. Duy trì thay thế tự động các placeholder `{{BRAND_NAME}}`, `{{COMPANY_NAME}}`, `{{TAX_CODE}}`, `{{COMPANY_ADDRESS}}`, `{{CONTACT_EMAIL}}`, `{{CONTACT_PHONE}}`, `{{WEBSITE}}` từ cấu hình công ty.
+3. Bổ sung **Mục lục (TOC)** cố định trên desktop / thu gọn trên mobile và nút **In / PDF** hỗ trợ bản in sạch.
+
+### Thay đổi
+| File | Nội dung |
+|---|---|
+| `content/legal/privacy-policy.vi.md`, `content/legal/privacy-policy.md` | Viết lại đầy đủ 13 mục Chính sách bảo mật v2.0 (`vi`/`en`), bao gồm Google OAuth Limited Use, scrypt, giao dịch, localStorage, Chrome Built-in AI, AuditLog, lưu trữ/chuyển dữ liệu xuyên biên giới, quyền chủ thể dữ liệu (phản hồi 15 ngày), trẻ em và liên hệ pháp lý dùng `{{TOKEN}}`. |
+| `content/legal/terms-of-service.vi.md`, `content/legal/terms-of-service.md` | Viết lại đầy đủ 14 mục Điều khoản sử dụng v2.0 (`vi`/`en`), bao gồm tài khoản/RBAC, báo giá/VAT/đơn hàng, giao hàng từng phần/lắp đặt/nghiệm thu/bảo hành, quy tắc sử dụng, tích hợp bên thứ ba & AI, sở hữu trí tuệ/Apache 2.0, bất khả kháng, giới hạn trách nhiệm, luật Việt Nam & giải quyết tranh chấp 30 ngày. |
+| `lib/legalDocs.server.ts` | Lọc bỏ các dòng gạch đầu dòng chỉ có nhãn khi `{{TOKEN}}` tùy chọn rỗng (tránh hiện dòng trống `MST:` / `Website:`), cập nhật ngày mặc định `2026-12-28` và lấy `defaultTokens.website` từ `NEXT_PUBLIC_SITE_URL`. |
+| `components/legal/LegalDocumentView.tsx` | Bổ sung `injectHeadingAnchors()` (gán `id="section-N"` cho `<h2>` từ cả DB HTML và Markdown fallback), TOC cố định desktop (`lg:grid-cols-[248px_minmax(0,1fr)]`) & `<details>` mobile, nút In/PDF (`window.print()`) kèm `print:hidden`, `scroll-mt-20` cho anchor và ẩn nhãn nút header trên mobile. |
+| `lib/i18n/messages.ts` | Thêm `legalTocTitle` và `legalPrintBtn` (`vi`/`en`). |
+| `server/seed/showcaseData.ts` | Cập nhật dữ liệu seed `StaticPage` cho `chinh-sach-bao-mat`/`privacy-policy` và `dieu-khoan-su-dung`/`terms-of-service` lên v2.0 kèm SEO metadata mới. |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `npm run check:boundary` | 0 | **Passed** (`196` files, `0` violations) |
+| `npx eslint lib/legalDocs.server.ts components/legal/LegalDocumentView.tsx server/seed/showcaseData.ts` | 0 | **0 errors, 0 warnings** |
+| `ts.transpileModule` + i18n parity + Markdown structure check | 0 | **3/3 TS/TSX OK, 2/2 `vi`/`en` keys, 13/13 Privacy `<h2>`, 14/14 Terms `<h2>`** |
+| `node --test scripts/test-unit.mjs` | 0 | **50/50 passed** (`0` fail, `0` skipped) |
+
+---
+
+## Entry 090 — Rewrite Remaining 5 Seeded Static Pages v2.0 & Fix Mobile/Desktop UI Issues Across Slideovers, Lightbox, Categories & Product Form (2026-12-28)
+
+### Mục tiêu
+1. Viết lại đầy đủ 5 trang tĩnh còn lại trong seed (`gioi-thieu`, `chinh-sach-bao-hanh`, `lien-he`, `chinh-sach-van-chuyen`, `cau-hoi-thuong-gap`) đồng bộ v2.0 song ngữ `vi`/`en` với placeholder `{{TOKEN}}` tự động từ cấu hình công ty.
+2. Trên mobile, bỏ nút Đóng/Hủy bị trùng trong footer của `ResponsiveSlideover` (chỉ giữ lại nút **Quay lại** cùng các nút hành động chính).
+3. Khắc phục toàn bộ lỗi giao diện desktop & mobile theo ảnh chụp: tràn chữ đè cột ở cây Danh mục sản phẩm, footer 3 dòng của Product Preview, thanh cuộn ngang ở tab Slideover, tooltip mũi tên đè ảnh ở Lightbox, và header bị bóp nghẹt ở form Sản phẩm mobile.
+
+### Thay đổi
+| File | Nội dung |
+|---|---|
+| `server/seed/showcaseData.ts` | Viết lại đầy đủ 5 trang tĩnh (`gioi-thieu`, `chinh-sach-bao-hanh`, `lien-he`, `chinh-sach-van-chuyen`, `cau-hoi-thuong-gap`) kèm bảng biểu, quy trình, FAQ và `{{TOKEN}}` (giữ nguyên `chinh-sach-bao-mat` và `dieu-khoan-su-dung` v2.0; không dùng `mailto:{{...}}`/`tel:{{...}}` tránh bị sanitize). |
+| `components/tm-ui/ResponsiveSlideover.tsx` | Bổ sung `hideRedundantMobileDismiss` tự động ẩn nút Đóng/Hủy (`t('close')`/`t('cancel')`) trên `< lg` khi đã có `mobileBackButton` (giải quyết đồng loạt ~35 slideover), ẩn thanh cuộn ngang thô trên thanh tab và làm gọn footer 1 dòng trên mobile. |
+| `components/admin/views/products/ProductPreviewSlideover.tsx` | Chuyển 3 nút phụ (`In tem QR`, `Biến thể sản phẩm`, `Điều chỉnh kho`) sang dạng icon-only trên `< sm` để footer mobile gọn đúng 1 hàng (`← Quay lại` + icon actions + `Chỉnh sửa`). |
+| `components/tm-ui/ImageLightbox.tsx` | Ẩn tooltip mũi tên Trái/Phải trên màn hình nhỏ (`hidden sm:block`) và gọi `preventDefault()` trên `mousedown` + `blur()` sau click để không bị treo tooltip đè lên ảnh. |
+| `components/admin/views/CategoriesView.tsx` | Sửa lỗi đè chữ trên cây danh mục desktop bằng `flex min-w-0 flex-1 overflow-hidden` + `truncate` (`lg:block`) và căn thẳng cột `danh mục con`/`mục` bằng `tabular-nums`; chuẩn hóa footer slideover bằng `<Button>` và ẩn `Hủy` trên mobile. |
+| `components/tm-ui/FormWorkspace.tsx`, `components/admin/views/products/ProductFormWorkspace.tsx` | Trên mobile tách header `FormWorkspace` thành 2 hàng (tiêu đề + nút Back rộng thoáng trên hàng 1, controls + Save trên hàng 2), ẩn nút `[X]` Hủy trùng với nút Back trên mobile, và thu gọn toggle `VI`/`EN` (`h-8`, chấm trạng thái thay ký tự `✓`/`—`). |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `npm run check:boundary` | 0 | **Passed** (`196` files, `0` violations) |
+| `npx eslint` (`showcaseData.ts` + 6 UI files) | 0 | **0 errors, 0 warnings** |
+| `SHOWCASE_STATIC_PAGES` sanitize + token + tag balance check | 0 | **7/7 pages (`vi` & `en`), 0 leftover tokens, 0 unbalanced tags** |
+| `ts.transpileModule` diagnostics (6 UI files) | 0 | **6/6 OK (`0` errors)** |
+| `node --test scripts/test-unit.mjs` | 0 | **50/50 passed** (`0` fail, `0` skipped) |
+
+---
+
+## Entry 091 — Resolve `{{TOKEN}}` Company Placeholders Across Admin Static Page List, Preview Slideover & Standalone `/pages/[id]` (2026-12-28)
+
+### Mục tiêu
+1. Khắc phục tình trạng khi xem các trang tĩnh mới trong **Trang tĩnh & SEO** (slideover xem nhanh) hoặc route chi tiết độc lập `/pages/[id]` vẫn hiển thị nguyên biến `{{BRAND_NAME}}`, `{{COMPANY_NAME}}`, `{{TAX_CODE}}`, `{{COMPANY_ADDRESS}}`, `{{CONTACT_EMAIL}}`, `{{CONTACT_PHONE}}`, `{{WEBSITE}}`.
+2. Giữ nguyên biến `{{TOKEN}}` trong trình soạn thảo (`PageFormWorkspace`) để dữ liệu luôn tự đồng bộ khi đổi cấu hình công ty.
+3. Làm sạch các cụm trống `(MST: )` / `<li><strong>Website:</strong> </li>` khi trường tùy chọn bỏ trống.
+
+### Thay đổi
+| File | Nội dung |
+|---|---|
+| `lib/legalPlaceholders.ts` | Cho phép khoảng trắng trong ngoặc `{{\s*TOKEN\s*}}`, tự dọn mảnh trống `(MST: )`/`(Tax ID: )` và các dòng `<li>` chỉ có nhãn (`Website`, `Mã số thuế`, `Địa chỉ`) khi dữ liệu công ty rỗng. |
+| `app/api/pages/[id]/route.ts` | Bổ sung trả về `company` (chỉ các trường thông tin doanh nghiệp công khai an toàn từ `loadCompatCompany`) cùng `GET /api/pages/[id]` để route `/pages/[id]` tự thay biến mà không cần quyền `workspace_settings:view`. |
+| `components/admin/views/content/PageDetailPreview.tsx` | Nhận prop `company`, dựng `legalTokens` theo `previewLocale` đang xem và thay biến bằng `resolveLegalTokens` cho `title`, `seoTitle`, `seoDescription` và HTML `body` (`escapeHtml: true` sau `sanitizeRichHtml`). |
+| `components/admin/views/PagesView.tsx` | Nhận prop `company`, truyền xuống `PageDetailPreview` và resolve tiêu đề trang ở bảng danh sách, card lưới và header slideover. |
+| `components/admin/detail/AdminEntityDetailPage.tsx` | Lưu `data.company` từ `GET /api/pages/[id]`, resolve `headerTitle` và truyền `company` xuống `PageDetailPreview`. |
+| `components/admin/AdminWorkspace.tsx` | Truyền `company={companyForm}` xuống `<PagesView>`. |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `npm run check:boundary` | 0 | **Passed** (`196` files, `0` violations) |
+| `npx eslint` (6 modified files) | 0 | **0 errors, 0 warnings** |
+| `ts.transpileModule` + `resolveLegalTokens` assertions | 0 | **5/5 OK, HTML escape + empty-field cleanup passed** |
+| `node --test scripts/test-unit.mjs` | 0 | **50/50 passed** (`0` fail, `0` skipped) |
+
+
+
+
+---
+
+## Entry 092 — Unified App-Wide Button Heights, Edit Header Order (`VI/EN → AI → Save`), `SavedViewsBar` Alignment & Mobile Slideover Swipeable Tabs (2026-12-28)
+
+### Mục tiêu
+1. Sắp xếp lại thứ tự nút trên header trang chỉnh sửa từ trong ra ngoài thành **`[VI | EN]` → `[AI]` → `[Save]`** (kèm `[Hủy]` trên desktop) và thu gọn bằng nhau (`h-7` = `28px`) ở cả `PageFormWorkspace`, `PostFormWorkspace`, `ProductFormWorkspace`.
+2. Đồng bộ chiều cao chuẩn chung toàn ứng dụng (`components/ui/button.tsx`), bỏ các override `!important` xung đột khiến nút `← Quay lại` (`28px`) lệch với nút `Chỉnh sửa` (`36px`) và bỏ `padding-inline` ép cứng trong CSS footer làm méo nút icon vuông trên mobile.
+3. Căn chỉnh `SavedViewsBar` (`Mặc định`, `Bản nháp`, `Kanban`, `Lưu view`) về cùng chiều cao `h-7` đồng nhất.
+4. Ẩn hoàn toàn thanh cuộn ngang trên mobile slideover tabs bằng `.no-scrollbar` (vượt quy tắc unlayered `*::-webkit-scrollbar`), hỗ trợ đầy đủ **touch swipe** tự nhiên, **mouse drag-to-scroll**, và tự cuộn tab đang chọn vào tầm nhìn.
+
+### Thay đổi
+| File | Nội dung |
+|---|---|
+| `components/ui/button.tsx` | Bỏ `!` khỏi size utilities và chuẩn hóa `sm`/`icon-sm` = `h-7`, `md`/`lg` = `h-8`, `icon`/`icon-lg` = `h-8 w-8` (không còn nút `h-9` quá khổ). |
+| `app/globals.css` | Bỏ `padding-inline: 0.75rem` khỏi `[role='dialog']:not([data-lightbox='true']) footer button` (giữ `height/min-height: 2rem !important`); bổ sung utility unlayered `.no-scrollbar`. |
+| `components/tm-ui/ResponsiveSlideover.tsx` | Đổi `← Quay lại` sang `size="md"` (`h-8`), thay `[scrollbar-width:none] [&::-webkit-scrollbar]:hidden` bằng `.no-scrollbar`, thêm `touch-pan-x overscroll-x-contain` + kéo chuột (`onPointerDown/Move/Up/ClickCapture`) + auto `scrollIntoView` tab đang active. |
+| `components/tm-ui/FormWorkspace.tsx` | Đưa nút `[Hủy]` (desktop) và `[Save]` về `h-7` gọn bằng nhau, khoảng cách `gap-1.5` không xuống dòng. |
+| `components/admin/views/content/PageFormWorkspace.tsx` | Căn `[VI | EN]` (`h-7`, nút con `h-full`) và nút `[AI]` (`h-7`) thẳng hàng bằng nhau với `[Save]`. |
+| `components/admin/views/content/PostFormWorkspace.tsx` | Tương tự `PageFormWorkspace`: `[VI | EN]` (`h-7`) → `[AI]` (`h-7`) → `[Save]` (`h-7`). |
+| `components/admin/views/products/ProductFormWorkspace.tsx` | Đảo lại thứ tự `[VI | EN]` trước `[AI]`, đồng bộ style & chiều cao `h-7` với Page/Post. |
+| `components/tm-ui/SavedViewsBar.tsx` | Đưa chip view đã lưu, nút xóa `×` và nút `Lưu view` về cùng chiều cao `h-7`, `font-normal`. |
+| `components/admin/views/PagesView.tsx`, `PostsView.tsx`, `ProvidersView.tsx`, `MediaView.tsx`, `products/ProductPreviewSlideover.tsx`, `components/tm-ui/PrintableDocumentModal.tsx` | Chuẩn hóa các nút footer modal/slideover sang `size="md"` (`h-8`), bỏ `size="lg"` / `h-9` lệch với nút `← Quay lại`. |
+| `components/admin/views/settings/CompanyProfileTabs.tsx`, `MenusView.tsx` | Bổ sung `no-scrollbar touch-pan-x overscroll-x-contain` cho thanh tab cuộn ngang. |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `npm run check:boundary` | 0 | **Passed** (`196` files, `0` violations) |
+| `npx eslint` (15 modified files) | 0 | **0 errors, 0 warnings** |
+| `ts.transpileModule` diagnostics (15 modified files) | 0 | **15/15 OK (`0` syntax diagnostics)** |
+| `node --test scripts/test-unit.mjs` | 0 | **50/50 passed** (`0` fail, `0` skipped) |
+
+---
+
+## Entry 093 — Borderless Ghost Mobile Back Button, Symmetrical Edit Page Padding & Mobile Bottom Action Bar in `FormWorkspace` (2026-12-28)
+
+### Mục tiêu
+1. Chuyển nút `← Quay lại` ở footer bar mobile của `ResponsiveSlideover` sang dạng `ghost` không border, không nền.
+2. Bổ sung padding trái/phải cân đối (`px-3.5 sm:px-6`, khớp `Page.tsx`) cho tất cả 7 trang chỉnh sửa dùng `FormWorkspace` (`Page`, `Post`, `Product`, `Customer`, `Order`, `PurchaseOrder`, `StockVoucher`).
+3. Trên mobile (`< md`), chuyển cụm nút (`← Quay lại`, `VI | EN`, `AI`, `Save`) xuống thanh footer bar cố định ngay phía trên mobile bottom navbar (đồng bộ phong cách slideover trong `Products`), hỗ trợ `mobileHandMode === 'right'`.
+
+### Thay đổi
+| File | Nội dung |
+|---|---|
+| `app/globals.css` | Bổ sung biến `--tm-mobile-nav-height: calc(3.25rem + max(0.75rem, env(safe-area-inset-bottom, 0px)) + 1px)` (và `0px` trên `>= 768px`) khớp chính xác chiều cao thanh điều hướng dưới mobile. |
+| `components/tm-ui/ResponsiveSlideover.tsx` | Đổi nút `← Quay lại` ở footer mobile sang `variant="ghost"`, bỏ viền/nền/bóng (`border-0 bg-transparent shadow-none`). |
+| `components/tm-ui/FormWorkspace.tsx` | Thêm padding cân đối `px-3.5 sm:px-6 pb-16 md:pb-8` (header dùng `-mx-3.5 px-3.5 sm:-mx-6 sm:px-6` phủ kín ngang); tách thanh thao tác mobile `< md` xuống portal `fixed` ngay trên bottom navbar với `← Quay lại` dạng ghost không border và `[headerExtra] [Save]` bên phải (chiều cao đồng nhất `h-7`). |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `npm run check:boundary` | 0 | **Passed** (`196` files, `0` violations) |
+| `npx eslint` (`ResponsiveSlideover.tsx`, `FormWorkspace.tsx`) | 0 | **0 errors, 0 warnings** |
+| `ts.transpileModule` diagnostics (2 modified files) | 0 | **2/2 OK (`0` syntax diagnostics)** |
+| `node --test scripts/test-unit.mjs` | 0 | **50/50 passed** (`0` fail, `0` skipped) |
+
+---
+
+## Entry 094 — Icon-Only Ghost Mobile Back, `Save → AI → Locale` Order, Reusable `EditLocaleDropdown` & Custom Mobile Footer Replacing Bottom Navbar (2026-12-28)
+
+### Mục tiêu
+1. Bỏ nhãn chữ trên nút `Quay lại` ở footer mobile (cả `ResponsiveSlideover` và `FormWorkspace`), chỉ giữ icon mũi tên dạng `ghost` không border.
+2. Đổi cụm chọn ngôn ngữ nội dung sang **Dropdown Menu** dùng chung (`EditLocaleDropdown`) qua Radix Portal để mở rộng tốt khi có nhiều ngôn ngữ, kèm chấm trạng thái đã nhập liệu.
+3. Sắp xếp lại cụm nút bên phải trên mobile từ trái sang phải: **`Save` → `AI` → `VI ▾`** (desktop giữ nguyên `VI ▾` → `AI` → `Hủy` → `Save`).
+4. Khi đang ở trong trang chỉnh sửa trên mobile, thay thế hoàn toàn thanh bottom navbar mặc định (`Menu · Tổng quan · ...`) bằng một thanh footer duy nhất chứa toàn bộ action chỉnh sửa qua slot `MobileBarContext` (tránh xếp chồng 2 thanh ở đáy màn hình).
+
+### Thay đổi
+| File | Nội dung |
+|---|---|
+| `components/tm-ui/EditLocaleDropdown.tsx` | Component mới dùng chung trên `Button` + `RadixDropdownMenu`, hiển thị mã ngôn ngữ, chấm tiến độ (`filledMap`), tên bản địa và dấu chọn đang active; hỗ trợ tự lật `top`/`bottom` theo vị trí. |
+| `components/tm-ui/index.ts` | Export `EditLocaleDropdown` và `EditLocaleDropdownProps`. |
+| `lib/i18n/messages.ts` | Bổ sung khóa `editContentLocaleLabel` (`vi`: `'Ngôn ngữ nội dung'`, `en`: `'Content language'`). |
+| `components/tm-ui/MobileBarContext.tsx` | Bổ sung `MOBILE_CUSTOM_FOOTER_SLOT_ID`, bộ đếm `hasCustomFooter`, `registerCustomFooter()` và `useOptionalMobileBar()`. |
+| `components/admin/AdminWorkspace.tsx` | Ẩn thanh `<nav>` mặc định khi `hasCustomFooter === true` và hiển thị slot `MOBILE_CUSTOM_FOOTER_SLOT_ID` ở `bottom-0`. |
+| `components/tm-ui/ResponsiveSlideover.tsx` | Đổi nút `Quay lại` footer mobile sang icon-only `ghost` vuông (`h-8 w-8 p-0`, giữ `aria-label`/`title`). |
+| `components/tm-ui/FormWorkspace.tsx` | Đăng ký custom footer slot qua `MobileBarContext` và portal cụm nút mobile (`[←]` ghost icon-only bên trái; **`[Save]` → `{headerExtra}`** bên phải) thẳng vào thanh footer thay thế bottom navbar; rút gọn `pb-16` xuống `pb-4 md:pb-8`. |
+| `components/admin/views/content/PageFormWorkspace.tsx`, `PostFormWorkspace.tsx`, `products/ProductFormWorkspace.tsx` | Thay segmented toggle `VI | EN` bằng `EditLocaleDropdown` (có `filledMap`), đặt `[AI]` trước `<EditLocaleDropdown />` với `md:flex-row-reverse`. |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `npm run check:boundary` | 0 | **Passed** (`197` files, `0` violations) |
+| `npx eslint` (10 created/modified files) | 0 | **0 errors, 0 warnings** |
+| `ts.transpileModule` diagnostics (10 files) | 0 | **10/10 OK (`0` syntax diagnostics)** |
+| `node --test scripts/test-unit.mjs` | 0 | **50/50 passed** (`0` fail, `0` skipped) |
+
+---
+
+## Entry 095 — Remove Redundant Header Cancel Button, Unified `Save → AI → Locale` Order, App-Wide `EditLocaleDropdown` Reuse & `RichTextEditor` Touch Scroll (2026-12-28)
+
+### Mục tiêu
+1. Bỏ nút `Hủy` dư thừa trên header desktop/tablet của `FormWorkspace` (đã có nút `←` ghost quay lại ở bên trái).
+2. Đồng bộ thứ tự nút bên phải từ trái sang phải là **`Save` → `AI` → `VI ▾`** cho cả mobile, tablet và desktop.
+3. Bật cuộn cảm ứng (`touch-pan-x`) và kéo chuột không hiện thanh cuộn (`.no-scrollbar`) trên thanh action/engine và toolbar của `RichTextEditor`.
+4. Chuẩn hóa toàn bộ bộ chọn ngôn ngữ nội dung (`VI/EN`) trong toàn ứng dụng sang component dùng chung **`EditLocaleDropdown`**.
+
+### Thay đổi
+| File | Nội dung |
+|---|---|
+| `components/tm-ui/FormWorkspace.tsx` | Bỏ nút `Hủy` trên header desktop/tablet; đặt `Save` trước `{headerExtra}` đồng nhất với mobile; chỉnh nút ghost `←` mobile `h-7 w-7` thẳng hàng tuyệt đối với các nút `h-7`. |
+| `components/admin/views/content/PageFormWorkspace.tsx`, `PostFormWorkspace.tsx`, `products/ProductFormWorkspace.tsx` | Bỏ `md:flex-row-reverse` để thứ tự `Save → AI → VI ▾` thống nhất trên mọi kích thước màn hình. |
+| `components/tm-ui/RichTextEditor.tsx` | Bổ sung `no-scrollbar touch-pan-x overscroll-x-contain overflow-x-auto` (và hỗ trợ kéo chuột) cho thanh action/engine (`Tạo nội dung AI · Trợ lý AI · TipTap · TinyMCE`), toolbar TipTap và menu/toolbar TinyMCE. |
+| `components/admin/views/products/ProductFormModal.tsx`, `MenusView.tsx`, `CategoriesView.tsx`, `CompanyLocationsCard.tsx`, `MediaView.tsx`, `content/PageDetailPreview.tsx`, `content/PostDetailPreview.tsx`, `settings/CompanyProfileTabs.tsx` | Thay toàn bộ các toggle `VI/EN` nội tuyến bằng component dùng chung `EditLocaleDropdown` (hỗ trợ đa ngôn ngữ và `filledMap` nơi có dữ liệu tiêu đề/alt). |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `npm run check:boundary` | 0 | **Passed** (`197` files, `0` violations) |
+| `npx eslint` (13 modified files) | 0 | **0 errors, 0 warnings** |
+| `ts.transpileModule` diagnostics (13 files) | 0 | **13/13 OK (`0` syntax diagnostics)** |
+| `node --test scripts/test-unit.mjs` | 0 | **50/50 passed** (`0` fail, `0` skipped) |
+
+---
+
+## Entry 096 — Mobile Edit Save Button Label, Category Description Removal & Mobile Tree Layout Fix (2026-12-28)
+
+### Mục tiêu
+1. Hiển thị thêm nhãn chữ trên nút `Lưu` ở custom footer bar trên mobile trong `FormWorkspace` (vì đã có đủ không gian sau khi thu gọn nút quay lại thành icon và thay bottom navbar).
+2. Bỏ phần mô tả (`description`) khỏi danh sách danh mục sản phẩm và danh mục tin tức (`CategoriesView`) ở cả 3 chế độ xem (`tree`, `list`, `grid`) để hàng gọn và dễ quét hơn.
+3. Sửa lỗi vỡ bố cục trên mobile ở chế độ cây (`TreeMenu` + `CategoriesView`): tiêu đề và ảnh đại diện bị ép mất chiều rộng, trạng thái `Đang bật` tràn đè lên nút thao tác `...`.
+
+### Thay đổi
+| File | Nội dung |
+|---|---|
+| `components/tm-ui/FormWorkspace.tsx` | Đổi nút `Save` ở `mobileBarContent` từ icon-only `h-7 w-7 p-0` sang `h-7 shrink-0 gap-1.5 whitespace-nowrap rounded-md px-2.5 font-normal` kèm nhãn `<span>{saveText}</span>`, bỏ wrapper `<Tooltip>` thừa. |
+| `components/admin/views/CategoriesView.tsx` | Xóa hiển thị `description` khỏi `columns` (list), `renderLabel` (tree) và `renderCard` (grid) cho cả danh mục sản phẩm lẫn tin tức (giữ helper `descriptionText` cho CSV export). Truyền `hideIcon` vào `TreeMenu` để bỏ icon thư mục trùng lặp với thumbnail. Thiết kế lại `renderLabel` responsive: tiêu đề luôn hiển thị `truncate`, mobile hiện dòng phụ gọn `{itemsCount} mục · {childrenCount} danh mục con` và chấm màu trạng thái (`h-2 w-2 rounded-full`), desktop/tablet giữ `/slug`, số lượng và `StatusBadge`. Đồng bộ skeleton loading tree cho mobile. |
+| `components/tm-ui/TreeMenu.tsx` | Ẩn drag handle `GripVertical` trên màn hình `< sm`; dùng biến CSS `--tm-tree-pl` (`Math.min(depth, 3) * 12 + 4px`) / `--tm-tree-pl-sm` (`depth * 20 + 8px`) để giới hạn thụt lề hợp lý trên mobile; thu gọn `gap`/`pr` trên mobile; chỉ gắn `truncate` vào wrapper khi không truyền custom `renderLabel` để tránh tràn `white-space: nowrap`. |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `npm run check:boundary` | 0 | **Passed** (`197` files, `0` violations) |
+| `npx eslint` (3 modified files) | 0 | **0 errors, 0 warnings** |
+| `ts.transpileModule` diagnostics (3 files) | 0 | **3/3 OK (`0` syntax diagnostics)** |
+| `node --test scripts/test-unit.mjs` | 0 | **50/50 passed** (`0` fail, `0` skipped) |
+
+---
+
+## Entry 097 — Procedural PBR 3D GLB Sample Models, Cross-Origin Media Headers & Public SEO API Sync (2026-12-28)
+
+### Mục tiêu
+1. Tạo 5 tệp mô hình 3D `.glb` (glTF 2.0 nhị phân, chuẩn PBR + texture PNG nhúng) tương ứng với 5 sản phẩm thật để kiểm thử trên cả Admin và `tm-site`.
+2. Mở khóa CORS/CORP cho tệp `.glb` và media công khai để `tm-site` tải cross-origin bằng Three.js / `GLTFLoader` không bị chặn.
+3. Kiểm toán SEO thực tế trên public APIs và bổ sung các trường SEO bị thiếu (`posts.seo`, `bootstrap.seo` defaults).
+
+### Thay đổi
+| File | Nội dung |
+|---|---|
+| `scripts/generate-sample-3d-models.mjs` | Sinh 5 tệp `.glb` PBR có texture PNG nhúng bằng `sharp` (`nova-x1-pro.glb`, `anc-headphones-pro.glb`, `monitor-27-4k-ips.glb`, `oak-desk-140cm.glb`, `led-desk-lamp.glb`), xuất đồng thời ra `public/assets/models/` và `storage/uploads/products/`. |
+| `scripts/attach-sample-3d-models.mjs` | Script idempotent copy `.glb` vào `storage/uploads/products/`, đăng ký `media_assets` và gắn `model3d` vào 5 sản phẩm trong MongoDB khi chạy với `MONGODB_URI`. |
+| `app/api/media/file/[...path]/route.ts` | Thêm `Access-Control-Allow-Origin: *`, `Cross-Origin-Resource-Policy: cross-origin` và handler `OPTIONS` cho các MIME media công khai (`image/*`, `video/*`, `audio/*`, `model/gltf-binary`, `model/gltf+json`, `model/vnd.usdz+zip`). |
+| `next.config.ts` | Thêm header `Content-Type: model/gltf-binary`, `Access-Control-Allow-Origin: *`, `Cross-Origin-Resource-Policy: cross-origin` và `Cache-Control` cho `/assets/models/:path*.glb`. |
+| `app/api/v1/public/posts/route.ts` | Trả thêm `seo: { metaTitle, metaDescription }` (fallback sang `title`/`excerpt`). |
+| `app/api/v1/public/bootstrap/route.ts` | Trả thêm `defaultTitle`, `defaultDescription`, `ogImage`, `footerNote` từ `company.seoDefaults` vào đối tượng `seo`. |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `node scripts/generate-sample-3d-models.mjs` + `validateGlbBuffer` | 0 | **5/5 `.glb` hợp lệ** (`47–424 KB`) |
+| `npm run check:boundary` | 0 | **Passed** (`197` files, `0` violations) |
+| `npx eslint` (4 modified TS files) | 0 | **0 errors, 0 warnings** |
+| `ts.transpileModule` diagnostics (4 TS files) | 0 | **4/4 OK (`0` syntax diagnostics)** |
+| `node --test scripts/test-unit.mjs` | 0 | **50/50 passed** (`0` fail, `0` skipped) |
+| Live HTTP check (`:3000`) | 0 | `200 OK` + CORS + `model/gltf-binary` trên cả `/api/media/file/products/nova-x1-pro.glb` và `/assets/models/nova-x1-pro.glb`; `POST_SEO` & `BOOTSTRAP_SEO` trả đầy đủ |
+
+
+## Entry 098 — 2026-12-28 — Triển khai 3 chế độ quản lý kho (`off | simple | full`) & phân quyền RBAC đồng bộ FE/BE
+
+### Mục tiêu
+1. Cho phép cấu hình chế độ kho hàng linh hoạt (`off` — Chỉ bán hàng, `simple` — Tồn kho đơn giản 1 kho, `full` — Đa kho & Nhập hàng đầy đủ) và các quy tắc tồn kho (`allowNegativeStock`, `autoOutOfStockStatus`, `requireVoucherForStockAdjustment`, `defaultLowStockThreshold`, `defaultWarehouseId`) trong Cài đặt.
+2. Siết chặt kiểm tra theo **cả chế độ kho, cờ `Product.manageStock` lẫn quyền RBAC** (`inventory.view`, `inventory.create`, `inventory.edit`, `inventory.delete`, `products.edit`, `root`) trên cả Backend API lẫn toàn bộ UI Admin — khắc phục lỗi nút **"Điều chỉnh kho"** luôn hiển thị trên `ProductPreviewSlideover` và `ProductsView`.
+
+### Thay đổi
+| File | Nội dung |
+|---|---|
+| `lib/inventoryPolicy.ts` | Thêm helper dùng chung `resolveInventoryCapabilities()` tính toán khả năng hiển thị và thao tác theo `policy.mode`, `Product.manageStock` và quyền RBAC. |
+| `lib/systemConfig.ts`, `server/models/SystemConfig.ts`, `server/validation/schemas.ts`, `server/db/legacyCompat.ts` | Bổ sung cấu hình `inventory` (`mode: 'off' \| 'simple' \| 'full'`, chính sách âm kho, tự hết hàng, bắt buộc phiếu kho, ngưỡng sắp hết, kho mặc định) và lưu/đọc tương thích KV `inventory_settings`. |
+| `server/services/inventoryService.ts`, `server/services/orderService.ts` | Bỏ qua trừ/hoàn tồn khi `mode === 'off'` hoặc `manageStock === false`; ưu tiên `defaultWarehouseId` và áp dụng `autoOutOfStockStatus`. |
+| `app/api/products/[id]/route.ts` | Bổ sung import thiếu và guard `stockDelta` theo `mode !== 'off'`, quyền `inventory.create`, `!requireVoucherForStockAdjustment` và `manageStock !== false`. |
+| `app/api/v1/public/products/route.ts`, `app/api/v1/public/bootstrap/route.ts` | Trả `manageStock`, tính `inStock = status === 'active'` khi `mode === 'off' || manageStock === false`, và trả `inventory: { mode }` trong bootstrap (kèm mở rộng type cục bộ). |
+| `components/admin/views/SettingsView.tsx` | Thêm tab **Kho hàng** (`inventory`) chỉ dành cho `admin`/`root` với bộ chọn 3 chế độ và các quy tắc có điều kiện. |
+| `components/admin/AdminWorkspace.tsx` | Ẩn menu `inventory`/`purchasing` khi `mode === 'off'`, ẩn `purchasing` khi `mode === 'simple'`, tắt badge `lowStockCount` khi `mode === 'off'` hoặc `manageStock === false`, và truyền `inventoryPolicy` xuống các view. |
+| `components/admin/views/ProductsView.tsx`, `components/admin/views/products/ProductPreviewSlideover.tsx`, `components/admin/views/products/ProductFormWorkspace.tsx` | Dùng `useAuth().can()` + `resolveInventoryCapabilities()`; ẩn nút **Điều chỉnh kho** ở cả `rowActions` và footer slideover khi không đủ quyền / `mode === 'off'` / `manageStock === false` / chế độ chỉ đổi tồn qua phiếu kho; ẩn cột/khối tồn kho khi `mode === 'off'`, hiển thị `∞` khi không theo dõi, và khóa ô sửa tồn trực tiếp khi bật chế độ phiếu kho. |
+| `components/admin/views/InventoryView.tsx` | Ẩn tab `warehouses` và thao tác `transfer` ở chế độ `simple`; gate tạo phiếu theo `inventory.create`, thêm/sửa/đặt mặc định kho theo `inventory.edit`, xóa kho theo `inventory.delete` + `root`; đồng bộ `effectiveSubTab` cho toolbar. |
+| `lib/i18n/messages.ts` | Bổ sung đầy đủ cặp khóa song ngữ `vi`/`en` cho cấu hình kho và nhãn trạng thái không theo dõi. |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `npm run check:boundary` | 0 | **Passed** (`198` files, `0` violations) |
+| `npx eslint` (16 modified/created TS/TSX files) | 0 | **0 errors, 0 warnings** |
+| `ts.transpileModule` diagnostics (17 TS/TSX files) | 0 | **17/17 OK (`0` syntax diagnostics)** |
+| `node --test scripts/test-unit.mjs` | 0 | **50/50 passed** (`0` fail, `0` skipped) |
+
+---
+
+## Entry 099 — 2026-12-29 — Hoàn thiện chống bán âm đồng thời (`stock = 1`), guard API 3 chế độ kho & đồng bộ UI cuối cùng
+
+### Mục tiêu
+1. Rà soát và bịt kín 3 lỗ hổng còn sót trong cơ chế chống bán âm khi tồn kho còn 1 (`allowNegativeStock`, cập nhật `warehouse_stocks` không nguyên tử, thiếu rollback dòng hiện tại khi `INSUFFICIENT_WAREHOUSE_STOCK`).
+2. Bảo vệ toàn bộ 9 API route kho/đa kho/nhập hàng ở backend theo `inventory.mode` (`403`).
+3. Đồng bộ nốt `DashboardView`, `AdminWorkspace` (chặn truy cập trực tiếp `purchasing`), `OrdersView` và `PosView` theo `inventory.mode`, `Product.manageStock` và `allowNegativeStock`.
+
+### Thay đổi
+| File | Nội dung |
+|---|---|
+| `server/services/inventoryService.ts` | Truyền `allowNegativeStock` vào `applyProductStockDelta` và `deductStockBatch` (giữ nguyên giá trị âm khi bật, ràng buộc `$gte: absDelta` nguyên tử khi tắt); viết lại `upsertWarehouseStockDelta` dùng `findOneAndUpdate` nguyên tử `$inc` kèm `onHand: { $gte: absDelta }`; bổ sung rollback `applyProductStockDelta` cho dòng đang xử lý nếu `upsertWarehouseStockDelta` ném `INSUFFICIENT_WAREHOUSE_STOCK`. |
+| `server/services/orderService.ts` | Đọc `cfg.config.inventory.allowNegativeStock` và truyền vào `deductStockBatch`. |
+| `server/auth/inventoryGuard.ts` | Tạo helper guard backend `getActiveInventoryMode`, `requireInventoryMode`, `requireInventoryTrackingEnabled`, `requireMultiWarehouseEnabled`, `requirePurchasingEnabled` (trả `403` kèm `code` & `inventoryMode`). |
+| `app/api/inventory/{movements,movements/batch,balances}/route.ts`, `app/api/warehouses/{route,[id]/route}.ts`, `app/api/purchasing/{route,[id]/route,[id]/receive/route,price-history/route}.ts` | Áp dụng guard chế độ kho cho cả 9 route (`off` khóa toàn bộ kho/đa kho/nhập hàng, `transfer` và đa kho/nhập hàng yêu cầu `full`). |
+| `components/admin/views/DashboardView.tsx`, `components/admin/AdminWorkspace.tsx` | Ẩn dòng cảnh báo `opsLowStock` khi `mode === 'off'`; truyền `inventoryPolicy` vào `OrdersView` và chặn render trực tiếp tab `purchasing` khi `mode !== 'full'`. |
+| `components/admin/views/OrdersView.tsx`, `components/admin/views/PosView.tsx` | Ẩn tab/panel `fulfillment` trong đơn hàng khi `mode === 'off'`; POS bỏ gọi `/api/inventory/balances` khi `mode === 'off'`, ẩn bộ chọn kho ngoài chế độ `full`, hiển thị `∞` cho sản phẩm không quản lý tồn và bỏ giới hạn số lượng khi `!trackingEnabled \|\| manageStock === false \|\| allowNegativeStock`. |
+| `scripts/test-unit.mjs` | Thêm Test 51 kiểm chứng 2 request đồng thời trên `stock = 1` (chỉ 1 thành công, 1 trả `409 INSUFFICIENT_STOCK`, không âm), `allowNegativeStock = true` (cho phép `-1`), rollback khi thiếu tồn `warehouse_stocks`, và 3 chế độ `inventoryGuard`. |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `npm run check:boundary` | 0 | **Passed** (`198` files, `0` violations) |
+| `npx eslint` (16 modified/created TS/TSX files) | 0 | **0 errors, 0 warnings** |
+| `ts.transpileModule` diagnostics (16 TS/TSX files) | 0 | **16/16 OK (`0` syntax diagnostics)** |
+| `node --test scripts/test-unit.mjs` | 0 | **51/51 passed** (`0` fail, `0` skipped) |
+
+---
+
+## Entry 100 — 2026-12-29 — Nâng cấp `scripts/attach-sample-3d-models.mjs` đẩy thẳng 5 file `.glb` lên S3 / Supabase Storage / R2
+
+### Mục tiêu
+Cập nhật script gắn mẫu 3D để tự động đọc cấu hình `infra:cloudflare_r2` / `infra:s3` đang bật trong MongoDB `provider_configs` (giải mã AES-256-GCM tương thích `v2:`/`v1:`) hoặc biến môi trường `S3_*`, tải trực tiếp 5 file `.glb` từ `public/assets/models/` lên object storage (idempotent), rồi cập nhật `media_assets` và `products.model3d` với URL công khai.
+
+### Thay đổi
+| File | Nội dung |
+|---|---|
+| `scripts/attach-sample-3d-models.mjs` | Hỗ trợ upload S3-compatible (Supabase Storage / Cloudflare R2 / AWS S3) qua `@tuanmjnh/tm-storage/s3`, khóa object ổn định `products/models/<file>`, tự nâng cấp bản ghi `media_assets` local cũ nếu tồn tại, hỗ trợ cờ `--s3`, `--local`, `--dry-run`. |
+
+### Gate
+| Command | Exit | Result |
+|---|---|---|
+| `node --check scripts/attach-sample-3d-models.mjs` | 0 | OK |
+| `npx eslint scripts/attach-sample-3d-models.mjs` | 0 | **0 errors, 0 warnings** |
+| `ls -lh public/assets/models/*.glb` | 0 | 5/5 file `.glb` có sẵn (`48K–425K`) |
+
 

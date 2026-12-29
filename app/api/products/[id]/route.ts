@@ -15,6 +15,9 @@ import {
 } from '@/server/products/productModel3dHelper';
 import { removeOwnerMediaUsages, syncOwnerMediaUsages } from '@/server/media/usageService';
 import { hydrateLegacyProductMedia } from '@/server/products/legacyMediaFallback';
+import { loadCompatSystemConfig } from '@/server/db/legacyCompat';
+import { hasModuleAction } from '@/lib/permissions';
+import { resolveInventoryCapabilities } from '@/lib/inventoryPolicy';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -129,6 +132,52 @@ export async function PATCH(
 
     // Atomic non-negative stock adjustment when stockDelta is provided
     if (parsed.data.stockDelta !== undefined) {
+      const { config: sysConfig } = await loadCompatSystemConfig(conn);
+      const isAdminUser = auth.user?.role === 'root' || auth.user?.role === 'admin';
+      const invCaps = resolveInventoryCapabilities({
+        policy: sysConfig?.inventory,
+        isAdmin: isAdminUser,
+        canInventoryCreate: hasModuleAction(
+          auth.user?.permissions,
+          'inventory',
+          'create',
+          isAdminUser
+        ),
+      });
+
+      if (!invCaps.trackingEnabled) {
+        return NextResponse.json(
+          { error: 'Chế độ chỉ bán hàng đang tắt quản lý tồn kho.' },
+          { status: 400, headers: baseHeaders }
+        );
+      }
+      if (!invCaps.canCreateVouchers) {
+        return NextResponse.json(
+          { error: 'Tài khoản không có quyền điều chỉnh tồn kho (inventory.create).' },
+          { status: 403, headers: baseHeaders }
+        );
+      }
+      if (invCaps.requireVoucherForStockAdjustment) {
+        return NextResponse.json(
+          { error: 'Chính sách kho yêu cầu điều chỉnh tồn qua phiếu Nhập/Xuất/Kiểm kê.' },
+          { status: 403, headers: baseHeaders }
+        );
+      }
+
+      const targetProd = await Product.findById(id).select('manageStock').lean();
+      if (!targetProd) {
+        return NextResponse.json(
+          { error: 'Insufficient stock or product not found' },
+          { status: 404, headers: baseHeaders }
+        );
+      }
+      if (targetProd.manageStock === false) {
+        return NextResponse.json(
+          { error: 'Sản phẩm này không theo dõi tồn kho.' },
+          { status: 400, headers: baseHeaders }
+        );
+      }
+
       const delta = parsed.data.stockDelta;
       const query: Record<string, unknown> = { _id: id };
       if (delta < 0) {
@@ -148,12 +197,14 @@ export async function PATCH(
         );
       }
 
-      if (adjusted.stock === 0 && adjusted.status === 'active') {
-        adjusted.status = 'out_of_stock';
-        await adjusted.save();
-      } else if (adjusted.stock > 0 && adjusted.status === 'out_of_stock') {
-        adjusted.status = 'active';
-        await adjusted.save();
+      if (invCaps.autoOutOfStockStatus) {
+        if (adjusted.stock === 0 && adjusted.status === 'active') {
+          adjusted.status = 'out_of_stock';
+          await adjusted.save();
+        } else if (adjusted.stock > 0 && adjusted.status === 'out_of_stock') {
+          adjusted.status = 'active';
+          await adjusted.save();
+        }
       }
 
       await recordAuditLog(conn, {

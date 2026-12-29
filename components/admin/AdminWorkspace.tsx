@@ -95,7 +95,7 @@ import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
 import { CodeScannerModal } from '@/components/tm-ui/CodeScannerModal';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
-import { useMobileBar } from '@/components/tm-ui/MobileBarContext';
+import { MOBILE_CUSTOM_FOOTER_SLOT_ID, useMobileBar } from '@/components/tm-ui/MobileBarContext';
 import { HeaderActions, Page } from '@/components/tm-ui/Page';
 import { BottomActionSheet } from '@/components/tm-ui/ResponsiveModal';
 import { useTheme } from '@/components/tm-ui/ThemeProvider';
@@ -384,7 +384,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
     t,
     defaultContentLocale,
   } = useI18n();
-  const { actions: mobileBarActions, pageMeta } = useMobileBar();
+  const { actions: mobileBarActions, pageMeta, hasCustomFooter } = useMobileBar();
 
   const isRootRole = isAuthSignedIn && authUser?.role === 'root';
   const isAdminRole =
@@ -1107,9 +1107,13 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
     },
   ];
 
+  const inventoryMode = configForm.inventory?.mode ?? 'full';
+
   const isNavItemVisibleByModuleAndStaff = (tab: NavTab) => {
     if (ROOT_ONLY_TABS.has(tab) && !isRootRole) return false;
     if (!isTabEnabledByModuleMap(tab, enabledModulesMap)) return false;
+    if (inventoryMode === 'off' && (tab === 'inventory' || tab === 'purchasing')) return false;
+    if (inventoryMode === 'simple' && tab === 'purchasing') return false;
     if (isStaffRole && STAFF_RESTRICTED_TABS.has(tab)) return false;
     return true;
   };
@@ -1132,8 +1136,11 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
   );
 
   const lowStockCount = useMemo(
-    () => products.filter((p) => p.stock <= p.lowStockThreshold).length,
-    [products]
+    () =>
+      inventoryMode === 'off'
+        ? 0
+        : products.filter((p) => p.manageStock !== false && p.stock <= p.lowStockThreshold).length,
+    [products, inventoryMode]
   );
 
   const unreadNotificationsCount = useMemo(
@@ -2011,8 +2018,8 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
           </div>
         </header>
 
-        {/* Scrollable Content Viewport (zero horizontal overflow) */}
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto">
+        {/* Scrollable Content Viewport (zero horizontal overflow; clears fixed mobile bottom nav) */}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto pb-[var(--tm-mobile-nav-offset)] md:pb-0">
         {/* TAB 1: OVERVIEW */}
         {isTabDisabledByModule ? (
           <Page title={t('modDisabledPageTitle')} subtitle={t('modDisabledPageDesc')}>
@@ -2111,6 +2118,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
             setProducts={setProducts}
             suppliers={suppliers}
             warehouses={warehouses}
+            inventoryPolicy={configForm.inventory}
             onOpenShipping={() => setActiveTab('shipping')}
             dbConnected={dbConnected}
             showToast={showToast}
@@ -2146,6 +2154,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
             categories={categories}
             defaultEditor={configForm.defaultEditor}
             allowEditorSwitch={configForm.allowEditorSwitch}
+            inventoryPolicy={configForm.inventory}
             dbConnected={dbConnected}
             loading={!dbConnected && isEndpointLoading('/api/settings')}
             showToast={showToast}
@@ -2177,7 +2186,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
         {activeTab === 'ai-chat' && <AiChatView showToast={showToast} />}
 
         {/* TAB: WAREHOUSES & STOCK LEDGER */}
-        {activeTab === 'inventory' && (
+        {activeTab === 'inventory' && inventoryMode !== 'off' && (
           <InventoryView
             warehouses={warehouses}
             setWarehouses={setWarehouses}
@@ -2185,6 +2194,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
             setMovements={setStockMovements}
             products={products}
             setProducts={setProducts}
+            inventoryPolicy={configForm.inventory}
             dbConnected={dbConnected}
             showToast={showToast}
             onRecordAudit={(action, summary, targetCode, severity) =>
@@ -2235,7 +2245,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
         )}
 
         {/* TAB: PURCHASING & SUPPLIERS */}
-        {activeTab === 'purchasing' && (
+        {activeTab === 'purchasing' && inventoryMode === 'full' && (
           <PurchasingView
             purchaseOrders={purchaseOrders}
             setPurchaseOrders={setPurchaseOrders}
@@ -2366,6 +2376,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
           <PagesView
             pages={staticPages}
             setPages={setStaticPages}
+            company={companyForm}
             defaultEditor={configForm.defaultEditor}
             allowEditorSwitch={configForm.allowEditorSwitch}
             dbConnected={dbConnected}
@@ -2424,6 +2435,7 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
             setCompanyForm={setCompanyForm}
             configForm={configForm}
             setConfigForm={setConfigForm}
+            warehouses={warehouses}
             onSave={handleSaveSettings}
             onOpenLanguagesTab={() => setActiveTab('languages')}
             onModulesChanged={(nextMap) => setEnabledModulesMap(nextMap)}
@@ -2450,12 +2462,22 @@ export function AdminWorkspace({ children }: { children?: React.ReactNode }) {
         </div>
       </div>
 
+      {/* Custom Mobile Footer Slot (replaces bottom nav inside edit pages) */}
+      <div
+        id={MOBILE_CUSTOM_FOOTER_SLOT_ID}
+        className={cn(
+          'tm-chrome-glass fixed inset-x-0 bottom-0 z-30 border-t border-[var(--tm-hairline-strong)] px-3.5 pt-2 pb-safe md:hidden',
+          !hasCustomFooter && 'hidden'
+        )}
+      />
+
       {/* One-Hand Mobile Bottom Bar (< 768px) — Evenly Spaced Nav + Quick QR/Barcode Scan + Actions */}
       <nav
         aria-label={t('mobileNavTitle')}
         className={cn(
           'tm-chrome-glass fixed inset-x-0 bottom-0 z-30 flex w-full items-center gap-0.5 border-t border-[var(--tm-hairline-strong)] px-1 pt-1 pb-safe md:hidden',
-          isRightHand ? 'flex-row-reverse' : 'flex-row'
+          isRightHand ? 'flex-row-reverse' : 'flex-row',
+          hasCustomFooter && 'hidden'
         )}
       >
         <button

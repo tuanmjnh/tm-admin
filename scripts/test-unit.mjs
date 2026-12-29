@@ -6931,3 +6931,481 @@ test('47. Decoupled Enter-to-search & 300ms API autocomplete contract', () => {
   }
 });
 
+test('48. Dynamic legal pages (/privacy, /terms), slug aliases & Company settings token substitution', () => {
+  const { withStubs } = createTsHarness();
+  withStubs((compile) => {
+    const legal = compile('lib/legalPlaceholders.ts');
+
+    // Slug alias expansion covers both EN/VI and short paths
+    const privAliases = legal.expandLegalSlugAliases('privacy');
+    assert.ok(privAliases.includes('privacy-policy'));
+    assert.ok(privAliases.includes('chinh-sach-bao-mat'));
+    const termsAliases = legal.expandLegalSlugAliases('dieu-khoan-su-dung');
+    assert.ok(termsAliases.includes('terms'));
+    assert.ok(termsAliases.includes('terms-of-service'));
+    assert.deepEqual(legal.expandLegalSlugAliases('about-us'), ['about-us']);
+
+    // Build tokens prefers active default address, hotline over phone, and localized legal name
+    const tokens = legal.buildCompanyLegalTokens(
+      {
+        brandName: 'Acme Corp',
+        companyName: { vi: 'Công ty TNHH Acme', en: 'Acme Co., Ltd.' },
+        taxCode: '0312345678',
+        email: 'legal@acme.vn',
+        phone: '0281111222',
+        hotline: '19001234',
+        address: 'Legacy Addr',
+        website: 'https://acme.vn',
+        addresses: [
+          {
+            isDefault: false,
+            isActive: true,
+            fullAddress: { vi: 'Chi nhánh HN', en: 'Hanoi Branch' },
+          },
+          {
+            isDefault: true,
+            isActive: true,
+            fullAddress: { vi: '123 Nguyễn Huệ, Q1, TP.HCM', en: '123 Nguyen Hue, D1, HCMC' },
+          },
+        ],
+      },
+      'vi',
+      'en',
+      { brandName: 'Fallback Brand', email: 'fallback@example.com' }
+    );
+    assert.equal(tokens.brandName, 'Acme Corp');
+    assert.equal(tokens.companyName, 'Công ty TNHH Acme');
+    assert.equal(tokens.taxCode, '0312345678');
+    assert.equal(tokens.email, 'legal@acme.vn');
+    assert.equal(tokens.phone, '19001234');
+    assert.equal(tokens.address, '123 Nguyễn Huệ, Q1, TP.HCM');
+    assert.equal(tokens.website, 'https://acme.vn');
+
+    // Token replacement escapes HTML when escapeHtml: true
+    const xssTokens = { ...tokens, companyName: '<script>alert(1)</script>' };
+    const safeHtml = legal.resolveLegalTokens('<p>{{COMPANY_NAME}} - {{CONTACT_EMAIL}}</p>', xssTokens, {
+      escapeHtml: true,
+    });
+    assert.ok(safeHtml.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+    assert.ok(!safeHtml.includes('<script>'));
+    assert.ok(safeHtml.includes('legal@acme.vn'));
+
+    // Plain-text mode leaves literal text intact
+    assert.equal(
+      legal.resolveLegalTokens('Policy — {{BRAND_NAME}}', tokens),
+      'Policy — Acme Corp'
+    );
+
+    // Ensure /privacy and /terms use async DB-first loader
+    const privPage = fs.readFileSync(path.resolve(process.cwd(), 'app/privacy/page.tsx'), 'utf8');
+    const termsPage = fs.readFileSync(path.resolve(process.cwd(), 'app/terms/page.tsx'), 'utf8');
+    assert.ok(privPage.includes('loadLegalDocumentAsync'));
+    assert.ok(termsPage.includes('loadLegalDocumentAsync'));
+
+    // Ensure public pages API substitutes Company tokens and expands legal slug aliases
+    const pubPagesApi = fs.readFileSync(
+      path.resolve(process.cwd(), 'app/api/v1/public/pages/route.ts'),
+      'utf8'
+    );
+    assert.ok(pubPagesApi.includes('loadCompatCompany'));
+    assert.ok(pubPagesApi.includes('expandLegalSlugAliases'));
+    assert.ok(pubPagesApi.includes('resolveLegalTokens'));
+  });
+});
+
+test('49. Post format-specific details, safe video/audio embed resolver & inline playback wiring', () => {
+  const { withStubs } = createTsHarness();
+  withStubs((compile) => {
+    const embed = compile('lib/mediaEmbed.ts');
+
+    // YouTube watch / short / youtu.be
+    const ytWatch = embed.resolveMediaEmbed('https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'video');
+    assert.equal(ytWatch.kind, 'iframe');
+    assert.equal(ytWatch.provider, 'youtube');
+    assert.equal(ytWatch.embedUrl, 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?rel=0');
+
+    const ytShort = embed.resolveMediaEmbed('https://youtu.be/dQw4w9WgXcQ', 'video');
+    assert.equal(ytShort.provider, 'youtube');
+
+    const ytShorts = embed.resolveMediaEmbed('https://www.youtube.com/shorts/abc123DEF45', 'video');
+    assert.equal(ytShorts.provider, 'youtube');
+
+    // Vimeo
+    const vimeo = embed.resolveMediaEmbed('https://vimeo.com/76979871', 'video');
+    assert.equal(vimeo.kind, 'iframe');
+    assert.equal(vimeo.provider, 'vimeo');
+    assert.equal(vimeo.embedUrl, 'https://player.vimeo.com/video/76979871');
+
+    // Spotify & SoundCloud
+    const spotify = embed.resolveMediaEmbed('https://open.spotify.com/episode/512ojhOuo1ktJprKbVcKyQ', 'audio');
+    assert.equal(spotify.kind, 'iframe');
+    assert.equal(spotify.provider, 'spotify');
+    assert.equal(spotify.compact, true);
+    assert.equal(spotify.embedUrl, 'https://open.spotify.com/embed/episode/512ojhOuo1ktJprKbVcKyQ');
+
+    const sc = embed.resolveMediaEmbed('https://soundcloud.com/author/my-podcast-ep1', 'audio');
+    assert.equal(sc.kind, 'iframe');
+    assert.equal(sc.provider, 'soundcloud');
+    assert.equal(sc.compact, true);
+
+    // Direct HTML5 video & audio (absolute & relative)
+    const mp4 = embed.resolveMediaEmbed('/uploads/posts/demo.mp4', 'video');
+    assert.equal(mp4.kind, 'video');
+    assert.equal(mp4.provider, 'direct');
+
+    const mp3 = embed.resolveMediaEmbed('https://cdn.example.com/audio/ep1.mp3', 'audio');
+    assert.equal(mp3.kind, 'audio');
+    assert.equal(mp3.provider, 'direct');
+
+    // Security rejections
+    assert.equal(embed.resolveMediaEmbed('javascript:alert(1)', 'iframe').kind, 'invalid');
+    assert.equal(embed.resolveMediaEmbed('data:text/html,<script>alert(1)</script>', 'iframe').kind, 'invalid');
+    assert.equal(embed.resolveMediaEmbed('//evil.com/video.mp4', 'video').kind, 'invalid');
+    assert.equal(embed.resolveMediaEmbed('http://insecure.example.com/embed', 'iframe').kind, 'invalid');
+    assert.equal(embed.sanitizeSafeHttpUrl('javascript:alert(1)'), null);
+    assert.equal(embed.extractUrlHostname('https://www.example.com/post/1'), 'example.com');
+
+    // Wiring checks
+    const previewSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'components/admin/views/content/PostDetailPreview.tsx'),
+      'utf8'
+    );
+    assert.ok(previewSrc.includes('PostMediaEmbedPlayer'));
+    assert.ok(previewSrc.includes('Model3DPreview'));
+    assert.ok(previewSrc.includes('lightboxItems={lightboxGalleryItems}'));
+
+    const formSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'components/admin/views/content/PostFormWorkspace.tsx'),
+      'utf8'
+    );
+    assert.ok(formSrc.includes('PostMediaEmbedPlayer'));
+    assert.ok(formSrc.includes('MediaPickerModal'));
+    assert.ok(formSrc.includes('resourceTypeFilter='));
+
+    const postsViewSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'components/admin/views/PostsView.tsx'),
+      'utf8'
+    );
+    assert.ok(postsViewSrc.includes('PostDetailPreview'));
+    assert.ok(postsViewSrc.includes('formatFilter'));
+  });
+});
+
+test('50. Single-key NEXT_PUBLIC_SITE_URL, admin detail fallback routes, warning tooltip, borderless ghost Back & rich detail previews', () => {
+  const { withStubs } = createTsHarness();
+  withStubs((compile) => {
+    const prevSiteUrl = process.env.NEXT_PUBLIC_SITE_URL;
+    try {
+      delete process.env.NEXT_PUBLIC_SITE_URL;
+      const sf = compile('lib/storefrontUrl.ts');
+
+      // Empty env -> falls back to internal admin detail URL
+      assert.equal(sf.isSiteUrlConfigured(), false);
+      assert.equal(sf.getConfiguredSiteOrigin(), null);
+      assert.equal(sf.buildSiteUrl('posts/hello-world'), null);
+      const adminFallback = sf.resolvePreviewTarget(
+        'posts/hello-world',
+        '/posts/65a1b2c3d4e5f6a7b8c9d0e1',
+        'https://admin.example.vn/'
+      );
+      assert.equal(adminFallback.isConfigured, false);
+      assert.equal(adminFallback.href, '/posts/65a1b2c3d4e5f6a7b8c9d0e1');
+      assert.equal(
+        adminFallback.displayUrl,
+        'https://admin.example.vn/posts/65a1b2c3d4e5f6a7b8c9d0e1'
+      );
+
+      // Malformed / unsafe adminDetailPath -> null href
+      const unsaved = sf.resolvePreviewTarget('dieu-khoan-su-dung', undefined, 'https://admin.example.vn');
+      assert.equal(unsaved.isConfigured, false);
+      assert.equal(unsaved.href, null);
+      assert.equal(unsaved.displayUrl, '/dieu-khoan-su-dung');
+
+      const badAdmin = sf.resolvePreviewTarget('dieu-khoan-su-dung', '//evil.com/x');
+      assert.equal(badAdmin.href, null);
+
+      // Malformed / unsafe NEXT_PUBLIC_SITE_URL treated as unconfigured
+      process.env.NEXT_PUBLIC_SITE_URL = 'javascript:alert(1)';
+      assert.equal(sf.isSiteUrlConfigured(), false);
+
+      // Valid NEXT_PUBLIC_SITE_URL -> live storefront URL
+      process.env.NEXT_PUBLIC_SITE_URL = 'https://env-store.vn/';
+      assert.equal(sf.isSiteUrlConfigured(), true);
+      assert.equal(sf.getConfiguredSiteOrigin(), 'https://env-store.vn');
+      const liveTarget = sf.resolvePreviewTarget('products/ban-go', '/products/123');
+      assert.equal(liveTarget.isConfigured, true);
+      assert.equal(liveTarget.href, 'https://env-store.vn/products/ban-go');
+      assert.equal(liveTarget.displayUrl, 'https://env-store.vn/products/ban-go');
+    } finally {
+      if (prevSiteUrl === undefined) delete process.env.NEXT_PUBLIC_SITE_URL;
+      else process.env.NEXT_PUBLIC_SITE_URL = prevSiteUrl;
+    }
+
+    // SmartImage invalid preset guard & PostDetailPreview valid presets
+    const imageUrlSrc = fs.readFileSync(path.resolve(process.cwd(), 'lib/imageUrl.ts'), 'utf8');
+    assert.ok(imageUrlSrc.includes('IMAGE_PRESETS[preset] ?? IMAGE_PRESETS.preview'));
+
+    const seoUrlSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'components/tm-ui/SeoPreviewUrl.tsx'),
+      'utf8'
+    );
+    assert.ok(seoUrlSrc.includes('AlertTriangle'));
+    assert.ok(seoUrlSrc.includes('target="_blank"'));
+    assert.ok(seoUrlSrc.includes('seoSiteUrlMissingWarning'));
+
+    // Standalone admin detail routes + GET API endpoints
+    for (const rel of [
+      'app/(admin)/pages/[id]/page.tsx',
+      'app/(admin)/posts/[id]/page.tsx',
+      'app/(admin)/products/[id]/page.tsx',
+      'components/admin/detail/AdminEntityDetailPage.tsx',
+    ]) {
+      assert.ok(fs.existsSync(path.resolve(process.cwd(), rel)), `Missing ${rel}`);
+    }
+    assert.ok(
+      fs.readFileSync(path.resolve(process.cwd(), 'app/api/pages/[id]/route.ts'), 'utf8').includes(
+        'export async function GET('
+      )
+    );
+    assert.ok(
+      fs.readFileSync(path.resolve(process.cwd(), 'app/api/posts/[id]/route.ts'), 'utf8').includes(
+        'export async function GET('
+      )
+    );
+
+    // Detail preview & form workspace adminDetailPath wiring
+    const postPreviewSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'components/admin/views/content/PostDetailPreview.tsx'),
+      'utf8'
+    );
+    assert.ok(!postPreviewSrc.includes('preset="sm"'));
+    assert.ok(!postPreviewSrc.includes('preset="md"'));
+    assert.ok(postPreviewSrc.includes('adminDetailPath={`/posts/${post.id}`}'));
+    assert.ok(postPreviewSrc.includes('max-h-[420px] overflow-y-auto'));
+
+    const pagePreviewSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'components/admin/views/content/PageDetailPreview.tsx'),
+      'utf8'
+    );
+    assert.ok(pagePreviewSrc.includes('sanitizeRichHtml'));
+    assert.ok(pagePreviewSrc.includes('tm-editor-prose max-h-[420px] overflow-y-auto'));
+    assert.ok(pagePreviewSrc.includes('adminDetailPath={`/pages/${page.id}`}'));
+    assert.ok(pagePreviewSrc.includes('Model3DPreview'));
+
+    const prodPreviewSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'components/admin/views/products/ProductPreviewSlideover.tsx'),
+      'utf8'
+    );
+    assert.ok(prodPreviewSrc.includes('adminDetailPath={`/products/${product.id}`}'));
+
+    // Centralized mobile bottom nav clearance & borderless ghost button
+    const cssSrc = fs.readFileSync(path.resolve(process.cwd(), 'app/globals.css'), 'utf8');
+    assert.ok(cssSrc.includes('--tm-mobile-nav-offset'));
+    assert.ok(cssSrc.includes('border: 0;'));
+    const formWsSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'components/tm-ui/FormWorkspace.tsx'),
+      'utf8'
+    );
+    assert.ok(formWsSrc.includes('size="icon"') && formWsSrc.includes('border-0 bg-transparent'));
+  });
+});
+
+test('51. Atomic oversell prevention (stock=1), allowNegativeStock, warehouse rollback & inventoryGuard modes', async () => {
+    const prodId = '660000000000000000000951';
+    const whMainId = '660000000000000000000961';
+    const warehouses = [
+      { _id: whMainId, code: 'WH001', name: 'Kho chính', isDefault: true, active: true },
+    ];
+    const products = [
+      {
+        _id: prodId,
+        sku: 'LAST-ONE',
+        productType: 'simple',
+        stock: 1,
+        lowStockThreshold: 2,
+        manageStock: true,
+        status: 'active',
+        variants: [],
+      },
+    ];
+    const warehouseStocks = [
+      {
+        _id: 'ws-1',
+        productId: prodId,
+        variantSku: '',
+        sku: 'LAST-ONE',
+        warehouseId: whMainId,
+        warehouseName: 'Kho chính',
+        onHand: 1,
+      },
+    ];
+
+    const matchesFilter = (row, filter) => {
+      if (!filter || typeof filter !== 'object') return true;
+      for (const [k, cond] of Object.entries(filter)) {
+        if (k === 'variants' && cond && cond.$elemMatch) {
+          const list = Array.isArray(row.variants) ? row.variants : [];
+          if (!list.some((v) => matchesFilter(v, cond.$elemMatch))) return false;
+          continue;
+        }
+        const val = row[k];
+        if (cond && typeof cond === 'object' && !Array.isArray(cond)) {
+          if ('$gte' in cond && !(Number(val ?? 0) >= Number(cond.$gte))) return false;
+          continue;
+        }
+        if (String(val ?? '') !== String(cond ?? '')) return false;
+      }
+      return true;
+    };
+
+    const makeAtomicModel = (rows) => ({
+      findOne: (q) => ({
+        select: () => ({
+          lean: async () => rows.find((r) => matchesFilter(r, q)) ?? null,
+        }),
+        lean: async () => rows.find((r) => matchesFilter(r, q)) ?? null,
+      }),
+      findById: (id) => ({
+        select: () => ({
+          lean: async () => rows.find((r) => String(r._id) === String(id)) ?? null,
+        }),
+        lean: async () => rows.find((r) => String(r._id) === String(id)) ?? null,
+      }),
+      findOneAndUpdate: async (filter, update) => {
+        const target = rows.find((r) => matchesFilter(r, filter));
+        if (!target) return null;
+        if (update?.$inc) {
+          for (const [k, delta] of Object.entries(update.$inc)) {
+            target[k] = Number(target[k] ?? 0) + Number(delta);
+          }
+        }
+        if (update?.$set) {
+          for (const [k, val] of Object.entries(update.$set)) {
+            target[k] = val;
+          }
+        }
+        return {
+          ...target,
+          save: async function () {
+            target.status = this.status;
+          },
+        };
+      },
+      updateOne: async (filter, update) => {
+        const target = rows.find((r) => matchesFilter(r, filter));
+        if (!target) return;
+        if (update?.$inc) {
+          for (const [k, delta] of Object.entries(update.$inc)) {
+            target[k] = Number(target[k] ?? 0) + Number(delta);
+          }
+        }
+        if (update?.$set) {
+          for (const [k, val] of Object.entries(update.$set)) {
+            target[k] = val;
+          }
+        }
+      },
+    });
+
+    let activeInventoryMode = 'full';
+
+    const harness = createTsHarness({
+      'server-only': {},
+      '@/server/models/Warehouse': { getWarehouseModel: () => makeAtomicModel(warehouses) },
+      '@/server/models/WarehouseStock': {
+        getWarehouseStockModel: () => makeAtomicModel(warehouseStocks),
+      },
+      '@/server/models/Product': { getProductModel: () => makeAtomicModel(products) },
+      '@/server/models/StockMovement': { getStockMovementModel: () => makeAtomicModel([]) },
+      '@/server/db/legacyCompat': {
+        loadCompatSystemConfig: async () => ({
+          config: { inventory: { mode: activeInventoryMode } },
+        }),
+      },
+    });
+
+    const { inventoryService, inventoryGuard } = harness.withStubs((load) => ({
+      inventoryService: load('server/services/inventoryService.ts'),
+      inventoryGuard: load('server/auth/inventoryGuard.ts'),
+    }));
+
+    const mockConn = { models: {} };
+    const line = { productId: prodId, sku: 'LAST-ONE', productName: 'Last item', quantity: 1 };
+
+    // 1. Concurrent purchase when stock = 1 and allowNegativeStock = false -> exactly 1 wins
+    const results = await Promise.allSettled([
+      inventoryService.deductStockBatch(mockConn, [line], undefined, {
+        warehouseId: whMainId,
+        allowNegativeStock: false,
+      }),
+      inventoryService.deductStockBatch(mockConn, [line], undefined, {
+        warehouseId: whMainId,
+        allowNegativeStock: false,
+      }),
+    ]);
+    const fulfilled = results.filter((r) => r.status === 'fulfilled');
+    const rejected = results.filter((r) => r.status === 'rejected');
+    assert.equal(fulfilled.length, 1);
+    assert.equal(rejected.length, 1);
+    assert.equal(fulfilled[0].value[0].balanceAfter, 0);
+    assert.equal(rejected[0].reason.status, 409);
+    assert.equal(rejected[0].reason.code, 'INSUFFICIENT_STOCK');
+    assert.equal(products[0].stock, 0);
+    assert.equal(products[0].status, 'out_of_stock');
+    assert.equal(warehouseStocks[0].onHand, 0);
+
+    // 2. allowNegativeStock = true allows going to -1
+    const negRes = await inventoryService.deductStockBatch(mockConn, [line], undefined, {
+      warehouseId: whMainId,
+      allowNegativeStock: true,
+    });
+    assert.equal(negRes[0].balanceAfter, -1);
+    assert.equal(products[0].stock, -1);
+    assert.equal(warehouseStocks[0].onHand, -1);
+
+    // 3. Rollback active line when WarehouseStock row is insufficient
+    products[0].stock = 2;
+    products[0].status = 'active';
+    warehouseStocks[0].onHand = 0;
+    await assert.rejects(
+      () =>
+        inventoryService.deductStockBatch(mockConn, [line], undefined, {
+          warehouseId: whMainId,
+          allowNegativeStock: false,
+        }),
+      (err) => err?.status === 409 && err?.code === 'INSUFFICIENT_WAREHOUSE_STOCK'
+    );
+    assert.equal(products[0].stock, 2);
+    assert.equal(products[0].status, 'active');
+    assert.equal(warehouseStocks[0].onHand, 0);
+
+    // 4. inventoryGuard mode checks
+    activeInventoryMode = 'off';
+    const offTrack = await inventoryGuard.requireInventoryTrackingEnabled(mockConn);
+    const offMulti = await inventoryGuard.requireMultiWarehouseEnabled(mockConn);
+    const offPurch = await inventoryGuard.requirePurchasingEnabled(mockConn);
+    assert.equal(offTrack.ok, false);
+    assert.equal(offTrack.response.status, 403);
+    assert.equal(offMulti.ok, false);
+    assert.equal(offMulti.response.status, 403);
+    assert.equal(offPurch.ok, false);
+    assert.equal(offPurch.response.status, 403);
+
+    activeInventoryMode = 'simple';
+    const simpleTrack = await inventoryGuard.requireInventoryTrackingEnabled(mockConn);
+    const simpleMulti = await inventoryGuard.requireMultiWarehouseEnabled(mockConn);
+    const simplePurch = await inventoryGuard.requirePurchasingEnabled(mockConn);
+    assert.equal(simpleTrack.ok, true);
+    assert.equal(simpleMulti.ok, false);
+    assert.equal(simpleMulti.response.status, 403);
+    assert.equal(simplePurch.ok, false);
+    assert.equal(simplePurch.response.status, 403);
+
+    activeInventoryMode = 'full';
+    assert.equal((await inventoryGuard.requireInventoryTrackingEnabled(mockConn)).ok, true);
+    assert.equal((await inventoryGuard.requireMultiWarehouseEnabled(mockConn)).ok, true);
+    assert.equal((await inventoryGuard.requirePurchasingEnabled(mockConn)).ok, true);
+  });
+
+
+

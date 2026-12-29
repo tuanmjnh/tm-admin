@@ -143,7 +143,11 @@ export async function GET(req: NextRequest) {
           categoryName: p.categoryName,
           price: p.price,
           compareAtPrice: p.compareAtPrice,
-          inStock: p.stock > 0,
+          manageStock: configDoc?.inventory?.mode !== 'off' && p.manageStock !== false,
+          inStock:
+            configDoc?.inventory?.mode === 'off' || p.manageStock === false
+              ? p.status === 'active'
+              : p.stock > 0,
           stock: p.stock,
           status: p.status === 'out_of_stock' ? 'out_of_stock' : 'active',
           thumbnail: p.thumbnail,
@@ -171,7 +175,10 @@ export async function GET(req: NextRequest) {
             attributes: v.attributes,
             price: v.price,
             compareAtPrice: v.compareAtPrice,
-            inStock: v.stock > 0,
+            inStock:
+              configDoc?.inventory?.mode === 'off' || p.manageStock === false
+                ? p.status === 'active'
+                : v.stock > 0,
             stock: v.stock,
             thumbnail: v.thumbnail,
           })),

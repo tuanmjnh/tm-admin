@@ -38,6 +38,7 @@ import { purgeLegacyMediaSyncStorageOnce } from '@/lib/mediaCacheCleanup';
 import { useServerPaginatedResource } from '@/components/admin/useServerPaginatedResource';
 import { DropdownMenu } from '@/components/tm-ui/DropdownMenu';
 import { GridList } from '@/components/tm-ui/GridList';
+import { EditLocaleDropdown } from '@/components/tm-ui/EditLocaleDropdown';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { ImageLightbox } from '@/components/tm-ui/ImageLightbox';
 import { MediaAssetViewer } from '@/components/tm-ui/MediaAssetViewer';
@@ -1578,14 +1579,14 @@ export function MediaView({
             <Button
               type="button"
               variant="outline"
-              size="lg"
+              size="md"
               onClick={() => setFormOpen(false)}
             >
               {t('cancel')}
             </Button>
             <Button
               type="button"
-              size="lg"
+              size="md"
               disabled={submitting}
               onClick={() => void handleSave()}
             >
@@ -2051,23 +2052,14 @@ export function MediaView({
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {t('mediaFieldAlt')} ({altLocale.toUpperCase()})
                 </span>
-                <div className="inline-flex items-center gap-0.5 rounded-md bg-slate-100 p-0.5 dark:bg-white/[0.05]">
-                  {enabledLanguages.map((lang) => (
-                    <button
-                      key={lang.code}
-                      type="button"
-                      onClick={() => setAltLocale(lang.code)}
-                      className={cn(
-                        'h-6 rounded px-2 font-mono text-[11px] uppercase',
-                        altLocale === lang.code
-                          ? 'bg-white text-slate-900 shadow-xs dark:bg-white/12 dark:text-white'
-                          : 'text-slate-500 dark:text-slate-400'
-                      )}
-                    >
-                      {lang.code}
-                    </button>
-                  ))}
-                </div>
+                <EditLocaleDropdown
+                  value={altLocale}
+                  languages={enabledLanguages}
+                  onChange={setAltLocale}
+                  filledMap={Object.fromEntries(
+                    enabledLanguages.map((l) => [l.code, Boolean(draftAlt[l.code]?.trim())])
+                  )}
+                />
               </div>
               <AppInput
                 type="text"

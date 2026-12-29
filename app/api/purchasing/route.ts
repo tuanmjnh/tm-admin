@@ -8,6 +8,7 @@ import {
 } from '@/server/models/PurchaseOrder';
 import { getSupplierModel } from '@/server/models/Supplier';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { requirePurchasingEnabled } from '@/server/auth/inventoryGuard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import {
   applySearchFilter,
@@ -56,6 +57,9 @@ export async function GET(req: NextRequest) {
       { status: 200, headers: baseHeaders }
     );
   }
+
+  const poGuard = await requirePurchasingEnabled(conn, baseHeaders);
+  if (!poGuard.ok) return poGuard.response;
 
   try {
     const { searchParams } = req.nextUrl;
@@ -167,6 +171,9 @@ export async function POST(req: NextRequest) {
       { status: 503, headers: baseHeaders }
     );
   }
+
+  const poGuard = await requirePurchasingEnabled(conn, baseHeaders);
+  if (!poGuard.ok) return poGuard.response;
 
   try {
     const item = await createPurchaseOrder(conn, {

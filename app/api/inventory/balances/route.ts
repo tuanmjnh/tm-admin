@@ -6,6 +6,7 @@ import { getStockMovementModel } from '@/server/models/StockMovement';
 import { getWarehouseModel } from '@/server/models/Warehouse';
 import { getWarehouseStockModel } from '@/server/models/WarehouseStock';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { requireInventoryTrackingEnabled } from '@/server/auth/inventoryGuard';
 import { applySearchFilter } from '@/server/api/listQuery';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 
@@ -30,6 +31,9 @@ export async function GET(req: NextRequest) {
       { headers: baseHeaders }
     );
   }
+
+  const modeGuard = await requireInventoryTrackingEnabled(conn, baseHeaders);
+  if (!modeGuard.ok) return modeGuard.response;
 
   try {
     const Warehouse = getWarehouseModel(conn);

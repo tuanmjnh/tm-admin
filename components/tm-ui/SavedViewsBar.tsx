@@ -107,7 +107,7 @@ export function SavedViewsBar({
             <div
               key={preset.id}
               className={cn(
-                'inline-flex items-center overflow-hidden rounded-md border transition-colors',
+                'inline-flex h-7 shrink-0 items-center overflow-hidden rounded-md border transition-colors',
                 active
                   ? 'border-indigo-500/60 bg-indigo-500/12 text-indigo-700 dark:text-indigo-200'
                   : 'border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-white/[0.05]'
@@ -119,7 +119,7 @@ export function SavedViewsBar({
                   onApplyView(preset.state);
                   onToast?.(`${t('savedViewToastApplied')}: ${preset.label}`);
                 }}
-                className="min-h-[30px] px-2.5 py-1 text-xs font-medium"
+                className="inline-flex h-full items-center whitespace-nowrap px-2.5 text-xs font-normal leading-none"
               >
                 {preset.label}
               </button>
@@ -128,7 +128,7 @@ export function SavedViewsBar({
                   type="button"
                   onClick={() => handleDeletePreset(preset.id)}
                   aria-label={`${t('savedViewDeleteAria')} ${preset.label}`}
-                  className="flex min-h-[30px] items-center pr-2 pl-1 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400"
+                  className="inline-flex h-full items-center px-1.5 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400"
                 >
                   <X className="h-3 w-3" />
                 </button>
@@ -142,7 +142,7 @@ export function SavedViewsBar({
           variant="outline"
           size="sm"
           onClick={() => setModalOpen(true)}
-          className="h-[30px] gap-1 px-2.5 text-xs font-normal"
+          className="h-7 shrink-0 gap-1 px-2.5 text-xs font-normal"
         >
           <BookmarkPlus className="h-3.5 w-3.5" />
           <span>{t('savedViewSaveBtn')}</span>

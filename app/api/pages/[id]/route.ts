@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import mongoose from 'mongoose';
 import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
+import { getTenantBranding } from '@/lib/tenantBranding.server';
 import { getMongoConnection } from '@/server/db/mongodb';
+import { loadCompatCompany } from '@/server/db/legacyCompat';
 import {
   buildSlugIndex,
   getStaticPageModel,
@@ -29,6 +31,85 @@ function sanitizeLocalizedHtmlMap(input: Record<string, string>): Record<string,
     clean[k] = sanitizeRichHtml(v);
   }
   return clean;
+}
+
+export async function GET(
+  req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  const requestId = getRequestId(req);
+  const baseHeaders = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
+  const auth = await requireWorkspacePermission(req, 'content', 'view', requestId);
+  if (!auth.ok) return auth.response;
+
+  const { id } = await context.params;
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    return NextResponse.json({ error: 'Invalid page identifier' }, { status: 400, headers: baseHeaders });
+  }
+
+  const conn = await getMongoConnection();
+  if (!conn) {
+    return NextResponse.json(
+      { connected: false, error: 'Database not configured' },
+      { status: 503, headers: baseHeaders }
+    );
+  }
+
+  try {
+    const StaticPage = getStaticPageModel(conn);
+    const [doc, { company }] = await Promise.all([
+      StaticPage.findOne({ _id: id, isDeleted: { $ne: true } }).lean(),
+      loadCompatCompany(conn),
+    ]);
+    if (!doc) {
+      return NextResponse.json({ error: 'Page not found' }, { status: 404, headers: baseHeaders });
+    }
+    const branding = getTenantBranding();
+    const safeCompany = company
+      ? {
+          brandName: company.brandName?.trim() || branding.brand.name,
+          companyName: company.companyName ?? {},
+          taxCode: company.taxCode ?? '',
+          email: company.email ?? '',
+          phone: company.phone ?? '',
+          hotline: company.hotline ?? '',
+          address: company.address ?? '',
+          website: company.website ?? '',
+          addresses: Array.isArray(company.addresses)
+            ? company.addresses.map((a) => ({
+                isDefault: Boolean(a.isDefault),
+                isActive: a.isActive !== false,
+                address: a.address ?? {},
+                fullAddress: a.fullAddress ?? {},
+              }))
+            : [],
+        }
+      : {
+          brandName: branding.brand.name,
+          companyName: {},
+          taxCode: '',
+          email: '',
+          phone: '',
+          hotline: '',
+          address: '',
+          website: '',
+          addresses: [],
+        };
+    return NextResponse.json(
+      {
+        connected: true,
+        item: serializeStaticPage(doc as unknown as StaticPageDoc & { _id: { toString: () => string } }),
+        company: safeCompany,
+      },
+      { headers: baseHeaders }
+    );
+  } catch (err) {
+    logServerEvent('error', 'pages.get_failed', requestId, {
+      pageId: id,
+      reason: err instanceof Error ? err.message : 'unknown',
+    });
+    return NextResponse.json({ error: 'Unable to load page' }, { status: 500, headers: baseHeaders });
+  }
 }
 
 export async function PATCH(

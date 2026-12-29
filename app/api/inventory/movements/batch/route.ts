@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import {
+  requireInventoryTrackingEnabled,
+  requireMultiWarehouseEnabled,
+} from '@/server/auth/inventoryGuard';
 import { getRequestId } from '@/server/observability/logger';
 import { handleServiceRouteError } from '@/server/api/serviceError';
 import { createStockMovementBatch } from '@/server/services/inventoryService';
@@ -23,6 +27,9 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const modeGuard = await requireInventoryTrackingEnabled(conn, headers);
+  if (!modeGuard.ok) return modeGuard.response;
+
   let body: unknown;
   try {
     body = await req.json();
@@ -36,6 +43,11 @@ export async function POST(req: NextRequest) {
       { error: 'Validation failed', details: parsed.error.flatten().fieldErrors },
       { status: 400, headers }
     );
+  }
+
+  if (parsed.data.type === 'transfer') {
+    const whGuard = await requireMultiWarehouseEnabled(conn, headers);
+    if (!whGuard.ok) return whGuard.response;
   }
 
   try {

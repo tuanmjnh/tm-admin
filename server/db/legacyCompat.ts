@@ -533,6 +533,7 @@ const LEGACY_CONFIG_KEYS = [
   'url_mode',
   'date_settings',
   'finance_settings',
+  'inventory_settings',
   'localization_settings',
   'timezone',
   'maintenance_mode',
@@ -638,6 +639,7 @@ export async function loadCompatSystemConfig(conn: Connection): Promise<{
         localization: doc.localization,
         dateTime: doc.dateTime,
         finance: doc.finance,
+        inventory: doc.inventory,
       }),
     };
   }
@@ -656,6 +658,7 @@ export async function loadCompatSystemConfig(conn: Connection): Promise<{
   const locSettings = asObject(kv.get('localization_settings'));
   const dateSettings = asObject(kv.get('date_settings'));
   const finSettings = asObject(kv.get('finance_settings'));
+  const invSettings = asObject(kv.get('inventory_settings'));
 
   const contentLocale =
     (typeof kv.get('content_locale') === 'string' && String(kv.get('content_locale')).trim()) ||
@@ -743,6 +746,25 @@ export async function loadCompatSystemConfig(conn: Connection): Promise<{
     partial.dateTime = dateTimePatch as DateTimeConfig;
   }
 
+  if (Object.keys(invSettings).length > 0) {
+    partial.inventory = {
+      mode:
+        invSettings.mode === 'off' || invSettings.mode === 'simple' || invSettings.mode === 'full'
+          ? invSettings.mode
+          : 'full',
+      allowNegativeStock: Boolean(invSettings.allowNegativeStock),
+      autoOutOfStockStatus: invSettings.autoOutOfStockStatus !== false,
+      requireVoucherForStockAdjustment: Boolean(invSettings.requireVoucherForStockAdjustment),
+      defaultLowStockThreshold:
+        typeof invSettings.defaultLowStockThreshold === 'number' &&
+        Number.isFinite(invSettings.defaultLowStockThreshold)
+          ? Math.max(0, Math.round(invSettings.defaultLowStockThreshold))
+          : 10,
+      defaultWarehouseId:
+        typeof invSettings.defaultWarehouseId === 'string' ? invSettings.defaultWarehouseId : '',
+    };
+  }
+
   const baseCurrency =
     (typeof finSettings.baseCurrency === 'string' && finSettings.baseCurrency.trim()) ||
     (typeof finSettings.currency === 'string' && finSettings.currency.trim()) ||
@@ -826,6 +848,10 @@ export async function saveCompatSystemConfig(
         ...(loaded.config?.finance ?? mergeSystemConfig().finance),
         ...(patch.finance ?? {}),
       },
+      inventory: {
+        ...(loaded.config?.inventory ?? mergeSystemConfig().inventory!),
+        ...(patch.inventory ?? {}),
+      },
     });
 
     const now = new Date();
@@ -865,6 +891,7 @@ export async function saveCompatSystemConfig(
       },
       { key: 'date_settings', value: merged.dateTime, type: 'json', group: 'general' },
       { key: 'finance_settings', value: merged.finance, type: 'json', group: 'finance' },
+      { key: 'inventory_settings', value: merged.inventory, type: 'json', group: 'inventory' },
     ];
 
     await Promise.all(
@@ -908,6 +935,7 @@ export async function saveCompatSystemConfig(
     localization: typed.localization,
     dateTime: typed.dateTime,
     finance: typed.finance,
+    inventory: typed.inventory,
   });
 }
 

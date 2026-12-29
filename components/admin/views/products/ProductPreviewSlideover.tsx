@@ -14,6 +14,7 @@ import {
   Package,
   PackagePlus,
   QrCode,
+  Search,
   SlidersHorizontal,
   Truck,
   Warehouse,
@@ -24,6 +25,7 @@ import { resolveLocalized } from '@/lib/i18n/messages';
 import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { CopyableText, CopyButton } from '@/components/tm-ui/CopyButton';
+import { SeoPreviewUrl } from '@/components/tm-ui/SeoPreviewUrl';
 import { ImageGallery, SmartImage } from '@/components/tm-ui/SmartImage';
 import { ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
 import {
@@ -83,6 +85,8 @@ interface ProductPreviewSlideoverProps {
   product: ProductItem | null;
   statusLabel: string;
   dbConnected?: boolean;
+  trackingEnabled?: boolean;
+  canAdjustStock?: boolean;
   navigation?: SlideoverRecordNav;
   onClose: () => void;
   onBarcode: (product: ProductItem, ctx?: Omit<ProductQrOpenContext, 'product'>) => void;
@@ -95,6 +99,8 @@ export function ProductPreviewSlideover({
   product,
   statusLabel,
   dbConnected = false,
+  trackingEnabled = true,
+  canAdjustStock = false,
   navigation,
   onClose,
   onBarcode,
@@ -125,7 +131,7 @@ export function ProductPreviewSlideover({
 
   // Fetch per-warehouse variant stock matrix for the active product
   useEffect(() => {
-    if (!productId || !dbConnected) return;
+    if (!productId || !dbConnected || !trackingEnabled || product?.manageStock === false) return;
     let cancelled = false;
     setLoadingWarehouses(true);
     apiFetch(`/api/products/${encodeURIComponent(productId)}/warehouse-stock`)
@@ -142,7 +148,7 @@ export function ProductPreviewSlideover({
     return () => {
       cancelled = true;
     };
-  }, [productId, dbConnected]);
+  }, [productId, dbConnected, trackingEnabled, product?.manageStock]);
 
   const variants = useMemo(() => product?.variants ?? [], [product?.variants]);
   const options = useMemo(() => product?.options ?? [], [product?.options]);
@@ -268,36 +274,48 @@ export function ProductPreviewSlideover({
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
+                size="md"
+                title={t('actionQrLabel')}
+                aria-label={t('actionQrLabel')}
                 onClick={() => onBarcode(product, buildQrContext(null))}
+                className="h-8 w-8 shrink-0 p-0 sm:w-auto sm:gap-1.5 sm:px-3"
               >
                 <QrCode className="h-3.5 w-3.5" />
-                <span>{t('actionQrLabel')}</span>
+                <span className="hidden sm:inline">{t('actionQrLabel')}</span>
               </Button>
               {onManageVariants && (
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
+                  size="md"
+                  title={t('prodVariantsHeading')}
+                  aria-label={t('prodVariantsHeading')}
                   onClick={() => onManageVariants(product)}
+                  className="h-8 w-8 shrink-0 p-0 sm:w-auto sm:gap-1.5 sm:px-3"
                 >
                   <Layers className="h-3.5 w-3.5" />
-                  <span>{t('prodVariantsHeading')}</span>
+                  <span className="hidden sm:inline">{t('prodVariantsHeading')}</span>
+                </Button>
+              )}
+              {canAdjustStock && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="md"
+                  title={t('actionAdjustStock')}
+                  aria-label={t('actionAdjustStock')}
+                  onClick={() => onAdjustStock(product)}
+                  className="h-8 w-8 shrink-0 p-0 sm:w-auto sm:gap-1.5 sm:px-3"
+                >
+                  <PackagePlus className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">{t('actionAdjustStock')}</span>
                 </Button>
               )}
               <Button
                 type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => onAdjustStock(product)}
-              >
-                <PackagePlus className="h-3.5 w-3.5" />
-                <span>{t('actionAdjustStock')}</span>
-              </Button>
-              <Button
-                type="button"
-                size="sm"
+                size="md"
                 onClick={() => onEdit(product)}
+                className="h-8 shrink-0 gap-1.5 px-3"
               >
                 <Edit3 className="h-3.5 w-3.5" />
                 <span>{t('actionEdit')}</span>
@@ -398,21 +416,29 @@ export function ProductPreviewSlideover({
               </div>
               <div className="rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 p-3">
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">{t('colStock')}</p>
-                <p
-                  className={cn(
-                    'mt-1 font-mono text-xs font-medium tabular-nums',
-                    product.stock === 0
-                      ? 'text-rose-600 dark:text-rose-400'
-                      : 'text-slate-900 dark:text-white'
-                  )}
-                >
-                  {product.stock} {product.uom || ''}
-                </p>
+                {trackingEnabled && product.manageStock !== false ? (
+                  <p
+                    className={cn(
+                      'mt-1 font-mono text-xs font-medium tabular-nums',
+                      product.stock === 0
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : 'text-slate-900 dark:text-white'
+                    )}
+                  >
+                    {product.stock} {product.uom || ''}
+                  </p>
+                ) : (
+                  <p className="mt-1 font-mono text-xs font-medium text-slate-500 dark:text-slate-400">
+                    ∞ · {t('invStockUnmanagedLabel')}
+                  </p>
+                )}
               </div>
             </div>
 
             {/* Warehouse Stock Breakdown Card */}
-            {(loadingWarehouses || warehouses.length > 0) && (
+            {trackingEnabled &&
+              product.manageStock !== false &&
+              (loadingWarehouses || warehouses.length > 0) && (
               <div className="rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/30 p-3">
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-200">
@@ -527,6 +553,34 @@ export function ProductPreviewSlideover({
                 </Button>
               </div>
             )}
+
+            {/* Google Search / Storefront Link Preview */}
+            <div className="space-y-1.5 rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 p-3.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                <Search className="h-3 w-3" />
+                <span>{t('seoSerpPreviewTitle')}</span>
+              </div>
+              <SeoPreviewUrl
+                path={`products/${productSlug || product.sku.toLowerCase()}`}
+                adminDetailPath={`/products/${product.id}`}
+              />
+              <p className="line-clamp-1 text-sm font-medium text-indigo-700 dark:text-indigo-300">
+                {resolveLocalized(
+                  product.seo?.metaTitle ?? {},
+                  locale,
+                  defaultContentLocale,
+                  productName || t('prodSearchTitleFallback')
+                )}
+              </p>
+              <p className="line-clamp-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                {resolveLocalized(
+                  product.seo?.metaDescription ?? {},
+                  locale,
+                  defaultContentLocale,
+                  t('prodSearchDescFallback')
+                )}
+              </p>
+            </div>
           </div>
         )}
 
@@ -838,7 +892,7 @@ export function ProductPreviewSlideover({
               </div>
             </div>
             <div
-              className="tm-editor-prose rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/30 p-4 text-sm text-slate-700 dark:text-slate-200"
+              className="tm-editor-prose max-h-[420px] overflow-y-auto rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/30 p-4 text-sm text-slate-700 dark:text-slate-200"
               dangerouslySetInnerHTML={{
                 __html: sanitizeRichHtml(
                   resolveLocalized(

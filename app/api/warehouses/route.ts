@@ -6,6 +6,10 @@ import {
   type WarehouseDoc,
 } from '@/server/models/Warehouse';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import {
+  requireInventoryTrackingEnabled,
+  requireMultiWarehouseEnabled,
+} from '@/server/auth/inventoryGuard';
 import { recordAuditLog } from '@/server/audit/recordAudit';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { createWarehouseSchema } from '@/server/validation/schemas';
@@ -25,6 +29,12 @@ export async function GET(req: NextRequest) {
       { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
+
+  const modeGuard = await requireInventoryTrackingEnabled(conn, {
+    'Cache-Control': 'no-store',
+    'X-Request-Id': requestId,
+  });
+  if (!modeGuard.ok) return modeGuard.response;
 
   try {
     const Warehouse = getWarehouseModel(conn);
@@ -61,6 +71,12 @@ export async function POST(req: NextRequest) {
       { status: 503, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } }
     );
   }
+
+  const whGuard = await requireMultiWarehouseEnabled(conn, {
+    'Cache-Control': 'no-store',
+    'X-Request-Id': requestId,
+  });
+  if (!whGuard.ok) return whGuard.response;
 
   let body: unknown;
   try {

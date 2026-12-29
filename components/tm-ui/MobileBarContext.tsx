@@ -37,11 +37,15 @@ export interface PageHeaderMeta {
   subtitle?: string;
 }
 
+export const MOBILE_CUSTOM_FOOTER_SLOT_ID = 'tm-mobile-custom-footer-slot';
+
 interface MobileBarContextValue {
   actions: PageAction[];
   setActions: (actions: PageAction[]) => void;
   pageMeta: PageHeaderMeta | null;
   setPageMeta: (meta: PageHeaderMeta | null) => void;
+  hasCustomFooter: boolean;
+  registerCustomFooter: () => () => void;
 }
 
 const MobileBarContext = createContext<MobileBarContextValue | null>(null);
@@ -49,6 +53,7 @@ const MobileBarContext = createContext<MobileBarContextValue | null>(null);
 export function MobileBarProvider({ children }: { children: React.ReactNode }) {
   const [actions, setActionsState] = useState<PageAction[]>([]);
   const [pageMeta, setPageMetaState] = useState<PageHeaderMeta | null>(null);
+  const [customFooterCount, setCustomFooterCount] = useState(0);
 
   const setActions = useCallback((next: PageAction[]) => {
     setActionsState((prev) => {
@@ -68,8 +73,24 @@ export function MobileBarProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
+  const registerCustomFooter = useCallback(() => {
+    setCustomFooterCount((c) => c + 1);
+    return () => {
+      setCustomFooterCount((c) => Math.max(0, c - 1));
+    };
+  }, []);
+
   return (
-    <MobileBarContext.Provider value={{ actions, setActions, pageMeta, setPageMeta }}>
+    <MobileBarContext.Provider
+      value={{
+        actions,
+        setActions,
+        pageMeta,
+        setPageMeta,
+        hasCustomFooter: customFooterCount > 0,
+        registerCustomFooter,
+      }}
+    >
       {children}
     </MobileBarContext.Provider>
   );
@@ -81,4 +102,8 @@ export function useMobileBar() {
     throw new Error('useMobileBar must be used inside MobileBarProvider');
   }
   return ctx;
+}
+
+export function useOptionalMobileBar() {
+  return useContext(MobileBarContext);
 }

@@ -4,6 +4,7 @@ import type {
   CurrencyRateItem,
   DateTimeConfig,
   FinanceConfig,
+  InventoryPolicyConfig,
   LocalizationConfig,
   SecurityPolicyConfig,
 } from '@/lib/systemConfig';
@@ -19,6 +20,7 @@ export interface SystemConfigDoc {
   localization: LocalizationConfig;
   dateTime: DateTimeConfig;
   finance: FinanceConfig;
+  inventory?: InventoryPolicyConfig;
   securityPolicy?: SecurityPolicyConfig;
   updatedAt: Date;
 }
@@ -87,6 +89,18 @@ const systemConfigSchema = new Schema<SystemConfigDoc>(
       purchasePrefix: { type: String, default: 'PO-' },
       financePrefix: { type: String, default: 'TC-' },
       currencies: { type: [currencyRateSchema], default: [] },
+    },
+    inventory: {
+      mode: {
+        type: String,
+        enum: ['off', 'simple', 'full'],
+        default: 'full',
+      },
+      allowNegativeStock: { type: Boolean, default: false },
+      autoOutOfStockStatus: { type: Boolean, default: true },
+      requireVoucherForStockAdjustment: { type: Boolean, default: false },
+      defaultLowStockThreshold: { type: Number, min: 0, max: 100000, default: 10 },
+      defaultWarehouseId: { type: String, default: '' },
     },
     securityPolicy: {
       mfaEnforcement: {

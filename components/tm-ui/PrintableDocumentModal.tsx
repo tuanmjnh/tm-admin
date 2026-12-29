@@ -152,17 +152,17 @@ export function PrintableDocumentModal({
           <Button
             type="button"
             variant="outline"
-            size="sm"
+            size="md"
             onClick={onClose}
-            className="h-9 rounded-md font-normal"
+            className="rounded-md font-normal"
           >
             {t('cancel')}
           </Button>
           <Button
             type="button"
-            size="sm"
+            size="md"
             onClick={handlePrint}
-            className="h-9 rounded-md font-normal"
+            className="rounded-md font-normal"
           >
             <Printer className="h-3.5 w-3.5" />
             <span>{t('docPrintNowBtn')}</span>

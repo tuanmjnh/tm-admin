@@ -3,6 +3,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   Blocks,
+  Boxes,
   Building2,
   Check,
   Clock,
@@ -34,9 +35,12 @@ import {
   type CurrencyRateItem,
   type DateTimeConfig,
   type FinanceConfig,
+  type InventoryMode,
+  type InventoryPolicyConfig,
   type LocalizationConfig,
   type SystemConfigData,
 } from '@/lib/systemConfig';
+import type { WarehouseItem } from '../types';
 import { useAuth } from '@/components/tm-ui/AuthProvider';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
@@ -97,6 +101,7 @@ export interface CompanyFormData {
 export type SettingsSubTab =
   | 'company'
   | 'general'
+  | 'inventory'
   | 'modules'
   | 'localization'
   | 'datetime'
@@ -108,6 +113,7 @@ interface SettingsViewProps {
   setCompanyForm: React.Dispatch<React.SetStateAction<CompanyFormData>>;
   configForm: SystemConfigData;
   setConfigForm: React.Dispatch<React.SetStateAction<SystemConfigData>>;
+  warehouses?: WarehouseItem[];
   onSave: (scope: 'company' | 'config') => Promise<void>;
   onOpenLanguagesTab: () => void;
   onModulesChanged?: (enabledMap: Record<string, boolean>, tenantCode: string) => void;
@@ -164,6 +170,7 @@ export function SettingsView({
   setCompanyForm,
   configForm,
   setConfigForm,
+  warehouses = [],
   onSave,
   onOpenLanguagesTab,
   onModulesChanged,
@@ -195,6 +202,9 @@ export function SettingsView({
   }[] = [
     { id: 'company', label: t('tabCompany'), icon: Building2 },
     { id: 'general', label: t('tabGeneral'), icon: SlidersHorizontal },
+    ...(isAdminOrRoot
+      ? [{ id: 'inventory' as const, label: t('tabInventoryPolicy'), icon: Boxes }]
+      : []),
     ...(isAdminOrRoot ? [{ id: 'modules' as const, label: t('tabModules'), icon: Blocks }] : []),
     { id: 'localization', label: t('tabLocalization'), icon: Globe },
     { id: 'datetime', label: t('tabDateTime'), icon: Clock },
@@ -221,6 +231,25 @@ export function SettingsView({
     setConfigForm((prev) => ({
       ...prev,
       finance: { ...prev.finance, ...patch },
+    }));
+  };
+
+  const inventoryPolicy: InventoryPolicyConfig = useMemo(
+    () => ({
+      ...DEFAULT_SYSTEM_CONFIG.inventory!,
+      ...(configForm.inventory ?? {}),
+    }),
+    [configForm.inventory]
+  );
+
+  const updateInventory = (patch: Partial<InventoryPolicyConfig>) => {
+    setConfigForm((prev) => ({
+      ...prev,
+      inventory: {
+        ...DEFAULT_SYSTEM_CONFIG.inventory!,
+        ...(prev.inventory ?? {}),
+        ...patch,
+      },
     }));
   };
 
@@ -508,11 +537,13 @@ export function SettingsView({
         <div
           className={cn(
             'hidden w-full items-center gap-1 rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] p-1 md:flex md:overflow-x-auto xl:grid',
-            subTabs.length >= 7
-              ? 'xl:grid-cols-7'
-              : subTabs.length === 6
-                ? 'xl:grid-cols-6'
-                : 'xl:grid-cols-5'
+            subTabs.length >= 8
+              ? 'xl:grid-cols-8'
+              : subTabs.length === 7
+                ? 'xl:grid-cols-7'
+                : subTabs.length === 6
+                  ? 'xl:grid-cols-6'
+                  : 'xl:grid-cols-5'
           )}
           role="tablist"
         >
@@ -1509,6 +1540,166 @@ export function SettingsView({
           </div>
         </div>
       </ResponsiveSlideover>
+
+      {subTab === 'inventory' && isAdminOrRoot && (
+        <BentoGrid>
+          <BentoCard
+            span={7}
+            spanSm={6}
+            solid
+            title={t('invPolicyCardTitle')}
+            subtitle={t('invPolicyCardSubtitle')}
+          >
+            <div className="space-y-2.5">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {t('invPolicyModeLabel')}
+              </span>
+              <div className="grid grid-cols-1 gap-2.5">
+                {(
+                  [
+                    ['off', t('invModeOffTitle'), t('invModeOffDesc')],
+                    ['simple', t('invModeSimpleTitle'), t('invModeSimpleDesc')],
+                    ['full', t('invModeFullTitle'), t('invModeFullDesc')],
+                  ] as const
+                ).map(([modeValue, title, desc]) => {
+                  const active = inventoryPolicy.mode === modeValue;
+                  return (
+                    <button
+                      key={modeValue}
+                      type="button"
+                      onClick={() => updateInventory({ mode: modeValue as InventoryMode })}
+                      className={cn(
+                        'flex items-start justify-between gap-3 rounded-md border p-3.5 text-left transition-colors',
+                        active
+                          ? 'border-indigo-500 bg-indigo-500/10'
+                          : 'border-slate-200 hover:bg-slate-50 dark:border-white/10 dark:hover:bg-white/[0.03]'
+                      )}
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-medium text-slate-900 dark:text-white">
+                          {title}
+                        </p>
+                        <p className="mt-1 text-xs font-normal text-slate-500 dark:text-slate-400">
+                          {desc}
+                        </p>
+                      </div>
+                      <span
+                        className={cn(
+                          'mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border',
+                          active
+                            ? 'border-indigo-500 bg-indigo-600 text-white'
+                            : 'border-slate-300 dark:border-white/15'
+                        )}
+                      >
+                        {active && <Check className="h-3 w-3" />}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </BentoCard>
+
+          <BentoCard
+            span={5}
+            spanSm={6}
+            blur
+            title={t('invPolicyRulesTitle')}
+            subtitle={t('invPolicyRulesSubtitle')}
+          >
+            {inventoryPolicy.mode === 'off' ? (
+              <div className="rounded-md border border-dashed border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-subtle)]/40 p-4 text-xs text-slate-600 dark:text-slate-300">
+                {t('invPolicyOffNotice')}
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <ToggleRow
+                  title={t('invPolicyAllowNegativeTitle')}
+                  description={t('invPolicyAllowNegativeDesc')}
+                  checked={inventoryPolicy.allowNegativeStock}
+                  onToggle={() =>
+                    updateInventory({
+                      allowNegativeStock: !inventoryPolicy.allowNegativeStock,
+                    })
+                  }
+                />
+                <ToggleRow
+                  borderTop
+                  title={t('invPolicyAutoOutTitle')}
+                  description={t('invPolicyAutoOutDesc')}
+                  checked={inventoryPolicy.autoOutOfStockStatus}
+                  onToggle={() =>
+                    updateInventory({
+                      autoOutOfStockStatus: !inventoryPolicy.autoOutOfStockStatus,
+                    })
+                  }
+                />
+                <ToggleRow
+                  borderTop
+                  title={t('invPolicyVoucherOnlyTitle')}
+                  description={t('invPolicyVoucherOnlyDesc')}
+                  checked={inventoryPolicy.requireVoucherForStockAdjustment}
+                  onToggle={() =>
+                    updateInventory({
+                      requireVoucherForStockAdjustment:
+                        !inventoryPolicy.requireVoucherForStockAdjustment,
+                    })
+                  }
+                />
+
+                <div className="border-t border-slate-200/70 pt-3.5 dark:border-white/[0.06]">
+                  <label className="block">
+                    <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                      {t('invPolicyDefaultLowStockLabel')}
+                    </span>
+                    <AppInput
+                      type="number"
+                      min={0}
+                      max={100000}
+                      showCount={false}
+                      value={inventoryPolicy.defaultLowStockThreshold}
+                      onChange={(e) =>
+                        updateInventory({
+                          defaultLowStockThreshold: Math.max(0, Number(e.target.value) || 0),
+                        })
+                      }
+                      className={cn(inputClass, 'font-mono tabular-nums')}
+                    />
+                    <span className="mt-1 block text-[11px] text-slate-500 dark:text-slate-400">
+                      {t('invPolicyDefaultLowStockHint')}
+                    </span>
+                  </label>
+                </div>
+
+                {inventoryPolicy.mode === 'full' && warehouses.length > 0 && (
+                  <div className="border-t border-slate-200/70 pt-3.5 dark:border-white/[0.06]">
+                    <label className="block">
+                      <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                        {t('invPolicyDefaultWhLabel')}
+                      </span>
+                      <AppSelect
+                        value={inventoryPolicy.defaultWarehouseId}
+                        onValueChange={(v) => updateInventory({ defaultWarehouseId: v })}
+                        className={selectClass}
+                      >
+                        <option value="">{t('invPolicyDefaultWhAuto')}</option>
+                        {warehouses.map((w) => (
+                          <option key={w.id} value={w.id}>
+                            {w.code} · {w.name}
+                          </option>
+                        ))}
+                      </AppSelect>
+                      <span className="mt-1 block text-[11px] text-slate-500 dark:text-slate-400">
+                        {t('invPolicyDefaultWhHint')}
+                      </span>
+                    </label>
+                  </div>
+                )}
+              </div>
+            )}
+          </BentoCard>
+        </BentoGrid>
+      )}
 
       {subTab === 'modules' && isAdminOrRoot && (
         <ModuleRegistryPanel

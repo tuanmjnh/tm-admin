@@ -2,11 +2,15 @@
 
 import React, { useMemo, useState } from 'react';
 import {
+  Box,
   Check,
+  ExternalLink,
   Film,
+  FolderOpen,
   Globe,
   Link2,
   Loader2,
+  Music,
   Plus,
   Quote,
   Search,
@@ -16,13 +20,18 @@ import {
   X,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { extractUrlHostname, sanitizeSafeHttpUrl } from '@/lib/mediaEmbed';
 import { CHROME_AI_ERROR_KEY_MAP, translateCmsContentHybrid } from '@/lib/hybridAi';
 import type { LocalizedText } from '@/lib/i18n/messages';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
+import { EditLocaleDropdown } from '@/components/tm-ui/EditLocaleDropdown';
 import { FormField, FormSection, FormWorkspace } from '@/components/tm-ui/FormWorkspace';
 import { MediaGalleryField } from '@/components/tm-ui/MediaGalleryField';
+import { MediaPickerModal } from '@/components/tm-ui/MediaPickerModal';
 import { Model3DFieldSection } from '@/components/tm-ui/Model3DFieldSection';
+import { PostMediaEmbedPlayer } from '@/components/tm-ui/PostMediaEmbedPlayer';
 import { RichTextEditor } from '@/components/tm-ui/RichTextEditor';
+import { SeoPreviewUrl } from '@/components/tm-ui/SeoPreviewUrl';
 import { StatusBadge } from '@/components/tm-ui/StatusBadge';
 import type { EditorEngine } from '@/components/tm-ui/types';
 import { Button } from '@/components/ui/button';
@@ -31,6 +40,7 @@ import { AppSelect } from '@/components/ui/select';
 import { AppTextarea } from '@/components/ui/textarea';
 import { slugifyText, type CategoryItem, type ProductModel3DItem } from '../../types';
 import type { ContentPost, PostFormatType } from '../PostsView';
+import { getPostFormatIcon } from './PostDetailPreview';
 
 export interface PostFormSubmitPayload {
   title: LocalizedText;
@@ -140,6 +150,7 @@ export function PostFormWorkspace({
   const [keywordDraft, setKeywordDraft] = useState('');
 
   const [isTranslating, setIsTranslating] = useState(false);
+  const [mediaPickerOpen, setMediaPickerOpen] = useState(false);
   const [dirty, setDirty] = useState(false);
 
   const postCategories = useMemo(() => {
@@ -321,41 +332,34 @@ export function PostFormWorkspace({
       saveDisabled={!hasAnyTitle}
       dirty={dirty}
       headerExtra={
-        <div className="flex flex-wrap items-center gap-1.5">
-          <div className="inline-flex items-center rounded-md border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] p-0.5">
-            {enabledLanguages.map((lang) => (
-              <button
-                key={lang.code}
-                type="button"
-                onClick={() => setEditLocale(lang.code)}
-                className={cn(
-                  'h-7 rounded-[5px] px-2 font-mono text-[11px] uppercase transition-colors',
-                  editLocale === lang.code
-                    ? 'bg-[var(--tm-surface-solid)] text-slate-900 shadow-xs dark:bg-indigo-500/20 dark:text-indigo-200'
-                    : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
-                )}
-              >
-                {lang.code}
-              </button>
-            ))}
-          </div>
+        <div className="flex shrink-0 items-center gap-1.5">
           <Button
             type="button"
             variant="outline"
             size="sm"
             disabled={isTranslating}
             onClick={() => void handleTranslate()}
-            className="h-8 gap-1.5 rounded-md font-normal"
+            aria-label={editLocale === 'en' ? t('aiTranslateToViBtn') : t('aiTranslateToEnBtn')}
+            title={editLocale === 'en' ? t('aiTranslateToViBtn') : t('aiTranslateToEnBtn')}
+            className="h-7 w-7 shrink-0 rounded-md p-0 font-normal sm:w-auto sm:gap-1.5 sm:px-2.5"
           >
             {isTranslating ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
               <Sparkles className="h-3.5 w-3.5 text-indigo-500" />
             )}
-            <span>
+            <span className="hidden sm:inline">
               {editLocale === 'en' ? t('aiTranslateToViBtn') : t('aiTranslateToEnBtn')}
             </span>
           </Button>
+          <EditLocaleDropdown
+            value={editLocale}
+            languages={enabledLanguages}
+            onChange={setEditLocale}
+            filledMap={Object.fromEntries(
+              enabledLanguages.map((l) => [l.code, Boolean(title[l.code]?.trim())])
+            )}
+          />
         </div>
       }
       sidebar={
@@ -457,6 +461,7 @@ export function PostFormWorkspace({
                 setGallery(urls);
                 markDirty();
               }}
+              showGallery={format !== 'gallery' && format !== 'dynamic'}
               defaultFolder="posts"
               maxGalleryItems={30}
             />
@@ -548,6 +553,38 @@ export function PostFormWorkspace({
         </>
       }
     >
+      {/* Visual Format Structure Picker */}
+      <FormSection
+        title={t('postFieldFormat')}
+        description={t('postFormatPickerDesc')}
+      >
+        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+          {formatOptions.map((opt) => {
+            const Icon = getPostFormatIcon(opt.value);
+            const active = format === opt.value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => {
+                  setFormat(opt.value);
+                  markDirty();
+                }}
+                className={cn(
+                  'flex items-center gap-2 rounded-md border px-2.5 py-2 text-left text-xs transition-colors',
+                  active
+                    ? 'border-indigo-500/60 bg-indigo-500/10 text-indigo-700 dark:border-indigo-400/50 dark:bg-indigo-500/15 dark:text-indigo-200'
+                    : 'border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] text-slate-600 hover:border-[var(--tm-hairline-strong)] hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                )}
+              >
+                <Icon className={cn('h-3.5 w-3.5 shrink-0', active ? 'text-indigo-500' : 'text-slate-400')} />
+                <span className="truncate">{opt.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </FormSection>
+
       {/* Core Content */}
       <FormSection
         title={t('postSectionCore')}
@@ -636,106 +673,183 @@ export function PostFormWorkspace({
         </FormField>
       </FormSection>
 
-      {/* Format-specific Extras (Video / Audio / Quote / Link / Dynamic) */}
-      {(format === 'video' || format === 'audio' || format === 'quote' || format === 'link' || format === 'dynamic') && (
+      {/* Dedicated Gallery Section for gallery & dynamic formats */}
+      {(format === 'gallery' || format === 'dynamic') && (
         <FormSection
-          title={t('postSectionFormatExtras')}
-          description={t('postSectionFormatExtrasDesc')}
+          title={t('postDetailGallerySection')}
+          description={t('postFormGalleryDesc')}
         >
-          {(format === 'video' || format === 'audio' || format === 'dynamic') && (
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
+          <MediaGalleryField
+            thumbnail={thumbnail}
+            onThumbnailChange={(url) => {
+              setThumbnail(url);
+              markDirty();
+            }}
+            gallery={gallery}
+            onGalleryChange={(urls) => {
+              setGallery(urls);
+              markDirty();
+            }}
+            showGallery
+            defaultFolder="posts"
+            maxGalleryItems={30}
+          />
+        </FormSection>
+      )}
+
+      {/* Format-specific Extras (Video / Audio / Quote / Link / Dynamic) */}
+      {(format === 'video' ||
+        format === 'audio' ||
+        format === 'quote' ||
+        format === 'link' ||
+        format === 'dynamic' ||
+        media.length > 0 ||
+        Boolean(linkUrl.trim())) && (
+        <FormSection
+          title={
+            format === 'video'
+              ? t('postDetailVideoSection')
+              : format === 'audio'
+                ? t('postDetailAudioSection')
+                : format === 'quote'
+                  ? t('postDetailQuoteSection')
+                  : format === 'link'
+                    ? t('postDetailLinkSection')
+                    : t('postSectionFormatExtras')
+          }
+          description={
+            format === 'video'
+              ? t('postFormVideoHint')
+              : format === 'audio'
+                ? t('postFormAudioHint')
+                : t('postSectionFormatExtrasDesc')
+          }
+        >
+          {(format === 'video' || format === 'audio' || format === 'dynamic' || media.length > 0) && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
-                  <Film className="h-3.5 w-3.5 text-indigo-500" />
+                  {format === 'audio' ? (
+                    <Music className="h-3.5 w-3.5 text-indigo-500" />
+                  ) : (
+                    <Film className="h-3.5 w-3.5 text-indigo-500" />
+                  )}
                   <span>{t('postMediaEmbedsTitle')}</span>
                 </span>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    setMedia((prev) => [
-                      ...prev,
-                      { type: format === 'audio' ? 'audio' : 'video', url: '', title: '' },
-                    ]);
-                    markDirty();
-                  }}
-                  className="h-7 gap-1 rounded-md px-2 text-xs font-normal"
-                >
-                  <Plus className="h-3 w-3" />
-                  <span>{t('postAddMediaEmbedBtn')}</span>
-                </Button>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setMediaPickerOpen(true)}
+                    className="h-7 gap-1 rounded-md px-2 text-xs font-normal"
+                  >
+                    <FolderOpen className="h-3 w-3" />
+                    <span>{t('postPickMediaLibraryBtn')}</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setMedia((prev) => [
+                        ...prev,
+                        { type: format === 'audio' ? 'audio' : 'video', url: '', title: '' },
+                      ]);
+                      markDirty();
+                    }}
+                    className="h-7 gap-1 rounded-md px-2 text-xs font-normal"
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>{t('postAddMediaEmbedBtn')}</span>
+                  </Button>
+                </div>
               </div>
               {media.length === 0 ? (
                 <p className="rounded-md border border-dashed border-[var(--tm-hairline)] py-4 text-center text-xs text-slate-400">
                   {t('postMediaEmbedsEmpty')}
                 </p>
               ) : (
-                <div className="space-y-2">
+                <div className="space-y-3">
                   {media.map((m, idx) => (
                     <div
                       key={idx}
-                      className="grid grid-cols-1 gap-2 rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] p-2.5 sm:grid-cols-12"
+                      className="space-y-2.5 rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] p-3"
                     >
-                      <div className="sm:col-span-3">
-                        <AppSelect
-                          value={m.type}
-                          onChange={(e) => {
-                            const nextType = e.target.value as 'video' | 'audio' | 'iframe';
-                            setMedia((prev) =>
-                              prev.map((row, i) => (i === idx ? { ...row, type: nextType } : row))
-                            );
-                            markDirty();
-                          }}
-                          className="h-8 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] px-2 text-xs"
-                        >
-                          <option value="video">Video</option>
-                          <option value="audio">Audio</option>
-                          <option value="iframe">Iframe</option>
-                        </AppSelect>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                        <div className="sm:col-span-3">
+                          <AppSelect
+                            value={m.type}
+                            onChange={(e) => {
+                              const nextType = e.target.value as 'video' | 'audio' | 'iframe';
+                              setMedia((prev) =>
+                                prev.map((row, i) => (i === idx ? { ...row, type: nextType } : row))
+                              );
+                              markDirty();
+                            }}
+                            className="h-8 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] px-2 text-xs"
+                          >
+                            <option value="video">Video</option>
+                            <option value="audio">Audio</option>
+                            <option value="iframe">Iframe</option>
+                          </AppSelect>
+                        </div>
+                        <div className="sm:col-span-5">
+                          <AppInput
+                            showCount={false}
+                            value={m.url}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setMedia((prev) =>
+                                prev.map((row, i) => (i === idx ? { ...row, url: val } : row))
+                              );
+                              markDirty();
+                            }}
+                            placeholder={
+                              m.type === 'audio'
+                                ? 'https://.../episode.mp3'
+                                : 'https://youtube.com/watch?v=...'
+                            }
+                            className="h-8 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] px-2.5 font-mono text-xs"
+                          />
+                        </div>
+                        <div className="flex items-center gap-1.5 sm:col-span-4">
+                          <AppInput
+                            showCount={false}
+                            value={m.title ?? ''}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setMedia((prev) =>
+                                prev.map((row, i) => (i === idx ? { ...row, title: val } : row))
+                              );
+                              markDirty();
+                            }}
+                            placeholder={t('fieldTitle')}
+                            className="h-8 flex-1 rounded-md border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] px-2.5 text-xs"
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              setMedia((prev) => prev.filter((_, i) => i !== idx));
+                              markDirty();
+                            }}
+                            className="h-8 w-8 shrink-0 rounded-md p-0 text-rose-500"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
                       </div>
-                      <div className="sm:col-span-5">
-                        <AppInput
-                          showCount={false}
-                          value={m.url}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setMedia((prev) =>
-                              prev.map((row, i) => (i === idx ? { ...row, url: val } : row))
-                            );
-                            markDirty();
-                          }}
-                          placeholder="https://youtube.com/embed/..."
-                          className="h-8 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] px-2.5 font-mono text-xs"
+                      {/* Live inline Video / Audio / Iframe preview */}
+                      {m.url.trim() && (
+                        <PostMediaEmbedPlayer
+                          type={m.type}
+                          url={m.url}
+                          title={m.title}
+                          compact
                         />
-                      </div>
-                      <div className="flex items-center gap-1.5 sm:col-span-4">
-                        <AppInput
-                          showCount={false}
-                          value={m.title ?? ''}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setMedia((prev) =>
-                              prev.map((row, i) => (i === idx ? { ...row, title: val } : row))
-                            );
-                            markDirty();
-                          }}
-                          placeholder={t('fieldTitle')}
-                          className="h-8 flex-1 rounded-md border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] px-2.5 text-xs"
-                        />
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          onClick={() => {
-                            setMedia((prev) => prev.filter((_, i) => i !== idx));
-                            markDirty();
-                          }}
-                          className="h-8 w-8 shrink-0 rounded-md p-0 text-rose-500"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
-                      </div>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -744,70 +858,135 @@ export function PostFormWorkspace({
           )}
 
           {(format === 'quote' || format === 'dynamic') && (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <FormField
-                label={`${t('postQuoteTextLabel')} (${editLocale.toUpperCase()})`}
-                className="sm:col-span-2"
-              >
-                <div className="relative">
-                  <Quote className="pointer-events-none absolute top-3 left-3 h-3.5 w-3.5 text-slate-400" />
-                  <AppTextarea
-                    rows={2}
-                    value={quoteText[editLocale] ?? ''}
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <FormField
+                  label={`${t('postQuoteTextLabel')} (${editLocale.toUpperCase()})`}
+                  className="sm:col-span-2"
+                >
+                  <div className="relative">
+                    <Quote className="pointer-events-none absolute top-3 left-3 h-3.5 w-3.5 text-slate-400" />
+                    <AppTextarea
+                      rows={2}
+                      value={quoteText[editLocale] ?? ''}
+                      onChange={(e) => {
+                        setQuoteText((prev) => ({ ...prev, [editLocale]: e.target.value }));
+                        markDirty();
+                      }}
+                      className="w-full rounded-md border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] py-2.5 pr-3 pl-9 text-sm"
+                    />
+                  </div>
+                </FormField>
+                <FormField label={t('postQuoteAuthorLabel')} className="sm:col-span-2">
+                  <AppInput
+                    value={quoteAuthor}
                     onChange={(e) => {
-                      setQuoteText((prev) => ({ ...prev, [editLocale]: e.target.value }));
+                      setQuoteAuthor(e.target.value);
                       markDirty();
                     }}
-                    className="w-full rounded-md border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] py-2.5 pr-3 pl-9 text-sm"
+                    className={INPUT_CLASS}
                   />
-                </div>
-              </FormField>
-              <FormField label={t('postQuoteAuthorLabel')} className="sm:col-span-2">
-                <AppInput
-                  value={quoteAuthor}
-                  onChange={(e) => {
-                    setQuoteAuthor(e.target.value);
-                    markDirty();
-                  }}
-                  className={INPUT_CLASS}
-                />
-              </FormField>
+                </FormField>
+              </div>
+              {((quoteText[editLocale] ?? '').trim() || quoteAuthor.trim()) && (
+                <blockquote className="relative rounded-lg border border-indigo-500/20 bg-indigo-500/[0.04] px-4 py-3 dark:bg-indigo-500/[0.08]">
+                  <p className="text-sm italic text-slate-800 dark:text-slate-100">
+                    &ldquo;{(quoteText[editLocale] ?? '').trim()}&rdquo;
+                  </p>
+                  {quoteAuthor.trim() && (
+                    <footer className="mt-1.5 text-xs font-medium text-indigo-700 dark:text-indigo-300">
+                      — {quoteAuthor.trim()}
+                    </footer>
+                  )}
+                </blockquote>
+              )}
             </div>
           )}
 
-          {(format === 'link' || format === 'dynamic') && (
-            <FormField label={t('postExternalLinkLabel')}>
-              <AppInput
-                type="url"
-                value={linkUrl}
-                onChange={(e) => {
-                  setLinkUrl(e.target.value);
-                  markDirty();
-                }}
-                startAdornment={<Link2 className="h-3.5 w-3.5" />}
-                placeholder="https://example.com/..."
-                className={cn(INPUT_CLASS, 'font-mono text-xs')}
-              />
-            </FormField>
+          {(format === 'link' || format === 'dynamic' || Boolean(linkUrl.trim())) && (
+            <div className="space-y-2.5">
+              <FormField label={t('postExternalLinkLabel')}>
+                <AppInput
+                  type="url"
+                  value={linkUrl}
+                  onChange={(e) => {
+                    setLinkUrl(e.target.value);
+                    markDirty();
+                  }}
+                  startAdornment={<Link2 className="h-3.5 w-3.5" />}
+                  placeholder="https://example.com/..."
+                  className={cn(INPUT_CLASS, 'font-mono text-xs')}
+                />
+              </FormField>
+              {(() => {
+                const safeHref = sanitizeSafeHttpUrl(linkUrl);
+                if (!safeHref) return null;
+                const host = extractUrlHostname(safeHref);
+                return (
+                  <a
+                    href={safeHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="group flex items-center justify-between gap-3 rounded-lg border border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)] px-3.5 py-2.5 transition-colors hover:border-indigo-500/40"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <Globe className="h-4 w-4 shrink-0 text-indigo-500" />
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-medium text-slate-800 group-hover:text-indigo-600 dark:text-slate-100 dark:group-hover:text-indigo-300">
+                          {host || safeHref}
+                        </p>
+                        <p className="truncate font-mono text-[11px] text-slate-400">{safeHref}</p>
+                      </div>
+                    </div>
+                    <ExternalLink className="h-3.5 w-3.5 shrink-0 text-slate-400 group-hover:text-indigo-500" />
+                  </a>
+                );
+              })()}
+            </div>
           )}
         </FormSection>
       )}
 
-      {/* Interactive 3D Model Section */}
-      <FormSection
-        title={t('contentModel3dHeading')}
-        description={t('contentModel3dHint')}
-      >
-        <Model3DFieldSection
-          value={model3d}
-          onChange={(next) => {
-            setModel3d(next);
+      {/* Interactive 3D Model Section — highlighted for 3D & dynamic posts (or when already attached) */}
+      {(format === '3d' || format === 'dynamic' || Boolean(model3d?.url)) && (
+        <FormSection
+          title={t('contentModel3dHeading')}
+          icon={Box}
+          description={t('contentModel3dHint')}
+        >
+          <Model3DFieldSection
+            value={model3d}
+            onChange={(next) => {
+              setModel3d(next);
+              markDirty();
+            }}
+            fallbackPosterUrl={thumbnail}
+            defaultFolder="posts"
+          />
+        </FormSection>
+      )}
+
+      <MediaPickerModal
+        open={mediaPickerOpen}
+        onClose={() => setMediaPickerOpen(false)}
+        multiple
+        defaultFolder="posts"
+        resourceTypeFilter={format === 'audio' ? 'audio' : format === 'video' ? 'video' : 'all'}
+        onSelect={(assets) => {
+          const picked = assets
+            .filter((a) => Boolean(a.url?.trim()))
+            .map((a) => ({
+              type: (a.resourceType === 'audio' ? 'audio' : 'video') as 'video' | 'audio' | 'iframe',
+              url: a.url,
+              title: a.alt || a.filename || '',
+            }));
+          if (picked.length > 0) {
+            setMedia((prev) => [...prev, ...picked].slice(0, 20));
             markDirty();
-          }}
-          fallbackPosterUrl={thumbnail}
-          defaultFolder="posts"
-        />
-      </FormSection>
+          }
+          setMediaPickerOpen(false);
+        }}
+      />
 
       {/* SEO & Keywords */}
       <FormSection title={t('seoSectionTitle')} description={t('seoSectionDesc')}>
@@ -926,9 +1105,10 @@ export function PostFormWorkspace({
             <Search className="h-3 w-3" />
             <span>{t('seoSerpPreviewTitle')}</span>
           </div>
-          <p className="truncate font-mono text-[11px] text-emerald-700 dark:text-emerald-400">
-            https://storefront.vn/posts/{serpSlug}
-          </p>
+          <SeoPreviewUrl
+            path={`posts/${serpSlug}`}
+            adminDetailPath={initialPost ? `/posts/${initialPost.id}` : undefined}
+          />
           <p className="mt-0.5 line-clamp-1 text-sm font-medium text-indigo-700 dark:text-indigo-300">
             {serpTitle}
           </p>

@@ -9,6 +9,7 @@ export {
   type CopyButtonProps,
 } from './CopyButton';
 export { DropdownMenu } from './DropdownMenu';
+export { EditLocaleDropdown, type EditLocaleDropdownProps } from './EditLocaleDropdown';
 export { EmptyState, type EmptyStateProps } from './EmptyState';
 export { FilterPopover, type FilterPopoverProps } from './FilterPopover';
 export { FloatingBulkBar, type FloatingBulkBarProps } from './FloatingBulkBar';

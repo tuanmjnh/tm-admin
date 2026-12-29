@@ -6,6 +6,10 @@ import {
   type StockMovementDoc,
 } from '@/server/models/StockMovement';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import {
+  requireInventoryTrackingEnabled,
+  requireMultiWarehouseEnabled,
+} from '@/server/auth/inventoryGuard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import {
   applySearchFilter,
@@ -50,6 +54,9 @@ export async function GET(req: NextRequest) {
       { headers }
     );
   }
+
+  const modeGuard = await requireInventoryTrackingEnabled(conn, headers);
+  if (!modeGuard.ok) return modeGuard.response;
 
   try {
     const { searchParams } = req.nextUrl;
@@ -117,6 +124,9 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const modeGuard = await requireInventoryTrackingEnabled(conn, headers);
+  if (!modeGuard.ok) return modeGuard.response;
+
   let body: unknown;
   try {
     body = await req.json();
@@ -130,6 +140,11 @@ export async function POST(req: NextRequest) {
       { error: 'Validation failed', details: parsed.error.flatten().fieldErrors },
       { status: 400, headers }
     );
+  }
+
+  if (parsed.data.type === 'transfer') {
+    const whGuard = await requireMultiWarehouseEnabled(conn, headers);
+    if (!whGuard.ok) return whGuard.response;
   }
 
   try {

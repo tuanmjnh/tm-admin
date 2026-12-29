@@ -5,6 +5,7 @@ import { getAuditLogModel } from '@/server/models/AuditLog';
 import { getPurchaseOrderModel, type PurchaseOrderDoc } from '@/server/models/PurchaseOrder';
 import { getStockMovementModel } from '@/server/models/StockMovement';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { requirePurchasingEnabled } from '@/server/auth/inventoryGuard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 import { handleServiceRouteError } from '@/server/api/serviceError';
 import { serializePurchaseOrder, updatePurchaseOrder } from '@/server/services/purchasingService';
@@ -46,6 +47,9 @@ export async function GET(
       { status: 503, headers }
     );
   }
+
+  const poGuard = await requirePurchasingEnabled(conn, headers);
+  if (!poGuard.ok) return poGuard.response;
 
   try {
     const PurchaseOrder = getPurchaseOrderModel(conn);
@@ -167,6 +171,9 @@ export async function PATCH(
     );
   }
 
+  const poGuard = await requirePurchasingEnabled(conn, headers);
+  if (!poGuard.ok) return poGuard.response;
+
   let body: unknown;
   try {
     body = await req.json();
@@ -222,6 +229,9 @@ export async function DELETE(
       { status: 503, headers }
     );
   }
+
+  const poGuard = await requirePurchasingEnabled(conn, headers);
+  if (!poGuard.ok) return poGuard.response;
 
   try {
     const PurchaseOrder = getPurchaseOrderModel(conn);

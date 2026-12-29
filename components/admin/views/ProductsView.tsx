@@ -20,6 +20,8 @@ import {
 import { cn } from '@/lib/utils';
 import { downloadCsv, downloadJson } from '@/lib/csvExport';
 import { resolveLocalized } from '@/lib/i18n/messages';
+import { resolveInventoryCapabilities } from '@/lib/inventoryPolicy';
+import type { InventoryPolicyConfig } from '@/lib/systemConfig';
 import { useAuth } from '@/components/tm-ui/AuthProvider';
 import { CopyableText } from '@/components/tm-ui/CopyButton';
 import { FloatingBulkBar } from '@/components/tm-ui/FloatingBulkBar';
@@ -72,6 +74,7 @@ interface ProductsViewProps {
   categories: CategoryItem[];
   defaultEditor: EditorEngine;
   allowEditorSwitch: boolean;
+  inventoryPolicy?: InventoryPolicyConfig;
   dbConnected: boolean;
   loading?: boolean;
   showToast: (msg: string) => void;
@@ -83,12 +86,26 @@ export function ProductsView({
   categories,
   defaultEditor,
   allowEditorSwitch,
+  inventoryPolicy,
   dbConnected,
   loading = false,
   showToast,
 }: ProductsViewProps) {
   const { locale, t, defaultContentLocale } = useI18n();
-  const { isRoot } = useAuth();
+  const { isRoot, isAdminOrRoot, can } = useAuth();
+  const invCaps = useMemo(
+    () =>
+      resolveInventoryCapabilities({
+        policy: inventoryPolicy,
+        isAdmin: isAdminOrRoot,
+        canInventoryView: can('inventory', 'view'),
+        canInventoryCreate: can('inventory', 'create'),
+        canInventoryEdit: can('inventory', 'edit'),
+        canInventoryDelete: can('inventory', 'delete'),
+        canProductEdit: can('products', 'edit'),
+      }),
+    [inventoryPolicy, isAdminOrRoot, can]
+  );
   const productCategories = useMemo(
     () => categories.filter((c) => c.type === 'product'),
     [categories]
@@ -521,37 +538,48 @@ export function ProductsView({
         );
       },
     },
-    {
-      key: 'stock',
-      label: t('colStock'),
-      align: 'right',
-      sortable: true,
-      widthClass: 'w-28',
-      render: (item) => {
-        const isLow = item.stock > 0 && item.stock <= item.lowStockThreshold;
-        return (
-          <div className="text-xs">
-            <span
-              className={cn(
-                'font-medium',
-                item.stock === 0
-                  ? 'text-red-600 dark:text-red-400'
-                  : isLow
-                    ? 'text-amber-600 dark:text-amber-400'
-                    : 'text-slate-800 dark:text-slate-200'
-              )}
-            >
-              {item.stock}
-            </span>
-            {isLow && (
-              <span className="ml-1.5 font-sans text-[11px] text-amber-600 dark:text-amber-400">
-                · {t('lowStockBadge')}
-              </span>
-            )}
-          </div>
-        );
-      },
-    },
+    ...(invCaps.trackingEnabled
+      ? [
+          {
+            key: 'stock',
+            label: t('colStock'),
+            align: 'right' as const,
+            sortable: true,
+            widthClass: 'w-28',
+            render: (item: ProductItem) => {
+              if (item.manageStock === false) {
+                return (
+                  <span className="font-mono text-xs text-slate-400 dark:text-slate-500">
+                    ∞
+                  </span>
+                );
+              }
+              const isLow = item.stock > 0 && item.stock <= item.lowStockThreshold;
+              return (
+                <div className="text-xs">
+                  <span
+                    className={cn(
+                      'font-medium',
+                      item.stock === 0
+                        ? 'text-red-600 dark:text-red-400'
+                        : isLow
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : 'text-slate-800 dark:text-slate-200'
+                    )}
+                  >
+                    {item.stock}
+                  </span>
+                  {isLow && (
+                    <span className="ml-1.5 font-sans text-[11px] text-amber-600 dark:text-amber-400">
+                      · {t('lowStockBadge')}
+                    </span>
+                  )}
+                </div>
+              );
+            },
+          },
+        ]
+      : []),
     {
       key: 'status',
       label: t('colStatus'),
@@ -675,6 +703,7 @@ export function ProductsView({
         categories={categories}
         defaultEditor={defaultEditor}
         allowEditorSwitch={allowEditorSwitch}
+        inventoryPolicy={inventoryPolicy}
         dbConnected={dbConnected}
         onBack={() => {
           setModalOpen(false);
@@ -915,16 +944,20 @@ export function ProductsView({
                       <p className="text-[11px] font-medium text-slate-900 dark:text-slate-100">
                         {formatVnd(v.price, locale)}
                       </p>
-                      <p
-                        className={cn(
-                          'text-[10px]',
-                          v.stock === 0
-                            ? 'text-rose-500 dark:text-rose-400'
-                            : 'text-slate-500 dark:text-slate-400'
-                        )}
-                      >
-                        {t('colStock')}: {v.stock}
-                      </p>
+                      {invCaps.trackingEnabled && (
+                        <p
+                          className={cn(
+                            'text-[10px]',
+                            item.manageStock === false
+                              ? 'text-slate-400 dark:text-slate-500'
+                              : v.stock === 0
+                                ? 'text-rose-500 dark:text-rose-400'
+                                : 'text-slate-500 dark:text-slate-400'
+                          )}
+                        >
+                          {t('colStock')}: {item.manageStock === false ? '∞' : v.stock}
+                        </p>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -954,12 +987,16 @@ export function ProductsView({
             icon: Layers,
             onSelect: () => setVariantsTarget(item),
           },
-          {
-            id: 'stock',
-            label: t('actionAdjustStock'),
-            icon: ArrowUpDown,
-            onSelect: () => setStockTarget(item),
-          },
+          ...(invCaps.canQuickAdjustStock && item.manageStock !== false
+            ? [
+                {
+                  id: 'stock',
+                  label: t('actionAdjustStock'),
+                  icon: ArrowUpDown,
+                  onSelect: () => setStockTarget(item),
+                },
+              ]
+            : []),
           {
             id: 'barcode',
             label: t('actionBarcodeLabel'),
@@ -1086,18 +1123,22 @@ export function ProductsView({
                       );
                     })()}
                   </div>
-                  <span
-                    className={cn(
-                      'font-mono tabular-nums',
-                      item.stock === 0
-                        ? 'text-red-600 dark:text-red-400'
-                        : isLow
-                          ? 'text-amber-600 dark:text-amber-400'
-                          : 'text-slate-500 dark:text-slate-400'
-                    )}
-                  >
-                    {t('colStock')}: {item.stock}
-                  </span>
+                  {invCaps.trackingEnabled && (
+                    <span
+                      className={cn(
+                        'font-mono tabular-nums',
+                        item.manageStock === false
+                          ? 'text-slate-400 dark:text-slate-500'
+                          : item.stock === 0
+                            ? 'text-red-600 dark:text-red-400'
+                            : isLow
+                              ? 'text-amber-600 dark:text-amber-400'
+                              : 'text-slate-500 dark:text-slate-400'
+                      )}
+                    >
+                      {t('colStock')}: {item.manageStock === false ? '∞' : item.stock}
+                    </span>
+                  )}
                 </div>
               </div>
             </article>
@@ -1109,6 +1150,9 @@ export function ProductsView({
         <ProductPreviewSlideover
           product={previewProduct}
           statusLabel={statusMeta[previewProduct.status].text}
+          dbConnected={dbConnected}
+          trackingEnabled={invCaps.trackingEnabled}
+          canAdjustStock={invCaps.canQuickAdjustStock && previewProduct.manageStock !== false}
           navigation={
             previewIndex >= 0
               ? {
@@ -1139,7 +1183,7 @@ export function ProductsView({
         />
       )}
 
-      {stockTarget && (
+      {stockTarget && invCaps.canQuickAdjustStock && stockTarget.manageStock !== false && (
         <ProductStockSlideover
           key={stockTarget.id}
           target={stockTarget}

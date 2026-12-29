@@ -16,14 +16,14 @@ const buttonVariants = cva(
         destructive: 'btn-glass-danger',
       },
       size: {
-        sm: "!h-7 !px-2.5 text-xs [&_svg:not([class*='size-'])]:h-3.5 [&_svg:not([class*='size-'])]:w-3.5",
-        md: "!h-8 !px-3 text-xs [&_svg:not([class*='size-'])]:h-3.5 [&_svg:not([class*='size-'])]:w-3.5",
-        lg: "!h-9 !px-3.5 text-[13px] [&_svg:not([class*='size-'])]:h-4 [&_svg:not([class*='size-'])]:w-4",
+        sm: "h-7 px-2.5 text-xs [&_svg:not([class*='size-'])]:h-3.5 [&_svg:not([class*='size-'])]:w-3.5",
+        md: "h-8 px-3 text-xs [&_svg:not([class*='size-'])]:h-3.5 [&_svg:not([class*='size-'])]:w-3.5",
+        lg: "h-8 px-3.5 text-xs [&_svg:not([class*='size-'])]:h-3.5 [&_svg:not([class*='size-'])]:w-3.5",
         'icon-sm':
-          "!h-7 !w-7 !p-0 [&_svg:not([class*='size-'])]:h-3.5 [&_svg:not([class*='size-'])]:w-3.5",
-        icon: "!h-8 !w-8 !p-0 [&_svg:not([class*='size-'])]:h-4 [&_svg:not([class*='size-'])]:w-4",
+          "h-7 w-7 p-0 [&_svg:not([class*='size-'])]:h-3.5 [&_svg:not([class*='size-'])]:w-3.5",
+        icon: "h-8 w-8 p-0 [&_svg:not([class*='size-'])]:h-4 [&_svg:not([class*='size-'])]:w-4",
         'icon-lg':
-          "!h-9 !w-9 !p-0 [&_svg:not([class*='size-'])]:h-4 [&_svg:not([class*='size-'])]:w-4",
+          "h-8 w-8 p-0 [&_svg:not([class*='size-'])]:h-4 [&_svg:not([class*='size-'])]:w-4",
       },
     },
     defaultVariants: {

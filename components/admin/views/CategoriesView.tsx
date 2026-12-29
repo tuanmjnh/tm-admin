@@ -21,6 +21,7 @@ import { CHROME_AI_ERROR_KEY_MAP, translateCmsContentHybrid } from '@/lib/hybrid
 import { resolveLocalized, type LocalizedText } from '@/lib/i18n/messages';
 import { BentoCard } from '@/components/tm-ui/BentoGrid';
 import { GridList } from '@/components/tm-ui/GridList';
+import { EditLocaleDropdown } from '@/components/tm-ui/EditLocaleDropdown';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
 import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
@@ -391,11 +392,6 @@ export function CategoriesView({
             <div className="mt-0.5 truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
               /{localizedPath(item)}
             </div>
-            {descriptionText(item) && (
-              <div className="mt-0.5 truncate text-[11px] text-slate-400 dark:text-slate-500">
-                {descriptionText(item)}
-              </div>
-            )}
           </div>
         </div>
       ),
@@ -578,8 +574,8 @@ export function CategoriesView({
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
-                    <div className="h-3 w-12 animate-pulse rounded bg-slate-200/70 dark:bg-white/[0.07]" />
-                    <div className="h-5 w-16 animate-pulse rounded-full bg-slate-200 dark:bg-white/10" />
+                    <div className="hidden h-3 w-12 animate-pulse rounded bg-slate-200/70 sm:block dark:bg-white/[0.07]" />
+                    <div className="h-2.5 w-2.5 animate-pulse rounded-full bg-slate-200 sm:h-5 sm:w-16 dark:bg-white/10" />
                   </div>
                 </div>
               ))}
@@ -589,6 +585,7 @@ export function CategoriesView({
             items={categoryTree}
             fieldNames={{ id: 'id', label: 'id', children: 'children' }}
             hideCheckbox
+            hideIcon
             draggable
             cardClickable
             onNodeClick={openEdit}
@@ -635,10 +632,12 @@ export function CategoriesView({
             ]}
             renderLabel={(node) => {
               const title = resolveLocalized(node.name, locale, defaultContentLocale);
-              const description = descriptionText(node);
+              const childrenCount = childrenCountById.get(node.id) ?? 0;
+              const itemsCount = node.itemsCount ?? 0;
+              const statusLabel = node.active ? t('langStateActive') : t('langStateDisabled');
               return (
-                <div className="flex items-center justify-between gap-2 py-0.5">
-                  <div className="flex min-w-0 items-center gap-2">
+                <div className="flex min-w-0 flex-1 items-center justify-between gap-2 py-0.5 sm:gap-3">
+                  <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
                     <div className="h-7 w-7 shrink-0 overflow-hidden rounded-md border border-[var(--tm-hairline)]">
                       <SmartImage
                         src={node.thumbnail}
@@ -650,34 +649,41 @@ export function CategoriesView({
                         fallbackIcon={<FolderTree className="h-3.5 w-3.5 text-slate-400" />}
                       />
                     </div>
-                    <div className="min-w-0">
-                      <span className="font-medium text-slate-900 dark:text-slate-100">
+                    <div className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:gap-2">
+                      <span className="block truncate font-medium text-slate-900 dark:text-slate-100">
                         {title}
                       </span>
-                      <span className="ml-2 font-mono text-[11px] text-slate-400">
+                      <span className="hidden shrink-0 truncate font-mono text-[11px] text-slate-400 sm:inline sm:max-w-[280px]">
                         /{localizedPath(node)}
                       </span>
-                      {description && (
-                        <span className="ml-2 hidden truncate text-[11px] text-slate-400 md:inline">
-                          {description}
-                        </span>
-                      )}
+                      <span className="block truncate font-mono text-[11px] tabular-nums text-slate-500 sm:hidden dark:text-slate-400">
+                        {itemsCount} {t('catItemsShort')}
+                        {childrenCount > 0 ? ` · ${childrenCount} ${t('catChildrenShort')}` : ''}
+                      </span>
                     </div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    {(childrenCountById.get(node.id) ?? 0) > 0 && (
-                      <span className="hidden font-mono text-[11px] text-slate-400 sm:inline">
-                        {childrenCountById.get(node.id)} {t('catChildrenShort')}
-                      </span>
-                    )}
-                    <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                      {node.itemsCount ?? 0} {t('catItemsShort')}
+                  <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+                    <span className="hidden w-[96px] shrink-0 text-right font-mono text-[11px] tabular-nums text-slate-400 md:inline-block">
+                      {childrenCount > 0 ? `${childrenCount} ${t('catChildrenShort')}` : ''}
                     </span>
-                    <StatusBadge
-                      label={node.active ? t('langStateActive') : t('langStateDisabled')}
-                      tone={node.active ? 'success' : 'neutral'}
-                      dot
+                    <span className="hidden w-[54px] shrink-0 text-right font-mono text-[11px] tabular-nums text-slate-500 sm:inline-block dark:text-slate-400">
+                      {itemsCount} {t('catItemsShort')}
+                    </span>
+                    <span
+                      title={statusLabel}
+                      aria-label={statusLabel}
+                      className={cn(
+                        'inline-block h-2 w-2 shrink-0 rounded-full sm:hidden',
+                        node.active ? 'bg-emerald-500' : 'bg-slate-400/70'
+                      )}
                     />
+                    <div className="hidden sm:block">
+                      <StatusBadge
+                        label={statusLabel}
+                        tone={node.active ? 'success' : 'neutral'}
+                        dot
+                      />
+                    </div>
                   </div>
                 </div>
               );
@@ -735,7 +741,6 @@ export function CategoriesView({
         ]}
         renderCard={(item, actionsMenu) => {
           const title = resolveLocalized(item.name, locale, defaultContentLocale);
-          const description = descriptionText(item);
           const parentName = item.parentId
             ? resolveLocalized(
                 categoryById.get(item.parentId)?.name ?? {},
@@ -778,11 +783,6 @@ export function CategoriesView({
                 </button>
                 <div className="shrink-0">{actionsMenu}</div>
               </div>
-              {description && (
-                <p className="mt-2 line-clamp-2 text-xs text-slate-500 dark:text-slate-400">
-                  {description}
-                </p>
-              )}
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-2.5 text-xs text-slate-500 dark:border-white/[0.06] dark:text-slate-400">
                 <span className="font-mono tabular-nums">
                   {item.itemsCount ?? 0} {t('catItemsShort')}
@@ -810,42 +810,33 @@ export function CategoriesView({
         size="sm"
         footer={
           <>
-            <button
+            <Button
               type="button"
+              variant="outline"
+              size="sm"
               onClick={() => setSlideoverOpen(false)}
-              className="min-h-[40px] rounded-md border border-slate-200 px-4 text-xs font-normal text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/8"
+              className="hidden h-8 font-normal lg:inline-flex"
             >
               {t('cancel')}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
+              size="sm"
               onClick={() => void handleSave()}
-              className="btn-glass-primary min-h-[40px] px-4"
+              className="h-8 font-normal"
             >
               {t('save')}
-            </button>
+            </Button>
           </>
         }
       >
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-slate-200/80 bg-slate-50/70 p-1.5 dark:border-white/10 dark:bg-white/[0.025]">
-            <div className="flex flex-wrap items-center gap-1">
-              {enabledLanguages.map((lang) => (
-                <button
-                  key={lang.code}
-                  type="button"
-                  onClick={() => setEditLocale(lang.code)}
-                  className={cn(
-                    'h-7 rounded-md px-2.5 text-xs font-normal transition-colors',
-                    editLocale === lang.code
-                      ? 'bg-indigo-600 text-white'
-                      : 'text-slate-600 hover:bg-white dark:text-slate-300 dark:hover:bg-white/10'
-                  )}
-                >
-                  {lang.nativeName}
-                </button>
-              ))}
-            </div>
+            <EditLocaleDropdown
+              value={editLocale}
+              languages={enabledLanguages}
+              onChange={setEditLocale}
+            />
             {(editLocale === 'vi' || editLocale === 'en') && (
               <Button
                 type="button"

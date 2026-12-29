@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { cn } from '@/lib/utils';
 
 const BASE_TEXTAREA_CLASS =
-  'flex min-h-[76px] w-full rounded-md border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 transition-colors focus:border-indigo-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:text-slate-100 dark:placeholder:text-slate-500';
+  'flex min-h-[76px] max-h-[260px] w-full resize-y overflow-y-auto rounded-md border border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-solid)] px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 transition-colors focus:border-indigo-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:text-slate-100 dark:placeholder:text-slate-500';
 
 export interface AppTextareaProps extends React.TextareaHTMLAttributes<HTMLTextAreaElement> {
   showCount?: boolean;

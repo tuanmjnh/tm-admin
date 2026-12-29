@@ -27,6 +27,7 @@ import { apiFetch } from '@/lib/apiClient';
 import { CHROME_AI_ERROR_KEY_MAP, generateProductSeoHybrid } from '@/lib/hybridAi';
 import { resolveLocalized, type LocalizedText } from '@/lib/i18n/messages';
 import { cn } from '@/lib/utils';
+import { EditLocaleDropdown } from '@/components/tm-ui/EditLocaleDropdown';
 import { FormField, FormSection, FormWorkspace } from '@/components/tm-ui/FormWorkspace';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { MediaGalleryField } from '@/components/tm-ui/MediaGalleryField';
@@ -34,9 +35,12 @@ import { MediaPickerModal } from '@/components/tm-ui/MediaPickerModal';
 import { ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
 import { ResponsiveSlideover } from '@/components/tm-ui/ResponsiveSlideover';
 import { RichTextEditor } from '@/components/tm-ui/RichTextEditor';
+import { SeoPreviewUrl } from '@/components/tm-ui/SeoPreviewUrl';
 import { SmartImage } from '@/components/tm-ui/SmartImage';
 import { StatusBadge } from '@/components/tm-ui/StatusBadge';
 import type { EditorEngine } from '@/components/tm-ui/types';
+import { resolveInventoryCapabilities } from '@/lib/inventoryPolicy';
+import type { InventoryPolicyConfig } from '@/lib/systemConfig';
 import { Button } from '@/components/ui/button';
 import { AppInput } from '@/components/ui/input';
 import { AppSelect } from '@/components/ui/select';
@@ -82,6 +86,7 @@ export interface ProductFormWorkspaceProps {
   categories: CategoryItem[];
   defaultEditor: EditorEngine;
   allowEditorSwitch: boolean;
+  inventoryPolicy?: InventoryPolicyConfig;
   dbConnected: boolean;
   onBack: () => void;
   onSaved: (item: ProductItem, isEdit: boolean) => void;
@@ -93,12 +98,21 @@ export function ProductFormWorkspace({
   categories,
   defaultEditor,
   allowEditorSwitch,
+  inventoryPolicy,
   dbConnected,
   onBack,
   onSaved,
   showToast,
 }: ProductFormWorkspaceProps) {
   const { locale, t, enabledLanguages, defaultContentLocale } = useI18n();
+  const invCaps = useMemo(
+    () => resolveInventoryCapabilities({ policy: inventoryPolicy }),
+    [inventoryPolicy]
+  );
+  const directStockLocked =
+    invCaps.trackingEnabled &&
+    invCaps.requireVoucherForStockAdjustment &&
+    Boolean(editing);
 
   const productCategories = useMemo(
     () => categories.filter((c) => c.type === 'product'),
@@ -150,7 +164,7 @@ export function ProductFormWorkspace({
   );
   const [draftStock, setDraftStock] = useState<number>(() => (editing ? editing.stock : 10));
   const [draftLowStock, setDraftLowStock] = useState<number>(() =>
-    editing ? editing.lowStockThreshold : 5
+    editing ? editing.lowStockThreshold : invCaps.defaultLowStockThreshold
   );
   const [draftManageStock, setDraftManageStock] = useState<boolean>(
     () => editing?.manageStock !== false
@@ -697,7 +711,7 @@ export function ProductFormWorkspace({
   ).size;
 
   const headerControls = (
-    <div className="flex flex-wrap items-center gap-1.5">
+    <div className="flex shrink-0 items-center gap-1.5">
       <Button
         type="button"
         size="sm"
@@ -705,37 +719,26 @@ export function ProductFormWorkspace({
         disabled={aiGenerating}
         onClick={() => void handleAiAssist()}
         title={t('aiAssistProductHint')}
-        className="h-8 rounded-md border-indigo-200 bg-indigo-50/70 px-2.5 text-xs font-normal text-indigo-700 hover:bg-indigo-100 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-300 dark:hover:bg-indigo-500/20"
+        aria-label={aiGenerating ? t('aiAssistGenerating') : t('aiAssistProductBtn')}
+        className="h-7 w-7 shrink-0 rounded-md border-indigo-200 bg-indigo-50/70 p-0 text-xs font-normal text-indigo-700 hover:bg-indigo-100 sm:w-auto sm:gap-1.5 sm:px-2.5 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-300 dark:hover:bg-indigo-500/20"
       >
         {aiGenerating ? (
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
         ) : (
           <Sparkles className="h-3.5 w-3.5" />
         )}
-        <span className="hidden md:inline">
+        <span className="hidden sm:inline">
           {aiGenerating ? t('aiAssistGenerating') : t('aiAssistProductBtn')}
         </span>
       </Button>
-      <div className="inline-flex items-center rounded-md border border-[var(--tm-hairline)] p-0.5">
-        {enabledLanguages.map((lang) => (
-          <button
-            key={lang.code}
-            type="button"
-            onClick={() => setEditLocale(lang.code)}
-            className={cn(
-              'inline-flex h-7 items-center gap-1 rounded px-2 text-xs font-normal transition-colors',
-              editLocale === lang.code
-                ? 'bg-indigo-600 text-white'
-                : 'text-slate-600 hover:bg-[var(--tm-surface-subtle)] dark:text-slate-300'
-            )}
-          >
-            <span>{lang.code.toUpperCase()}</span>
-            <span className="font-mono text-[10px] opacity-80">
-              {draftName[lang.code]?.trim() ? '✓' : '—'}
-            </span>
-          </button>
-        ))}
-      </div>
+      <EditLocaleDropdown
+        value={editLocale}
+        languages={enabledLanguages}
+        onChange={setEditLocale}
+        filledMap={Object.fromEntries(
+          enabledLanguages.map((l) => [l.code, Boolean(draftName[l.code]?.trim())])
+        )}
+      />
     </div>
   );
 
@@ -1195,53 +1198,64 @@ export function ProductFormWorkspace({
           description={t('prodSectionInventoryDesc')}
           icon={Warehouse}
         >
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="flex items-center justify-between gap-3 rounded-md border border-[var(--tm-hairline)] p-3">
-              <div className="min-w-0">
-                <p className="text-xs font-medium text-slate-900 dark:text-slate-100">
-                  {t('prodManageStockLabel')}
-                </p>
-                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                  {t('prodManageStockDesc')}
-                </p>
-              </div>
-              <Switch
-                checked={draftManageStock}
-                onCheckedChange={(checked) => setDraftManageStock(Boolean(checked))}
-              />
+          {!invCaps.trackingEnabled ? (
+            <div className="rounded-md border border-dashed border-[var(--tm-hairline-strong)] bg-[var(--tm-surface-subtle)]/40 p-3 text-xs text-slate-600 dark:text-slate-300">
+              {t('invPolicyOffNotice')}
             </div>
-
-            <div className="flex items-center justify-between gap-3 rounded-md border border-[var(--tm-hairline)] p-3">
-              <div className="min-w-0">
-                <p className="text-xs font-medium text-slate-900 dark:text-slate-100">
-                  {t('prodHasImeiLabel')}
-                </p>
-                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                  {t('prodHasImeiDesc')}
-                </p>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="flex items-center justify-between gap-3 rounded-md border border-[var(--tm-hairline)] p-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-slate-900 dark:text-slate-100">
+                    {t('prodManageStockLabel')}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                    {t('prodManageStockDesc')}
+                  </p>
+                </div>
+                <Switch
+                  checked={draftManageStock}
+                  onCheckedChange={(checked) => setDraftManageStock(Boolean(checked))}
+                />
               </div>
-              <Switch
-                checked={draftHasImei}
-                onCheckedChange={(checked) => setDraftHasImei(Boolean(checked))}
-              />
-            </div>
-          </div>
 
-          {draftManageStock && (
+              <div className="flex items-center justify-between gap-3 rounded-md border border-[var(--tm-hairline)] p-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-slate-900 dark:text-slate-100">
+                    {t('prodHasImeiLabel')}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                    {t('prodHasImeiDesc')}
+                  </p>
+                </div>
+                <Switch
+                  checked={draftHasImei}
+                  onCheckedChange={(checked) => setDraftHasImei(Boolean(checked))}
+                />
+              </div>
+            </div>
+          )}
+
+          {invCaps.trackingEnabled && draftManageStock && (
             <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
               <FormField
                 label={t('fieldStock')}
                 hint={
-                  draftProductType === 'variable' && draftVariants.length > 0
-                    ? t('prodStockVariantsHint')
-                    : undefined
+                  directStockLocked
+                    ? t('invStockVoucherOnlyHint')
+                    : draftProductType === 'variable' && draftVariants.length > 0
+                      ? t('prodStockVariantsHint')
+                      : undefined
                 }
               >
                 <AppInput
                   type="number"
                   min={0}
                   showCount={false}
-                  disabled={draftProductType === 'variable' && draftVariants.length > 0}
+                  disabled={
+                    directStockLocked ||
+                    (draftProductType === 'variable' && draftVariants.length > 0)
+                  }
                   value={effectiveStockPreview}
                   onChange={(e) => setDraftStock(Number(e.target.value) || 0)}
                   className="h-9 w-full rounded-md border border-[var(--tm-hairline-strong)] bg-white px-3 font-mono text-xs tabular-nums text-slate-900 disabled:opacity-60 dark:bg-[#0d1017] dark:text-slate-100"
@@ -1261,7 +1275,7 @@ export function ProductFormWorkspace({
             </div>
           )}
 
-          {editing && (
+          {invCaps.trackingEnabled && editing && (
             <div className="border-t border-[var(--tm-hairline)] pt-3">
               <h3 className="mb-2 text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('prodStockByWarehouseTitle')}
@@ -1934,9 +1948,10 @@ export function ProductFormWorkspace({
                 draftName[editLocale] ||
                 t('prodSearchTitleFallback')}
             </p>
-            <p className="truncate font-mono text-[11px] text-emerald-700 dark:text-emerald-400">
-              /products/{draftSlug[editLocale] || slugifyText(draftName[editLocale] || 'san-pham')}
-            </p>
+            <SeoPreviewUrl
+              path={`products/${draftSlug[editLocale] || slugifyText(draftName[editLocale] || 'san-pham')}`}
+              adminDetailPath={editing ? `/products/${editing.id}` : undefined}
+            />
             <p className="mt-0.5 line-clamp-2 text-xs text-slate-600 dark:text-slate-300">
               {draftSeoDesc[editLocale] || t('prodSearchDescFallback')}
             </p>

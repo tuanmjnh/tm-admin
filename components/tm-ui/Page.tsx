@@ -500,7 +500,7 @@ export function Page({
 
       <div
         className={cn(
-          'mx-auto w-full min-w-0 max-w-[var(--tm-page-max-w,1800px)] px-3.5 py-3 pb-20 sm:px-6 md:pb-5',
+          'mx-auto w-full min-w-0 max-w-[var(--tm-page-max-w,1800px)] px-3.5 py-3 pb-4 sm:px-6 md:pb-5',
           fill ? 'flex min-h-0 grow flex-col overflow-hidden md:pb-3' : 'grow shrink-0'
         )}
       >
@@ -519,7 +519,7 @@ export function Page({
           }}
           className={
             footerRight
-              ? 'flex shrink-0 px-3.5 py-2 pb-20 sm:px-6 md:pb-2'
+              ? 'flex shrink-0 px-3.5 py-2 pb-2 sm:px-6'
               : 'hidden shrink-0 px-4 py-2 sm:px-6 md:flex'
           }
         />

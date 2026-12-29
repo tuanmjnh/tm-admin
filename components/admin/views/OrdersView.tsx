@@ -26,6 +26,8 @@ import { FloatingBulkBar } from '@/components/tm-ui/FloatingBulkBar';
 import { GridList } from '@/components/tm-ui/GridList';
 import { KanbanBoard, type KanbanColumnDef } from '@/components/tm-ui/KanbanBoard';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
+import { resolveInventoryCapabilities } from '@/lib/inventoryPolicy';
+import type { InventoryPolicyConfig } from '@/lib/systemConfig';
 import { Page, type PageActiveFilter } from '@/components/tm-ui/Page';
 import { SavedViewsBar } from '@/components/tm-ui/SavedViewsBar';
 import { ServerPaginationBar } from '@/components/tm-ui/ServerPaginationBar';
@@ -63,6 +65,7 @@ interface OrdersViewProps {
   setProducts: React.Dispatch<React.SetStateAction<ProductItem[]>>;
   suppliers?: SupplierItem[];
   warehouses?: WarehouseItem[];
+  inventoryPolicy?: InventoryPolicyConfig;
   onOpenShipping?: () => void;
   dbConnected: boolean;
   showToast: (msg: string) => void;
@@ -75,11 +78,16 @@ export function OrdersView({
   setProducts,
   suppliers = [],
   warehouses = [],
+  inventoryPolicy,
   onOpenShipping,
   dbConnected,
   showToast,
 }: OrdersViewProps) {
   const { locale, t } = useI18n();
+  const invCaps = useMemo(
+    () => resolveInventoryCapabilities({ policy: inventoryPolicy }),
+    [inventoryPolicy]
+  );
   const {
     query: search,
     setQuery: setSearch,
@@ -343,13 +351,17 @@ export function OrdersView({
         label: t('colPayment'),
         icon: CreditCard,
       },
-      {
-        id: 'fulfillment',
-        label: t('slideoverTabFulfillment'),
-        icon: Truck,
-      },
+      ...(invCaps.trackingEnabled
+        ? [
+            {
+              id: 'fulfillment',
+              label: t('slideoverTabFulfillment'),
+              icon: Truck,
+            },
+          ]
+        : []),
     ],
-    [t, detailOrder]
+    [t, detailOrder, invCaps.trackingEnabled]
   );
 
   const buildOrderActions = (item: OrderItem): PageAction[] => {
@@ -918,9 +930,9 @@ export function OrdersView({
             : undefined
         }
         icon={ShoppingBag}
-        size={detailTab === 'fulfillment' ? 'xl' : 'lg'}
+        size={invCaps.trackingEnabled && detailTab === 'fulfillment' ? 'xl' : 'lg'}
         tabs={detailSlideoverTabs}
-        activeTab={detailTab}
+        activeTab={!invCaps.trackingEnabled && detailTab === 'fulfillment' ? 'items' : detailTab}
         onTabChange={(id) => setDetailTab(id as 'items' | 'payment' | 'fulfillment')}
         navigation={
           detailOrderIndex >= 0
@@ -1202,7 +1214,7 @@ export function OrdersView({
           />
         )}
 
-        {detailOrder && detailTab === 'fulfillment' && (
+        {detailOrder && invCaps.trackingEnabled && detailTab === 'fulfillment' && (
           <OrderFulfillmentPanel
             order={detailOrder}
             dbConnected={dbConnected}

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { Types } from 'mongoose';
 import { getMongoConnection } from '@/server/db/mongodb';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { requirePurchasingEnabled } from '@/server/auth/inventoryGuard';
 import { getRequestId } from '@/server/observability/logger';
 import { handleServiceRouteError } from '@/server/api/serviceError';
 import { receivePurchaseOrderItems } from '@/server/services/purchasingService';
@@ -51,6 +52,9 @@ export async function POST(
       { status: 503, headers: baseHeaders }
     );
   }
+
+  const poGuard = await requirePurchasingEnabled(conn, baseHeaders);
+  if (!poGuard.ok) return poGuard.response;
 
   try {
     const result = await receivePurchaseOrderItems(conn, {

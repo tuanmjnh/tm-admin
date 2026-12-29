@@ -213,7 +213,17 @@ export async function GET(req: NextRequest) {
         };
       });
 
-    const payload: PublicBootstrapResponse = {
+    const payload: PublicBootstrapResponse & {
+      seo: PublicBootstrapResponse['seo'] & {
+        defaultTitle?: string;
+        defaultDescription?: string;
+        ogImage?: string;
+        footerNote?: string;
+      };
+      inventory?: {
+        mode: 'off' | 'simple' | 'full';
+      };
+    } = {
       locale,
       defaultLocale,
       languages: languages.map((l) => ({
@@ -260,6 +270,25 @@ export async function GET(req: NextRequest) {
       seo: {
         titleTemplate: configDoc?.seoTitleTemplate ?? '%s',
         siteShortName: configDoc?.siteShortName ?? '',
+        ...(company?.seoDefaults
+          ? {
+              ...(company.seoDefaults.metaTitle
+                ? { defaultTitle: company.seoDefaults.metaTitle }
+                : {}),
+              ...(company.seoDefaults.metaDescription
+                ? { defaultDescription: company.seoDefaults.metaDescription }
+                : {}),
+              ...(company.seoDefaults.ogImage
+                ? { ogImage: company.seoDefaults.ogImage }
+                : {}),
+              ...(company.seoDefaults.footerNote
+                ? { footerNote: company.seoDefaults.footerNote }
+                : {}),
+            }
+          : {}),
+      },
+      inventory: {
+        mode: configDoc?.inventory?.mode ?? 'full',
       },
       localization: {
         fallbackLocale: configDoc?.localization?.fallbackLocale ?? defaultLocale,

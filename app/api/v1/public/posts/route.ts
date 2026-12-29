@@ -105,15 +105,17 @@ export async function GET(req: NextRequest) {
       items: docs.map((d) => {
         const doc = d as unknown as PostDoc & { _id: { toString: () => string } };
         const raw = d as unknown as Record<string, unknown>;
+        const resolvedTitle = resolveLocalized(normalizeLocalizedRecord(doc.title), locale, defaultLocale);
+        const resolvedExcerpt = resolveLocalized(
+          normalizeLocalizedRecord(doc.excerpt ?? raw.summary ?? raw.desc),
+          locale,
+          defaultLocale
+        );
         return {
           id: doc._id.toString(),
-          title: resolveLocalized(normalizeLocalizedRecord(doc.title), locale, defaultLocale),
+          title: resolvedTitle,
           slug: resolveLocalized(normalizeLocalizedRecord(doc.slug), locale, defaultLocale),
-          excerpt: resolveLocalized(
-            normalizeLocalizedRecord(doc.excerpt ?? raw.summary ?? raw.desc),
-            locale,
-            defaultLocale
-          ),
+          excerpt: resolvedExcerpt,
           body: sanitizeRichHtml(
             resolveLocalized(
               normalizeLocalizedRecord(doc.body ?? raw.content),
@@ -143,6 +145,17 @@ export async function GET(req: NextRequest) {
                 autoPlayAnimation: Boolean(doc.model3d.autoPlayAnimation),
               }
             : null,
+          seo: {
+            metaTitle:
+              resolveLocalized(normalizeLocalizedRecord(doc.seoTitle), locale, defaultLocale) ||
+              resolvedTitle,
+            metaDescription:
+              resolveLocalized(
+                normalizeLocalizedRecord(doc.seoDescription),
+                locale,
+                defaultLocale
+              ) || resolvedExcerpt,
+          },
           tags: Array.isArray(doc.tags) ? doc.tags : [],
           category: typeof doc.category === 'string' ? doc.category : '',
           author: typeof doc.author === 'string' ? doc.author : '',

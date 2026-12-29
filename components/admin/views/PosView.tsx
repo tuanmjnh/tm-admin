@@ -23,6 +23,7 @@ import {
 import { cn } from '@/lib/utils';
 import { resolveLocalized } from '@/lib/i18n/messages';
 import { buildThermalReceipt80mmHtml, printHtmlDocument } from '@/lib/printDocument';
+import { resolveInventoryCapabilities } from '@/lib/inventoryPolicy';
 import { formatMoneyWithConfig, type SystemConfigData } from '@/lib/systemConfig';
 import { useLocalStorageJson } from '@/lib/useLocalStorageState';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
@@ -151,6 +152,10 @@ export function PosView({
   showToast,
 }: PosViewProps) {
   const { locale, t, defaultContentLocale } = useI18n();
+  const invCaps = useMemo(
+    () => resolveInventoryCapabilities({ policy: configForm.inventory }),
+    [configForm.inventory]
+  );
   const [search, setSearch] = useState('');
   const [scanCode, setScanCode] = useState('');
   const [cameraScanOpen, setCameraScanOpen] = useState(false);
@@ -183,7 +188,7 @@ export function PosView({
   const [receipt, setReceipt] = useState<ReceiptData | null>(null);
 
   const loadWarehouseBalances = useCallback(async () => {
-    if (!dbConnected) return;
+    if (!dbConnected || !invCaps.trackingEnabled) return;
     try {
       const res = await apiFetch('/api/inventory/balances?limit=1500');
       if (!res.ok) return;
@@ -200,7 +205,7 @@ export function PosView({
     } catch {
       // Soft fallback to catalog stock
     }
-  }, [dbConnected, warehouseId]);
+  }, [dbConnected, invCaps.trackingEnabled, warehouseId]);
 
   useEffect(() => {
     if (!warehouseId && warehouses.length > 0) {
@@ -277,8 +282,13 @@ export function PosView({
         setVariantPickerProduct(product);
         return;
       }
+      const bypassStockLimit =
+        !invCaps.trackingEnabled ||
+        product.manageStock === false ||
+        invCaps.allowNegativeStock;
       const availStock = getProductStock(product, variant);
-      if (availStock <= 0) {
+      const effectiveMaxStock = bypassStockLimit ? Number.MAX_SAFE_INTEGER : availStock;
+      if (!bypassStockLimit && availStock <= 0) {
         showToast(t('toastInsufficientStock'));
         return;
       }
@@ -291,12 +301,14 @@ export function PosView({
       setCart((prev) => {
         const existing = prev.find((l) => l.lineKey === lineKey);
         if (existing) {
-          if (existing.quantity >= availStock) {
+          if (!bypassStockLimit && existing.quantity >= effectiveMaxStock) {
             showToast(t('toastInsufficientStock'));
             return prev;
           }
           return prev.map((l) =>
-            l.lineKey === lineKey ? { ...l, quantity: l.quantity + 1, maxStock: availStock } : l
+            l.lineKey === lineKey
+              ? { ...l, quantity: l.quantity + 1, maxStock: effectiveMaxStock }
+              : l
           );
         }
         return [
@@ -309,13 +321,21 @@ export function PosView({
             variantLabel: variant?.label,
             name: displayName,
             unitPrice,
-            maxStock: availStock,
+            maxStock: effectiveMaxStock,
             quantity: 1,
           },
         ];
       });
     },
-    [defaultContentLocale, getProductStock, locale, showToast, t]
+    [
+      defaultContentLocale,
+      getProductStock,
+      invCaps.allowNegativeStock,
+      invCaps.trackingEnabled,
+      locale,
+      showToast,
+      t,
+    ]
   );
 
   const handleBarcodeLookup = useCallback(
@@ -1278,7 +1298,7 @@ export function PosView({
       searchPlaceholder={t('posSearchPlaceholder')}
       filters={
         <div className="flex flex-wrap items-center gap-2">
-          {activeWarehouses.length > 0 && (
+          {invCaps.isMultiWarehouse && activeWarehouses.length > 0 && (
             <AppSelect
               value={warehouseId}
               onChange={(e) => setWarehouseId(e.target.value)}
@@ -1392,11 +1412,14 @@ export function PosView({
               const inCartQty = cart
                 .filter((l) => l.productId === product.id)
                 .reduce((s, l) => s + l.quantity, 0);
+              const tracksThisProduct =
+                invCaps.trackingEnabled && product.manageStock !== false;
               const availStock =
                 variants.length > 0
                   ? variants.reduce((s, v) => s + getProductStock(product, v), 0)
                   : getProductStock(product);
-              const outOfStock = availStock <= 0;
+              const outOfStock =
+                tracksThisProduct && !invCaps.allowNegativeStock && availStock <= 0;
               return (
                 <button
                   key={product.id}
@@ -1436,18 +1459,26 @@ export function PosView({
                     <span className="font-mono text-sm font-semibold tabular-nums text-slate-900 dark:text-white">
                       {formatMoneyWithConfig(product.price, configForm)}
                     </span>
-                    <span
-                      className={cn(
-                        'font-mono text-[11px] tabular-nums',
-                        outOfStock
-                          ? 'text-rose-500'
-                          : availStock <= product.lowStockThreshold
-                            ? 'text-amber-600 dark:text-amber-400'
-                            : 'text-slate-500 dark:text-slate-400'
-                      )}
-                    >
-                      {outOfStock ? t('posOutOfStock') : `${t('posStockLeft')}: ${availStock}`}
-                    </span>
+                    {invCaps.trackingEnabled && (
+                      <span
+                        className={cn(
+                          'font-mono text-[11px] tabular-nums',
+                          !tracksThisProduct
+                            ? 'text-slate-400 dark:text-slate-500'
+                            : availStock <= 0
+                              ? 'text-rose-500'
+                              : availStock <= product.lowStockThreshold
+                                ? 'text-amber-600 dark:text-amber-400'
+                                : 'text-slate-500 dark:text-slate-400'
+                        )}
+                      >
+                        {!tracksThisProduct
+                          ? '∞'
+                          : availStock <= 0
+                            ? t('posOutOfStock')
+                            : `${t('posStockLeft')}: ${availStock}`}
+                      </span>
+                    )}
                   </div>
                 </button>
               );
@@ -1695,8 +1726,11 @@ export function PosView({
         {variantPickerProduct && (
           <div className="space-y-2">
             {(variantPickerProduct.variants ?? []).map((v) => {
+              const tracksThisProduct =
+                invCaps.trackingEnabled && variantPickerProduct.manageStock !== false;
               const vStock = getProductStock(variantPickerProduct, v);
-              const disabled = vStock <= 0;
+              const disabled =
+                tracksThisProduct && !invCaps.allowNegativeStock && vStock <= 0;
               return (
                 <button
                   key={v.sku}
@@ -1727,14 +1761,24 @@ export function PosView({
                     <p className="font-mono text-xs font-semibold tabular-nums text-slate-900 dark:text-white">
                       {formatMoneyWithConfig(v.price, configForm)}
                     </p>
-                    <p
-                      className={cn(
-                        'mt-0.5 font-mono text-[11px] tabular-nums',
-                        disabled ? 'text-rose-500' : 'text-slate-500 dark:text-slate-400'
-                      )}
-                    >
-                      {disabled ? t('posOutOfStock') : `${t('posStockLeft')}: ${vStock}`}
-                    </p>
+                    {invCaps.trackingEnabled && (
+                      <p
+                        className={cn(
+                          'mt-0.5 font-mono text-[11px] tabular-nums',
+                          !tracksThisProduct
+                            ? 'text-slate-400 dark:text-slate-500'
+                            : vStock <= 0
+                              ? 'text-rose-500'
+                              : 'text-slate-500 dark:text-slate-400'
+                        )}
+                      >
+                        {!tracksThisProduct
+                          ? '∞'
+                          : vStock <= 0
+                            ? t('posOutOfStock')
+                            : `${t('posStockLeft')}: ${vStock}`}
+                      </p>
+                    )}
                   </div>
                 </button>
               );

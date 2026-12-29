@@ -274,7 +274,7 @@ export function getOptimizedImageUrl(
     return src;
   }
 
-  const presetCfg = IMAGE_PRESETS[preset];
+  const presetCfg = IMAGE_PRESETS[preset] ?? IMAGE_PRESETS.preview;
   const requestedWidth = options.width && options.width > 0 ? options.width : presetCfg.width;
   const quality = Math.min(100, Math.max(40, Math.round(options.quality ?? presetCfg.quality)));
   const fit = options.fit ?? 'contain';

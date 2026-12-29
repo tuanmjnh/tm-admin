@@ -117,6 +117,7 @@ async function resolveTargetVariantSku(
   variantSku: string;
   lowStockThreshold: number;
   currentBalance: number;
+  manageStock: boolean;
 } | null> {
   if (!Types.ObjectId.isValid(productId)) return null;
   const Product = getProductModel(conn);
@@ -126,10 +127,11 @@ async function resolveTargetVariantSku(
       variantSku: (requestedVariantSku ?? '').trim().toUpperCase(),
       lowStockThreshold: 10,
       currentBalance: 0,
+      manageStock: true,
     };
   }
   const prod = await Product.findById(productId)
-    .select('sku productType stock lowStockThreshold variants.sku')
+    .select('sku productType stock lowStockThreshold manageStock variants.sku')
     .lean();
   if (!prod) return null;
 
@@ -152,6 +154,7 @@ async function resolveTargetVariantSku(
     variantSku: matchedVariantSku,
     lowStockThreshold: Math.max(0, Number(prod.lowStockThreshold ?? 10) || 10),
     currentBalance: Math.max(0, Number(prod.stock ?? 0) || 0),
+    manageStock: prod.manageStock !== false,
   };
 }
 
@@ -167,9 +170,13 @@ async function applyProductStockDelta(
     variantSku?: string;
     delta: number;
     insufficientMessage?: string;
+    autoOutOfStockStatus?: boolean;
+    skipUnmanagedStock?: boolean;
+    allowNegativeStock?: boolean;
   }
 ): Promise<{
   updated: boolean;
+  skippedUnmanaged?: boolean;
   balanceAfter: number;
   sku: string;
   variantSku: string;
@@ -202,6 +209,17 @@ async function applyProductStockDelta(
     };
   }
 
+  if (params.skipUnmanagedStock && !resolved.manageStock) {
+    return {
+      updated: false,
+      skippedUnmanaged: true,
+      balanceAfter: resolved.currentBalance,
+      sku: params.sku || resolved.productSku,
+      variantSku: resolved.variantSku,
+      lowStockThreshold: resolved.lowStockThreshold,
+    };
+  }
+
   if (params.delta === 0) {
     return {
       updated: false,
@@ -213,6 +231,7 @@ async function applyProductStockDelta(
   }
 
   const absDelta = Math.abs(params.delta);
+  const enforceNonNegative = params.delta < 0 && !params.allowNegativeStock;
   const filter: Record<string, unknown> = { _id: params.productId };
   const incDoc: Record<string, number> = { stock: params.delta };
 
@@ -220,14 +239,14 @@ async function applyProductStockDelta(
     filter.variants = {
       $elemMatch: {
         sku: resolved.variantSku,
-        ...(params.delta < 0 ? { stock: { $gte: absDelta } } : {}),
+        ...(enforceNonNegative ? { stock: { $gte: absDelta } } : {}),
       },
     };
-    if (params.delta < 0) {
+    if (enforceNonNegative) {
       filter.stock = { $gte: absDelta };
     }
     incDoc['variants.$.stock'] = params.delta;
-  } else if (params.delta < 0) {
+  } else if (enforceNonNegative) {
     filter.stock = { $gte: absDelta };
   }
 
@@ -255,13 +274,16 @@ async function applyProductStockDelta(
     };
   }
 
-  const nextStock = Math.max(0, updatedProduct.stock ?? 0);
-  if (nextStock === 0 && updatedProduct.status === 'active') {
-    updatedProduct.status = 'out_of_stock';
-    await updatedProduct.save();
-  } else if (nextStock > 0 && updatedProduct.status === 'out_of_stock') {
-    updatedProduct.status = 'active';
-    await updatedProduct.save();
+  const rawNextStock = Number(updatedProduct.stock ?? 0);
+  const nextStock = params.allowNegativeStock ? rawNextStock : Math.max(0, rawNextStock);
+  if (params.autoOutOfStockStatus !== false) {
+    if (nextStock <= 0 && updatedProduct.status === 'active') {
+      updatedProduct.status = 'out_of_stock';
+      await updatedProduct.save();
+    } else if (nextStock > 0 && updatedProduct.status === 'out_of_stock') {
+      updatedProduct.status = 'active';
+      await updatedProduct.save();
+    }
   }
 
   return {
@@ -288,6 +310,7 @@ async function upsertWarehouseStockDelta(
     delta: number;
     fallbackBalanceAfter?: number;
     lowStockThreshold?: number;
+    allowNegativeStock?: boolean;
   }
 ): Promise<void> {
   if (!params.productId || !params.warehouseId || params.delta === 0) return;
@@ -306,28 +329,54 @@ async function upsertWarehouseStockDelta(
     warehouseId: params.warehouseId,
   };
 
-  const existing = await WarehouseStock.findOne(filter).lean();
+  const absDelta = Math.abs(params.delta);
+  const enforceNonNegative = params.delta < 0 && !params.allowNegativeStock;
+
+  // Atomic update for existing row avoids lost updates and prevents concurrent overselling
+  const atomicFilter = enforceNonNegative
+    ? { ...filter, onHand: { $gte: absDelta } }
+    : filter;
+  const atomicSet: Record<string, unknown> = {
+    sku,
+    ...(params.warehouseName ? { warehouseName: params.warehouseName } : {}),
+    ...(params.lowStockThreshold !== undefined
+      ? { lowStockThreshold: params.lowStockThreshold }
+      : {}),
+  };
+
+  if (typeof WarehouseStock.findOneAndUpdate === 'function') {
+    const updated = await WarehouseStock.findOneAndUpdate(
+      atomicFilter,
+      {
+        $inc: { onHand: params.delta },
+        $set: atomicSet,
+      },
+      { new: true }
+    );
+    if (updated) return;
+  }
+
+  const existing = await WarehouseStock.findOne(filter).select('_id onHand').lean();
   if (existing) {
-    const nextOnHand = Math.max(0, (Number(existing.onHand) || 0) + params.delta);
+    if (enforceNonNegative) {
+      throw new ServiceError(
+        409,
+        `Tồn kho tại "${params.warehouseName || params.warehouseId}" không đủ cho ${sku || params.productId} (còn ${Math.max(0, Number(existing.onHand) || 0)}, cần ${absDelta})`,
+        { code: 'INSUFFICIENT_WAREHOUSE_STOCK' }
+      );
+    }
     await WarehouseStock.updateOne(
       { _id: existing._id },
-      {
-        $set: {
-          onHand: nextOnHand,
-          sku,
-          warehouseName: params.warehouseName || existing.warehouseName,
-          ...(params.lowStockThreshold !== undefined
-            ? { lowStockThreshold: params.lowStockThreshold }
-            : {}),
-        },
-      }
+      { $inc: { onHand: params.delta }, $set: atomicSet }
     );
     return;
   }
 
   const seedOnHand =
     params.delta < 0 && typeof params.fallbackBalanceAfter === 'number'
-      ? Math.max(0, params.fallbackBalanceAfter)
+      ? params.allowNegativeStock
+        ? params.fallbackBalanceAfter
+        : Math.max(0, params.fallbackBalanceAfter)
       : Math.max(0, params.delta);
 
   await WarehouseStock.findOneAndUpdate(
@@ -526,10 +575,16 @@ export async function deductStockBatch(
   conn: Connection,
   lines: StockLineInput[],
   formatInsufficientError?: (line: StockLineInput) => string,
-  warehouseOptions?: { warehouseId?: string; warehouseName?: string }
+  warehouseOptions?: {
+    warehouseId?: string;
+    warehouseName?: string;
+    autoOutOfStockStatus?: boolean;
+    allowNegativeStock?: boolean;
+  }
 ): Promise<DeductedStockEntry[]> {
   const deducted: DeductedStockEntry[] = [];
   const { warehouseId, warehouseName } = await resolveWarehouse(conn, warehouseOptions);
+  const allowNegativeStock = Boolean(warehouseOptions?.allowNegativeStock);
 
   try {
     for (const line of lines) {
@@ -542,10 +597,17 @@ export async function deductStockBatch(
         sku: line.sku,
         variantSku: line.variantSku,
         delta: -line.quantity,
+        autoOutOfStockStatus: warehouseOptions?.autoOutOfStockStatus,
+        skipUnmanagedStock: true,
+        allowNegativeStock,
         insufficientMessage: formatInsufficientError
           ? formatInsufficientError(line)
           : undefined,
       });
+
+      if (applied.skippedUnmanaged) {
+        continue;
+      }
 
       if (!applied.updated) {
         throw new ServiceError(
@@ -557,16 +619,31 @@ export async function deductStockBatch(
         );
       }
 
-      await upsertWarehouseStockDelta(conn, {
-        productId: line.productId,
-        variantSku: applied.variantSku,
-        sku: applied.sku,
-        warehouseId,
-        warehouseName,
-        delta: -line.quantity,
-        fallbackBalanceAfter: applied.balanceAfter,
-        lowStockThreshold: applied.lowStockThreshold,
-      }).catch(() => {});
+      try {
+        await upsertWarehouseStockDelta(conn, {
+          productId: line.productId,
+          variantSku: applied.variantSku,
+          sku: applied.sku,
+          warehouseId,
+          warehouseName,
+          delta: -line.quantity,
+          fallbackBalanceAfter: applied.balanceAfter,
+          lowStockThreshold: applied.lowStockThreshold,
+          allowNegativeStock,
+        });
+      } catch (err) {
+        if (err instanceof ServiceError && err.code === 'INSUFFICIENT_WAREHOUSE_STOCK') {
+          await applyProductStockDelta(conn, {
+            productId: line.productId,
+            sku: applied.sku,
+            variantSku: applied.variantSku,
+            delta: line.quantity,
+            autoOutOfStockStatus: warehouseOptions?.autoOutOfStockStatus,
+            allowNegativeStock,
+          }).catch(() => {});
+          throw err;
+        }
+      }
 
       deducted.push({
         productId: line.productId,
@@ -650,8 +727,9 @@ export async function incrementStockAndLogMovement(
     sku: params.sku,
     variantSku: params.variantSku,
     delta: params.quantity,
+    skipUnmanagedStock: true,
   });
-  if (!applied.updated) return false;
+  if (applied.skippedUnmanaged || !applied.updated) return false;
 
   await upsertWarehouseStockDelta(conn, {
     productId: params.productId,

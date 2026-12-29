@@ -29,6 +29,7 @@ import { downloadJson } from '@/lib/csvExport';
 import { resolveLocalized, type LocalizedText } from '@/lib/i18n/messages';
 import { useAuth } from '@/components/tm-ui/AuthProvider';
 import { BentoCard, BentoGrid } from '@/components/tm-ui/BentoGrid';
+import { EditLocaleDropdown } from '@/components/tm-ui/EditLocaleDropdown';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { Page } from '@/components/tm-ui/Page';
 import { ConfirmModal } from '@/components/tm-ui/ResponsiveModal';
@@ -861,7 +862,7 @@ export function MenusView({
             </Popover>
           ) : (
             <div
-              className="inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-md border border-slate-200/80 bg-slate-100/70 p-0.5 dark:border-white/10 dark:bg-white/[0.04]"
+              className="no-scrollbar inline-flex max-w-full touch-pan-x items-center gap-0.5 overflow-x-auto overscroll-x-contain rounded-md border border-slate-200/80 bg-slate-100/70 p-0.5 dark:border-white/10 dark:bg-white/[0.04]"
               role="tablist"
             >
               {(
@@ -1238,22 +1239,15 @@ export function MenusView({
         }
       >
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2 dark:border-white/10 dark:bg-white/[0.025]">
-            {enabledLanguages.map((lang) => (
-              <button
-                key={lang.code}
-                type="button"
-                onClick={() => setEditLocale(lang.code)}
-                className={cn(
-                  'h-7 rounded-md px-2.5 text-xs font-medium transition-colors',
-                  editLocale === lang.code
-                    ? 'bg-indigo-600 text-white'
-                    : 'bg-white text-slate-700 hover:bg-slate-100 dark:bg-white/[0.06] dark:text-slate-300 dark:hover:bg-white/[0.12]'
-                )}
-              >
-                {lang.nativeName}
-              </button>
-            ))}
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+              {t('editContentLocaleLabel')}
+            </span>
+            <EditLocaleDropdown
+              value={editLocale}
+              languages={enabledLanguages}
+              onChange={setEditLocale}
+            />
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

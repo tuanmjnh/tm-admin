@@ -810,7 +810,7 @@ export function InquiriesView({
               <h4 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
                 {activeInquiry.subject}
               </h4>
-              <p className="mt-2 whitespace-pre-line text-xs leading-relaxed text-slate-700 dark:text-slate-300">
+              <p className="mt-2 max-h-[240px] overflow-y-auto whitespace-pre-line text-xs leading-relaxed text-slate-700 dark:text-slate-300">
                 {activeInquiry.message}
               </p>
 
@@ -1048,7 +1048,7 @@ export function InquiriesView({
                           {rep.subject}
                         </p>
                       )}
-                      <p className="whitespace-pre-wrap text-slate-600 dark:text-slate-300 leading-relaxed">
+                      <p className="max-h-[220px] overflow-y-auto whitespace-pre-wrap text-slate-600 dark:text-slate-300 leading-relaxed">
                         {rep.body}
                       </p>
                     </div>

@@ -20,6 +20,7 @@ import { apiFetch } from '@/lib/apiClient';
 import { CHROME_AI_ERROR_KEY_MAP, generateProductSeoHybrid } from '@/lib/hybridAi';
 import { resolveLocalized, type LocalizedText } from '@/lib/i18n/messages';
 import { cn } from '@/lib/utils';
+import { EditLocaleDropdown } from '@/components/tm-ui/EditLocaleDropdown';
 import { useI18n } from '@/components/tm-ui/I18nProvider';
 import { MediaPickerModal } from '@/components/tm-ui/MediaPickerModal';
 import { ResponsiveModal } from '@/components/tm-ui/ResponsiveModal';
@@ -605,24 +606,14 @@ export function ProductFormModal({
                   )}
                   <span>{aiGenerating ? t('aiAssistGenerating') : t('aiAssistProductBtn')}</span>
                 </Button>
-                {enabledLanguages.map((lang) => (
-                  <button
-                    key={lang.code}
-                    type="button"
-                    onClick={() => setEditLocale(lang.code)}
-                    className={cn(
-                      'inline-flex h-7 items-center gap-1 rounded-md border px-2 text-xs font-normal transition-colors',
-                      editLocale === lang.code
-                        ? 'border-indigo-500 bg-indigo-600 text-white'
-                        : 'border-[var(--tm-hairline)] text-slate-600 hover:bg-[var(--tm-surface-subtle)] dark:text-slate-300'
-                    )}
-                  >
-                    <span>{lang.nativeName}</span>
-                    <span className="font-mono text-[10px] opacity-80">
-                      {draftName[lang.code]?.trim() ? '✓' : '—'}
-                    </span>
-                  </button>
-                ))}
+                <EditLocaleDropdown
+                  value={editLocale}
+                  languages={enabledLanguages}
+                  onChange={setEditLocale}
+                  filledMap={Object.fromEntries(
+                    enabledLanguages.map((l) => [l.code, Boolean(draftName[l.code]?.trim())])
+                  )}
+                />
               </div>
             )}
           </div>

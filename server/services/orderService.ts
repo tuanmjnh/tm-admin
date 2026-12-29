@@ -390,30 +390,60 @@ export async function createOrder(conn: Connection, input: CreateOrderInput) {
         ? Math.floor(total / LOYALTY_EARN_VND_PER_POINT)
         : 0;
 
-    let resolvedWarehouseId = input.warehouseId ?? '';
-    let resolvedWarehouseName = input.warehouseName ?? '';
-    if (!resolvedWarehouseId || !resolvedWarehouseName) {
-      try {
-        const wh = await resolveWarehouse(conn, {
-          warehouseId: resolvedWarehouseId || undefined,
-          warehouseName: resolvedWarehouseName || undefined,
-        });
-        resolvedWarehouseId = wh.warehouseId;
-        resolvedWarehouseName = wh.warehouseName;
-      } catch {
-        // Optional warehouse name lookup
+    let invPolicy = {
+      mode: 'full' as 'off' | 'simple' | 'full',
+      allowNegativeStock: false,
+      autoOutOfStockStatus: true,
+      defaultWarehouseId: '',
+    };
+    try {
+      const cfg = await loadCompatSystemConfig(conn);
+      if (cfg?.config?.inventory) {
+        invPolicy = {
+          mode: cfg.config.inventory.mode,
+          allowNegativeStock: Boolean(cfg.config.inventory.allowNegativeStock),
+          autoOutOfStockStatus: cfg.config.inventory.autoOutOfStockStatus !== false,
+          defaultWarehouseId: cfg.config.inventory.defaultWarehouseId || '',
+        };
       }
+    } catch {
+      // Keep safe default full mode when config helper is mocked or unavailable
     }
 
-    const batchDeducted = await deductStockBatch(
-      conn,
-      computedItems,
-      input.formatInsufficientStock
-        ? (line) => input.formatInsufficientStock!(line.productName)
-        : undefined,
-      { warehouseId: resolvedWarehouseId || undefined, warehouseName: resolvedWarehouseName || undefined }
-    );
-    deducted.push(...batchDeducted);
+    let resolvedWarehouseId = input.warehouseId ?? '';
+    let resolvedWarehouseName = input.warehouseName ?? '';
+    if (invPolicy.mode !== 'off') {
+      if (!resolvedWarehouseId && invPolicy.defaultWarehouseId) {
+        resolvedWarehouseId = invPolicy.defaultWarehouseId;
+      }
+      if (!resolvedWarehouseId || !resolvedWarehouseName) {
+        try {
+          const wh = await resolveWarehouse(conn, {
+            warehouseId: resolvedWarehouseId || undefined,
+            warehouseName: resolvedWarehouseName || undefined,
+          });
+          resolvedWarehouseId = wh.warehouseId;
+          resolvedWarehouseName = wh.warehouseName;
+        } catch {
+          // Optional warehouse name lookup
+        }
+      }
+
+      const batchDeducted = await deductStockBatch(
+        conn,
+        computedItems,
+        input.formatInsufficientStock
+          ? (line) => input.formatInsufficientStock!(line.productName)
+          : undefined,
+        {
+          warehouseId: resolvedWarehouseId || undefined,
+          warehouseName: resolvedWarehouseName || undefined,
+          autoOutOfStockStatus: invPolicy.autoOutOfStockStatus,
+          allowNegativeStock: invPolicy.allowNegativeStock,
+        }
+      );
+      deducted.push(...batchDeducted);
+    }
 
     const { orderPrefix } = await getConfiguredPrefixes(conn);
     const orderCode = await generateNextSequentialCode(conn, {
@@ -759,7 +789,18 @@ export async function updateOrder(
   }
 
   let restoredItems = 0;
-  if (isCancelling && Array.isArray(existing.items) && existing.items.length > 0) {
+  let invModeOnCancel: 'off' | 'simple' | 'full' = 'full';
+  if (isCancelling) {
+    try {
+      const cfg = await loadCompatSystemConfig(conn);
+      if (cfg?.config?.inventory?.mode) {
+        invModeOnCancel = cfg.config.inventory.mode;
+      }
+    } catch {
+      // Keep default full mode when mocked
+    }
+  }
+  if (isCancelling && invModeOnCancel !== 'off' && Array.isArray(existing.items) && existing.items.length > 0) {
     const { warehouseId, warehouseName } = await resolveWarehouse(conn, {
       warehouseId: existing.warehouseId || undefined,
       warehouseName: existing.warehouseName || undefined,

@@ -41,6 +41,85 @@ function normalizeStatus(status: unknown): PostDoc['status'] {
   return 'draft';
 }
 
+function serializePostItem(doc: PostDoc & { _id: { toString: () => string } }) {
+  return {
+    id: doc._id.toString(),
+    title: mapToRecord(doc.title),
+    slug: mapToRecord(doc.slug),
+    excerpt: mapToRecord(doc.excerpt),
+    body: mapToRecord(doc.body),
+    category: doc.category || 'Tin tức',
+    format: doc.format ?? 'standard',
+    status: normalizeStatus(doc.status),
+    editorPreference: doc.editorPreference === 'tinymce' ? 'tinymce' : 'tiptap',
+    thumbnail: doc.thumbnail ?? '',
+    gallery: Array.isArray(doc.gallery) ? doc.gallery : [],
+    media: Array.isArray(doc.media) ? doc.media : [],
+    model3d: doc.model3d ?? null,
+    quote: doc.quote
+      ? { text: mapToRecord(doc.quote.text), author: doc.quote.author ?? '' }
+      : null,
+    linkUrl: doc.linkUrl ?? '',
+    tags: Array.isArray(doc.tags) ? doc.tags : [],
+    seoTitle: mapToRecord(doc.seoTitle),
+    seoDescription: mapToRecord(doc.seoDescription),
+    seoKeywords: Array.isArray(doc.seoKeywords) ? doc.seoKeywords : [],
+    views: typeof doc.views === 'number' && Number.isFinite(doc.views) ? doc.views : 0,
+    author: doc.author ?? 'Minh Tuấn',
+    updatedAt: formatDate(doc.updatedAt),
+  };
+}
+
+export async function GET(
+  req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  const requestId = getRequestId(req);
+  const baseHeaders = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
+  const auth = await requireWorkspacePermission(req, 'content', 'view', requestId);
+  if (!auth.ok) return auth.response;
+
+  const { id } = await context.params;
+  if (!Types.ObjectId.isValid(id)) {
+    return NextResponse.json(
+      { error: 'Invalid article identifier' },
+      { status: 400, headers: baseHeaders }
+    );
+  }
+
+  const conn = await getMongoConnection();
+  if (!conn) {
+    return NextResponse.json(
+      { connected: false, error: 'Database not configured' },
+      { status: 503, headers: baseHeaders }
+    );
+  }
+
+  try {
+    const Post = getPostModel(conn);
+    const doc = await Post.findOne({ _id: id, isDeleted: { $ne: true } }).lean();
+    if (!doc) {
+      return NextResponse.json({ error: 'Article not found' }, { status: 404, headers: baseHeaders });
+    }
+    return NextResponse.json(
+      {
+        connected: true,
+        item: serializePostItem(doc as unknown as PostDoc & { _id: { toString: () => string } }),
+      },
+      { headers: baseHeaders }
+    );
+  } catch (err) {
+    logServerEvent('error', 'posts.get_failed', requestId, {
+      postId: id,
+      reason: err instanceof Error ? err.message : 'unknown',
+    });
+    return NextResponse.json(
+      { error: 'Unable to load article' },
+      { status: 500, headers: baseHeaders }
+    );
+  }
+}
+
 export async function PATCH(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }

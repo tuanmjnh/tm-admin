@@ -323,16 +323,18 @@ export function DashboardView({
                 {dashAnalytics?.summary.activeShipments ?? 0}
               </span>
             </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('products')}
-              className="flex w-full items-center justify-between py-2.5 text-left transition-colors hover:text-indigo-600 dark:hover:text-indigo-400"
-            >
-              <span className="text-slate-600 dark:text-slate-300">{t('opsLowStock')}</span>
-              <span className="font-mono font-medium tabular-nums text-amber-600 dark:text-amber-400">
-                {lowStockCount}
-              </span>
-            </button>
+            {configForm.inventory?.mode !== 'off' && (
+              <button
+                type="button"
+                onClick={() => onNavigate('products')}
+                className="flex w-full items-center justify-between py-2.5 text-left transition-colors hover:text-indigo-600 dark:hover:text-indigo-400"
+              >
+                <span className="text-slate-600 dark:text-slate-300">{t('opsLowStock')}</span>
+                <span className="font-mono font-medium tabular-nums text-amber-600 dark:text-amber-400">
+                  {lowStockCount}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onNavigate('finance')}

@@ -717,8 +717,10 @@ export function ImageLightbox({
                   <TooltipTrigger asChild>
                     <button
                       type="button"
+                      onMouseDown={(e) => e.preventDefault()}
                       onClick={(e) => {
                         e.stopPropagation();
+                        e.currentTarget.blur();
                         setIsPlaying(false);
                         goPrev();
                       }}
@@ -728,7 +730,9 @@ export function ImageLightbox({
                       <ChevronLeft className="h-5 w-5" />
                     </button>
                   </TooltipTrigger>
-                  <TooltipContent side="right">{t('lightboxPrev')}</TooltipContent>
+                  <TooltipContent side="right" className="hidden sm:block">
+                    {t('lightboxPrev')}
+                  </TooltipContent>
                 </Tooltip>
               )}
 
@@ -738,8 +742,10 @@ export function ImageLightbox({
                   <TooltipTrigger asChild>
                     <button
                       type="button"
+                      onMouseDown={(e) => e.preventDefault()}
                       onClick={(e) => {
                         e.stopPropagation();
+                        e.currentTarget.blur();
                         setIsPlaying(false);
                         goNext();
                       }}
@@ -749,7 +755,9 @@ export function ImageLightbox({
                       <ChevronRight className="h-5 w-5" />
                     </button>
                   </TooltipTrigger>
-                  <TooltipContent side="left">{t('lightboxNext')}</TooltipContent>
+                  <TooltipContent side="left" className="hidden sm:block">
+                    {t('lightboxNext')}
+                  </TooltipContent>
                 </Tooltip>
               )}
 

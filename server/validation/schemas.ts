@@ -243,6 +243,15 @@ export const financeConfigSchema = z.object({
   currencies: z.array(currencyRateSchema).max(30).default([]),
 });
 
+export const inventoryConfigSchema = z.object({
+  mode: z.enum(['off', 'simple', 'full']).default('full'),
+  allowNegativeStock: z.boolean().default(false),
+  autoOutOfStockStatus: z.boolean().default(true),
+  requireVoucherForStockAdjustment: z.boolean().default(false),
+  defaultLowStockThreshold: z.number().int().min(0).max(100000).default(10),
+  defaultWarehouseId: z.string().trim().max(64).default(''),
+});
+
 export const updateConfigSchema = z.object({
   defaultEditor: editorEngineSchema,
   allowEditorSwitch: z.boolean(),
@@ -253,6 +262,7 @@ export const updateConfigSchema = z.object({
   localization: localizationConfigSchema.optional(),
   dateTime: dateTimeConfigSchema.optional(),
   finance: financeConfigSchema.optional(),
+  inventory: inventoryConfigSchema.optional(),
 });
 
 export const updateSettingsSchema = z.object({

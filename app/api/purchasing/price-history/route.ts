@@ -3,6 +3,7 @@ import { getMongoConnection } from '@/server/db/mongodb';
 import { getPurchaseOrderModel } from '@/server/models/PurchaseOrder';
 import { extractLocalizedString } from '@/server/db/legacyCompat';
 import { requireWorkspacePermission } from '@/server/auth/guard';
+import { requirePurchasingEnabled } from '@/server/auth/inventoryGuard';
 import { getRequestId, logServerEvent } from '@/server/observability/logger';
 
 export const runtime = 'nodejs';
@@ -33,6 +34,9 @@ export async function GET(req: NextRequest) {
       { headers }
     );
   }
+
+  const poGuard = await requirePurchasingEnabled(conn, headers);
+  if (!poGuard.ok) return poGuard.response;
 
   try {
     const PurchaseOrder = getPurchaseOrderModel(conn);

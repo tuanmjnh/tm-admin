@@ -451,7 +451,39 @@ export function RichTextEditor({
           <span>{activeEngine === 'tiptap' ? t('editorModeModern') : t('editorModeClassic')}</span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div
+          className="no-scrollbar flex max-w-full touch-pan-x items-center gap-2 overflow-x-auto overscroll-x-contain"
+          onPointerDown={(e) => {
+            if (e.pointerType !== 'mouse' || e.button !== 0) return;
+            const el = e.currentTarget;
+            const startX = e.clientX;
+            const startScroll = el.scrollLeft;
+            let moved = false;
+            const onMove = (ev: PointerEvent) => {
+              const dx = ev.clientX - startX;
+              if (Math.abs(dx) > 5) moved = true;
+              if (moved) el.scrollLeft = startScroll - dx;
+            };
+            const onUp = () => {
+              window.removeEventListener('pointermove', onMove);
+              window.removeEventListener('pointerup', onUp);
+              if (moved) {
+                el.dataset.dragged = '1';
+                window.setTimeout(() => {
+                  delete el.dataset.dragged;
+                }, 0);
+              }
+            };
+            window.addEventListener('pointermove', onMove);
+            window.addEventListener('pointerup', onUp);
+          }}
+          onClickCapture={(e) => {
+            if (e.currentTarget.dataset.dragged === '1') {
+              e.preventDefault();
+              e.stopPropagation();
+            }
+          }}
+        >
           {enableAi && (
             <div className="flex items-center gap-1.5">
               <button
@@ -564,7 +596,7 @@ export function RichTextEditor({
 
       {/* Engine-specific Toolbar */}
       {activeEngine === 'tiptap' ? (
-        <div className="relative flex items-center gap-0.5 overflow-x-auto border-b border-slate-200/70 px-2.5 py-1.5 dark:border-white/[0.07]">
+        <div className="no-scrollbar relative flex touch-pan-x items-center gap-0.5 overflow-x-auto overscroll-x-contain border-b border-slate-200/70 px-2.5 py-1.5 dark:border-white/[0.07]">
           <button
             type="button"
             onMouseDown={(e) => e.preventDefault()}
@@ -656,7 +688,7 @@ export function RichTextEditor({
         </div>
       ) : (
         <div className="border-b border-slate-200/70 dark:border-white/[0.07]">
-          <div className="flex items-center gap-3 overflow-x-auto border-b border-slate-200/60 bg-slate-50/50 px-3 py-1 text-[11px] font-medium text-slate-600 dark:border-white/[0.05] dark:bg-white/[0.015] dark:text-slate-400">
+          <div className="no-scrollbar flex touch-pan-x items-center gap-3 overflow-x-auto overscroll-x-contain border-b border-slate-200/60 bg-slate-50/50 px-3 py-1 text-[11px] font-medium text-slate-600 dark:border-white/[0.05] dark:bg-white/[0.015] dark:text-slate-400">
             <button
               type="button"
               onClick={() => exec('formatBlock', 'P')}
@@ -693,7 +725,7 @@ export function RichTextEditor({
             </button>
           </div>
 
-          <div className="flex items-center gap-0.5 overflow-x-auto px-2.5 py-1.5">
+          <div className="no-scrollbar flex touch-pan-x items-center gap-0.5 overflow-x-auto overscroll-x-contain px-2.5 py-1.5">
             <ToolbarBtn title="Undo" onClick={() => exec('undo')}>
               <Undo2 className="h-3.5 w-3.5" />
             </ToolbarBtn>
@@ -905,7 +937,7 @@ export function RichTextEditor({
             value={galleryUrls}
             onChange={(e) => setGalleryUrls(e.target.value)}
             placeholder={t('editorGalleryPlaceholder')}
-            className="w-full rounded-md border border-slate-200 bg-white p-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
+            className="max-h-[160px] w-full resize-y overflow-y-auto rounded-md border border-slate-200 bg-white p-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/10 dark:bg-[#0d1017] dark:text-slate-100"
           />
           <div className="flex items-center justify-end gap-2">
             <button

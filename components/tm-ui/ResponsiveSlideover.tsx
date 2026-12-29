@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, X } from 'lucide-react';
@@ -76,6 +76,53 @@ export function ResponsiveSlideover({
   const hasPrev = Boolean(navigation && navigation.currentIndex > 0);
   const hasNext = Boolean(navigation && navigation.currentIndex >= 0 && navigation.currentIndex < navigation.total - 1);
 
+  const tablistRef = useRef<HTMLDivElement | null>(null);
+  const dragStateRef = useRef<{ active: boolean; startX: number; startScrollLeft: number; moved: boolean }>({
+    active: false,
+    startX: 0,
+    startScrollLeft: 0,
+    moved: false,
+  });
+
+  useEffect(() => {
+    if (!open || !activeTab || !tablistRef.current) return;
+    const activeBtn = tablistRef.current.querySelector<HTMLElement>('[aria-selected="true"]');
+    activeBtn?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+  }, [open, activeTab]);
+
+  const handleTabPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== 'mouse' || e.button !== 0 || !tablistRef.current) return;
+    dragStateRef.current = {
+      active: true,
+      startX: e.clientX,
+      startScrollLeft: tablistRef.current.scrollLeft,
+      moved: false,
+    };
+  };
+
+  const handleTabPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragStateRef.current.active || !tablistRef.current) return;
+    const delta = e.clientX - dragStateRef.current.startX;
+    if (Math.abs(delta) > 5) {
+      dragStateRef.current.moved = true;
+    }
+    if (dragStateRef.current.moved) {
+      tablistRef.current.scrollLeft = dragStateRef.current.startScrollLeft - delta;
+    }
+  };
+
+  const handleTabPointerUp = () => {
+    dragStateRef.current.active = false;
+  };
+
+  const handleTabClickCapture = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (dragStateRef.current.moved) {
+      e.preventDefault();
+      e.stopPropagation();
+      dragStateRef.current.moved = false;
+    }
+  };
+
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -107,6 +154,59 @@ export function ResponsiveSlideover({
   if (typeof document === 'undefined') return null;
 
   const showFooter = Boolean(footer) || mobileBackButton;
+
+  const dismissLabels = new Set(
+    [t('close'), t('cancel')]
+      .map((s) => (typeof s === 'string' ? s.trim().toLowerCase() : ''))
+      .filter(Boolean)
+  );
+
+  const extractPlainText = (node: React.ReactNode): string => {
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (Array.isArray(node)) return node.map(extractPlainText).join('');
+    if (React.isValidElement<{ children?: React.ReactNode }>(node)) {
+      return extractPlainText(node.props.children);
+    }
+    return '';
+  };
+
+  const hideRedundantMobileDismiss = (node: React.ReactNode): React.ReactNode => {
+    if (!mobileBackButton || dismissLabels.size === 0) return node;
+    return React.Children.map(node, (child) => {
+      if (!React.isValidElement<{ className?: string; children?: React.ReactNode; onClick?: unknown; 'aria-label'?: string; 'data-slideover-dismiss'?: string }>(child)) {
+        return child;
+      }
+      if (child.type === React.Fragment) {
+        return React.cloneElement(child, {}, hideRedundantMobileDismiss(child.props.children));
+      }
+      const isButtonLike =
+        child.type === 'button' ||
+        child.type === Button ||
+        (typeof child.type === 'function' && (child.type.name === 'Button' || (child.type as { displayName?: string }).displayName === 'Button'));
+
+      if (isButtonLike) {
+        const text = extractPlainText(child.props.children).trim().toLowerCase();
+        const aria = (child.props['aria-label'] ?? '').trim().toLowerCase();
+        if (
+          child.props['data-slideover-dismiss'] === 'true' ||
+          dismissLabels.has(text) ||
+          (!text && dismissLabels.has(aria))
+        ) {
+          return React.cloneElement(child, {
+            className: cn(child.props.className, 'hidden lg:inline-flex'),
+          });
+        }
+        return child;
+      }
+
+      if (child.props.children) {
+        return React.cloneElement(child, {}, hideRedundantMobileDismiss(child.props.children));
+      }
+      return child;
+    });
+  };
+
+  const resolvedFooter = footer ? hideRedundantMobileDismiss(footer) : null;
 
   return createPortal(
     <AnimatePresence>
@@ -208,9 +308,16 @@ export function ResponsiveSlideover({
 
             {tabs && tabs.length > 0 && onTabChange && (
               <div
+                ref={tablistRef}
                 role="tablist"
                 aria-label={title}
-                className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 px-4 py-1.5 sm:px-6"
+                onPointerDown={handleTabPointerDown}
+                onPointerMove={handleTabPointerMove}
+                onPointerUp={handleTabPointerUp}
+                onPointerCancel={handleTabPointerUp}
+                onPointerLeave={handleTabPointerUp}
+                onClickCapture={handleTabClickCapture}
+                className="no-scrollbar flex shrink-0 touch-pan-x select-none items-center gap-1 overflow-x-auto overscroll-x-contain border-b border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/40 px-4 py-1.5 sm:px-6"
               >
                 {tabs.map((tab) => {
                   const TabIcon = tab.icon;
@@ -256,35 +363,31 @@ export function ResponsiveSlideover({
             {showFooter && (
               <footer
                 className={cn(
-                  'shrink-0 items-center gap-2 border-t border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/50 px-4 py-2.5 pb-safe sm:px-6',
+                  'shrink-0 items-center gap-2 border-t border-[var(--tm-hairline)] bg-[var(--tm-surface-subtle)]/50 px-4 py-2 pb-safe sm:px-6 sm:py-2.5',
                   footer ? 'flex justify-between lg:justify-end' : 'flex lg:hidden',
                   isRightHand ? 'flex-row-reverse lg:flex-row' : 'flex-row'
                 )}
               >
                 {mobileBackButton && (
                   <Button
-                    variant="outline"
-                    size="md"
+                    variant="ghost"
+                    size="icon"
                     disabled={disableBackdropClose}
                     onClick={onClose}
-                    className="shrink-0 gap-1.5 lg:hidden"
+                    aria-label={t('mobileBackBtn')}
+                    title={t('mobileBackBtn')}
+                    className="h-8 w-8 shrink-0 border-0 bg-transparent p-0 font-normal text-slate-600 shadow-none hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-white/10 dark:hover:text-white lg:hidden"
                   >
                     {isRightHand ? (
-                      <>
-                        <span>{t('mobileBackBtn')}</span>
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </>
+                      <ArrowRight className="h-4 w-4" />
                     ) : (
-                      <>
-                        <ArrowLeft className="h-3.5 w-3.5" />
-                        <span>{t('mobileBackBtn')}</span>
-                      </>
+                      <ArrowLeft className="h-4 w-4" />
                     )}
                   </Button>
                 )}
-                {footer && (
-                  <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2 lg:flex-initial">
-                    {footer}
+                {resolvedFooter && (
+                  <div className="no-scrollbar flex min-w-0 flex-1 touch-pan-x items-center justify-end gap-1.5 overflow-x-auto overscroll-x-contain sm:gap-2 lg:flex-initial lg:overflow-visible">
+                    {resolvedFooter}
                   </div>
                 )}
               </footer>
