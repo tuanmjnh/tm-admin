@@ -463,10 +463,10 @@ export function AdminEntityDetailPage({ entityType, id }: AdminEntityDetailPageP
                   </h2>
                   <div className="divide-y divide-[var(--tm-hairline)] rounded-xl border border-[var(--tm-hairline)]">
                     {attributes.map((attr, idx) => (
-                      <div key={attr.code || idx} className="flex items-center justify-between gap-4 px-3.5 py-2 text-xs">
-                        <span className="text-slate-500 dark:text-slate-400">{attr.label}</span>
+                      <div key={attr.k || idx} className="flex items-center justify-between gap-4 px-3.5 py-2 text-xs">
+                        <span className="text-slate-500 dark:text-slate-400">{attr.k}</span>
                         <span className="text-right font-medium text-slate-800 dark:text-slate-100">
-                          {attr.value}
+                          {attr.v}
                         </span>
                       </div>
                     ))}
@@ -492,7 +492,7 @@ export function AdminEntityDetailPage({ entityType, id }: AdminEntityDetailPageP
                       </thead>
                       <tbody className="divide-y divide-[var(--tm-hairline)]">
                         {variants.map((v) => (
-                          <tr key={v.id || v.sku}>
+                          <tr key={v.sku}>
                             <td className="px-3 py-2 font-mono text-[11px] text-slate-500">{v.sku}</td>
                             <td className="px-3 py-2 font-medium text-slate-800 dark:text-slate-100">
                               {v.label}

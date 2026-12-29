@@ -141,7 +141,7 @@ export function PostDetailPreview({
   const lightboxGalleryItems = useMemo(
     () =>
       gallery.map((url, idx) => ({
-        url,
+        src: url,
         alt: `${displayTitle} #${idx + 1}`,
       })),
     [gallery, displayTitle]

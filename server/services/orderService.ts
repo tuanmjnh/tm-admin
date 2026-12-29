@@ -1,6 +1,7 @@
 import { Types, type Connection } from 'mongoose';
 import { calculateOrderLineTotal } from '@tuanmjnh/tm-core';
 import { recordAuditLog } from '@/server/audit/recordAudit';
+import { loadCompatSystemConfig } from '@/server/db/legacyCompat';
 import { emitRealtimeEvent } from '@/server/events/realtimeBus';
 import { getAuditLogModel } from '@/server/models/AuditLog';
 import { getCustomerModel } from '@/server/models/Customer';

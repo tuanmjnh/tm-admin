@@ -16,7 +16,7 @@ import {
 import { removeOwnerMediaUsages, syncOwnerMediaUsages } from '@/server/media/usageService';
 import { hydrateLegacyProductMedia } from '@/server/products/legacyMediaFallback';
 import { loadCompatSystemConfig } from '@/server/db/legacyCompat';
-import { hasModuleAction } from '@/lib/permissions';
+import { canUserPerform } from '@/server/policies/permissions';
 import { resolveInventoryCapabilities } from '@/lib/inventoryPolicy';
 
 export const runtime = 'nodejs';
@@ -137,12 +137,9 @@ export async function PATCH(
       const invCaps = resolveInventoryCapabilities({
         policy: sysConfig?.inventory,
         isAdmin: isAdminUser,
-        canInventoryCreate: hasModuleAction(
-          auth.user?.permissions,
-          'inventory',
-          'create',
-          isAdminUser
-        ),
+        canInventoryCreate: auth.user
+          ? await canUserPerform(auth.user, 'inventory', 'create', conn)
+          : isAdminUser,
       });
 
       if (!invCaps.trackingEnabled) {

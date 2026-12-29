@@ -217,7 +217,14 @@ if (!uri) {
   process.exit(1);
 }
 
-await mongoose.connect(uri, { serverSelectionTimeoutMS: 10000 });
+const dbName = process.env.MONGODB_DB_NAME?.trim() || undefined;
+const authSource = process.env.MONGODB_AUTH_SOURCE?.trim() || undefined;
+
+await mongoose.connect(uri, {
+  ...(dbName ? { dbName } : {}),
+  ...(authSource ? { authSource } : {}),
+  serverSelectionTimeoutMS: 10000,
+});
 const db = mongoose.connection.db;
 const productsCol = db.collection('products');
 const mediaCol = db.collection('media_assets');

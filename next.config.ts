@@ -105,7 +105,7 @@ const nextConfig: NextConfig = {
       "font-src 'self' data: https://fonts.gstatic.com",
       "img-src 'self' data: blob: https:",
       "media-src 'self' blob: https:",
-      "connect-src 'self' https: wss:",
+      "connect-src 'self' blob: https: wss:",
       "worker-src 'self' blob:",
       "frame-src 'self' https://www.google.com https://maps.google.com",
       `frame-ancestors ${frameAncestors}`,

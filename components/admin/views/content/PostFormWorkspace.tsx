@@ -978,7 +978,12 @@ export function PostFormWorkspace({
             .map((a) => ({
               type: (a.resourceType === 'audio' ? 'audio' : 'video') as 'video' | 'audio' | 'iframe',
               url: a.url,
-              title: a.alt || a.filename || '',
+              title:
+                (typeof a.alt === 'object' && a.alt
+                  ? a.alt[editLocale] || a.alt.vi || a.alt.en
+                  : '') ||
+                a.name ||
+                '',
             }));
           if (picked.length > 0) {
             setMedia((prev) => [...prev, ...picked].slice(0, 20));
