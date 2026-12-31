@@ -1,100 +1,61 @@
 # TM-Admin --- Nuxt 4 to Next.js Migration & Product Build Specification
 
-> **Tài liệu lịch sử (Historical, `MASTER.md` §8).** Không dùng file này làm checklist triển khai trực tiếp: lộ trình hiện hành là [`../audit/UPGRADE_ROADMAP.md`](../audit/UPGRADE_ROADMAP.md) (`A1`–`A5`), còn đặc tả màn hình/module hiện tại là [`../architecture/MODULE_SPECS.md`](../architecture/MODULE_SPECS.md) và [`../audit/MASTER.md`](../audit/MASTER.md).
+> **Historical document (`MASTER.md` §8).** Do not use this file as a direct implementation checklist: the active roadmap is [`../audit/UPGRADE_ROADMAP.md`](../audit/UPGRADE_ROADMAP.md) (`A1`–`A5`), and the current screen/module specs live in [`../architecture/MODULE_SPECS.md`](../architecture/MODULE_SPECS.md) and [`../audit/MASTER.md`](../audit/MASTER.md).
 >
-> **Tài liệu triển khai ưu tiên số 1 --- hoàn thiện TM-Admin trước TM-Site**
+> **Priority #1 implementation document --- complete TM-Admin before TM-Site**
 >
-> Phiên bản: 1.0\
-> Ngày: 2026-11-24\
+> Version: 1.0\
+> Date: 2026-11-24\
 > Source repository: https://github.com/tuanmjnh/nuxt4-cms\
 > Shared packages: https://github.com/tuanmjnh/tm-platform\
 > IAM/infrastructure reference: https://github.com/tuanmjnh/tm-hub
 
 ------------------------------------------------------------------------
 
-## 1. Mục tiêu sản phẩm
+## 1. Product goals
 
-TM-Admin là ứng dụng quản trị tổng hợp độc lập, chuyển đổi từ
-`nuxt4-cms` sang Next.js/React.
+TM-Admin is an independent comprehensive administration app migrated from `nuxt4-cms` to Next.js/React.
 
-TM-Admin phải: - Có Admin UI client-heavy, trải nghiệm điều hướng kiểu
-SPA. - Có server runtime và API/backend riêng; không phải static SPA. -
-Dùng MongoDB Atlas + Mongoose ở server-side. - Tích hợp đăng nhập quản
-trị qua TM-Hub. - Quản lý nghiệp vụ CMS/commerce/operations hiện có. -
-Quản lý Company và Config. - Có thể chạy và triển khai mà không cần
-TM-Site. - Cung cấp API contracts ổn định để TM-Site hoặc ứng dụng khác
-có thể sử dụng. - Không biến TM-Admin thành IAM hoặc provider management
-thứ hai của TM-Hub.
+TM-Admin must: - Provide a client-heavy Admin UI with SPA-like navigation. - Provide its own server runtime and API/backend; not a static SPA. - Use MongoDB Atlas + Mongoose server-side. - Integrate admin authentication via TM-Hub. - Manage existing CMS/commerce/operations modules. - Manage Company and Config domains. - Run and deploy without requiring TM-Site. - Expose stable API contracts consumable by TM-Site or other apps. - Not turn TM-Admin into a duplicate IAM or provider-management plane competing with TM-Hub.
 
-## 2. Source of truth và yêu cầu audit
+## 2. Source of truth and audit requirements
 
-### 2.1 Repository bắt buộc đọc
+### 2.1 Mandatory repository to read
 
 `https://github.com/tuanmjnh/nuxt4-cms`
 
-Đọc tối thiểu: - `README.md` - `package.json`, lockfile,
-`nuxt.config.ts`, `tsconfig`, ESLint config - `.env.example` và
-`docs/ENVIRONMENT.md` - `docs/ARCHITECTURE.md` -
-`docs/API_REFERENCE.md` - `docs/AUTH_SESSIONS.md` -
-`docs/DEPLOYMENT.md` - `docs/QUICK_REFERENCE.md` - `docs/PWA.md` -
-`docs/CONNECT_PROVIDERS.md` - `docs/modules/*` - Toàn bộ `app/`,
-`server/`, `shared/`, `i18n/`, `scripts/`, `public/`, `images/` - Tests,
-seed data, CI workflows, Dockerfile và deploy config.
+Read at minimum: - `README.md` - `package.json`, lockfile, `nuxt.config.ts`, `tsconfig`, ESLint config - `.env.example` and `docs/ENVIRONMENT.md` - `docs/ARCHITECTURE.md` - `docs/API_REFERENCE.md` - `docs/AUTH_SESSIONS.md` - `docs/DEPLOYMENT.md` - `docs/QUICK_REFERENCE.md` - `docs/PWA.md` - `docs/CONNECT_PROVIDERS.md` - `docs/modules/*` - All of `app/`, `server/`, `shared/`, `i18n/`, `scripts/`, `public/`, `images/` - Tests, seed data, CI workflows, Dockerfile, and deploy config.
 
-### 2.2 Snapshot tham khảo đã xác nhận
+### 2.2 Confirmed reference snapshot
 
-README của source mô tả: - Nuxt 4 + Vue 3 + Nuxt UI 4 + Tailwind CSS
-4. - Nitro API, Mongoose 9, MongoDB. - JWT/bcrypt auth hiện tại,
-middleware kiểm tra session/RBAC. - Content, products, commerce, POS,
-inventory, purchasing, finance, HR. - Customer portal và supplier
-portal. - Notifications: in-app, Web Push, optional FCM. - System:
-users, roles, routes, configs, dynamic menu, seed/recalc. - Settings:
-company profile, Google/Cloudinary Connect, mail, media library. - PWA,
-i18n en/vi, TipTap/TinyMCE. - README từng ghi nhận 87 pages, 189
-components, 62 composables, 22 Pinia stores, \~40 Mongoose models, 27
-services. Phải xác minh lại số liệu thực tế.
+The source README describes: - Nuxt 4 + Vue 3 + Nuxt UI 4 + Tailwind CSS 4. - Nitro API, Mongoose 9, MongoDB. - Existing JWT/bcrypt auth, middleware checking session/RBAC. - Content, products, commerce, POS, inventory, purchasing, finance, HR. - Customer portal and supplier portal. - Notifications: in-app, Web Push, optional FCM. - System: users, roles, routes, configs, dynamic menu, seed/recalc. - Settings: company profile, Google/Cloudinary Connect, mail, media library. - PWA, i18n en/vi, TipTap/TinyMCE. - README reported 87 pages, 189 components, 62 composables, 22 Pinia stores, ~40 Mongoose models, and 27 services. Re-verify exact numbers against live source.
 
-`package.json` hiện khai báo thêm các dependencies như WebAuthn, OTP,
-Cloudinary, Vercel Blob, Firebase, ExcelJS, Mongoose, Zod,
-TipTap/TinyMCE. Không được xóa dependency trước khi chứng minh không còn
-consumer.
+`package.json` additionally declares dependencies such as WebAuthn, OTP, Cloudinary, Vercel Blob, Firebase, ExcelJS, Mongoose, Zod, and TipTap/TinyMCE. Do not remove any dependency before proving it has no remaining consumer.
 
-### 2.3 Deliverables của Phase Audit
+### 2.3 Audit phase deliverables
 
-Tạo tài liệu trong repo đích: - `docs/migration/00-source-audit.md` -
-`docs/migration/01-feature-parity-matrix.md` -
-`docs/migration/02-api-inventory.md` -
-`docs/migration/03-data-model-inventory.md` -
-`docs/migration/04-auth-permission-mapping.md` -
-`docs/migration/05-env-deployment-inventory.md` -
-`docs/migration/06-migration-decisions.md`
+Create in the target repo: - `docs/migration/00-source-audit.md` - `docs/migration/01-feature-parity-matrix.md` - `docs/migration/02-api-inventory.md` - `docs/migration/03-data-model-inventory.md` - `docs/migration/04-auth-permission-mapping.md` - `docs/migration/05-env-deployment-inventory.md` - `docs/migration/06-migration-decisions.md`
 
-Mỗi tính năng phải có trạng thái: `existing`, `partial`, `missing`,
-`deprecated`, `needs-confirmation`. Ghi đường dẫn source file cụ thể.
-Không kết luận module không tồn tại nếu chưa tìm toàn repo.
+Mark every feature with status: `existing`, `partial`, `missing`, `deprecated`, or `needs-confirmation`. Cite exact source file paths. Do not conclude a module is missing without searching the entire repo.
 
-## 3. Kiến trúc ứng dụng đích
+## 3. Target application architecture
 
 ### 3.1 Stack baseline
 
 -   Next.js App Router.
 -   React + TypeScript strict.
--   Node.js runtime cho server routes, API, Mongoose và auth.
--   Tailwind CSS; lựa chọn component system React tương thích.
--   TanStack Query hoặc SWR cho client-side server state khi thực sự
-    cần.
--   Zod, ưu tiên schema dùng chung từ TM-Platform nếu tương thích.
--   Mongoose chỉ trong server-only modules.
+-   Node.js runtime for server routes, APIs, Mongoose, and auth.
+-   Tailwind CSS; select a compatible React component system.
+-   TanStack Query or SWR for client-side server state only when actually needed.
+-   Zod, preferring shared schemas from TM-Platform when compatible.
+-   Mongoose only in server-only modules.
 -   pnpm.
--   Production Node server; có thể dùng `output: "standalone"` nếu phù
-    hợp deploy target.
--   Không cấu hình `output: "export"`.
+-   Production Node server; `output: "standalone"` may be used if appropriate for the deployment target.
+-   Do not configure `output: "export"`.
 
-Không mang `@nuxt/ui`, Vue components, Pinia hoặc Vue composables sang
-React. Thay bằng React-native equivalents và chuyển behavior, không sao
-chép framework implementation.
+Do not port `@nuxt/ui`, Vue components, Pinia, or Vue composables into React. Replace them with React-native equivalents and migrate behavior rather than copying framework implementations.
 
-### 3.2 Phân lớp
+### 3.2 Layering
 
 ``` text
 src/
@@ -133,114 +94,81 @@ src/
     constants/
 ```
 
-Đây là gợi ý; sau audit có thể điều chỉnh. Giữ domain boundaries rõ
-ràng. Không tạo một thư mục `utils` khổng lồ hoặc import chéo tùy tiện.
+This is a suggestion; adjust after auditing. Keep domain boundaries clear. Do not create a giant `utils` folder or arbitrary cross-imports.
 
 ### 3.3 Server/API separation
 
--   Admin UI và backend có thể cùng repository.
--   Tổ chức API dưới `/api/v1/...` hoặc versioning convention được thống
-    nhất sau audit.
--   API layer chỉ parse/validate/authenticate/authorize/serialize;
-    business logic nằm trong services.
--   Services không phụ thuộc React/Next request objects.
--   Database access qua repository/model layer.
--   Thiết kế để API có thể scale/deploy riêng khi cần. Không buộc phải
-    tách repository.
--   Dùng `server-only` hoặc boundary tương đương để chặn server modules
-    bị import vào client.
--   Chỉ public DTO, không trả Mongoose document hoặc internal fields
-    trực tiếp.
+-   Admin UI and backend may live in the same repository.
+-   Organize APIs under `/api/v1/...` or the versioning convention finalized after audit.
+-   API layer only parses/validates/authenticates/authorizes/serializes; business logic belongs in services.
+-   Services must not depend on React/Next request objects.
+-   Database access goes through the repository/model layer.
+-   Design so APIs can scale/deploy separately if needed without requiring a separate repo.
+-   Use `server-only` or an equivalent boundary to block server modules from being imported into client bundles.
+-   Return public DTOs only; never return raw Mongoose documents or internal fields directly.
 
-## 4. Authentication & Authorization qua TM-Hub
+## 4. Authentication & Authorization via TM-Hub
 
-### 4.1 Yêu cầu
+### 4.1 Requirements
 
-TM-Admin dùng TM-Hub làm nguồn xác thực và phân quyền quản trị. Không
-giữ login/password/JWT issuer riêng như hệ IAM chính nếu Hub đã cung cấp
-flow tương ứng.
+TM-Admin uses TM-Hub as the admin authentication and authorization authority. Do not retain a separate login/password/JWT issuer as the primary IAM system if Hub already provides the equivalent flow.
 
-### 4.2 Audit trước khi code
+### 4.2 Audit before coding
 
-Đọc: - `https://github.com/tuanmjnh/tm-hub` -
-`https://github.com/tuanmjnh/tm-platform` - Package
-`@tuanmjnh/tm-hub-client` - Tài liệu IAM/RBAC, multi-app, app
-credentials, auth/session, permission catalog. - Các integration hiện có
-trong app khác nếu cần xác minh contract.
+Read: - `https://github.com/tuanmjnh/tm-hub` - `https://github.com/tuanmjnh/tm-platform` - Package `@tuanmjnh/tm-hub-client` - IAM/RBAC, multi-app, app credentials, auth/session, and permission catalog docs. - Existing integrations in other apps if needed to verify contracts.
 
-Ghi rõ: - Login flow và callback. - Client/app registration. - App
-ID/secret usage (server-side only). - Token/session format và
-lifetime. - Refresh/logout/revocation behavior. - User identity
-mapping. - Role/permission retrieval. - Tenant/app scoping. - Error
-handling và Hub unavailable behavior.
+Document clearly: - Login flow and callbacks. - Client/app registration. - App ID/secret usage (server-side only). - Token/session format and lifetime. - Refresh/logout/revocation behavior. - User identity mapping. - Role/permission retrieval. - Tenant/app scoping. - Error handling and Hub-unavailable behavior.
 
-Không tự tạo endpoint, header, token claim hoặc permission semantics khi
-chưa tìm thấy trong Hub.
+Do not invent endpoints, headers, token claims, or permission semantics that are not verified in Hub.
 
 ### 4.3 Implementation rules
 
--   Hub credentials chỉ ở server env.
--   Không gửi app secret xuống browser.
--   Nếu browser cần gọi Hub, chỉ dùng public-safe client capabilities;
-    privileged calls phải qua TM-Admin server.
--   Enforce permissions ở mọi API mutation và data access.
--   UI hide/show permission chỉ là UX; server là enforcement authority.
--   Có graceful error state khi Hub unavailable; không bypass auth.
--   Audit log các thao tác nhạy cảm theo khả năng hiện có.
+-   Hub credentials stay in server env only.
+-   Never send app secrets to the browser.
+-   If the browser must call Hub, use only public-safe client capabilities; privileged calls go through the TM-Admin server.
+-   Enforce permissions on every API mutation and data access.
+-   UI hide/show gating is UX only; the server is the enforcement authority.
+-   Handle Hub-unavailable states gracefully; never bypass auth.
+-   Audit log sensitive operations as supported.
 
 ## 5. MongoDB / Mongoose
 
 -   MongoDB Atlas + Mongoose server-only.
--   Đọc lại implementation hiện tại trong
-    `server/middleware/0.mongodb.ts`, models, services và connection
-    helpers.
--   Tái sử dụng hoặc nâng cấp `@tuanmjnh/tm-mongo` nếu phù hợp; đọc
-    README/source/tests trước.
--   Không tạo kết nối mới cho từng request.
--   Connection helper phải chống concurrent duplicate connect, xử lý
-    reconnect/fail-fast, pool và timeout hợp lý.
--   Không copy Mongoose model instance giữa các hot reload contexts;
-    tránh `OverwriteModelError`.
--   Có index audit và query performance baseline.
--   Không expose URI, credentials, model internals hoặc raw Mongo errors
-    cho client.
--   Hỗ trợ database name/config qua server env; tenant isolation theo
-    chiến lược được xác nhận sau audit.
--   Không tự động đổi schema collection trong migration nếu chưa có
-    mapping/backup/rollback.
+-   Review the current implementation in `server/middleware/0.mongodb.ts`, models, services, and connection helpers.
+-   Reuse or upgrade `@tuanmjnh/tm-mongo` where appropriate; read README/source/tests first.
+-   Do not create a new connection per request.
+-   Connection helper must prevent concurrent duplicate connects and handle reconnect/fail-fast, pooling, and timeouts properly.
+-   Do not copy Mongoose model instances across hot-reload contexts; avoid `OverwriteModelError`.
+-   Maintain an index audit and query performance baseline.
+-   Never expose URIs, credentials, model internals, or raw Mongo errors to clients.
+-   Support database name/config via server env; tenant isolation follows the strategy confirmed after audit.
+-   Do not alter collection schemas during migration without mapping/backup/rollback.
 
 ### 5.1 Database configuration
 
-Tên biến đề xuất chỉ là baseline, cần đối chiếu `.env.example` source:
+Proposed variable names are baseline only; verify against source `.env.example`:
 
 ``` env
 MONGODB_URI=
 MONGODB_NAME=
 ```
 
-Nếu nhiều môi trường/tenant có database riêng, định nghĩa config
-resolution rõ ràng. Không để client gửi MongoDB URI hoặc database name
-tùy ý.
+If multiple environments/tenants use separate databases, define explicit config resolution. Never allow clients to pass arbitrary MongoDB URIs or database names.
 
-## 6. Domain modules và feature parity
+## 6. Domain modules and feature parity
 
-Phải bảo toàn các domain đã có trong source. Thứ tự chuyển đổi có thể
-theo dependency, nhưng không được loại bỏ module.
+Preserve all domains present in the source. Migration order may follow dependencies, but do not drop modules.
 
 ### 6.1 System & Access
 
--   Users / staff identity mapping (phân biệt Hub identities với local
-    business staff records).
--   Roles/permissions/routes nếu còn dùng trong domain local.
+-   Users / staff identity mapping (distinguish Hub identities from local business staff records).
+-   Roles/permissions/routes if still used in the local domain.
 -   Dynamic menu/navigation.
 -   System configs.
 -   Root/system operations, seed/recalc.
--   Audit trail và session-related screens nếu còn phù hợp.
+-   Audit trail and session-related screens if still applicable.
 
-Không tạo local admin IAM trùng TM-Hub. Nếu source hiện tại có user/role
-models, audit và phân loại: - Hub-managed identity/authorization. -
-Local business staff/customer/supplier records. - App-specific
-preferences/profile.
+Do not build duplicate local admin IAM overlapping TM-Hub. If the source has user/role models, audit and classify them: - Hub-managed identity/authorization. - Local business staff/customer/supplier records. - App-specific preferences/profiles.
 
 ### 6.2 Content
 
@@ -248,7 +176,7 @@ preferences/profile.
 -   Draft/publish lifecycle.
 -   SEO metadata, slug, locale.
 -   Media references.
--   Public read API contracts cho TM-Site.
+-   Public read API contracts for TM-Site.
 -   Rich text/editor behavior.
 
 ### 6.3 Catalog / Products
@@ -263,172 +191,121 @@ preferences/profile.
 
 -   Customers, customer segments.
 -   Orders and lifecycle.
--   Cart/checkout public endpoints nếu có.
+-   Cart/checkout public endpoints if present.
 -   POS counter sales.
 -   Payment/transaction integration.
--   Idempotency và concurrency cho order/stock mutation.
+-   Idempotency and concurrency for order/stock mutations.
 
 ### 6.5 Inventory / Purchasing
 
 -   Stock levels and adjustments.
 -   Warehouses, transfers.
 -   Suppliers.
--   Purchase orders, goods receipt.
+-   Purchase orders, goods receipts.
 -   Stock ledger/audit.
--   Prevent negative/incorrect stock according to existing business
-    rules.
+-   Prevent negative/incorrect stock per existing business rules.
 
 ### 6.6 Finance
 
 -   Transactions, payments, debts, financial center, reports.
--   Decimal/money precision; không dùng floating point không kiểm soát.
--   Permission và audit cho thao tác tài chính.
--   Không thay đổi business calculations nếu chưa có regression tests.
+-   Decimal/money precision; avoid uncontrolled floating-point math.
+-   Permissions and audit trails for financial actions.
+-   Do not change business calculations without regression tests.
 
 ### 6.7 HR
 
 -   Staff, attendance, payroll.
 -   Sensitive data access control.
--   Audit và export safeguards.
+-   Audit and export safeguards.
 
 ### 6.8 Customer/Supplier portals
 
--   Route boundaries và data ownership.
--   Portal auth strategy phải được xác minh; không dùng Hub admin
-    identity cho end-customer login.
--   API scope chỉ truy cập record thuộc chính user/organization.
+-   Route boundaries and data ownership.
+-   Portal auth strategy must be verified; do not use Hub admin identities for end-customer login.
+-   API scope restricts access to records belonging to the authenticated user/organization.
 
 ### 6.9 Notifications
 
 -   In-app notifications.
 -   Web Push/VAPID.
--   Firebase Cloud Messaging nếu đang dùng.
+-   Firebase Cloud Messaging if in use.
 -   Email/provider integrations.
--   Secrets chỉ server-side.
--   Unsubscribe/preferences và permission handling.
+-   Secrets server-side only.
+-   Unsubscribe/preferences and permission handling.
 
-### 6.10 Company & Config (bắt buộc hoàn thiện)
+### 6.10 Company & Config (mandatory completion)
 
-**Company domain** - Company profile. - Brand profile. - Business/legal
-information. - Contact information. - Addresses/locations. - Social
-links. - Company introduction/about text. - Logo/media references nếu
-quản lý thêm metadata trong DB.
+**Company domain** - Company profile. - Brand profile. - Business/legal information. - Contact details. - Addresses/locations. - Social links. - Company introduction/about text. - Logo/media references if metadata is also managed in DB.
 
-**Config domain** - System configuration. - Website configuration. -
-Branding display/theme values. - SEO defaults. - PWA
-metadata/configuration. - Feature flags. - Integration settings. -
-Runtime/application settings.
+**Config domain** - System configuration. - Website configuration. - Branding display/theme values. - SEO defaults. - PWA metadata/configuration. - Feature flags. - Integration settings. - Runtime/application settings.
 
-Nguyên tắc: - Company là dữ liệu doanh nghiệp/thương hiệu. - Config là
-cách ứng dụng vận hành/hiển thị. - Không trộn hai domain thành một
-document tùy tiện. - Dữ liệu text và metadata lưu DB. - Static image
-assets của TM-Site được quản lý theo tenant folder/storage; TM-Admin có
-thể lưu metadata/reference và hướng dẫn triển khai, không giả định có
-thể ghi trực tiếp vào filesystem của deployment Website. - Cần hỗ trợ
-TM-Admin hoạt động bình thường dù TM-Site chưa được cài đặt.
+Principles: - Company holds business/brand data. - Config controls how the app behaves/renders. - Do not merge both domains into one arbitrary document. - Store text and metadata in DB. - TM-Site static image assets live in tenant folders/storage; TM-Admin may store metadata/references and deployment instructions, without assuming write access to the Website deployment filesystem. - TM-Admin must operate normally even if TM-Site is not installed.
 
-## 7. API contracts cho TM-Site và consumer khác
+## 7. API contracts for TM-Site and other consumers
 
-TM-Admin cần phân biệt: - Private admin APIs. - Authenticated
-internal/service APIs. - Public read-only APIs.
+TM-Admin must distinguish: - Private admin APIs. - Authenticated internal/service APIs. - Public read-only APIs.
 
-Public API baseline: - Published content/pages. -
-Categories/taxonomies. - Published product/catalog data khi bật. -
-Company/brand public profile. - Navigation/menu public. - SEO/public
-metadata. - Media references.
+Public API baseline: - Published content/pages. - Categories/taxonomies. - Published product/catalog data when enabled. - Company/brand public profile. - Public navigation/menu. - SEO/public metadata. - Media references.
 
-Yêu cầu: - Versioned API. - DTO contracts và Zod validation. -
-Pagination/filter/sort allowlist. - Cache headers/ETag hoặc cache
-strategy. - Rate limiting và abuse protection. - CORS allowlist khi cần;
-CORS không thay thế auth. - Không trả draft/private/internal fields. -
-Tenant context được xác định server-side, không tin tenant ID từ body. -
-Public API có thể tắt theo feature/config khi khách hàng chỉ dùng
-TM-Admin. - API docs/OpenAPI nếu phù hợp. - Contract tests để consumer
-không bị phá vỡ khi update.
+Requirements: - Versioned APIs. - DTO contracts and Zod validation. - Pagination/filter/sort allowlists. - Cache headers/ETag or caching strategy. - Rate limiting and abuse protection. - CORS allowlists where needed; CORS does not replace auth. - Never return draft/private/internal fields. - Tenant context resolved server-side; never trust tenant ID from request body. - Public APIs may be disabled by feature/config when a customer uses only TM-Admin. - API docs/OpenAPI if appropriate. - Contract tests so consumers are not broken by updates.
 
 ## 8. TM-Platform integration
 
-Đọc source packages hiện có: - `@tuanmjnh/tm-types` -
-`@tuanmjnh/tm-validators` - `@tuanmjnh/tm-utils` -
-`@tuanmjnh/tm-hub-client` - `@tuanmjnh/tm-mongo` -
-`@tuanmjnh/tm-ai-client` - `@tuanmjnh/tm-ui`
+Read existing package sources: - `@tuanmjnh/tm-types` - `@tuanmjnh/tm-validators` - `@tuanmjnh/tm-utils` - `@tuanmjnh/tm-hub-client` - `@tuanmjnh/tm-mongo` - `@tuanmjnh/tm-ai-client` - `@tuanmjnh/tm-ui`
 
-Đặc biệt: - `tm-ui` là Nuxt UI/Vue package theo README; không import vào
-Next.js. - Không tạo lại package `tm-types`, `tm-validators`,
-`tm-utils`, `tm-mongo` nếu chức năng hiện tại đủ dùng. - Có thể bổ sung
-contracts/API clients hoặc Next server helpers vào TM-Platform sau khi
-xác định use cases. - Giữ server-only exports tách biệt với browser
-exports. - Không để package browser entry import Mongoose,
-`node:crypto`, filesystem hoặc secrets. - Package phải có tests,
-typecheck, build, exports map và release version.
+Specifically: - `tm-ui` is a Nuxt UI/Vue package per README; do not import into Next.js. - Do not recreate `tm-types`, `tm-validators`, `tm-utils`, or `tm-mongo` if existing capabilities suffice. - Add contracts/API clients or Next server helpers to TM-Platform only once use cases are confirmed. - Keep server-only exports separated from browser exports. - Never let browser package entrypoints import Mongoose, `node:crypto`, filesystem APIs, or secrets. - Packages require tests, typecheck, build, exports maps, and release versions.
 
 ## 9. Frontend / UX migration
 
--   Dùng React App Router.
--   Admin shell: sidebar, header, breadcrumbs, navigation,
-    command/search nếu source có.
+-   Use React App Router.
+-   Admin shell: sidebar, header, breadcrumbs, navigation, command/search if present in source.
 -   Client-side navigation, table/filter/form interactions.
--   Server components mặc định; client components chỉ cho interactive
-    UI.
--   Chọn form library/validation strategy có type safety.
--   Table, editor, drag/drop, chart, import/export, print workflows phải
-    có parity.
--   Không chỉ dựng dashboard đẹp mà bỏ nghiệp vụ thật.
--   Dùng design tokens và centralized theme.
--   Responsive cho desktop/tablet/mobile; ưu tiên workflow quản trị
-    desktop.
--   Accessibility và keyboard behavior.
+-   Server components by default; client components only for interactive UI.
+-   Choose a type-safe form/validation strategy.
+-   Tables, editors, drag/drop, charts, import/export, and print workflows must preserve parity.
+-   Do not build just a pretty dashboard while dropping real workflows.
+-   Use design tokens and a centralized theme.
+-   Responsive across desktop/tablet/mobile; prioritize desktop admin workflows.
+-   Accessibility and keyboard behavior.
 
 ## 10. Data migration & backward compatibility
 
--   Không tự ý drop collections hoặc rename fields.
--   Tạo inventory field/collection/index.
--   Nếu chỉ đổi framework, ưu tiên giữ nguyên MongoDB schema ban đầu.
--   Tạo scripts idempotent, dry-run, logs, checkpoints và rollback.
--   Backup trước migration thật.
--   Test migration trên database copy/staging.
--   So sánh record counts và representative documents.
--   Không chạy seed reset trên production.
--   Seed development phải có credentials an toàn, không dùng mật khẩu
-    mặc định công khai.
+-   Do not arbitrarily drop collections or rename fields.
+-   Inventory fields/collections/indexes.
+-   When only switching frameworks, prefer keeping the original MongoDB schema intact.
+-   Write idempotent scripts with dry-run mode, logs, checkpoints, and rollback plans.
+-   Back up before real migrations.
+-   Test migrations on a DB copy/staging.
+-   Compare record counts and representative documents.
+-   Never run seed reset on production.
+-   Dev seeding must use safe credentials, never public default passwords.
 
 ## 11. Environment & deployment
 
-Tạo `.env.example` mới, có chú thích từng biến. Tối thiểu phân nhóm: -
-App URL/Node runtime. - MongoDB URI/database. - TM-Hub integration
-settings theo contract đã xác minh. - Storage/media providers. -
-Mail/notification providers. - VAPID/FCM nếu dùng. - OAuth provider
-settings nếu domain cần. - Logging/observability.
+Create a new `.env.example` documenting every variable. Group at minimum: - App URL/Node runtime. - MongoDB URI/database. - TM-Hub integration settings per verified contract. - Storage/media providers. - Mail/notification providers. - VAPID/FCM if used. - OAuth provider settings if needed by domain. - Logging/observability.
 
-Không commit `.env`, secrets hoặc production config.
+Do not commit `.env`, secrets, or production configs.
 
-Deployment: - Next.js Node server, không static export. - Hỗ trợ
-standalone output nếu phù hợp. - Health/readiness endpoints không tiết
-lộ secrets. - Graceful shutdown và DB disconnect. - Logs structured,
-request ID/correlation ID. - Migrations/seed chạy thành bước kiểm soát
-riêng. - Có staging, production, rollback notes. - Kiểm thử target
-deploy thực tế; không giả định mọi Vercel/serverless behavior giống
-long-lived Node.
+Deployment: - Next.js Node server, no static export. - Support standalone output where suitable. - Health/readiness endpoints must not leak secrets. - Graceful shutdown and DB disconnect. - Structured logs, request ID/correlation ID. - Migrations/seed run as separate controlled steps. - Document staging, production, and rollback notes. - Test the actual deploy target; do not assume all Vercel/serverless behavior matches long-lived Node.
 
 ## 12. Testing strategy
 
 ### Unit
 
--   Validators, services, permission policies, money calculations,
-    business rules.
+-   Validators, services, permission policies, money calculations, business rules.
 
 ### Integration
 
 -   Mongo models/repositories.
 -   API handlers.
--   TM-Hub adapter mocked theo contract đã xác minh.
+-   TM-Hub adapter mocked per verified contract.
 -   Storage/email/notification adapters.
 
 ### E2E
 
 -   Admin login via Hub.
 -   Permission denied/allowed.
--   CRUD từng domain.
+-   CRUD per domain.
 -   Content publish.
 -   Product/order/POS/inventory flows.
 -   Finance/HR permission boundaries.
@@ -439,26 +316,26 @@ long-lived Node.
 
 ### Regression
 
--   So sánh API behavior và business calculations với source.
--   Kiểm tra data integrity.
--   Browser bundle không chứa Mongoose/secret.
+-   Compare API behavior and business calculations with source.
+-   Verify data integrity.
+-   Verify browser bundle contains no Mongoose/secrets.
 
-## 13. Phases và acceptance criteria
+## 13. Phases and acceptance criteria
 
 ### A0 --- Source audit
 
--   [ ] Inventory toàn bộ pages/routes/components/composables/stores.
--   [ ] Inventory API endpoints và middleware.
--   [ ] Inventory models, indexes, services, seed.
+-   [ ] Inventory all pages/routes/components/composables/stores.
+-   [ ] Inventory API endpoints and middleware.
+-   [ ] Inventory models, indexes, services, and seed data.
 -   [ ] Feature parity matrix.
 -   [ ] Auth/RBAC mapping.
 -   [ ] Env/deploy inventory.
--   [ ] Không sửa/xóa behavior trước khi mapping.
+-   [ ] Do not modify/remove behavior prior to mapping.
 
 ### A1 --- Foundation
 
 -   [ ] Next.js App Router + React + TypeScript strict.
--   [ ] UI shell và design tokens.
+-   [ ] UI shell and design tokens.
 -   [ ] Server/client boundary.
 -   [ ] Error handling/logging.
 -   [ ] Test/lint/typecheck/build CI.
@@ -467,11 +344,11 @@ long-lived Node.
 
 ### A2 --- Hub authentication
 
--   [ ] Flow xác thực đã đối chiếu TM-Hub.
--   [ ] Login/callback/logout/refresh theo Hub contract.
--   [ ] Session secure.
+-   [ ] Auth flow reconciled with TM-Hub.
+-   [ ] Login/callback/logout/refresh per Hub contract.
+-   [ ] Secure session.
 -   [ ] Server-side permission enforcement.
--   [ ] Hub unavailable behavior an toàn.
+-   [ ] Safe Hub-unavailable behavior.
 
 ### A3 --- Core backend
 
@@ -493,7 +370,7 @@ long-lived Node.
 -   [ ] HR.
 -   [ ] Customer/supplier portals.
 -   [ ] Notifications/settings.
--   [ ] Mọi domain có test và permission.
+-   [ ] Every domain has tests and permissions.
 
 ### A5 --- API for external consumers
 
@@ -511,25 +388,14 @@ long-lived Node.
 -   [ ] Data migration rehearsal.
 -   [ ] Security review.
 -   [ ] Deployment/rollback docs.
--   [ ] TM-Admin chạy không cần TM-Site.
+-   [ ] TM-Admin runs without TM-Site.
 
 ### TM-Admin Definition of Done
 
-Không được tuyên bố hoàn thành nếu chỉ có dashboard hoặc CRUD một phần.
-Phải đạt: - Tất cả module source đã được mapping và xử lý trạng thái. -
-Critical business workflows có parity và tests. - Hub auth/RBAC thực sự
-hoạt động theo contract. - MongoDB persistence và migration an toàn. -
-Company/Config quản lý đầy đủ. - Public API contract có tài liệu và
-test. - Standalone deploy hoạt động. - Không phụ thuộc TM-Site.
+Do not declare completion with only a dashboard or partial CRUD. Must achieve: - All source modules mapped and status tracked. - Critical business workflows have parity and tests. - Hub auth/RBAC actually work per contract. - Safe MongoDB persistence and migration. - Complete Company/Config management. - Documented and tested public API contracts. - Standalone deployment works. - No dependency on TM-Site.
 
-## 14. Handover sang TM-Site
+## 14. Handover to TM-Site
 
-Trước khi bắt đầu TM-Site, tạo/hoàn thiện: -
-`docs/api/public-api-contract.md` - `docs/api/service-api-contract.md` -
-`docs/data/company-brand-contract.md` -
-`docs/data/content-contract.md` -
-`docs/deployment/tenant-deployment.md` -
-`docs/integration/tm-platform-packages.md`
+Before starting TM-Site, create/complete: - `docs/api/public-api-contract.md` - `docs/api/service-api-contract.md` - `docs/data/company-brand-contract.md` - `docs/data/content-contract.md` - `docs/deployment/tenant-deployment.md` - `docs/integration/tm-platform-packages.md`
 
-Chỉ đánh dấu API ổn định khi có version, DTO, auth, tenant rules, error
-format, pagination, caching và contract tests.
+Mark APIs stable only once version, DTO, auth, tenant rules, error format, pagination, caching, and contract tests exist.

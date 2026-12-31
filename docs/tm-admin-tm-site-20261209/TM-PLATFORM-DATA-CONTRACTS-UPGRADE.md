@@ -7,46 +7,46 @@
 
 ## 1. Mission
 
-Mở rộng package `tm-data-contracts` để `tm-admin` và `tm-site` cùng hiểu một persisted MongoDB document shape cho:
+Extend the `tm-data-contracts` package so both `tm-admin` and `tm-site` share a single persisted MongoDB document shape for:
 
-- `companies.address` legacy và `companies.addresses[]` canonical với `mapEmbed` cho từng địa điểm.
-- `products.model3d` cho Three.js GLB/GLTF và USDZ Quick Look.
-- `media_assets` để quản trị tài sản ảnh/video/document/3D thống nhất.
-- Quan hệ sử dụng asset để tránh xóa file đang được product/content tham chiếu.
-- Các metadata/job contract cần thiết cho media processing và AI Media Assistant, nếu được triển khai trong Admin.
+- Legacy `companies.address` and canonical `companies.addresses[]` with `mapEmbed` per location.
+- `products.model3d` for Three.js GLB/GLTF and USDZ Quick Look.
+- `media_assets` for unified management of image/video/document/3D assets.
+- Asset usage relationships to prevent deleting files still referenced by products/content.
+- Metadata/job contracts needed for media processing and the AI Media Assistant, when implemented in Admin.
 
-**Không** xây dựng Mongoose models, kết nối MongoDB, API, React component, storage adapter hay provider AI trong package này.
+Do **not** build Mongoose models, MongoDB connections, APIs, React components, storage adapters, or AI providers inside this package.
 
 ## 2. Current baseline findings
 
-Đã xác nhận các trạng thái sau ở baseline:
+Confirmed states at baseline:
 
-- `packages/tm-data-contracts/package.json`: version `0.1.1`, phụ thuộc runtime vào Zod 4.
+- `packages/tm-data-contracts/package.json`: version `0.1.1`, runtime dependency on Zod 4.
 - `src/common.ts`: `DATA_CONTRACT_SCHEMA_VERSION = '1.0.0'`.
-- `src/config.ts`: `CompanyDocSchema.address` nhận `string | localized record | legacy array`; `CompanyAddressLegacyItemSchema` hiện chỉ có `address`, `fullAddress`, `isDefault`, `sort`.
-- `src/catalog.ts`: `ProductDocSchema` có thumbnail/gallery/variants/SEO nhưng chưa có `model3d`.
-- `src/registry.ts`: đã có `companies`, `products` nhưng chưa có `media_assets`; `CollectionContractMeta.domain` chưa có `media`.
-- README quy định rất đúng boundary: persisted Mongo contracts riêng, không export Mongoose models/connection hoặc HTTP DTO. Giữ nguyên nguyên tắc này.
+- `src/config.ts`: `CompanyDocSchema.address` accepts `string | localized record | legacy array`; `CompanyAddressLegacyItemSchema` currently only has `address`, `fullAddress`, `isDefault`, `sort`.
+- `src/catalog.ts`: `ProductDocSchema` has thumbnail/gallery/variants/SEO but does not yet have `model3d`.
+- `src/registry.ts`: already includes `companies` and `products`, but not `media_assets`; `CollectionContractMeta.domain` does not yet include `media`.
+- The README enforces the proper boundary: persisted Mongo contracts only, with no Mongoose models/connections or HTTP DTOs exported. Preserve this rule.
 
-Nguồn: [package.json](https://github.com/tuanmjnh/tm-platform/blob/main/packages/tm-data-contracts/package.json), [common.ts](https://github.com/tuanmjnh/tm-platform/blob/main/packages/tm-data-contracts/src/common.ts), [config.ts](https://github.com/tuanmjnh/tm-platform/blob/main/packages/tm-data-contracts/src/config.ts), [catalog.ts](https://github.com/tuanmjnh/tm-platform/blob/main/packages/tm-data-contracts/src/catalog.ts), [registry.ts](https://github.com/tuanmjnh/tm-platform/blob/main/packages/tm-data-contracts/src/registry.ts), [README](https://github.com/tuanmjnh/tm-platform/blob/main/packages/tm-data-contracts/README.md).
+Sources: [package.json](https://github.com/tuanmjnh/tm-platform/blob/main/packages/tm-data-contracts/package.json), [common.ts](https://github.com/tuanmjnh/tm-platform/blob/main/packages/tm-data-contracts/src/common.ts), [config.ts](https://github.com/tuanmjnh/tm-platform/blob/main/packages/tm-data-contracts/src/config.ts), [catalog.ts](https://github.com/tuanmjnh/tm-platform/blob/main/packages/tm-data-contracts/src/catalog.ts), [registry.ts](https://github.com/tuanmjnh/tm-platform/blob/main/packages/tm-data-contracts/src/registry.ts), [README](https://github.com/tuanmjnh/tm-platform/blob/main/packages/tm-data-contracts/README.md).
 
 ## 3. Company address contract
 
 ### 3.1 Compatibility decision
 
-TM-Admin hiện định nghĩa `CompanyDoc.address: string`. Trong khi đó shared contract đã phải chấp nhận legacy localized record và array. **Không đổi thẳng `address` từ string thành array**. Một số form, serializer và API đang đọc `company.address` như một giá trị scalar.
+TM-Admin currently defines `CompanyDoc.address: string`, while the shared contract already must accept legacy localized records and arrays. **Do not change `address` directly from string to array**. Several forms, serializers, and APIs read `company.address` as a scalar value.
 
-Thiết kế v1:
+v1 design:
 
-- `address`: giữ nguyên union hiện có làm legacy/single-address compatibility.
-- `addresses`: thêm danh sách canonical `CompanyAddressDoc[]`.
-- Mỗi địa điểm trong `addresses[]` có `mapEmbed` optional.
-- Legacy `address[]` vẫn parse được. Mở rộng `CompanyAddressLegacyItemSchema` để nhận `mapEmbed`, nhưng không ép migration khi parse.
-- Migration legacy -> canonical là script riêng trong TM-Admin; không mutate DB khi đọc và không xóa `address` cũ.
+- `address`: keep the existing union as legacy/single-address compatibility.
+- `addresses`: add canonical `CompanyAddressDoc[]` list.
+- Each location in `addresses[]` has optional `mapEmbed`.
+- Legacy `address[]` remains parseable. Extend `CompanyAddressLegacyItemSchema` to accept `mapEmbed`, without forcing migration on parse.
+- Legacy -> canonical migration is a separate script in TM-Admin; do not mutate the DB on read and do not remove legacy `address`.
 
-### 3.2 Schema đề xuất
+### 3.2 Proposed schema
 
-Tạo các schema/export sau trong `src/config.ts`:
+Create the following schemas/exports in `src/config.ts`:
 
 ```ts
 export const CompanyAddressMapEmbedSchema = z

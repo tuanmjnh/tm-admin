@@ -1,0 +1,9 @@
+Standardize this project on a single lockfile (`pnpm-lock.yaml`) to stay safely synchronized across AI Studio (npm), local development (pnpm), and GitHub CI:
+
+1. Check `.gitignore`: add `package-lock.json`, `bun.lock`, and `bun.lockb` if missing (commit only `pnpm-lock.yaml`). If `package-lock.json` is currently tracked by Git, remove it from the index/repository (keep `pnpm-lock.yaml` only).
+2. Check `.github/workflows/*.yml`: ensure CI uses `pnpm/action-setup`, caches the pnpm store using `hashFiles('package.json', 'pnpm-lock.yaml')`, and installs dependencies with `pnpm install --frozen-lockfile`.
+3. Update `AGENTS.md` (or the equivalent AI rules file) with mandatory rules:
+   - Keep and commit only `pnpm-lock.yaml`; never commit `package-lock.json`.
+   - Every change to `package.json` must synchronize `pnpm-lock.yaml` using `pnpm install` (or `pnpm install --lockfile-only`) in the same edit/commit.
+   - If an external tool (such as AI Studio using npm) modifies `package.json`, run `pnpm install` locally and commit both `package.json` and `pnpm-lock.yaml` before pushing to GitHub CI.
+4. Report back the list of modified files and any manual local steps required (if the environment does not have pnpm).

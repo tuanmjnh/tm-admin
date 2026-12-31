@@ -1,37 +1,37 @@
 # App-Managed Provider Architecture (`tm-admin`)
 
-> Tài liệu mô tả kiến trúc **App-Managed Providers** (ứng dụng tự quản lý key & cấu hình kết nối), đồng bộ danh mục AI provider với hệ sinh thái `tm-hub` & `tm-platform`.
-> Đã đối chiếu lại với `lib/providerCatalog.ts`, `server/providers/runtime.ts`, `app/api/providers/*` (2026-12-06). Xem thêm [`../audit/API_SECURITY_AUDIT.md`](../audit/API_SECURITY_AUDIT.md) (`S-06`), [`../audit/ARCHITECTURE_DECISIONS.md`](../audit/ARCHITECTURE_DECISIONS.md) (`ADR-007`), [`../ENVIRONMENT.md`](../ENVIRONMENT.md).
+> Architecture documentation for **App-Managed Providers** (self-managed credentials and connection settings), aligned with the AI provider catalog across `tm-hub` & `tm-platform`.
+> Reconciled against `lib/providerCatalog.ts`, `server/providers/runtime.ts`, and `app/api/providers/*` (2026-12-06). See also [`../audit/API_SECURITY_AUDIT.md`](../audit/API_SECURITY_AUDIT.md) (`S-06`), [`../audit/ARCHITECTURE_DECISIONS.md`](../audit/ARCHITECTURE_DECISIONS.md) (`ADR-007`), and [`../ENVIRONMENT.md`](../ENVIRONMENT.md).
 
 ---
 
-## 1. Mô hình Ownership: App-Managed (`app-local`)
+## 1. Ownership Model: App-Managed (`app-local`)
 
-Theo chuẩn kiến trúc app-local (`@tuanmjnh/tm-ai-client`), `tm-admin` tự quản lý cấu hình và API key của mình độc lập với Control Plane:
+Following the app-local standard (`@tuanmjnh/tm-ai-client`), `tm-admin` manages its own provider configurations and API keys independently of the Control Plane:
 
-- **Lưu trữ tại DB riêng của app**: Toàn bộ cấu hình provider của `tm-admin` được lưu vào collection `provider_configs` trong MongoDB riêng của ứng dụng, thông qua model [ProviderConfig.ts](../../server/models/ProviderConfig.ts).
-- **Mã hóa đầu cuối tại Server Runtime**: Toàn bộ trường nhạy cảm (`secretFields`) được mã hóa bằng **AES-256-GCM** (`v1:<iv>:<tag>:<ciphertext>`) trước khi ghi xuống MongoDB ([runtime.ts](../../server/providers/runtime.ts)), sử dụng `deriveEncryptionKey()` (`sha256` của khóa nguồn):
-  - Chuỗi đọc hiện tại trong code: `TM_PROVIDER_SECRET_KEY` → `AUTH_SESSION_SECRET` → `TM_ADMIN_SERVICE_KEY` → `MONGODB_URI` → (nếu `NODE_ENV !== 'production'`: `tm-admin-dev-keystore:<cwd>`, hoặc key ngẫu nhiên trong bộ nhớ). Không có `ADMIN_PASSCODE`.
-  - **Ràng buộc vận hành (`ADR-007`, `S-06`)**: Trên production **luôn phải đặt riêng `TM_PROVIDER_SECRET_KEY`**. Không dựa vào fallback `AUTH_SESSION_SECRET`, `TM_ADMIN_SERVICE_KEY` hay `MONGODB_URI` vì xoay vòng (rotate) các khóa đó sẽ làm secret đã mã hóa trong `provider_configs` không giải mã được (hiện chưa có công cụ re-encrypt `v2:`, theo `S-06`).
-- **Không lộ plaintext ra Client**: API `GET /api/providers` chỉ trả về trạng thái `configured`, `source` (`database` | `env` | `none`) và chuỗi đã che (`masked`).
-- **Thứ tự ưu tiên đọc cấu hình (`resolveProviderRuntime`)**:
-  1. Giá trị cấu hình & secret giải mã từ MongoDB (`provider_configs`) — ưu tiên cao nhất.
-  2. Biến môi trường trong `.env.local` / `.env` (`envVar` fallback — trừ `CLOUDINARY_URL` được đọc bổ sung ở media runtime, các provider khác chỉ đọc fallback hoặc dùng từ DB).
-  3. Giá trị mặc định của catalog (`defaultBaseUrl` cho các provider OpenAI-compatible / local).
+- **Stored in the app's own DB**: All provider configurations live in the `provider_configs` collection in `tm-admin`'s MongoDB via [ProviderConfig.ts](../../server/models/ProviderConfig.ts).
+- **Server-side encryption**: All sensitive fields (`secretFields`) are encrypted with **AES-256-GCM** (`v2:` when `TM_PROVIDER_SECRET_KEY` >= 16 chars, legacy `v1:` fallback) before writing to MongoDB ([runtime.ts](../../server/providers/runtime.ts)):
+  - Fallback chain in code: `TM_PROVIDER_SECRET_KEY` → `AUTH_SESSION_SECRET` → `TM_ADMIN_SERVICE_KEY` → `MONGODB_URI` → (in non-production: `tm-admin-dev-keystore:<cwd>`, or an in-memory ephemeral key). There is no `ADMIN_PASSCODE`.
+  - **Operational constraint (`ADR-007`, `S-06`)**: In production, **always configure a dedicated `TM_PROVIDER_SECRET_KEY`**. Do not rely on `AUTH_SESSION_SECRET`, `TM_ADMIN_SERVICE_KEY`, or `MONGODB_URI` fallbacks because rotating those keys invalidates ciphertexts unless re-encrypted with `scripts/rotate-provider-keys.mjs`.
+- **No plaintext exposed to Client**: `GET /api/providers` returns only `configured`, `source` (`database` | `env` | `none`), and a `masked` preview string.
+- **Resolution priority (`resolveProviderRuntime`)**:
+  1. Decrypted configuration & secrets from MongoDB (`provider_configs`) — highest priority.
+  2. Environment variables in `.env.local` / `.env` (`envVar` fallback — plus `CLOUDINARY_URL` in the media runtime).
+  3. Catalog defaults (`defaultBaseUrl` for OpenAI-compatible / local providers).
 
 ---
 
-## 2. Danh mục AI Providers (19 built-in — đồng bộ `tm-hub` / `tm-platform`)
+## 2. AI Providers Catalog (19 built-in — aligned with `tm-hub` / `tm-platform`)
 
-Định nghĩa tại [lib/providerCatalog.ts](../../lib/providerCatalog.ts):
+Defined in [lib/providerCatalog.ts](../../lib/providerCatalog.ts):
 
-| Key | Tên hiển thị | Adapter | Base URL mặc định | Env Fallback | Ghi chú |
+| Key | Display Name | Adapter | Default Base URL | Env Fallback | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `ai:gemini` | Google AI (Gemini) | `google_gemini` | `https://generativelanguage.googleapis.com/v1beta` | `GEMINI_API_KEY` | Multimodal chính |
+| `ai:gemini` | Google AI (Gemini) | `google_gemini` | `https://generativelanguage.googleapis.com/v1beta` | `GEMINI_API_KEY` | Primary multimodal |
 | `ai:openai` | OpenAI | `openai_compatible` | `https://api.openai.com/v1` | `OPENAI_API_KEY` | GPT-4o / o-series |
 | `ai:anthropic` | Anthropic Claude | `anthropic` | `https://api.anthropic.com/v1` | `ANTHROPIC_API_KEY` | Claude Sonnet / Haiku |
-| `ai:openrouter` | OpenRouter | `openai_compatible` | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` | Gateway đa model |
-| `ai:groq` | Groq | `openai_compatible` | `https://api.groq.com/openai/v1` | `GROQ_API_KEY` | LPU tốc độ cao |
+| `ai:openrouter` | OpenRouter | `openai_compatible` | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` | Multi-model gateway |
+| `ai:groq` | Groq | `openai_compatible` | `https://api.groq.com/openai/v1` | `GROQ_API_KEY` | High-speed LPU |
 | `ai:deepseek` | DeepSeek | `openai_compatible` | `https://api.deepseek.com/v1` | `DEEPSEEK_API_KEY` | DeepSeek Chat / R1 |
 | `ai:mistral` | Mistral AI | `openai_compatible` | `https://api.mistral.ai/v1` | `MISTRAL_API_KEY` | Mistral / Codestral |
 | `ai:together` | Together AI | `openai_compatible` | `https://api.together.xyz/v1` | `TOGETHER_API_KEY` | Open-weight hosting |
@@ -44,16 +44,16 @@ Theo chuẩn kiến trúc app-local (`@tuanmjnh/tm-ai-client`), `tm-admin` tự 
 | `ai:zhipu` | Zhipu AI (GLM) | `openai_compatible` | `https://open.bigmodel.cn/api/paas/v4` | `ZHIPU_API_KEY` | GLM-4 series |
 | `ai:ollama` | Ollama (Local) | `openai_compatible` | `http://127.0.0.1:11434/v1` | — | **Keyless** (Local/LAN) |
 | `ai:freellmapi` | FreeLLMAPI (Local) | `openai_compatible` | `http://127.0.0.1:31415/v1` | — | **Keyless** (Local proxy) |
-| `ai:opencode` | OpenCode Server | `openai_compatible` | *(tự nhập)* | `OPENCODE_API_KEY` | Self-hosted |
-| `ai:custom_openai` | Custom (OpenAI-compatible) | `openai_compatible` | *(tự nhập)* | `CUSTOM_AI_API_KEY` | Endpoint tùy chỉnh |
+| `ai:opencode` | OpenCode Server | `openai_compatible` | *(custom)* | `OPENCODE_API_KEY` | Self-hosted |
+| `ai:custom_openai` | Custom (OpenAI-compatible) | `openai_compatible` | *(custom)* | `CUSTOM_AI_API_KEY` | Custom endpoint |
 
 ---
 
-## 3. Danh mục Infrastructure, Storage & Messaging Providers (16 providers)
+## 3. Infrastructure, Storage & Messaging Providers Catalog (16 providers)
 
-Định nghĩa tại [lib/providerCatalog.ts](../../lib/providerCatalog.ts) (không có `infra:tm_hub` trong catalog hiện tại):
+Defined in [lib/providerCatalog.ts](../../lib/providerCatalog.ts) (no `infra:tm_hub` exists in the current catalog):
 
-| Key | Nhóm | Tên hiển thị | Env Fallback chính |
+| Key | Category | Display Name | Primary Env Fallback |
 | :--- | :--- | :--- | :--- |
 | `infra:cloudinary` | Storage | Cloudinary Media | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_UPLOAD_PRESET`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` |
 | `infra:s3` | Storage | S3 / Compatible Storage | `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` |
@@ -74,10 +74,10 @@ Theo chuẩn kiến trúc app-local (`@tuanmjnh/tm-ai-client`), `tm-admin` tự 
 
 ---
 
-## 4. API & Kiểm tra kết nối
+## 4. API & Connection Testing
 
-- `GET /api/providers?category=ai|infra` ([app/api/providers/route.ts](../../app/api/providers/route.ts)): Liệt kê catalog kèm trạng thái kết nối (`database` / `env` / `none`), guard `settings:view`.
-- `PUT /api/providers`: Lưu cấu hình & mã hóa secret vào `provider_configs`, guard `settings:edit`.
+- `GET /api/providers?category=ai|infra` ([app/api/providers/route.ts](../../app/api/providers/route.ts)): Lists catalog entries and connection status (`database` / `env` / `none`), guarded by `settings:view`.
+- `PUT /api/providers`: Saves config and encrypts secrets into `provider_configs`, guarded by `settings:edit`.
 - `POST /api/providers/test` ([app/api/providers/test/route.ts](../../app/api/providers/test/route.ts)):
-  - Kiểm tra thực tế tới endpoint của `ai:gemini`, `ai:anthropic`, toàn bộ 17 provider `openai_compatible` (bao gồm endpoint local không cần key như `ai:ollama`, `ai:freellmapi`), `infra:cloudflare_r2`, `infra:s3`, `infra:cloudinary`, `infra:resend`, và `infra:brevo`.
-- Giao diện quản trị: `/ai-providers` và `/infra-providers` ([ProvidersView.tsx](../../components/admin/views/ProvidersView.tsx)).
+  - Runs live connectivity checks against `ai:gemini`, `ai:anthropic`, all 17 `openai_compatible` providers (including keyless local endpoints such as `ai:ollama` and `ai:freellmapi`), `infra:cloudflare_r2`, `infra:s3`, `infra:cloudinary`, `infra:resend`, and `infra:brevo`.
+- Admin UI: `/ai-providers` and `/infra-providers` ([ProvidersView.tsx](../../components/admin/views/ProvidersView.tsx)).

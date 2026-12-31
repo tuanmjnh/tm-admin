@@ -1,223 +1,223 @@
 # TM-Admin — Upgrade Brief: Canonical Data Management & Shared Mongo Contracts
 
 **Repository:** <https://github.com/tuanmjnh/tm-admin>  
-**Vai trò:** Ứng dụng quản trị dữ liệu và nghiệp vụ TM.  
-**Mục tiêu:** Tiếp tục là nơi người quản trị tạo/sửa/quản lý dữ liệu gốc, đồng thời tương thích với shared collection contracts từ `tm-platform` để `tm-site` có thể kết nối MongoDB độc lập và đọc cùng dữ liệu.
+**Role:** TM data and business-operations administration app.  
+**Goal:** Continue serving as the place where administrators create/edit/manage master data, while staying compatible with shared collection contracts from `tm-platform` so `tm-site` can connect to MongoDB independently and read the same data.
 
-## 1. Kiến trúc đã thống nhất
+## 1. Agreed Architecture
 
-- `tm-admin` là ứng dụng độc lập, tự kết nối MongoDB thông qua `@tuanmjnh/tm-mongo` và `mongoose`.
-- `tm-site` cũng là ứng dụng độc lập, có connection, model, repository và API riêng.
-- Hai app có thể cùng sử dụng một database/collections. Không yêu cầu Site gọi API HTTP của Admin để lấy mọi dữ liệu storefront.
-- `tm-platform` cung cấp shared data contracts, types, validation, constants, domain helpers và shared infrastructure helpers.
-- Admin giữ quyền quản trị chính đối với sản phẩm, danh mục, nội dung, menu, cấu hình và các quy trình nghiệp vụ được xác định trong ownership matrix.
-- Mỗi app có Mongoose model runtime riêng. Shared package không cung cấp một model/connection singleton dùng chung giữa hai app.
+- `tm-admin` is an independent application that connects to MongoDB via `@tuanmjnh/tm-mongo` and `mongoose`.
+- `tm-site` is also an independent application with its own connection, models, repositories, and APIs.
+- Both apps may share a single database/collections. Site is not required to call Admin HTTP APIs for every piece of storefront data.
+- `tm-platform` provides shared data contracts, types, validation, constants, domain helpers, and shared infrastructure helpers.
+- Admin holds primary administrative authority over products, categories, content, menus, configuration, and business workflows defined in the ownership matrix.
+- Each app has its own Mongoose model runtime. Shared packages do not provide a singleton model/connection shared between the two apps.
 
-### Ownership không đồng nghĩa với độc quyền kết nối
+### Ownership does not mean exclusive connection
 
-Admin là nơi người dùng quản trị dữ liệu gốc; điều này không có nghĩa Site không được kết nối MongoDB. Site được đọc trực tiếp những collection đã được phân quyền trong data ownership matrix. Quyền ghi phải xác định riêng theo collection và operation.
+Admin is where users manage master data; that does not mean Site cannot connect to MongoDB. Site may directly read collections authorized in the data ownership matrix. Write permissions must be defined separately per collection and operation.
 
-## 2. Baseline từ lần audit trước
+## 2. Baseline from the previous audit
 
-Snapshot đã audit:
+Audited snapshot:
 
 - Commit `a53960ecfd9c2df56bcec2b8c25311bfbc2e0f22`.
-- `docs/audit/OWNER_DECISIONS.md` có quyết định D5 cũ yêu cầu Site chỉ gọi Admin HTTP API và không truy cập Admin MongoDB. Quyết định này mâu thuẫn với kiến trúc mới và phải được thay thế bằng decision record mới, không để hai hướng dẫn tồn tại song song.
-- `app/api/v1/public/bootstrap/route.ts` đã xuất menu header/footer/quick.
-- Internal menu UI có group, items, localized labels/URLs, parentId, sort order, link type, active và new-tab behavior.
-- Public bootstrap group filtering/position semantics có dấu hiệu cần kiểm tra lại.
-- Contract docs từng lệch implementation về query params, max limit, rate limits và tên menu quick.
-- CI ở snapshot thất bại trước test do `pnpm-lock.yaml` thiếu nhưng workflow dùng frozen lockfile.
+- `docs/audit/OWNER_DECISIONS.md` contained an old D5 decision requiring Site to call only Admin HTTP APIs and never access Admin MongoDB. That decision conflicts with the new architecture and must be replaced by a new decision record rather than leaving two contradictory instructions side by side.
+- `app/api/v1/public/bootstrap/route.ts` already exported header/footer/quick menus.
+- Internal menu UI has groups, items, localized labels/URLs, parentId, sort order, link type, active flags, and new-tab behavior.
+- Public bootstrap group filtering/position semantics showed signs needing re-verification.
+- Contract docs previously drifted from implementation on query params, max limits, rate limits, and quick menu naming.
+- CI at the snapshot failed before tests because `pnpm-lock.yaml` was missing while the workflow used frozen lockfile mode.
 
-Agent phải đọc source mới nhất, đối chiếu actual DB model/schema và xác minh lại từng finding trước khi sửa.
+Agents must read the latest source, cross-check actual DB models/schemas, and re-verify each finding before making changes.
 
-## 3. Việc cần đọc trước khi triển khai
+## 3. Required reading before implementation
 
-- `docs/audit/OWNER_DECISIONS.md` và các decision records liên quan.
+- `docs/audit/OWNER_DECISIONS.md` and related decision records.
 - `docs/api/TM_SITE_API_CONTRACT.md`.
-- `server/models/**`, validators, serializers, repositories và migrations.
-- `app/api/**` đặc biệt các route public/service.
-- `components/admin/views/MenusView.tsx` và menu-related UI.
-- Auth, RBAC, permission middleware và system config.
-- `package.json`, lockfiles, workspace config và `.github/workflows/**`.
-- Shared package docs/versions trong `tm-platform`.
+- `server/models/**`, validators, serializers, repositories, and migrations.
+- `app/api/**`, especially public/service routes.
+- `components/admin/views/MenusView.tsx` and menu-related UI.
+- Auth, RBAC, permission middleware, and system config.
+- `package.json`, lockfiles, workspace config, and `.github/workflows/**`.
+- Shared package docs/versions in `tm-platform`.
 
-Không in secrets hoặc raw customer data khi audit.
+Do not print secrets or raw customer data during audits.
 
-## 4. Cập nhật kiến trúc và tài liệu quyết định
+## 4. Update architecture and decision docs
 
-Tạo decision record mới (hoặc cập nhật theo convention hiện tại) để thay thế D5 cũ. Nội dung bắt buộc:
+Create a new decision record (or update per current convention) to replace the old D5. Required content:
 
-1. `tm-admin` và `tm-site` được phép kết nối độc lập đến cùng MongoDB database.
-2. Cả hai dùng `tm-mongo`/Mongoose theo connection lifecycle riêng.
-3. `tm-platform` là nguồn canonical cho shared data contracts và shared pure libraries.
-4. Mỗi app tự sở hữu Mongoose models, repositories, services và APIs.
-5. Admin quản trị dữ liệu gốc và các quy trình thuộc phạm vi Admin.
-6. Site được đọc trực tiếp các collection nằm trong read allowlist.
-7. Ghi dữ liệu từ Site được cho phép theo operation allowlist riêng; order/stock/payment có invariant và concurrency controls.
-8. Mọi app phải tương thích với collection contracts đã phát hành.
-9. Mongo URI/credentials chỉ có ở server runtime; không được gửi xuống browser.
+1. `tm-admin` and `tm-site` are permitted to connect independently to the same MongoDB database.
+2. Both use `tm-mongo`/Mongoose with separate connection lifecycles.
+3. `tm-platform` is the canonical source for shared data contracts and shared pure libraries.
+4. Each app owns its own Mongoose models, repositories, services, and APIs.
+5. Admin governs master data and Admin-scoped workflows.
+6. Site directly reads collections on the read allowlist.
+7. Writes from Site are allowed only on a separate operation allowlist; order/stock/payment must enforce invariants and concurrency controls.
+8. Every app must stay compatible with released collection contracts.
+9. Mongo URI/credentials exist only in server runtime and must never be sent to the browser.
 
-Xóa hoặc đánh dấu superseded mọi hướng dẫn cũ nói Site tuyệt đối không truy cập Mongo. Không sửa lịch sử quyết định theo cách làm mất dấu vết; phải ghi rõ decision cũ đã bị thay thế.
+Remove or mark superseded any old guidance claiming Site must never access Mongo. Do not rewrite decision history in a way that erases traceability; clearly record that the old decision has been superseded.
 
 ## 5. Shared data contracts integration
 
-Khi `tm-platform` phát hành data-contract package:
+When `tm-platform` publishes the data-contract package:
 
-- Dùng version phù hợp trong Admin.
-- Import canonical Zod schemas/types/constants từ public package exports.
-- Không copy/paste schema sang một bộ types riêng không có kiểm thử.
-- Giữ Mongoose models local; không chuyển runtime models sang package.
-- Tạo tests chứng minh document được Admin model tạo ra parse được shared schema.
-- Kiểm tra defaults, nested fields, ObjectId representation, timestamps, soft-delete, locale, active/published state và enum compatibility.
-- Tách persisted document contract khỏi public API DTO; public endpoints phải dùng DTO đã lọc field.
+- Use the compatible version in Admin.
+- Import canonical Zod schemas/types/constants from public package exports.
+- Do not copy/paste schemas into a separate untested set of types.
+- Keep Mongoose models local; do not move runtime models into the package.
+- Add tests proving documents produced by Admin models parse against the shared schemas.
+- Check defaults, nested fields, ObjectId representation, timestamps, soft-delete, locale, active/published state, and enum compatibility.
+- Separate persisted document contracts from public API DTOs; public endpoints must use field-filtered DTOs.
 
-Nếu shared contract mâu thuẫn với dữ liệu hiện có, báo cáo mismatch và đề xuất migration/compatibility. Không tự ý sửa production data hoặc đổi collection.
+If a shared contract conflicts with existing data, report the mismatch and propose a migration/compatibility plan. Do not arbitrarily modify production data or rename collections.
 
-## 6. Collection ownership và compatibility matrix
+## 6. Collection ownership and compatibility matrix
 
-Tạo tài liệu `docs/architecture/DATA_OWNERSHIP_MATRIX.md` (hoặc vị trí tương đương hiện có) với mỗi collection:
+Create `docs/architecture/DATA_OWNERSHIP_MATRIX.md` (or equivalent existing path) covering every collection:
 
-| Thuộc tính | Nội dung bắt buộc |
+| Attribute | Required content |
 |---|---|
-| Collection | Tên chính xác trong MongoDB |
+| Collection | Exact MongoDB collection name |
 | Canonical contract | Package + schema/version |
 | Admin role | Own / read / write / admin-only |
 | Site role | Read / write limited / none |
-| Sensitive fields | Internal/private/secret fields cần lọc |
-| Indexes | Indexes đang tồn tại và query patterns |
-| Lifecycle | Tạo/sửa/xóa/soft-delete/publish |
-| Migration | Backward compatibility và migration cần thiết |
+| Sensitive fields | Internal/private/secret fields that must be filtered |
+| Indexes | Existing indexes and query patterns |
+| Lifecycle | Create/edit/delete/soft-delete/publish |
+| Migration | Backward compatibility and required migrations |
 
-Không mặc định tất cả collection đều do cả hai app ghi. Ví dụ định hướng cần xác minh:
+Do not assume every collection is writable by both apps. Indicative guidance to verify:
 
-- Menu/config/catalog/content: Admin quản trị; Site đọc public-visible projection/fields.
-- Orders: Admin quản trị/tracking; Site có thể tạo order qua operation được duyệt, nhưng không tự ý đổi trạng thái quản trị.
-- Inventory/pricing: Admin quản trị; Site chỉ đọc để hiển thị và dùng dữ liệu fresh khi checkout.
-- Site-specific cache/analytics/session: nếu cần, dùng collection riêng có namespace rõ ràng và owner là Site; không trộn vào collection Admin.
+- Menu/config/catalog/content: Admin manages; Site reads public-visible projections/fields.
+- Orders: Admin manages/tracks; Site may create orders via an approved operation, but must not arbitrarily change administrative states.
+- Inventory/pricing: Admin manages; Site reads only for display and uses fresh data at checkout.
+- Site-specific cache/analytics/session: if needed, use separate clearly namespaced collections owned by Site; do not mix into Admin collections.
 
-## 7. Menu management và public data
+## 7. Menu management and public data
 
-Admin là nơi quản lý menu. Kiểm tra và hoàn thiện:
+Admin is the menu management console. Verify and complete:
 
-- MenuGroup position/location tương thích với `header`, `footer`, `quick` hoặc các giá trị thực tế đã chốt.
-- MenuItem group relation, parentId, sortOrder, active, linkType, localized label/href và openInNewTab.
-- Group inactive không được public serialize hoặc phải tuân theo rule đã chốt.
-- Item inactive không xuất hiện trong public tree.
-- Parent-child tree có thứ tự ổn định; xử lý orphan/cycle an toàn.
-- Không để default `location: header` trong document vô tình ghi đè group position nếu business rule xác định location theo group. Chọn một nguồn sự thật và migrate/serialize nhất quán.
-- URL sanitization chống javascript/data unsafe scheme và xử lý internal/external links rõ ràng.
-- Locale fallback phải thống nhất với shared contract.
+- MenuGroup position/location compatibility with `header`, `footer`, `quick`, or actual finalized values.
+- MenuItem group relation, parentId, sortOrder, active, linkType, localized label/href, and openInNewTab.
+- Inactive groups must not be publicly serialized or must follow the finalized rule.
+- Inactive items must not appear in public trees.
+- Parent-child trees have stable ordering and handle orphans/cycles safely.
+- Do not let a document default `location: header` accidentally override group position if the business rule derives location from the group. Choose one source of truth and migrate/serialize consistently.
+- URL sanitization must block unsafe `javascript:`/`data:` schemes and handle internal/external links cleanly.
+- Locale fallback must match the shared contract.
 
-Public bootstrap/menu endpoint phải xuất đủ metadata để Site render đúng; không chỉ xuất flattened label/href. Nếu Site kết nối Mongo trực tiếp thì endpoint HTTP có thể tiếp tục phục vụ tích hợp khác, nhưng không phải dependency bắt buộc của Site.
+Public bootstrap/menu endpoints must export sufficient metadata for Site to render correctly, not just flattened label/href pairs. If Site connects to Mongo directly, HTTP endpoints may still serve other integrations, but must not be a hard dependency for Site.
 
-## 8. Public data privacy và query consistency
+## 8. Public data privacy and query consistency
 
-- Tách persisted document khỏi public projection.
-- Chỉ public những sản phẩm/category/content đã publish/active theo business rules.
-- Kiểm tra field stock/variant/internal cost/customer data không bị expose ngoài ý muốn.
-- Dùng explicit select/projection/serializer; không trả raw Mongoose documents.
-- Rate limit/cache policy được document và tests đồng bộ với implementation.
-- API contract docs phải khớp query params thực tế, giới hạn limit, response envelope, menu naming và error codes.
-- Nếu Admin có public API, giữ chúng là một consumer interface độc lập; không ép Site phải sử dụng.
+- Separate persisted documents from public projections.
+- Expose only published/active products/categories/content per business rules.
+- Verify stock/variant/internal cost/customer fields are never exposed unintentionally.
+- Use explicit select/projection/serializer allowlists; never return raw Mongoose documents.
+- Keep rate-limit/cache policies documented and tested in sync with implementation.
+- API contract docs must match actual query params, limit caps, response envelopes, menu naming, and error codes.
+- If Admin exposes public APIs, keep them as an independent consumer interface; do not force Site to use them.
 
-## 9. Commerce/data writes và sự phối hợp với Site
+## 9. Commerce/data writes and coordination with Site
 
-Nếu Site cần tạo đơn trực tiếp vào cùng database, hai app phải thống nhất order contract trước khi mở chức năng:
+If Site needs to create orders directly in the same database, both apps must agree on the order contract before enabling the feature:
 
-- Admin order reader/detail/list phải hiểu document do Site tạo.
-- Customer/address/items/pricing/tax/shipping/discount snapshots phải có semantics rõ ràng.
-- Site phải xác minh lại giá/khả dụng ở server từ dữ liệu hiện tại; không tin total/price/discount do browser gửi.
-- Stock update/reservation phải atomic hoặc transactional theo khả năng Mongo deployment.
-- Có idempotency key chống double-submit.
-- Có trạng thái order và payment state riêng biệt; không đánh dấu paid nếu chưa có xác nhận thanh toán đáng tin cậy.
-- Ghi audit metadata cần thiết, không lưu thông tin thẻ thanh toán nhạy cảm.
-- Nếu chưa có cách xử lý concurrency/transaction an toàn, feature checkout production phải giữ disabled thay vì tạo order giả.
+- Admin order reader/detail/list must understand documents created by Site.
+- Customer/address/items/pricing/tax/shipping/discount snapshots must have clear semantics.
+- Site must revalidate price/availability on the server from live data; never trust browser-submitted totals/prices/discounts.
+- Stock updates/reservations must be atomic or transactional as supported by the Mongo deployment.
+- Include idempotency keys to prevent double-submit.
+- Keep order state and payment state separate; never mark paid without trustworthy payment confirmation.
+- Record required audit metadata without storing sensitive payment card details.
+- If safe concurrency/transaction handling is not ready, keep production checkout disabled instead of creating fake orders.
 
-Admin không nên phụ thuộc vào code runtime của Site để đọc đơn hàng; shared schema/domain contract là điểm tương thích.
+Admin should not depend on Site runtime code to read orders; the shared schema/domain contract is the compatibility boundary.
 
-## 10. CI và kiểm thử
+## 10. CI and testing
 
-Khắc phục tình trạng CI đã thấy ở snapshot:
+Resolve the CI failure observed at the snapshot:
 
-- Workflow dùng `pnpm install --frozen-lockfile` nhưng repo không có `pnpm-lock.yaml`.
-- Xác minh package manager thực tế, pin version, commit lockfile đúng và giữ install reproducible.
-- Không sửa bằng cách bỏ `--frozen-lockfile` để che lỗi reproducibility.
+- Workflow runs `pnpm install --frozen-lockfile` while the repo lacked `pnpm-lock.yaml`.
+- Verify the actual package manager, pin versions, commit the right lockfile, and keep installs reproducible.
+- Do not fix this by removing `--frozen-lockfile` to hide reproducibility failures.
 
-Bắt buộc:
+Required:
 
 - `lint`, `typecheck`, unit tests, integration tests, build.
-- Model/contract parity tests cho collections ưu tiên.
-- Tests cho menu serialization, group active/location, nested tree, URL sanitization và locale fallback.
+- Model/contract parity tests for priority collections.
+- Tests for menu serialization, group active/location, nested tree, URL sanitization, and locale fallback.
 - Public privacy tests.
-- Tests cho RBAC/permissions và server-only Mongo access.
-- Database integration dùng test DB/fixtures; không dùng production database trong CI.
+- Tests for RBAC/permissions and server-only Mongo access.
+- Database integration tests use test DB/fixtures; never touch production databases in CI.
 
-## 11. Phases triển khai
+## 11. Implementation phases
 
 ### Phase 0 — Audit current main
 
-- Xác minh SHA và status.
-- Inventory models, collection names, indexes, API contracts, RBAC và current CI.
-- Mark each prior audit finding `confirmed`, `fixed`, `drift` hoặc `unknown`.
-- Không sửa code.
+- Verify SHA and status.
+- Inventory models, collection names, indexes, API contracts, RBAC, and current CI.
+- Mark each prior audit finding `confirmed`, `fixed`, `drift`, or `unknown`.
+- Do not modify code.
 
 ### Phase 1 — Replace obsolete D5 architecture decision
 
-- Tạo decision record mới.
-- Cập nhật architecture README/API docs để thống nhất direct Mongo access của Site.
-- Tạo/hoàn thiện ownership matrix.
+- Create a new decision record.
+- Update architecture README/API docs to align with Site direct Mongo access.
+- Create/complete the ownership matrix.
 
 ### Phase 2 — Align models with `tm-platform`
 
-- Cài shared data-contract package sau khi package release.
-- Refactor duplicate schemas/types có kiểm soát.
-- Thêm model-contract parity tests.
-- Không đổi schema persisted nếu không có migration plan.
+- Install the shared data-contract package after release.
+- Refactor duplicate schemas/types carefully.
+- Add model-contract parity tests.
+- Do not alter persisted schemas without a migration plan.
 
 ### Phase 3 — Stabilize Admin data producers
 
-- Sửa menu group/location/active serialization nếu tests xác nhận lỗi.
-- Chuẩn hóa public-visible states và serializers.
-- Đồng bộ API docs với code thật.
-- Đảm bảo các indexes/constraints phản ánh query và uniqueness thật.
+- Fix menu group/location/active serialization if tests confirm defects.
+- Standardize public-visible states and serializers.
+- Sync API docs with real code.
+- Ensure indexes/constraints reflect real queries and uniqueness rules.
 
 ### Phase 4 — Commerce interoperability
 
-- Chốt order/inventory/payment data contract với Site.
-- Xác minh Admin order UI/API đọc được order do Site tạo.
-- Thêm integration tests; chưa mở checkout production cho tới khi toàn bộ invariants pass.
+- Finalize order/inventory/payment data contracts with Site.
+- Verify Admin order UI/API can read Site-created orders.
+- Add integration tests; keep production checkout disabled until all invariants pass.
 
 ### Phase 5 — CI, docs, release
 
 - Fix lockfile/CI.
-- Chạy typecheck/lint/test/build.
-- Cập nhật docs và báo cáo consumer compatibility.
+- Run typecheck/lint/test/build.
+- Update docs and report consumer compatibility.
 
 ## 12. Acceptance criteria
 
-- [ ] D5 cũ đã được thay thế rõ ràng; không còn tài liệu mâu thuẫn.
-- [ ] Có data ownership/read-write matrix cho từng collection.
-- [ ] Admin model outputs tương thích shared data contracts.
-- [ ] Menu groups/items có semantics nhất quán và public tree đầy đủ.
-- [ ] Public serializers không làm lộ sensitive/internal fields.
-- [ ] API docs khớp implementation hiện tại.
-- [ ] Admin có thể đọc/hiển thị các order hợp lệ do Site tạo theo contract đã thống nhất.
-- [ ] Mongo access chỉ ở server runtime; không leak credentials.
-- [ ] CI chạy thành công từ clean checkout với lockfile reproducible.
-- [ ] Tests dùng test DB/fixtures, không động vào production data.
+- [ ] Old D5 is clearly superseded; no contradictory docs remain.
+- [ ] Data ownership/read-write matrix exists for every collection.
+- [ ] Admin model outputs are compatible with shared data contracts.
+- [ ] Menu groups/items have consistent semantics and complete public trees.
+- [ ] Public serializers never leak sensitive/internal fields.
+- [ ] API docs match the current implementation.
+- [ ] Admin can read/display valid Site-created orders per the agreed contract.
+- [ ] Mongo access is server-runtime only; no credential leaks.
+- [ ] CI succeeds from a clean checkout with a reproducible lockfile.
+- [ ] Tests use test DB/fixtures and never touch production data.
 
-## 13. Giới hạn quyền của agent
+## 13. Agent authority limits
 
-Không được tự ý:
+Agents must NOT unilaterally:
 
-- Chạy migration/destructive command trên database production.
-- Đổi Mongo database name, collection names, field names hoặc unique indexes mà không có migration/approval.
-- Thay đổi login, RBAC hoặc quyền admin hiện hữu ngoài phạm vi đã audit.
-- Xóa API endpoints chỉ vì Site không còn cần chúng.
-- Bật checkout/payment production khi chưa chứng minh atomicity, idempotency và order visibility.
-- Merge vào `main`, publish package hoặc deploy nếu chưa được yêu cầu.
+- Run migrations/destructive commands on production databases.
+- Change Mongo database names, collection names, field names, or unique indexes without migration/approval.
+- Modify login, RBAC, or existing admin permissions outside the audited scope.
+- Delete API endpoints solely because Site no longer requires them.
+- Enable production checkout/payment before atomicity, idempotency, and order visibility are proven.
+- Merge to `main`, publish packages, or deploy unless explicitly requested.
 
-## 14. Báo cáo cuối cùng
+## 14. Final report
 
-Agent phải liệt kê commit SHA, decision records đã cập nhật, collection ownership matrix, models/contracts đã tương thích, API/docs drift đã xử lý, tests/commands và kết quả, migrations chưa chạy, risks và owner decisions còn thiếu.
+The agent must list commit SHA, updated decision records, collection ownership matrix, compatible models/contracts, resolved API/docs drift, tests/commands and results, unrun migrations, risks, and open owner decisions.

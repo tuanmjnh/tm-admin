@@ -1,212 +1,155 @@
 # TM Admin --- Phase 0 Audit & Architecture Baseline
 
-> **Tài liệu giao việc cho AI coding agent**
+> **Task assignment brief for AI coding agents**
 > Repository: `https://github.com/tuanmjnh/tm-admin`
 > Legacy reference: `https://github.com/tuanmjnh/nuxt4-cms`
-> Trạng thái: **PHASE 0 --- READ-ONLY AUDIT, DOCUMENTATION & DECISION
-> BASELINE**
-> Nguyên tắc: Không tự ý refactor hoặc thay đổi hành vi ứng dụng trong
-> Phase 0.
+> Status: **PHASE 0 --- READ-ONLY AUDIT, DOCUMENTATION & DECISION BASELINE**
+> Principle: Do not refactor or change application behavior during Phase 0.
 
 ---
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Thực hiện một đợt kiểm tra toàn diện repository `tm-admin`, đối chiếu
-với tài liệu và nghiệp vụ của `nuxt4-cms`, sau đó tạo bộ tài liệu chuẩn
-để các AI agent có thể triển khai các phase tiếp theo mà không hiểu sai
-kiến trúc, không làm mất chức năng và không tạo thêm nợ kỹ thuật.
+Perform a comprehensive audit of the `tm-admin` repository, compare it against `nuxt4-cms` docs and business rules, and produce a canonical documentation suite so subsequent AI agents can execute follow-up phases without misunderstanding the architecture, losing features, or introducing technical debt.
 
-Phase 0 phải trả lời được:
+Phase 0 must answer:
 
-1. `tm-admin` hiện thực sự có những module, màn hình, API, model,
-   workflow và tính năng nào?
-2. Những tính năng nào đã hoàn thiện, đang làm dở, chỉ có UI, chỉ có
-   API, hoặc chưa tồn tại?
-3. Tính năng từ `nuxt4-cms` nào cần giữ, chuyển đổi, thay thế hoặc loại
-   bỏ?
-4. Kiến trúc Next.js hiện tại có nhất quán và đủ an toàn để phát triển
-   tiếp không?
-5. App có thể chạy độc lập, không phụ thuộc `tm-hub`, hay không?
-6. Khi tích hợp TM Hub, ranh giới trách nhiệm giữa app và Hub phải như
-   thế nào?
-7. Những vấn đề nào cần xử lý trước khi triển khai module nghiệp vụ?
-8. Roadmap tiếp theo phải chia thành những phase/task có tiêu chí
-   nghiệm thu rõ ràng nào?
+1. Which modules, screens, APIs, models, workflows, and features actually exist in `tm-admin` today?
+2. Which features are complete, partially built, UI-only, API-only, or missing?
+3. Which features from `nuxt4-cms` should be kept, ported, replaced, or retired?
+4. Is the current Next.js architecture consistent and safe enough to build upon?
+5. Can the app operate standalone without depending on `tm-hub`?
+6. When TM Hub is integrated, where must the responsibility boundary between app and Hub sit?
+7. Which issues must be resolved before expanding business modules?
+8. How should the upcoming roadmap be split into phases/tasks with clear acceptance criteria?
 
-**Kết quả cuối cùng:** một bộ tài liệu hiện trạng, ma trận parity, audit
-bảo mật, quyết định kiến trúc và roadmap có thể giao trực tiếp cho AI
-agent thực hiện.
+**Final outcome:** a suite of current-state docs, parity matrix, security audit, architecture decisions, and roadmap ready to hand directly to an AI coding agent.
 
 ---
 
-## 2. Bối cảnh kiến trúc và các quyết định nền tảng
+## 2. Architectural Context & Foundational Decisions
 
-### 2.1. Vai trò các repository
+### 2.1. Repository roles
 
-- `tm-admin`: ứng dụng quản trị hiện tại, cần được audit và hoàn thiện
-  trên kiến trúc đang có.
-- `nuxt4-cms`: nguồn tham chiếu legacy về nghiệp vụ, tính năng, API,
-  dữ liệu và quy trình. Đây không phải codebase để sao chép nguyên
-  trạng.
-- `tm-hub`: Control Plane tùy chọn, cung cấp các năng lực tập trung
-  như IAM/SSO, RBAC/capabilities, remote config, media, notification,
-  audit hoặc AI relay theo phạm vi đã được xác định.
-- `tm-hub-client`: SDK kết nối app với TM Hub.
-- `tm-platform`: các package dùng lại được giữa nhiều ứng dụng. App có
-  thể dùng một phần package hoặc không dùng TM Hub.
+- `tm-admin`: current administration application to be audited and completed on its existing architecture.
+- `nuxt4-cms`: legacy reference for business logic, features, APIs, data, and workflows. Not a codebase to copy verbatim.
+- `tm-hub`: optional Control Plane providing centralized capabilities such as IAM/SSO, RBAC/capabilities, remote config, media, notifications, audit, or AI relay within its defined scope.
+- `tm-hub-client`: SDK connecting an app to TM Hub.
+- `tm-platform`: reusable packages shared across applications. An app may consume a subset of packages or none of TM Hub.
 
-### 2.2. Nguyên tắc Standalone-first, Hub-optional
+### 2.2. Standalone-first, Hub-optional principle
 
-`tm-admin` phải hoạt động độc lập khi không cấu hình TM Hub:
+`tm-admin` must run independently when TM Hub is not configured:
 
-- Có thể khởi động, đăng nhập, phân quyền và vận hành module nghiệp vụ
-  bằng cơ chế local.
-- Dùng MongoDB/Mongoose theo cấu hình của chính app.
-- Không được yêu cầu Hub để khởi tạo database, tạo session local hoặc
-  truy cập các chức năng cốt lõi.
-- Khi có cấu hình Hub, app có thể bật adapter tích hợp cho những tính
-  năng đã được thiết kế rõ.
-- Hub mất kết nối không được làm hỏng khả năng đăng nhập local hoặc
-  khiến các nghiệp vụ độc lập không thể hoạt động.
-- Không được âm thầm chuyển từ local auth sang Hub auth hoặc ngược lại
-  khi xảy ra lỗi.
+- Able to boot, sign in, authorize, and operate business modules locally.
+- Uses MongoDB/Mongoose via the app's own configuration.
+- Must not require Hub to initialize the database, create local sessions, or access core features.
+- When Hub is configured, the app may enable integration adapters for explicitly designed capabilities.
+- Hub downtime must not break local login or independent business operations.
+- Never silently fall back from local auth to Hub auth or vice versa on errors.
 
-Tách biệt rõ ba khái niệm:
+Keep three concepts strictly separate:
 
-1. **Authentication:** xác minh danh tính và tạo session.
-2. **Authorization:** kiểm tra quyền trên resource/action.
-3. **Identity/Control Plane integration:** đồng bộ hoặc xác thực qua
-   Hub khi app chủ động bật chế độ tích hợp.
+1. **Authentication:** verify identity and create a session.
+2. **Authorization:** check permissions on a resource/action.
+3. **Identity/Control Plane integration:** sync or authenticate via Hub when integration mode is explicitly enabled.
 
-Không đồng nhất tài khoản local, Hub identity, app membership và role.
-Phải mô tả rõ mapping, ownership, lifecycle và trường hợp xung đột.
+Do not conflate local accounts, Hub identities, app memberships, and roles. Document mapping, ownership, lifecycle, and conflict handling clearly.
 
-### 2.3. Không ép buộc framework UI
+### 2.3. Do not force UI frameworks
 
-- `tm-admin` hiện là ứng dụng React/Next.js; mọi UI runtime phải phù
-  hợp React.
-- Package `@tuanmjnh/tm-ui` hiện là hệ Vue/Nuxt, không được import
-  trực tiếp vào React app.
-- Có thể chia sẻ design tokens, naming, UX contract và tài liệu thiết
-  kế.
-- Nếu cần component package dùng chung cho React, đề xuất package
-  React riêng (ví dụ `tm-ui-react`) trong một quyết định kiến trúc độc
-  lập.
-- Không chuyển framework chỉ để dùng một package UI.
+- `tm-admin` is a React/Next.js application; all UI runtime code must target React.
+- `@tuanmjnh/tm-ui` is currently a Vue/Nuxt package and must not be imported directly into a React app.
+- Design tokens, naming, UX contracts, and design docs may be shared.
+- If a shared React component package is needed, propose a separate React package (e.g., `tm-ui-react`) via an independent ADR.
+- Do not switch frameworks merely to consume a UI package.
 
-### 2.4. Database và môi trường
+### 2.4. Database and environments
 
-- Kiểm tra cấu hình database hiện tại và cách app chọn database.
-- Môi trường test/dev có thể dùng database `sen-tuan` theo quyết định
-  phát triển đã thống nhất, nhưng tuyệt đối không suy đoán hoặc tự ý
-  đổi URI/database.
-- Không chạy migration, seed, cleanup hoặc thao tác ghi lên database
-  thật trong Phase 0.
-- Không in secrets, connection strings, dữ liệu cá nhân hoặc bản ghi
-  khách hàng vào tài liệu.
+- Inspect current database configuration and how the app selects the database.
+- Dev/test environments may use the `sen-tuan` database per agreed development decision, but never guess or arbitrarily change URIs/databases.
+- Do not run migrations, seeds, cleanups, or writes against real databases during Phase 0.
+- Do not print secrets, connection strings, personal data, or customer records into docs.
 
-### 2.5. Không đưa `@tm/flow-server` trở lại
+### 2.5. Do not reintroduce `@tm/flow-server`
 
-Không thêm hoặc đề xuất `@tm/flow-server` như dependency bắt buộc. Nếu
-phát hiện tài liệu/code cũ nhắc tới package này, đánh dấu là legacy hoặc
-obsolete và ghi rõ cách xử lý.
+Do not add or propose `@tm/flow-server` as a required dependency. If legacy docs or code mention it, mark them legacy/obsolete and note how they should be handled.
 
 ---
 
-## 3. Phạm vi Phase 0
+## 3. Phase 0 Scope
 
-### Được phép
+### Allowed
 
-- Đọc toàn bộ source, config, scripts, docs và git history cần thiết.
-- Chạy các lệnh read-only như `git status`, `git log`, `find`, `rg`,
-  kiểm tra dependency và static analysis.
-- Chạy typecheck/lint/build nếu các lệnh đó không ghi dữ liệu nghiệp
-  vụ, không chạy migration/seed và không cần quyền production.
-- Viết hoặc cập nhật tài liệu trong thư mục docs được chỉ định.
-- Tạo sơ đồ Mermaid, bảng inventory và checklist.
-- Ghi nhận lệnh kiểm thử không thể chạy và lý do.
+- Read all relevant source, config, scripts, docs, and git history.
+- Run read-only commands such as `git status`, `git log`, `find`, `rg`, dependency inspection, and static analysis.
+- Run typecheck/lint/build if they do not write business data, run migrations/seeds, or require production credentials.
+- Create or update documentation inside the designated docs directory.
+- Create Mermaid diagrams, inventory tables, and checklists.
+- Record commands/tests that could not run and explain why.
 
-### Không được phép
+### Forbidden
 
-- Không refactor code.
-- Không đổi schema, collection, index hoặc dữ liệu.
-- Không chạy migration, seed, reset, cleanup, import/export database.
-- Không thay đổi auth/session/permission implementation.
-- Không đổi dependencies hoặc package manager lockfile.
-- Không sửa API contract hoặc endpoint.
-- Không xóa file, module, route, component hoặc legacy docs.
-- Không thay đổi deployment/environment/secret.
-- Không tuyên bố một tính năng hoàn thiện chỉ vì có page hoặc
-  endpoint.
-- Không đánh dấu test pass nếu chưa chạy và chưa ghi lại bằng chứng.
+- Do not refactor code.
+- Do not alter schemas, collections, indexes, or data.
+- Do not run migrations, seeds, resets, cleanups, or DB imports/exports.
+- Do not change auth/session/permission implementations.
+- Do not change dependencies or lockfiles.
+- Do not change API contracts or endpoints.
+- Do not delete files, modules, routes, components, or legacy docs.
+- Do not change deployment/environment/secrets.
+- Do not claim a feature is complete just because a page or endpoint exists.
+- Do not mark tests as passed without running them and capturing evidence.
 
-Nếu phát hiện lỗ hổng nghiêm trọng, ghi nhận mức độ, vị trí, tác động và
-hướng khắc phục; không tự sửa trong Phase 0.
+If a critical vulnerability is discovered, record severity, location, impact, and remediation guidance; do not patch it during Phase 0.
 
 ---
 
-## 4. Quy tắc làm việc bắt buộc cho AI agent
+## 4. Mandatory Working Rules for AI Agents
 
-1. Đọc `AGENTS.md`, `README.md`, `package.json`, các tài liệu kiến trúc
-   và hướng dẫn đóng góp trước.
-2. Xác nhận branch, commit hiện tại và trạng thái working tree. Không
-   ghi đè thay đổi đang có của người dùng.
-3. Tạo inventory từ source thực tế; không dùng số liệu cũ trong docs
-   làm sự thật mặc định.
-4. Mọi nhận định quan trọng phải có bằng chứng: đường dẫn file,
-   symbol/function, route hoặc command output.
-5. Phân biệt rõ:
-   - `Verified`: đã xác minh trực tiếp.
-   - `Partially verified`: mới xác minh một phần.
-   - `Inferred`: suy luận từ cấu trúc/code.
-   - `Unknown`: chưa đủ dữ liệu.
-   - `Not tested`: chưa chạy được kiểm thử.
-6. Không dùng từ "complete", "production-ready", "secure" nếu không có
-   tiêu chí và bằng chứng.
-7. Khi tài liệu mâu thuẫn với code, ghi cả hai phía và xác định code
-   hiện tại là hiện trạng triển khai; không tự chọn một phía để che mâu
-   thuẫn.
-8. Khi hai nguồn code mâu thuẫn, xác định entrypoint/runtime đang được
-   sử dụng và ghi rõ độ tin cậy.
-9. Không copy nguyên tài liệu Nuxt/Vue/Nitro vào hướng dẫn Next/React.
-10. Không đưa secrets hoặc dữ liệu thật vào Markdown, log, screenshot
-    hay test report.
-11. Không thực hiện thay đổi ngoài Phase 0 dù có thể thấy cách sửa đơn
-    giản.
-12. Mỗi kết luận phải dẫn đến một trong các trạng thái: giữ nguyên, cần
-    xác minh, cần quyết định owner, hoặc đề xuất xử lý ở phase sau.
+1. Read `AGENTS.md`, `README.md`, `package.json`, architecture docs, and contribution guides first.
+2. Confirm current branch, commit SHA, and working tree status. Do not overwrite existing user changes.
+3. Build inventories from live source; never treat stale doc numbers as truth.
+4. Back every significant claim with evidence: file path, symbol/function, route, or command output.
+5. Distinguish clearly between:
+   - `Verified`: directly checked.
+   - `Partially verified`: partially checked.
+   - `Inferred`: deduced from structure/code.
+   - `Unknown`: insufficient evidence.
+   - `Not tested`: test could not be executed.
+6. Avoid terms like "complete", "production-ready", or "secure" without explicit criteria and evidence.
+7. When docs contradict code, record both sides and treat live code as the current implementation; do not hide the contradiction.
+8. When two code paths contradict each other, identify the active runtime entrypoint and note confidence.
+9. Do not copy Nuxt/Vue/Nitro docs verbatim into Next/React guides.
+10. Never include secrets or real customer data in Markdown, logs, screenshots, or test reports.
+11. Make no changes outside Phase 0 even if a fix looks trivial.
+12. Every conclusion must map to one of: keep as-is, verify further, needs owner decision, or schedule in a later phase.
 
 ---
 
-## 5. Công việc audit chi tiết
+## 5. Detailed Audit Workstreams
 
 ### Workstream A --- Repository & runtime baseline
 
-Kiểm tra:
+Verify:
 
-- Framework, runtime, package manager, Node version và scripts.
+- Framework, runtime, package manager, Node version, and scripts.
 - Next.js/React/Tailwind/UI library versions.
-- App Router hay Pages Router; route groups, layouts, middleware.
+- App Router vs Pages Router; route groups, layouts, middleware.
 - Server/client boundaries, server actions, API handlers.
 - Build config, TypeScript config, ESLint config, aliases.
-- Environment variables và cách validate.
-- Deployment target, runtime assumptions, cron/background jobs nếu có.
+- Environment variables and validation logic.
+- Deployment target, runtime assumptions, cron/background jobs if present.
 - Git branch, latest commit, dirty files.
-- Dependency trùng lặp, package không dùng, version mismatch.
+- Duplicate dependencies, unused packages, version mismatches.
 
-Đặc biệt xác minh discrepancy đã từng ghi nhận: README mô tả Next.js 15
-trong khi `eslint-config-next` ở package manifest có thể thuộc major 16.
-Không kết luận chỉ từ một dependency; kiểm tra `next`, React, eslint
-config và lockfile thực tế.
+Specifically verify the previously noted discrepancy: README describing Next.js 15 while `eslint-config-next` in the manifest may target major 16. Do not conclude from a single dependency; inspect `next`, React, ESLint config, and the actual lockfile.
 
-**Đầu ra:** bảng runtime/dependency baseline, các mismatch, lệnh đã chạy
-và kết quả.
+**Output:** runtime/dependency baseline table, mismatches, executed commands, and results.
 
 ### Workstream B --- Feature & module inventory
 
-Tạo danh sách đầy đủ theo module, không chỉ theo thư mục. Các nhóm đã
-thấy trong repository cần được xác minh lại gồm:
+Build a full inventory organized by module, not just folders. Groups seen in the repo requiring verification:
 
 - CMS/content.
 - Catalog/product.
@@ -219,9 +162,9 @@ thấy trong repository cần được xác minh lại gồm:
 - Notifications.
 - Providers/integrations.
 - System/settings/users/roles.
-- Portals hoặc các khu vực dành cho người dùng bên ngoài.
+- Portals or external user areas.
 
-Với mỗi module, thống kê:
+For each module, count and link:
 
 - Route/page.
 - UI components.
@@ -230,93 +173,84 @@ Với mỗi module, thống kê:
 - Service/repository.
 - Validation/schema.
 - Permission/policy.
-- Test.
+- Tests.
 - Docs.
-- Workflow liên module.
+- Cross-module workflows.
 
-Không suy ra module đã hoàn thiện từ việc có thư mục hoặc menu.
+Do not assume a module is finished just because a folder or menu item exists.
 
-Dùng các trạng thái:
-
----
-
-Trạng thái Ý nghĩa
+Use these statuses:
 
 ---
 
-`Complete-verified` Luồng chính và các trường hợp lỗi
-quan trọng đã được kiểm chứng
+Status | Meaning
 
-`Implemented-partial` Có triển khai nhưng còn thiếu phần
-hoặc edge cases
+---
 
-`UI-only` Có giao diện nhưng chưa có backend
-hoàn chỉnh
+`Complete-verified` | Primary flow and important error cases verified
 
-`API-only` Có API nhưng chưa có UI/flow đầy đủ
+`Implemented-partial` | Implemented but missing pieces or edge cases
 
-`Scaffold` Mới có khung hoặc placeholder
+`UI-only` | UI exists without a complete backend
 
-`Legacy` Code cũ, không còn là hướng triển
-khai hiện tại
+`API-only` | API exists without a complete UI/flow
 
-`Missing` Chưa tìm thấy
+`Scaffold` | Skeleton or placeholder only
 
-## `Unknown` Chưa đủ bằng chứng
+`Legacy` | Old code, no longer the active direction
 
-**Đầu ra:** module inventory và feature completion matrix.
+`Missing` | Not found
+
+`Unknown` | Insufficient evidence
+
+**Output:** module inventory and feature completion matrix.
 
 ### Workstream C --- Legacy feature parity (`nuxt4-cms`)
 
-Dùng `nuxt4-cms` như nguồn yêu cầu nghiệp vụ, không phải bản thiết kế
-code cho Next.js.
+Use `nuxt4-cms` as a business-requirements source, not a Next.js code blueprint.
 
-Đối chiếu:
+Compare:
 
-- Pages/screens và menu.
-- API endpoints và method.
+- Pages/screens and menus.
+- API endpoints and HTTP methods.
 - Database models/fields/relationships.
-- Auth, roles, permissions và menu visibility.
-- Business rules, validation, status transitions.
+- Auth, roles, permissions, and menu visibility.
+- Business rules, validation, and status transitions.
 - Upload/media/storage.
 - Search/filter/sort/pagination.
 - Import/export.
 - Notifications.
 - Reports/dashboard.
 - Background jobs/automation.
-- Integrations và provider management.
+- Integrations and provider management.
 - User-facing portals.
 
-Mỗi tính năng phải có mapping:
+Map every feature as:
 
 ---
 
-Legacy Legacy TM Admin Status Gap Recommendation
-capability evidence equivalent
+Legacy capability | Legacy evidence | TM Admin equivalent | Status | Gap | Recommendation
 
 ---
 
 ---
 
-Không yêu cầu giữ lại mọi thứ. Phân loại:
+Not everything must be retained. Classify each item as:
 
-- `Keep`: nghiệp vụ vẫn cần, cần có trong TM Admin.
-- `Rebuild`: giữ nghiệp vụ nhưng triển khai lại theo Next/React.
-- `Replace`: đã có cách mới tốt hơn.
-- `Retire`: không còn cần, cần owner xác nhận.
-- `Defer`: để phase sau.
-- `Needs-owner-decision`: chưa đủ căn cứ.
+- `Keep`: business capability still needed in TM Admin.
+- `Rebuild`: keep business capability, reimplement natively in Next/React.
+- `Replace`: superseded by a better approach.
+- `Retire`: no longer needed; confirm with owner.
+- `Defer`: push to a later phase.
+- `Needs-owner-decision`: insufficient evidence.
 
-Kiểm tra kỹ các số liệu legacy từng được ghi trong tài liệu (ví dụ API
-handlers, models, pages, components, stores). Chỉ đưa vào báo cáo như số
-liệu lịch sử nếu không thể tái xác minh. Không dùng số đếm cũ làm tiêu
-chí parity.
+Carefully check legacy counts previously recorded in docs (e.g., API handlers, models, pages, components, stores). Cite them only as historical numbers if they cannot be re-verified. Do not treat old counts as parity gates.
 
-**Đầu ra:** `LEGACY_FEATURE_PARITY.md`.
+**Output:** `LEGACY_FEATURE_PARITY.md`.
 
 ### Workstream D --- API inventory & contract
 
-Tạo inventory API thực tế:
+Create the live API inventory:
 
 - HTTP method + route.
 - Module/owner.
@@ -328,67 +262,63 @@ Tạo inventory API thực tế:
 - Side effects.
 - Idempotency behavior.
 - Pagination/filter/sort.
-- Rate limiting hoặc abuse protection.
+- Rate limiting or abuse protection.
 - Audit logging.
 - Tests.
 
-Phát hiện:
+Flag:
 
-- Endpoint trùng hoặc chồng trách nhiệm.
-- Route không còn được gọi.
-- API inventory docs không khớp source.
-- Endpoint không validate input.
-- Endpoint thiếu authorization.
-- API trả lỗi không nhất quán.
-- API có side effect nhưng thiếu idempotency.
-- Test đang gọi endpoint không còn tồn tại.
+- Duplicate or overlapping endpoints.
+- Unused/dead routes.
+- API inventory docs out of sync with source.
+- Endpoints missing input validation.
+- Endpoints missing authorization.
+- Inconsistent API error shapes.
+- Mutating APIs missing idempotency.
+- Tests calling deleted endpoints.
 
-Không gọi endpoint ghi dữ liệu để "thử" trên môi trường thật. Chỉ dùng
-test environment an toàn và chỉ khi đã xác nhận không ảnh hưởng dữ liệu.
+Never call mutating endpoints to "test" against live environments. Use only safe test environments confirmed not to touch real data.
 
-**Đầu ra:** API inventory, contract gaps và security findings.
+**Output:** API inventory, contract gaps, and security findings.
 
 ### Workstream E --- Database & data model audit
 
-Đếm và lập inventory model từ source thực tế, bao gồm cả model được đăng
-ký động hoặc import gián tiếp nếu có.
+Count and inventory models from actual source, including dynamically registered or indirectly imported models.
 
-Với mỗi model:
+For each model:
 
-- File và model name.
+- File and model name.
 - Collection name.
 - Fields/types/defaults.
-- Required/unique/index.
+- Required/unique/index definitions.
 - References/embedded documents.
 - Timestamps/soft delete.
-- Tenant/app scope nếu có.
+- Tenant/app scope if present.
 - Validation.
 - Data ownership/module owner.
 - API/service consumers.
 - Migration/backfill assumptions.
 
-Kiểm tra:
+Check for:
 
-- Model trùng tên hoặc trùng collection.
-- Index thiếu hoặc không phù hợp.
-- Quan hệ tham chiếu không nhất quán.
-- Dữ liệu có thể bị orphan.
-- Soft delete và hard delete semantics.
-- Multi-tenant/app scope nếu thực sự có.
+- Duplicate model or collection names.
+- Missing or inappropriate indexes.
+- Inconsistent reference relationships.
+- Potential orphaned data.
+- Soft-delete vs hard-delete semantics.
+- Multi-tenant/app scoping where actually present.
 - Transaction/session usage.
-- Các thao tác cần atomicity.
-- Race condition có thể xảy ra.
-- Schema docs lệch source.
+- Operations requiring atomicity.
+- Possible race conditions.
+- Schema docs diverging from source.
 
-Không dump dữ liệu. Không ghi giá trị thật của khách hàng/user vào tài
-liệu.
+Do not dump data. Do not record real customer/user values in docs.
 
-**Đầu ra:** `DATABASE_AUDIT.md`, model/collection matrix và danh sách
-rủi ro.
+**Output:** `DATABASE_AUDIT.md`, model/collection matrix, and risk list.
 
 ### Workstream F --- Authentication, session, authorization & security
 
-Audit riêng từng lớp:
+Audit each layer separately:
 
 #### Authentication/session
 
@@ -398,7 +328,7 @@ Audit riêng từng lớp:
 - Session revocation/logout.
 - Multi-instance behavior.
 - Key management and rotation.
-- Brute-force/rate limit.
+- Brute-force/rate limiting.
 - Password hashing and reset flow.
 - Error handling and logging.
 
@@ -406,59 +336,46 @@ Audit riêng từng lớp:
 
 - Role/permission model.
 - Resource/action checks.
-- Server-side enforcement ở mọi API/server action.
-- UI hiding có bị nhầm là security boundary không.
+- Server-side enforcement on every API/server action.
+- Whether UI hiding is mistaken for a security boundary.
 - Default-deny behavior.
 - Permission cache invalidation.
-- Local roles so với Hub roles/capabilities.
-- Menu permission so với API permission.
+- Local roles vs Hub roles/capabilities.
+- Menu permissions vs API permissions.
 
 #### Provider secrets
 
 - Encryption/decryption implementation.
-- Key source and fallback.
+- Key source and fallbacks.
 - Key versioning/rotation.
 - Secret masking in responses/logs.
 - Access control.
 - Persistence and multi-instance consistency.
 
-#### Các điểm phải xác minh đặc biệt từ lần audit trước
+#### Specific points to verify from previous audit
 
-- `server/auth/session.ts`: đã có dấu hiệu fallback signing key từ
-  `MONGODB_URI` hoặc random in-memory key. Xác minh lại đường đi thực
-  tế, môi trường nào kích hoạt và ảnh hưởng restart/multi-instance.
-- `server/providers/runtime.ts`: đã có dấu hiệu fallback encryption
-  key từ `ADMIN_PASSCODE`, `TM_ADMIN_SERVICE_KEY`, `MONGODB_URI` hoặc
-  random memory key. Xác minh lại và đánh giá nguy cơ mất khả năng
-  decrypt dữ liệu đã lưu.
-- `server/auth/guard.ts`: rà soát logic revocation và mọi nhánh lỗi
-  database. Đảm bảo lỗi kiểm tra revocation không vô tình cho phép
-  session bị thu hồi tiếp tục được chấp nhận.
-- `.env.example`: so sánh mô tả optional/recommended với yêu cầu thực
-  tế của production.
+- `server/auth/session.ts`: signs of signing-key fallback from `MONGODB_URI` or random in-memory key. Verify actual execution paths, triggering environments, and restart/multi-instance impact.
+- `server/providers/runtime.ts`: signs of encryption-key fallback from `ADMIN_PASSCODE`, `TM_ADMIN_SERVICE_KEY`, `MONGODB_URI`, or random in-memory key. Verify and assess risk of losing decryption capability for stored data.
+- `server/auth/guard.ts`: audit revocation logic and all DB error branches. Ensure revocation-check failures cannot accidentally allow revoked sessions.
+- `.env.example`: compare optional/recommended labels against actual production requirements.
 
-Không được khẳng định có lỗ hổng nếu chưa chứng minh được đường thực
-thi. Ghi severity, exploit precondition, impact, evidence và
-remediation.
+Do not assert a vulnerability without proving the execution path. Document severity, exploit precondition, impact, evidence, and remediation.
 
 **Severity:**
 
-- `Critical`: có thể dẫn tới takeover, bypass auth, lộ secrets hoặc
-  mất dữ liệu diện rộng.
-- `High`: bypass permission, session compromise, secret exposure hoặc
-  integrity issue đáng kể.
-- `Medium`: thiếu kiểm soát có điều kiện, rủi ro vận hành hoặc dữ liệu
-  giới hạn.
-- `Low`: hardening, observability hoặc maintainability.
-- `Info`: cải tiến/ghi chú.
+- `Critical`: takeover, auth bypass, secret leak, or widespread data loss.
+- `High`: permission bypass, session compromise, secret exposure, or major integrity issue.
+- `Medium`: conditional missing control, operational risk, or limited data impact.
+- `Low`: hardening, observability, or maintainability.
+- `Info`: improvement/note.
 
-**Đầu ra:** `API_SECURITY_AUDIT.md` và security remediation backlog.
+**Output:** `API_SECURITY_AUDIT.md` and security remediation backlog.
 
 ### Workstream G --- Architecture & domain boundaries
 
-Đánh giá cấu trúc hiện tại theo module ownership.
+Evaluate the current structure by module ownership.
 
-Định hướng để đánh giá, không phải yêu cầu refactor ngay:
+Reference layout for evaluation (not a directive to refactor immediately):
 
 ```text
 src/
@@ -491,45 +408,40 @@ src/
       ai/
 ```
 
-Có thể giữ cấu trúc hiện tại nếu có lý do tốt. Không di chuyển hàng loạt
-chỉ để giống sơ đồ trên.
+The current structure may be kept if well justified. Do not move files en masse just to match the diagram above.
 
-Với mỗi module, xác định:
+For each module, identify:
 
-- Owner của model/data.
-- Service API công khai.
-- Những module được phép gọi.
-- Không cho phép module truy cập trực tiếp model nội bộ của module
-  khác nếu có thể dùng service contract.
-- Event phát ra và event được tiêu thụ.
-- Transaction boundary.
+- Model/data owner.
+- Public service API.
+- Allowed caller modules.
+- Disallow direct access to another module's internal model when a service contract can be used.
+- Emitted and consumed events.
+- Transaction boundaries.
 - Audit requirements.
 - Permission namespace.
 
-Kiểm tra dependency cycles và business logic nằm sai tầng
-(UI/API/model).
+Check for dependency cycles and misplaced business logic (UI/API/model).
 
-**Đầu ra:** architecture map, dependency map, domain boundary proposal.
+**Output:** architecture map, dependency map, and domain boundary proposal.
 
 ### Workstream H --- Cross-module workflows
 
-Phân tích các workflow thực tế, đặc biệt:
+Analyze real workflows, especially:
 
 #### Order-to-fulfillment
 
-1. Tạo đơn.
-2. Validate sản phẩm/giá/khách hàng.
-3. Reserve hoặc trừ tồn kho theo policy.
-4. Ghi stock movement.
-5. Thanh toán/công nợ.
-6. Tạo shipment/fulfillment.
-7. Cập nhật trạng thái đơn.
-8. Gửi notification.
-9. Ghi audit trail.
+1. Create order.
+2. Validate product/price/customer.
+3. Reserve or deduct stock per policy.
+4. Write stock movement.
+5. Payment/receivable.
+6. Create shipment/fulfillment.
+7. Update order status.
+8. Send notification.
+9. Write audit trail.
 
-Phải xác định rõ thứ tự, transaction boundary, retry, idempotency và
-cách phục hồi nếu một bước thất bại. Không mặc định tất cả bước phải nằm
-trong một transaction MongoDB.
+Specify exact order, transaction boundaries, retries, idempotency, and recovery when a step fails. Do not assume all steps fit inside a single MongoDB transaction.
 
 #### Purchasing-to-stock
 
@@ -547,92 +459,82 @@ trong một transaction MongoDB.
 - Approval/correction.
 - Payroll calculation inputs.
 - Locking/period close.
-- Audit and permission.
+- Audit and permissions.
 
-Với từng workflow, lập bảng:
-
----
-
-Step Module Input State Failure Retry/idempotency Audit
-owner change mode
+For each workflow, build a table:
 
 ---
 
+Step | Module owner | Input | State change | Failure mode | Retry/idempotency | Audit
+
 ---
 
-Nếu workflow chưa có trong source, đánh dấu là đề xuất tương lai, không
-được mô tả như hiện trạng.
+---
 
-**Đầu ra:** workflow map và danh sách consistency risks.
+If a workflow does not exist in source, mark it as a future proposal; never describe it as current state.
+
+**Output:** workflow map and consistency risk list.
 
 ### Workstream I --- TM Platform & TM Hub integration
 
-Kiểm tra integration hiện tại và các docs liên quan:
+Inspect current integrations and related docs:
 
 - `@tuanmjnh/tm-hub-client`.
-- Các package `tm-platform` được dùng thực tế.
-- Cấu hình optional/required.
-- Server-only/client-safe imports.
-- Runtime compatibility với Next.js.
-- Error handling và timeout.
-- Retry/circuit breaker/cache.
+- Actually used `tm-platform` packages.
+- Optional vs required configuration.
+- Server-only vs client-safe imports.
+- Next.js runtime compatibility.
+- Error handling and timeouts.
+- Retry/circuit breaker/caching.
 - Secret handling.
 - SSO identity mapping.
 - RBAC/capability mapping.
 - Remote config ownership.
 - Media/storage/notification/AI relay boundaries.
 
-Yêu cầu:
+Requirements:
 
-- Không import secret-bearing Hub client vào client bundle.
-- Không expose app secret/service key ra browser.
-- Không để Hub outage khóa app local.
-- Không tạo hai nguồn chân lý cho cùng một loại role/permission mà
-  không có mapping rõ.
-- Không ép mọi app phải dùng Hub.
-- Ghi rõ capability nào local, capability nào optional Hub, capability
-  nào chỉ hoạt động khi Hub connected.
-- Không đưa Vue package vào React runtime.
+- Do not import secret-bearing Hub clients into client bundles.
+- Do not expose app secrets/service keys to the browser.
+- Do not let Hub outages lock out the local app.
+- Do not create two sources of truth for the same role/permission without explicit mapping.
+- Do not force every app to use Hub.
+- Document which capabilities are local, optional Hub, or Hub-only.
+- Do not bring Vue packages into the React runtime.
 
-**Đầu ra:** `TM_PLATFORM_INTEGRATION_AUDIT.md` hoặc phần tương ứng trong
-architecture decisions.
+**Output:** `TM_PLATFORM_INTEGRATION_AUDIT.md` or equivalent section inside architecture decisions.
 
 ### Workstream J --- UI/UX & design system
 
 Audit:
 
 - App shell, sidebar, topbar, breadcrumbs.
-- Module navigation và permission visibility.
+- Module navigation and permission visibility.
 - Page layout consistency.
-- Table/list/filter/search/pagination.
+- Tables/lists/filters/search/pagination.
 - Form validation and dirty state.
-- Modal/dialog/slideover.
+- Modals/dialogs/slideovers.
 - Dropdown actions.
 - Toast/loading/empty/error states.
 - Responsive behavior.
 - Keyboard/accessibility.
 - Theme/tokens/typography/spacing.
-- i18n nếu có.
+- i18n if present.
 - Reusable component boundaries.
 
-Đặc biệt kiểm tra `UI_SHELL_ARCHITECTURE.md`: nếu tài liệu đang chứa đặc
-thù TM Studio (MCP, Timeline Editor, Google avatar hoặc các khái niệm
-không phổ quát), không được xem nó là chuẩn shell dùng chung cho TM
-Admin.
+Specifically check `UI_SHELL_ARCHITECTURE.md`: if it contains TM Studio specifics (MCP, Timeline Editor, Google avatar, or non-universal concepts), do not treat it as a shared shell standard for TM Admin.
 
-Đề xuất tách tài liệu nếu phù hợp:
+Recommend splitting docs if helpful:
 
-- `APP_SHELL_ARCHITECTURE.md`: shell dùng chung, không gắn với một app
-  cụ thể.
-- `TM_ADMIN_UI_SPEC.md`: đặc tả riêng TM Admin.
-- `MOBILE_INTERACTION_SPEC.md`: mobile navigation, sheet, responsive
-  interaction.
+- `APP_SHELL_ARCHITECTURE.md`: shared app-agnostic shell.
+- `TM_ADMIN_UI_SPEC.md`: TM Admin specifics.
+- `MOBILE_INTERACTION_SPEC.md`: mobile navigation, sheets, responsive interaction.
 
-Không cần redesign trong Phase 0. Chỉ audit và đề xuất.
+No redesign in Phase 0; audit and propose only.
 
 ### Workstream K --- Tests, quality gates & operational readiness
 
-Kiểm tra:
+Check:
 
 - Unit tests.
 - Integration tests.
@@ -642,257 +544,214 @@ Kiểm tra:
 - Typecheck.
 - Lint.
 - Build.
-- Coverage (nếu có).
+- Coverage (if configured).
 - Test data/fixtures.
-- CI workflow.
+- CI workflows.
 - Health/readiness endpoints.
 - Logging/observability.
-- Backup/restore documentation.
+- Backup/restore docs.
 - Deployment and rollback.
 
-Xác minh `scripts/verify-core.mjs`: nếu script đang gọi endpoint đã bị
-xóa hoặc không khớp API inventory, ghi rõ. Phân biệt: - Static
-verification. - Unit tests. - Integration tests. - E2E tests cần
-server. - Smoke tests cần môi trường đã cấu hình.
+Verify `scripts/verify-core.mjs`: if it calls removed endpoints or diverges from the API inventory, note it clearly. Separate: - Static verification. - Unit tests. - Integration tests. - E2E tests requiring a server. - Smoke tests requiring configured environments.
 
-Không đánh dấu `pnpm test` pass chỉ vì script khởi chạy thành công; phải
-kiểm tra assertions và exit code.
+Do not mark `pnpm test` passed just because the script started; check assertions and exit code.
 
-**Đầu ra:** quality baseline và production-readiness gap list.
+**Output:** quality baseline and production-readiness gap list.
 
 ---
 
-## 6. Bộ tài liệu bắt buộc phải tạo
+## 6. Required Documentation Deliverables
 
-Tạo trong `docs/audit/` (nếu repo đã có quy ước docs khác thì tuân theo
-quy ước hiện tại và ghi lại vị trí):
+Create inside `docs/audit/` (or follow repo conventions and record locations):
 
 ### 6.1. `MASTER.md`
 
-Tài liệu entrypoint cho mọi AI agent: - Mục tiêu và phạm vi TM Admin. -
-Kiến trúc tổng quan. - Các nguyên tắc không được vi phạm. - Link tới các
-tài liệu audit/architecture/roadmap. - Current phase và trạng thái. -
-Những việc tuyệt đối không làm. - Cách bắt đầu một task mới.
+Entrypoint doc for all AI agents: - TM Admin goals and scope. - Architecture overview. - Non-negotiable principles. - Links to audit/architecture/roadmap docs. - Current phase and status. - Absolute don'ts. - How to start a new task.
 
 ### 6.2. `CURRENT_STATE_AUDIT.md`
 
 - Repo/runtime baseline.
 - Module inventory.
-- Page/API/model/component counts đã xác minh.
+- Verified page/API/model/component counts.
 - Test/build status.
-- Điểm mạnh, hạn chế và technical debt.
-- Evidence links tới source.
+- Strengths, limitations, and technical debt.
+- Source evidence links.
 
 ### 6.3. `LEGACY_FEATURE_PARITY.md`
 
-- Feature matrix giữa `nuxt4-cms` và `tm-admin`.
+- Feature matrix between `nuxt4-cms` and `tm-admin`.
 - Keep/Rebuild/Replace/Retire/Defer/Owner decision.
-- Gap và acceptance criteria cấp cao.
+- Gaps and high-level acceptance criteria.
 
 ### 6.4. `DATABASE_AUDIT.md`
 
 - Model/collection inventory.
-- Schema/index/relationship.
+- Schemas/indexes/relationships.
 - Ownership.
 - Data integrity risks.
 - Transaction/migration considerations.
-- Không chứa dữ liệu thật hoặc secrets.
+- No real data or secrets.
 
 ### 6.5. `API_SECURITY_AUDIT.md`
 
 - API inventory summary.
 - Auth/session/RBAC findings.
 - Provider secret findings.
-- Input validation, rate limit, audit.
-- Severity và remediation backlog.
-- Evidence và test status.
+- Input validation, rate limiting, audit.
+- Severity and remediation backlog.
+- Evidence and test status.
 
 ### 6.6. `ARCHITECTURE_DECISIONS.md`
 
-Ghi các quyết định theo ADR format: - Context. - Decision. -
-Alternatives. - Consequences. - Status: Proposed / Accepted / Rejected /
-Needs owner. - Owner questions.
+Record decisions in ADR format: - Context. - Decision. - Alternatives. - Consequences. - Status: Proposed / Accepted / Rejected / Needs owner. - Owner questions.
 
-Tối thiểu phải có ADR cho: 1. Standalone-first, Hub-optional. 2. Local
-auth và Hub identity/SSO boundary. 3. Local RBAC và Hub capability
-mapping. 4. React UI và Vue UI package separation. 5. Database
-ownership/module boundaries. 6. Provider secret encryption/key rotation. 7. Cross-module events/transactions. 8. Legacy docs status and migration
-approach.
+At minimum include ADRs for: 1. Standalone-first, Hub-optional. 2. Local auth and Hub identity/SSO boundary. 3. Local RBAC and Hub capability mapping. 4. React UI and Vue UI package separation. 5. Database ownership/module boundaries. 6. Provider secret encryption/key rotation. 7. Cross-module events/transactions. 8. Legacy docs status and migration approach.
 
-Không tự đánh dấu `Accepted` với quyết định cần owner phê duyệt.
+Do not self-mark `Accepted` for decisions awaiting owner approval.
 
 ### 6.7. `UPGRADE_ROADMAP.md`
 
-Chia phase và task: - Objective. - Dependencies. - Priority. - Scope. -
-Files/modules likely affected. - Risks. - Acceptance criteria. - Test
-requirements. - Rollback considerations. - Definition of Done.
+Organize phases and tasks with: - Objective. - Dependencies. - Priority. - Scope. - Files/modules likely affected. - Risks. - Acceptance criteria. - Test requirements. - Rollback considerations. - Definition of Done.
 
-Roadmap dự kiến:
+Planned roadmap:
 
-Phase Mục tiêu
+Phase | Objective
 
 ---
 
-0 Audit, documentation, owner decisions
-1 Security & core foundation
-2 Shared UI/app shell & developer experience
-3 Business modules and workflow completion
-4 Optional TM Hub/TM Platform integration
-5 E2E, performance, deployment and production readiness
+0 | Audit, documentation, owner decisions
+1 | Security & core foundation
+2 | Shared UI/app shell & developer experience
+3 | Business modules and workflow completion
+4 | Optional TM Hub/TM Platform integration
+5 | E2E, performance, deployment and production readiness
 
-Có thể thay đổi thứ tự nếu audit chứng minh cần thiết. Security
-Critical/High phải được xử lý trước khi mở rộng tính năng liên quan.
+Order may change if the audit proves necessary. Critical/High security issues must be addressed before expanding affected features.
 
 ### 6.8. `AI_IMPLEMENTATION_RULES.md`
 
-Hướng dẫn bắt buộc cho các agent triển khai sau Phase 0: - Đọc docs nào
-trước. - Coding conventions. - Architecture boundaries. -
-API/data/security rules. - Testing requirements. - Git/change
-discipline. - Không làm việc ngoài task scope. - Không tự ý thay đổi ADR
-accepted. - Báo cáo evidence và file changes. - Cách xử lý khi thiếu
-thông tin hoặc docs mâu thuẫn.
+Mandatory guide for post-Phase-0 agents: - Which docs to read first. - Coding conventions. - Architecture boundaries. - API/data/security rules. - Testing requirements. - Git/change discipline. - Stay inside task scope. - Do not alter accepted ADRs without approval. - Report evidence and file changes. - How to handle missing info or contradictory docs.
 
 ### 6.9. `AUDIT_EXECUTION_LOG.md`
 
-- Ngày/commit/branch.
-- Agent/tool/runtime nếu biết.
-- Commands đã chạy.
-- Kết quả và exit code.
-- Files inspected.
-- Tests skipped và lý do.
-- Hạn chế của lần audit.
-- Các việc còn pending.
+- Date/commit/branch.
+- Agent/tool/runtime if known.
+- Executed commands.
+- Results and exit codes.
+- Inspected files.
+- Skipped tests and reasons.
+- Audit limitations.
+- Pending items.
 
 ### 6.10. `OWNER_DECISIONS.md`
 
-Danh sách câu hỏi cần owner quyết định, mỗi câu có: - ID. -
-Context/evidence. - Options. - Recommendation. - Trade-offs. - Exact
-decision required. - Status.
+List of decisions needed from the owner, each with: - ID. - Context/evidence. - Options. - Recommendation. - Trade-offs. - Exact decision required. - Status.
 
-Không chôn câu hỏi quan trọng trong đoạn văn dài.
+Do not bury important questions inside long prose paragraphs.
 
 ---
 
-## 7. Tiêu chí chất lượng tài liệu
+## 7. Documentation Quality Criteria
 
-- Viết bằng tiếng Việt rõ ràng; tên code/API/package giữ nguyên tiếng
-  Anh.
-- Markdown có heading, bảng, checklist và link nội bộ.
-- Mỗi kết luận kỹ thuật quan trọng có đường dẫn file và symbol/line
-  nếu có thể.
-- Ghi ngày và commit SHA của audit.
-- Không ghi thông tin bí mật.
-- Không lặp cùng một nội dung ở nhiều file; dùng link tới tài liệu
-  nguồn.
-- Số liệu phải có cách đếm và phạm vi.
-- Ghi rõ "đã xác minh" hay "chưa xác minh".
-- Mỗi finding phải có priority/severity và next action.
-- Không để roadmap chỉ là danh sách ý tưởng chung chung; phải đủ chi
-  tiết để agent có thể tạo task và triển khai.
+- Write clear, concise documentation in English (preserving exact code/API/package/path identifiers).
+- Use Markdown headings, tables, checklists, and internal links.
+- Back every significant technical conclusion with a file path and symbol/line where possible.
+- Record the audit date and commit SHA.
+- Include no secrets.
+- Avoid duplicating content across files; link to the canonical source doc.
+- Include counting method and scope for every metric.
+- State clearly what is "verified" vs "not verified".
+- Every finding needs priority/severity and next action.
+- Roadmaps must be concrete enough for agents to create tasks and implement immediately.
 
 ---
 
-## 8. Acceptance criteria --- Phase 0
+## 8. Acceptance Criteria --- Phase 0
 
-Phase 0 chỉ được xem là hoàn thành khi:
+Phase 0 is complete only when:
 
-- [ ] Đã xác nhận repo, branch, commit và working tree.
-- [ ] Đã đọc các tài liệu chỉ dẫn gốc.
-- [ ] Đã lập inventory module/page/API/model ở mức có thể kiểm chứng.
-- [ ] Đã có ma trận feature parity với legacy.
-- [ ] Đã đối chiếu docs với source và ghi rõ mọi discrepancy lớn.
-- [ ] Đã audit auth/session/RBAC/provider secrets.
-- [ ] Đã audit database models/collections/indexes.
-- [ ] Đã xác định standalone-vs-Hub boundary.
-- [ ] Đã đánh giá React/Vue UI package compatibility.
-- [ ] Đã kiểm tra test/lint/typecheck/build hoặc ghi rõ lý do không
-      chạy.
-- [ ] Đã có architecture decisions và các câu hỏi owner.
-- [ ] Đã có roadmap theo phase/task/acceptance criteria.
-- [ ] Đã có AI implementation rules.
-- [ ] Không có thay đổi runtime/source ngoài phạm vi docs được cho
-      phép.
-- [ ] Không có secrets hoặc dữ liệu cá nhân trong output.
-- [ ] Có execution log đủ để người khác tái kiểm tra.
+- [ ] Repo, branch, commit, and working tree confirmed.
+- [ ] Root guidance docs read.
+- [ ] Verifiable module/page/API/model inventory completed.
+- [ ] Legacy feature parity matrix created.
+- [ ] Docs cross-checked against source with major discrepancies noted.
+- [ ] Auth/session/RBAC/provider secrets audited.
+- [ ] Database models/collections/indexes audited.
+- [ ] Standalone-vs-Hub boundary defined.
+- [ ] React/Vue UI package compatibility assessed.
+- [ ] Tests/lint/typecheck/build run or skip reasons documented.
+- [ ] Architecture decisions and owner questions documented.
+- [ ] Roadmap written with phases/tasks/acceptance criteria.
+- [ ] AI implementation rules written.
+- [ ] Zero runtime/source changes outside authorized docs scope.
+- [ ] Zero secrets or personal data in outputs.
+- [ ] Execution log sufficient for independent re-verification.
 
-Nếu một tiêu chí chưa đạt, phải ghi `BLOCKED` hoặc `NOT VERIFIED`; không
-được đánh dấu hoàn thành giả.
+If any criterion is unmet, mark `BLOCKED` or `NOT VERIFIED`; never fake completion.
 
 ---
 
-## 9. Thứ tự thực hiện đề xuất
+## 9. Recommended Execution Order
 
-1. **Baseline:** git status, branch, commit, repo instructions, package
-   manifest, environment variable names.
+1. **Baseline:** git status, branch, commit, repo instructions, package manifest, env var names.
 2. **Runtime map:** routes, pages, components, APIs, services, models.
-3. **Feature map:** phân loại module và completion status.
-4. **Legacy parity:** đối chiếu nghiệp vụ và data model.
-5. **Security/data:** session, RBAC, provider secrets, database
-   integrity.
-6. **Architecture:** domain boundaries, workflows, Hub/Platform
-   integration, UI system.
+3. **Feature map:** classify modules and completion statuses.
+4. **Legacy parity:** compare business rules and data models.
+5. **Security/data:** session, RBAC, provider secrets, database integrity.
+6. **Architecture:** domain boundaries, workflows, Hub/Platform integration, UI system.
 7. **Quality:** test scripts, CI, build, deployment readiness.
-8. **Synthesis:** ADR, owner decisions, roadmap.
-9. **Review:** kiểm tra liên kết, số liệu, evidence, secrets,
-   consistency giữa các docs.
-10. **Final report:** tóm tắt findings, blocker, đề xuất phase tiếp
-    theo.
+8. **Synthesis:** ADRs, owner decisions, roadmap.
+9. **Review:** check links, metrics, evidence, secrets, and cross-doc consistency.
+10. **Final report:** summarize findings, blockers, and proposed next phase.
 
-Không viết roadmap chi tiết trước khi hoàn thành inventory; tránh lập kế
-hoạch dựa trên giả định.
+Do not write a detailed roadmap before completing the inventory; avoid assumption-driven planning.
 
 ---
 
-## 10. Định dạng báo cáo cuối cùng của AI
+## 10. Final AI Report Format
 
-Khi hoàn thành, phản hồi theo cấu trúc:
+When complete, reply using this structure:
 
 ### A. Executive summary
 
-- Tổng quan trạng thái.
-- 3--7 phát hiện quan trọng nhất.
-- Có thể bắt đầu Phase 1 chưa? Vì sao?
+- Overall status.
+- 3--7 top findings.
+- Ready to start Phase 1? Why or why not?
 
 ### B. Verified metrics
 
 - Modules/pages/APIs/models/tests.
-- Phạm vi và cách đếm.
-- Những số liệu không thể xác minh.
+- Scope and counting method.
+- Metrics that could not be verified.
 
 ### C. Critical findings
 
-ID Severity Finding Evidence Impact Recommended phase
+ID | Severity | Finding | Evidence | Impact | Recommended phase
 
 ---
 
 ### D. Owner decisions
 
-Liệt kê các quyết định đang chặn thiết kế hoặc triển khai.
+List decisions currently blocking design or implementation.
 
 ### E. Files created/updated
 
-Liệt kê đường dẫn tài liệu và nội dung chính.
+List doc paths and main contents.
 
 ### F. Commands/tests
 
-Lệnh đã chạy, exit code và kết quả; nêu rõ những gì chưa chạy.
+Executed commands, exit codes, and results; explicitly note what was not run.
 
 ### G. Next action
 
-Đề xuất đúng một bước triển khai tiếp theo có phạm vi rõ, không tự bắt
-đầu nếu chưa được owner đồng ý.
+Propose exactly one clearly scoped next step; do not begin it without owner confirmation.
 
 ---
 
-## 11. Chỉ thị bắt đầu
+## 11. Kickoff Directive
 
-Bắt đầu bằng việc đọc hướng dẫn repository và kiểm tra trạng thái Git.
-Sau đó thực hiện Phase 0 theo các workstream ở trên.
+Start by reading repository instructions and checking Git status. Then execute Phase 0 across the workstreams above.
 
-**Không sửa code trong lần chạy này.** Nếu phát hiện lỗi có thể sửa
-nhanh, chỉ ghi vào backlog. Ưu tiên tính chính xác, khả năng truy vết và
-tài liệu có thể dùng lâu dài hơn tốc độ tạo báo cáo.
+**Do not modify source code during this run.** If you spot a quick bug fix, log it in the backlog only. Prioritize accuracy, traceability, and durable documentation over speed.
 
-Kết quả phải giúp một AI agent mới, chưa biết lịch sử dự án, có thể đọc
-`MASTER.md`, hiểu đúng kiến trúc TM Admin, biết tài liệu nào là legacy,
-biết những gì đã xác minh và triển khai Phase 1 mà không phải tự đoán.
+The output must enable a fresh AI agent with zero project history to read `MASTER.md`, understand TM Admin's true architecture, know which docs are legacy, see what is verified, and execute Phase 1 without guessing.

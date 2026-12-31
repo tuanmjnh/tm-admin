@@ -13,6 +13,12 @@ const nextConfig: NextConfig = {
   compress: true,
   poweredByHeader: false,
   devIndicators: false,
+  allowedDevOrigins: [
+    "**.run.app",
+    "**.aistudio.google.com",
+    "**.googleusercontent.com",
+    "**.google.com",
+  ],
   env: {
     NEXT_PUBLIC_APP_VERSION: pkg.version ?? "0.1.0",
     NEXT_PUBLIC_APP_LICENSE: pkg.license ?? "Apache-2.0",

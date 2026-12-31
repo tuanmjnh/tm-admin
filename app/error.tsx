@@ -3,6 +3,7 @@
 import React, { useEffect } from 'react';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useI18n } from '@/components/tm-ui/I18nProvider';
 
 export default function AppError({
   error,
@@ -11,6 +12,9 @@ export default function AppError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  const { locale } = useI18n();
+  const isVi = locale === 'vi';
+
   useEffect(() => {
     // Log error digest for debugging without exposing internal stack traces in UI
     console.error('[TM-Admin ErrorBoundary]', error?.digest || error?.message);
@@ -25,11 +29,12 @@ export default function AppError({
           </div>
           <div className="min-w-0 flex-1">
             <h1 className="text-sm font-medium text-slate-900 dark:text-white">
-              Đã xảy ra lỗi hiển thị tạm thời
+              {isVi ? 'Đã xảy ra lỗi hiển thị tạm thời' : 'Temporary display error'}
             </h1>
             <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-              Một thành phần trên màn hình gặp sự cố kết nối hoặc tải dữ liệu. Dữ liệu trên máy chủ
-              vẫn an toàn — bấm thử lại để khôi phục ngay.
+              {isVi
+                ? 'Một thành phần trên màn hình gặp sự cố kết nối hoặc tải dữ liệu. Dữ liệu trên máy chủ vẫn an toàn — bấm thử lại để khôi phục ngay.'
+                : 'A UI component encountered a connection or data-loading issue. Your server data is safe — click Try again to recover.'}
             </p>
           </div>
         </div>
@@ -42,7 +47,7 @@ export default function AppError({
             onClick={() => window.location.reload()}
             className="h-8 rounded-md font-normal"
           >
-            Tải lại trang
+            {isVi ? 'Tải lại trang' : 'Reload page'}
           </Button>
           <Button
             type="button"
@@ -51,7 +56,7 @@ export default function AppError({
             className="h-8 rounded-md font-normal"
           >
             <RefreshCw className="h-3.5 w-3.5" />
-            <span>Thử lại</span>
+            <span>{isVi ? 'Thử lại' : 'Try again'}</span>
           </Button>
         </div>
       </div>

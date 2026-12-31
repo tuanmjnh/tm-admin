@@ -1,140 +1,76 @@
 # TM-Admin & TM-Site --- Implementation Overview
 
-> **Tài liệu lịch sử (Historical, `MASTER.md` §8).** Kế hoạch 5-phase trước khi kiểm toán trong thư mục `docs/start/` đã được thay thế bởi bộ tài liệu kiểm toán & lộ trình hiện hành: đọc [`../audit/MASTER.md`](../audit/MASTER.md), [`../audit/OWNER_DECISIONS.md`](../audit/OWNER_DECISIONS.md) và [`../audit/UPGRADE_ROADMAP.md`](../audit/UPGRADE_ROADMAP.md) trước khi thực thi bất kỳ thay đổi nào.
+> **Historical document (`MASTER.md` §8).** The pre-audit 5-phase plan in `docs/start/` has been superseded by the current audit and roadmap documentation: read [`../audit/MASTER.md`](../audit/MASTER.md), [`../audit/OWNER_DECISIONS.md`](../audit/OWNER_DECISIONS.md), and [`../audit/UPGRADE_ROADMAP.md`](../audit/UPGRADE_ROADMAP.md) before making any changes.
 >
-> **Tài liệu điều phối tổng thể dành cho AI coding agent**
+> **Master orchestration brief for AI coding agents**
 >
-> Phiên bản: 1.0\
-> Ngày: 2026-11-24\
-> Trạng thái: Architecture baseline --- cần audit source trước khi triển
-> khai\
-> Thứ tự bắt buộc: **TM-Admin trước → hoàn thiện và ổn định → TM-Site
-> sau**
+> Version: 1.0\
+> Date: 2026-11-24\
+> Status: Architecture baseline --- source audit required before implementation\
+> Mandatory order: **TM-Admin first → complete and stabilize → TM-Site second**
 
 ------------------------------------------------------------------------
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Chuyển hai repository Nuxt 4 hiện tại sang Next.js/React theo hướng sản
-phẩm độc lập, có thể triển khai cho nhiều khách hàng:
+Migrate the two current Nuxt 4 repositories to Next.js/React as independent, multi-customer deployable products:
 
--   **TM-Admin**: ứng dụng quản trị tổng hợp, có giao diện admin,
-    backend/API server, MongoDB/Mongoose, quản lý cấu hình hệ thống,
-    thông tin công ty/thương hiệu và các module nghiệp vụ.
--   **TM-Site**: ứng dụng website độc lập, có SSR/SEO, backend/API
-    riêng, Google sign-in cho người dùng cuối, branding assets theo mã
-    khách hàng và dữ liệu nội dung lấy qua API.
--   **TM-Platform**: thư viện dùng chung trong repository hiện tại; mở
-    rộng có kiểm soát để cung cấp contracts, validators, utilities, SDK,
-    models/services dùng chung.
--   **TM-Hub**: tiếp tục là nền tảng hạ tầng chung của hệ sinh thái;
-    không đổi phạm vi, không chuyển thành backend riêng cho
-    TM-Admin/TM-Site.
+-   **TM-Admin**: comprehensive administration app with admin UI, backend/API server, MongoDB/Mongoose, system configuration, company/brand profile management, and business modules.
+-   **TM-Site**: independent website app with SSR/SEO, its own backend/API, Google sign-in for end users, per-customer branding assets, and content data loaded via API.
+-   **TM-Platform**: shared libraries within the existing repository; expand deliberately to provide shared contracts, validators, utilities, SDKs, and shared models/services.
+-   **TM-Hub**: remains the shared ecosystem infrastructure platform; do not change its scope or turn it into a dedicated backend solely for TM-Admin/TM-Site.
 
-Không tạo repository mới. Không gộp bốn repository thành một monorepo
-ứng dụng. Không triển khai TM-Site trước TM-Admin.
+Do not create new repositories. Do not merge the four repositories into a single application monorepo. Do not implement TM-Site before TM-Admin.
 
-## 2. Repository nguồn cần đọc
+## 2. Source repositories to read
 
-AI phải đọc repository nguồn trước khi thay đổi code. Không được chỉ dựa
-vào tài liệu này hoặc README.
+AI agents must read the source repositories before modifying code. Do not rely solely on this document or READMEs.
 
   -------------------------------------------------------------------------------------------
-  Vai trò                 Repository                                  Mục đích
+  Role                    Repository                                  Purpose
   ----------------------- ------------------------------------------- -----------------------
-  Tham chiếu (read-only)  https://github.com/tuanmjnh/nuxt4-cms       Nguồn tham chiếu: domain
-                                                                      rules, schema và service
-                                                                      phong phú hơn; không sửa
+  Reference (read-only)   https://github.com/tuanmjnh/nuxt4-cms       Reference source: richer
+                                                                      domain rules, schemas,
+                                                                      and services; do not edit
 
-  Website nguồn           https://github.com/tuanmjnh/nuxt4-website   Nguồn tham khảo/chuyển
-                                                                      đổi TM-Site; audit thực
-                                                                      tế trước khi kết luận
+  Source website          https://github.com/tuanmjnh/nuxt4-website   Reference/migration source
+                                                                      for TM-Site; audit actual
+                                                                      code before concluding
 
-  Shared platform         https://github.com/tuanmjnh/tm-platform     Tái sử dụng và bổ sung
-                                                                      packages
+  Shared platform         https://github.com/tuanmjnh/tm-platform     Reuse and extend packages
 
-  Hạ tầng IAM             https://github.com/tuanmjnh/tm-hub          Đọc contracts/tài liệu
-                                                                      tích hợp; giữ nguyên
-                                                                      phạm vi
+  IAM infrastructure      https://github.com/tuanmjnh/tm-hub          Read contracts/integration
+                                                                      docs; keep scope intact
   -------------------------------------------------------------------------------------------
 
-Mặc định các URL trên trỏ đến repository và branch `main` tại thời điểm
-lập tài liệu. Trước khi làm việc, kiểm tra default branch, commit mới
-nhất và working tree. Nếu repository đã cập nhật, ưu tiên source hiện
-tại thay vì các mô tả snapshot trong tài liệu này.
+By default, the URLs above point to the `main` branch at the time of writing. Before starting work, check the default branch, latest commit, and working tree. If a repository has moved ahead, trust the live source code over snapshot descriptions in this document.
 
-### 2.1 Snapshot đã xác nhận từ README/package.json
+### 2.1 Snapshot confirmed from README/package.json
 
-**nuxt4-cms** - README mô tả Nuxt 4 app có SPA-style frontend + Nitro
-API. - Các domain đã được mô tả: Content, Products/Catalog,
-Commerce/Customers/Orders/POS, Inventory, Purchasing, Finance, HR,
-Customer/Supplier portals, Notifications, System, Settings, PWA, i18n. -
-README ghi nhận 87 route pages, 189 components, 62 composables, 22 Pinia
-stores, khoảng 40 Mongoose models và 27 services tại thời điểm README
-được viết. Đây là số liệu tham khảo, phải kiểm kê lại từ source. - Stack
-được khai báo: Nuxt 4, Vue 3, Nuxt UI 4, Tailwind CSS 4, Pinia, Mongoose
-9, Zod 4, JWT/bcrypt, Cloudinary, Web Push/FCM, TipTap/TinyMCE. - Có tài
-liệu trong `docs/`: ARCHITECTURE, API_REFERENCE, ENVIRONMENT,
-AUTH_SESSIONS, DEPLOYMENT, PWA và tài liệu từng module. AI phải đọc các
-tài liệu này.
+**nuxt4-cms** - README describes a Nuxt 4 app with a SPA-style frontend + Nitro API. - Described domains: Content, Products/Catalog, Commerce/Customers/Orders/POS, Inventory, Purchasing, Finance, HR, Customer/Supplier portals, Notifications, System, Settings, PWA, i18n. - README reported 87 route pages, 189 components, 62 composables, 22 Pinia stores, ~40 Mongoose models, and 27 services at the time it was written. Treat these numbers as reference only and re-inventory from source. - Declared stack: Nuxt 4, Vue 3, Nuxt UI 4, Tailwind CSS 4, Pinia, Mongoose 9, Zod 4, JWT/bcrypt, Cloudinary, Web Push/FCM, TipTap/TinyMCE. - Docs live under `docs/`: ARCHITECTURE, API_REFERENCE, ENVIRONMENT, AUTH_SESSIONS, DEPLOYMENT, PWA, and per-module docs. AI agents must read them.
 
-**nuxt4-website** - README hiện đang mô tả Nuxt UI starter template,
-chưa phải tài liệu mô tả đầy đủ sản phẩm Website. - `package.json` khai
-báo Nuxt 4, Vue 3, Nuxt UI 4, Tailwind 4, Mongoose 9, SQLite dependency,
-i18n, sitemap/robots, PWA và một số package khác. - Không được tự giả
-định các chức năng Website đã tồn tại. Phải kiểm kê toàn bộ source,
-routes, components, composables, server handlers, models, config, assets
-và các thay đổi chưa commit trước khi lập migration checklist.
+**nuxt4-website** - README currently describes the Nuxt UI starter template rather than the full Website product. - `package.json` declares Nuxt 4, Vue 3, Nuxt UI 4, Tailwind 4, Mongoose 9, SQLite dependency, i18n, sitemap/robots, PWA, and several other packages. - Do not assume Website features already exist. Inventory all source, routes, components, composables, server handlers, models, config, assets, and uncommitted changes before building a migration checklist.
 
-**tm-platform** - README hiện mô tả shared libraries versioned dưới npm
-scope `@tuanmjnh`. - Packages được liệt kê: `tm-types`, `tm-validators`,
-`tm-utils`, `tm-ai-client`, `tm-hub-client`, `tm-cut-core`, `tm-mongo`,
-`tm-ui`. - `tm-ui` hiện là Nuxt UI/Vue package; không mặc định có thể
-dùng trực tiếp trong React/Next.js. - README mô tả build bằng pnpm
-workspace, tsup, TypeScript declarations, test và release từng package
-độc lập. - Phải đọc package README, `package.json`, exports, source,
-tests, build scripts và release scripts trước khi mở rộng. Không tạo
-package trùng chức năng đang có.
+**tm-platform** - README describes versioned shared libraries under the `@tuanmjnh` npm scope. - Listed packages: `tm-types`, `tm-validators`, `tm-utils`, `tm-ai-client`, `tm-hub-client`, `tm-cut-core`, `tm-mongo`, `tm-ui`. - `tm-ui` is currently a Nuxt UI/Vue package; do not assume it can be used directly in React/Next.js. - README describes building with pnpm workspaces, tsup, TypeScript declarations, tests, and independent per-package releases. - Read each package README, `package.json`, exports, source, tests, build scripts, and release scripts before extending. Do not create duplicate packages.
 
-**tm-hub** - README mô tả centralized multi-tenant control plane, IAM,
-authorization, dynamic configuration, media/storage gateway,
-notifications và AI provider domain. - README hiện mô tả Nuxt 4 +
-Supabase/PostgreSQL cho chính TM-Hub. Đây chỉ là thông tin về nội bộ
-Hub; không có nghĩa CMS/Website phải dùng chung database của Hub. - Có
-tài liệu kiến trúc, IAM/RBAC, provider connections, storage gateway và
-multi-app. Phải đọc contracts thực tế trước khi tích hợp. - TM-Hub đang
-phục vụ nhiều ứng dụng trong hệ sinh thái; không được thu hẹp nó thành
-backend riêng của TM-Admin/TM-Site.
+**tm-hub** - README describes a centralized multi-tenant control plane, IAM, authorization, dynamic configuration, media/storage gateway, notifications, and AI provider domain. - README describes Nuxt 4 + Supabase/PostgreSQL for TM-Hub itself. That applies internally to Hub only; it does not mean CMS/Website must share Hub's database. - Includes architecture, IAM/RBAC, provider connections, storage gateway, and multi-app docs. Read actual contracts before integrating. - TM-Hub serves multiple apps across the ecosystem; do not narrow it down to a private backend for TM-Admin/TM-Site.
 
-## 3. Quy tắc kiến trúc không được vi phạm
+## 3. Non-negotiable architectural rules
 
-1.  TM-Hub giữ nguyên phạm vi và vai trò hiện tại.
-2.  TM-Admin là sản phẩm độc lập; chạy được khi không có TM-Site.
-3.  TM-Site là sản phẩm độc lập; có thể lấy dữ liệu từ CMS API hoặc
-    nguồn dữ liệu khác.
-4.  TM-Admin xác thực quản trị nội bộ (standalone) và enforce
-    permission phía server. Tích hợp TM-Hub, nếu bổ sung sau này, phải
-    là mở rộng của lớp standalone hiện có và chỉ dùng giao thức Hub thực
-    sự hỗ trợ; không thay thế authorization cục bộ.
-5.  TM-Site cung cấp đăng nhập người dùng cuối bằng Google OAuth/OIDC;
-    tài khoản ứng dụng và quyền người dùng cuối được quản lý trong
-    database TM-Site hoặc domain account service được chỉ định.
-6.  Không dùng TM-Hub IAM làm nơi thay thế user/customer account của
-    website.
-7.  Không lưu credential, refresh token, provider secret hoặc private
-    key trong browser bundle.
-8.  Mongoose và MongoDB chỉ chạy server-side.
-9.  TM-Admin và TM-Site có server/backend/API boundary riêng. Có thể
-    cùng repository với frontend nhưng phải tách lớp và có thể triển
-    khai/scale API độc lập.
-10. Không dùng Next.js static export. Cần Node.js server runtime cho
-    SSR/API/auth/database.
-11. TM-Platform chỉ chứa logic/contracts/integrations thực sự dùng
-    chung; không chứa màn hình hoặc nghiệp vụ riêng của một khách hàng.
-12. Không tạo repository mới. Giữ bốn repository hiện có; đổi tên repo
-    chỉ khi chủ dự án yêu cầu riêng.
+1.  TM-Hub retains its current scope and role.
+2.  TM-Admin is an independent product; it must run without TM-Site.
+3.  TM-Site is an independent product; it may fetch data from the CMS API or another data source.
+4.  TM-Admin uses standalone local admin authentication and enforces permissions server-side. Any future TM-Hub integration must extend the standalone layer using only protocols Hub actually supports; it must not replace local authorization.
+5.  TM-Site provides end-user sign-in with Google OAuth/OIDC; app accounts and end-user permissions live in TM-Site's database or designated account service.
+6.  Do not use TM-Hub IAM as a substitute for website user/customer accounts.
+7.  Never ship credentials, refresh tokens, provider secrets, or private keys in the browser bundle.
+8.  Mongoose and MongoDB run server-side only.
+9.  TM-Admin and TM-Site have separate server/backend/API boundaries. They may share a repository with their frontend, but layers must stay separated so the API can deploy/scale independently.
+10. Do not use Next.js static export. A Node.js server runtime is required for SSR/API/auth/database.
+11. TM-Platform contains only genuinely shared logic/contracts/integrations—no customer-specific screens or business rules.
+12. Do not create new repositories. Keep the existing four repositories; rename repos only if the project owner explicitly requests it.
 
-## 4. Kiến trúc đích
+## 4. Target architecture
 
 ``` text
 TM-Hub
@@ -162,65 +98,43 @@ TM-Platform
       Business modules          CMS/API content consumer
 ```
 
-TM-Admin và TM-Site không được import source code trực tiếp từ
-repository còn lại. Giao tiếp qua versioned API contracts hoặc packages
-đã phát hành trong TM-Platform.
+TM-Admin and TM-Site must not import source code directly from the other repository. Communicate through versioned API contracts or published TM-Platform packages.
 
-## 5. Phân định xác thực
+## 5. Authentication split
 
 ### 5.1 TM-Admin
 
-> Verified 2026-12-06 against source. TM-Admin authenticates locally
-> (standalone). It does not call TM-Hub to sign in, and no TM-Hub auth
-> route or variable exists in this repository.
+> Verified 2026-12-06 against source. TM-Admin authenticates locally (standalone). It does not call TM-Hub to sign in, and no TM-Hub auth route or variable exists in this repository.
 
--   `POST /api/auth/login` verifies email/username + scrypt password
-    against the `accounts` collection in TM-Admin's own MongoDB.
--   `POST /api/auth/refresh` rotates the session, `POST /api/auth/logout`
-    revokes it, `GET /api/auth/me` reports the current session.
--   Sessions are HMAC-SHA256 signed tokens (`AUTH_SESSION_SECRET`, 12h
-    TTL, `jti`) carried as a Bearer header or the HttpOnly
-    `tm_admin_session` cookie. Production requires a 32+ char secret and
-    fails closed without it.
--   Mọi API quản trị phải xác thực và authorize server-side qua
-    `requireWorkspacePermission`; quyền được đọc từ `role`,
-    `roleCodes` và collection `roles`, không tin role/permission gửi từ
-    browser.
--   TM-Hub vẫn là IAM/control plane chung của hệ sinh thái cho các ứng
-    dụng khác. Tích hợp TM-Admin với Hub là hạng mục tương lai, không
-    phải hành vi hiện tại; nếu làm, phải mở rộng lớp standalone này chứ
-    không thay thế nó.
+-   `POST /api/auth/login` verifies email/username + scrypt password against the `accounts` collection in TM-Admin's own MongoDB.
+-   `POST /api/auth/refresh` rotates the session, `POST /api/auth/logout` revokes it, `GET /api/auth/me` reports the current session.
+-   Sessions are HMAC-SHA256 signed tokens (`AUTH_SESSION_SECRET`, 12h TTL, `jti`) carried as a Bearer header or the HttpOnly `tm_admin_session` cookie. Production requires a 32+ char secret and fails closed without it.
+-   Every admin API must authenticate and authorize server-side via `requireWorkspacePermission`; permissions are read from `role`, `roleCodes`, and the `roles` collection—never trust roles/permissions sent from the browser.
+-   TM-Hub remains the shared ecosystem IAM/control plane for other applications. Integrating TM-Admin with Hub is future work, not current behavior; if added later, it must extend this standalone layer rather than replace it.
 
-    Chi tiết: [AUTH_AND_RBAC.md](../architecture/AUTH_AND_RBAC.md).
+    Details: [AUTH_AND_RBAC.md](../architecture/AUTH_AND_RBAC.md).
 
 ### 5.2 TM-Site
 
--   Google sign-in sử dụng OAuth 2.0 Authorization Code Flow với OIDC,
-    `state`, `nonce`, PKCE khi phù hợp.
--   Server xác minh ID token: issuer, audience, signature, expiry, nonce
-    và các claim cần thiết.
--   Dùng Google `sub` kết hợp provider để định danh liên kết; không dùng
-    email làm khóa định danh duy nhất.
--   Lưu profile người dùng, trạng thái, tenant association, roles,
-    consent/audit/session trong database của TM-Site.
--   Không yêu cầu Gmail API scope nếu chỉ cần đăng nhập Google.
--   Có chính sách account linking rõ ràng; không tự động gộp hai tài
-    khoản chỉ vì email giống nhau.
--   Session cookie cần `HttpOnly`, `Secure` ở production, `SameSite` phù
-    hợp, rotation/revocation và CSRF protection theo mô hình auth.
+-   Google sign-in uses OAuth 2.0 Authorization Code Flow with OIDC, `state`, `nonce`, and PKCE where appropriate.
+-   Server verifies the ID token: issuer, audience, signature, expiry, nonce, and required claims.
+-   Use Google `sub` paired with provider as the linked identity key; do not use email as the unique identifier.
+-   Store user profile, status, tenant association, roles, consent/audit/session in TM-Site's database.
+-   Do not request Gmail API scopes if only Google login is required.
+-   Maintain an explicit account linking policy; do not auto-merge two accounts solely because email matches.
+-   Session cookies must use `HttpOnly`, `Secure` in production, appropriate `SameSite`, rotation/revocation, and CSRF protection matching the auth model.
 
-## 6. Tenant code và branding assets
+## 6. Tenant code and branding assets
 
-Mỗi bản triển khai TM-Site mặc định được build/deploy cho một mã khách
-hàng.
+Each TM-Site deployment is built/deployed for a single customer code by default.
 
-Ví dụ:
+Example:
 
 ``` env
 TM_TENANT_CODE=sen-tuan
 ```
 
-Cấu trúc:
+Layout:
 
 ``` text
 public/
@@ -243,177 +157,130 @@ public/
       og-image.png
 ```
 
-Quy tắc: - Tenant code chỉ là identifier chọn bộ assets/cấu hình triển
-khai, không phải cơ chế xác thực hoặc phân quyền. - Validate tenant code
-theo allowlist pattern, ví dụ `^[a-z0-9]+(?:-[a-z0-9]+)*$`. - Chặn path
-traversal; không nối trực tiếp chuỗi ENV vào filesystem path mà không
-validate. - Resolve từng asset độc lập: tenant file nếu tồn tại →
-default file → asset fallback tích hợp. - Nếu folder tenant không tồn
-tại, log cảnh báo và dùng default; không làm hỏng toàn bộ build. - Với
-Next.js `public/`, URL asset phải ổn định và có thể truy cập sau deploy.
-Có thể chọn/copy bộ assets vào build output hoặc resolve URL
-tenant-aware. Kiểm chứng hành vi trong môi trường deploy thực tế. - Nếu
-build riêng từng khách hàng, `TM_TENANT_CODE` có thể là build arg hoặc
-runtime env tùy cách đóng gói. Chốt rõ trong pipeline; không giả định
-mọi platform đều expose build env giống nhau. - Một build phục vụ nhiều
-tenant theo domain là chế độ tương lai riêng, không nằm trong MVP mặc
-định.
+Rules: - Tenant code is only an identifier selecting deployment assets/config, not an authentication or authorization mechanism. - Validate tenant code against an allowlist pattern, e.g. `^[a-z0-9]+(?:-[a-z0-9]+)*$`. - Prevent path traversal; never concatenate raw ENV strings into filesystem paths without validation. - Resolve each asset independently: tenant file if present → default file → built-in fallback asset. - If a tenant folder is missing, log a warning and fall back to default; do not fail the entire build. - With Next.js `public/`, asset URLs must remain stable and reachable after deploy. Assets can be selected/copied into build output or resolved tenant-aware. Verify behavior in the actual deployment environment. - For per-customer builds, `TM_TENANT_CODE` can be a build arg or runtime env depending on packaging. Define it explicitly in the pipeline; do not assume every platform exposes build env identically. - A single multi-tenant build serving multiple domains is a separate future mode, not part of the default MVP.
 
-## 7. Company và Config
+## 7. Company and Config
 
-TM-Admin đã có định hướng hai domain:
+TM-Admin is structured around two domains:
 
-**Company** - Company profile - Brand profile - Legal/business
-information - Address, phone, email, contact details - Social links -
-Company introduction/about - Business locations/branches nếu cần
+**Company** - Company profile - Brand profile - Legal/business information - Address, phone, email, contact details - Social links - Company introduction/about - Business locations/branches as needed
 
-**Config** - System configuration - Website configuration - Branding
-display/theme configuration - SEO defaults - PWA settings (metadata,
-không thay thế static icons) - Feature flags - Integration settings -
-API/runtime behavior settings
+**Config** - System configuration - Website configuration - Branding display/theme configuration - SEO defaults - PWA settings (metadata, not replacing static icons) - Feature flags - Integration settings - API/runtime behavior settings
 
-Không trộn Company và Config vào một collection JSON khổng lồ. Chọn
-collection/schema theo domain và truy cập qua service layer. Nội dung
-text/SEO/brand metadata được quản lý trong DB; logo/favicon/PWA image
-files được quản lý theo folder tenant hoặc storage asset strategy.
+Do not mix Company and Config into one giant JSON collection. Choose collections/schemas per domain and access them through a service layer. Text/SEO/brand metadata is stored in the DB; logo/favicon/PWA image files are managed through the tenant folder or storage asset strategy.
 
-## 8. Database và dữ liệu
+## 8. Database and data
 
--   TM-Admin sử dụng MongoDB Atlas + Mongoose server-side.
--   TM-Site có database/config riêng hoặc nguồn dữ liệu riêng theo triển
-    khai.
--   Không mặc định hai ứng dụng truy cập cùng một database/collection.
--   Website ưu tiên lấy nội dung từ public API của TM-Admin/CMS vì API
-    là boundary ổn định hơn schema MongoDB.
--   TM-Site vẫn có thể dùng Mongoose cho website-specific data: users,
-    OAuth identities, sessions, consent, local settings,
-    cache/projection nếu cần.
--   Nếu direct DB mode được bật, phải có schema/version compatibility,
-    access control, tenant isolation và chỉ chạy server-side.
--   Tạo index cho tenant keys, unique provider identities, slug/locale
-    và các query paths quan trọng.
--   Tránh N+1 query, không tạo connection mới mỗi request; dùng
-    connection pooling phù hợp serverless/long-lived Node runtime.
--   Không copy model Mongoose giữa ứng dụng. Shared model factory/types
-    chỉ được đặt ở TM-Platform khi có nhiều consumer thực sự và không
-    làm rò rỉ server-only dependency.
+-   TM-Admin uses MongoDB Atlas + Mongoose server-side.
+-   TM-Site has its own database/config or deployment-specific data source.
+-   Do not assume the two apps access the same database/collection.
+-   Website prefers fetching content from TM-Admin/CMS public APIs because APIs form a more stable boundary than MongoDB schemas.
+-   TM-Site may still use Mongoose for website-specific data: users, OAuth identities, sessions, consent, local settings, and cache/projections as needed.
+-   If direct DB mode is enabled, enforce schema/version compatibility, access control, tenant isolation, and server-side execution only.
+-   Add indexes for tenant keys, unique provider identities, slug/locale, and critical query paths.
+-   Avoid N+1 queries and never open a new connection per request; use connection pooling suitable for serverless or long-lived Node runtimes.
+-   Do not copy Mongoose models between applications. Shared model factories/types belong in TM-Platform only when multiple consumers exist without leaking server-only dependencies.
 
-## 9. TM-Platform --- nguyên tắc mở rộng
+## 9. TM-Platform --- extension principles
 
-Audit packages hiện có trước. Nhóm khả năng có thể cần:
+Audit existing packages first. Potentially needed groups:
 
--   Shared contracts/types và DTOs
+-   Shared contracts/types and DTOs
 -   Zod schemas
 -   Pure utilities
 -   API client/fetch abstractions
 -   TM-Hub SDK adapters
 -   Auth/permission integration helpers
--   Mongoose connection utilities và model factories server-only
+-   Server-only Mongoose connection utilities and model factories
 -   CMS public API client
--   React/Next adapters nếu có nhiều consumer thực tế
+-   React/Next adapters when multiple real consumers exist
 
-Không tạo tất cả package chỉ vì có tên trong danh sách. Ưu tiên package
-nhỏ, API rõ, test, exports map browser/server, version riêng. Giữ
-`tm-ui` Vue/Nuxt độc lập; chỉ xây React UI package nếu có nhu cầu được
-xác nhận.
+Do not create every package just because it appears on this list. Prefer small packages with clear APIs, tests, browser/server export maps, and independent versions. Keep `tm-ui` (Vue/Nuxt) separate; build a React UI package only when confirmed.
 
-## 10. Thứ tự triển khai bắt buộc
+## 10. Mandatory implementation order
 
 ### Phase 0 --- Audit
 
--   Audit 4 repos và docs.
--   Xác định module, routes, APIs, models, services, permissions, seed
-    data, environment variables.
--   Lập mapping Nuxt/Vue → Next/React.
--   Ghi nhận tính năng hiện có, thiếu, lỗi và nợ kỹ thuật.
--   Không xóa code cũ trước khi mapping và xác nhận parity.
+-   Audit all 4 repos and docs.
+-   Identify modules, routes, APIs, models, services, permissions, seed data, and environment variables.
+-   Map Nuxt/Vue → Next/React.
+-   Record existing, missing, buggy, and tech-debt items.
+-   Do not delete legacy code before mapping and confirming parity.
 
 ### Phase 1 --- TM-Platform readiness
 
--   Kiểm tra packages hiện có.
--   Bổ sung chỉ những contracts/utilities cần thiết để TM-Admin tích
-    hợp.
--   Xác định package versioning/release.
--   Không refactor TM-Hub.
+-   Inspect existing packages.
+-   Add only contracts/utilities needed for TM-Admin integration.
+-   Define package versioning/release process.
+-   Do not refactor TM-Hub.
 
 ### Phase 2 --- TM-Admin migration
 
--   Dựng Next.js App Router, React, TypeScript, UI foundation.
--   Giữ auth standalone và enforce permission server-side.
--   Chuyển database/models/services/API.
--   Chuyển các module nghiệp vụ theo thứ tự ưu tiên và dependency.
--   Chuyển Company/Config.
--   Kiểm thử API, RBAC, data migration, deployment.
--   Hoàn thành acceptance checklist TM-Admin trước khi chuyển Phase 3.
+-   Set up Next.js App Router, React, TypeScript, and UI foundation.
+-   Preserve standalone auth and server-side permission enforcement.
+-   Migrate database/models/services/APIs.
+-   Migrate business modules in priority and dependency order.
+-   Migrate Company/Config.
+-   Test APIs, RBAC, data migration, and deployment.
+-   Complete the TM-Admin acceptance checklist before entering Phase 3.
 
 ### Phase 3 --- TM-Site audit & design
 
--   Audit source Website thực tế.
--   Xác định public routes, SEO, content model, i18n, PWA, integrations.
--   Chốt API contracts với TM-Admin.
--   Chốt Google OAuth và website account model.
--   Chốt tenant branding asset resolver.
+-   Audit the actual Website source.
+-   Identify public routes, SEO, content model, i18n, PWA, and integrations.
+-   Finalize API contracts with TM-Admin.
+-   Finalize Google OAuth and the website account model.
+-   Finalize the tenant branding asset resolver.
 
 ### Phase 4 --- TM-Site migration
 
 -   Next.js App Router SSR.
 -   Website API server.
--   Google OAuth/OIDC và customer account DB.
+-   Google OAuth/OIDC and customer account DB.
 -   Public CMS API client.
 -   Tenant assets + fallback.
 -   SEO/i18n/PWA.
--   E2E, performance, security, deploy per tenant.
+-   E2E, performance, security, and per-tenant deployment.
 
-## 11. Quy tắc làm việc cho AI coding agent
+## 11. Working rules for AI coding agents
 
-1.  Bắt đầu bằng audit, không viết code ngay.
-2.  Đọc README, package manifests, docs, source, tests, CI, deployment
-    config và git status.
-3.  Tạo `docs/migration/` hoặc thư mục docs tương đương trong repo đích
-    để lưu audit, mapping và decision records.
-4.  Giữ nguyên business behavior trừ khi có yêu cầu thay đổi được ghi
-    nhận.
-5.  Không bỏ module chỉ vì migration phức tạp.
-6.  Không thay đổi TM-Hub.
-7.  Không tạo repo mới.
-8.  Không giả định API TM-Hub; xác minh từ source/docs.
-9.  Không đưa Mongoose, secrets, Node APIs vào client bundle.
-10. Không dùng static export.
-11. Mỗi phase phải có test và báo cáo hoàn thành.
-12. Không bắt đầu TM-Site implementation khi TM-Admin API contracts chưa
-    ổn định.
-13. Mọi thay đổi schema phải có migration/compatibility plan.
-14. Không tự động chạy destructive DB operations, seed reset hoặc drop
-    collection trên môi trường thật.
-15. Không hardcode credential mẫu vào source.
-16. Khi phát hiện tài liệu khác source, source hiện tại là căn cứ kỹ
-    thuật; cập nhật tài liệu để phản ánh sự thật.
+1.  Start with an audit; do not jump straight into coding.
+2.  Read READMEs, package manifests, docs, source, tests, CI, deployment config, and git status.
+3.  Create `docs/migration/` or an equivalent docs folder in the target repo to record audits, mappings, and decision records.
+4.  Preserve business behavior unless a change is explicitly approved and recorded.
+5.  Do not skip modules simply because migration is complex.
+6.  Do not modify TM-Hub.
+7.  Do not create new repos.
+8.  Do not assume TM-Hub APIs; verify against source/docs.
+9.  Do not put Mongoose, secrets, or Node APIs into client bundles.
+10. Do not use static export.
+11. Every phase requires tests and a completion report.
+12. Do not start TM-Site implementation before TM-Admin API contracts are stable.
+13. Every schema change requires a migration/compatibility plan.
+14. Do not automatically run destructive DB operations, seed resets, or collection drops in live environments.
+15. Do not hardcode sample credentials into source code.
+16. When docs contradict source code, source code is the technical truth; update docs to reflect reality.
 
-## 12. Definition of Done cấp hệ sinh thái
+## 12. Ecosystem-level Definition of Done
 
--   [ ] TM-Hub không bị thay đổi phạm vi hoặc kiến trúc.
--   [ ] TM-Platform packages có version, tests, build và exports rõ
-    ràng.
--   [ ] TM-Admin hoạt động độc lập, có API server và database riêng.
--   [ ] TM-Admin login (standalone) và enforce permission server-side.
--   [ ] Company và Config quản lý được qua TM-Admin.
--   [ ] TM-Site hoạt động độc lập với nguồn dữ liệu cấu hình.
--   [ ] TM-Site SSR/SEO hoạt động trên Node runtime.
--   [ ] TM-Site Google login và customer accounts được quản lý
-    server-side.
--   [ ] Branding assets theo `TM_TENANT_CODE` và fallback per-file.
--   [ ] Không có secrets hoặc MongoDB/Mongoose trong browser bundle.
--   [ ] Có kiểm thử tenant isolation, auth, permissions, API và
-    deployment.
--   [ ] Có tài liệu build/deploy và rollback cho từng ứng dụng.
+-   [ ] TM-Hub scope and architecture remain unchanged.
+-   [ ] TM-Platform packages have clear versions, tests, builds, and exports.
+-   [ ] TM-Admin runs independently with its own API server and database.
+-   [ ] TM-Admin login (standalone) and server-side permission enforcement work.
+-   [ ] Company and Config are manageable through TM-Admin.
+-   [ ] TM-Site runs independently against its configured data source.
+-   [ ] TM-Site SSR/SEO runs on the Node runtime.
+-   [ ] TM-Site Google login and customer accounts are managed server-side.
+-   [ ] Branding assets resolve by `TM_TENANT_CODE` with per-file fallback.
+-   [ ] No secrets or MongoDB/Mongoose appear in browser bundles.
+-   [ ] Tests cover tenant isolation, auth, permissions, APIs, and deployment.
+-   [ ] Build/deploy and rollback docs exist for each application.
 
 ------------------------------------------------------------------------
 
-## 13. Tài liệu triển khai theo ứng dụng
+## 13. Per-application implementation docs
 
-1.  [01-TM-ADMIN-MIGRATION.md](./01-TM-ADMIN-MIGRATION.md) --- phải hoàn
-    thiện trước.
-2.  [02-TM-SITE-MIGRATION.md](./02-TM-SITE-MIGRATION.md) --- chỉ triển
-    khai sau khi TM-Admin API contracts ổn định.
-3.  [app-managed-providers.md](../integration/app-managed-providers.md) --- kiến trúc App-Managed Providers (19 AI + 9 Infra) đồng bộ với `tm-hub` & `tm-platform`.
-4.  [UI_ARCHITECTURE_GUIDE.md](../architecture/UI_ARCHITECTURE_GUIDE.md) & [AGENTS.md](../../AGENTS.md) --- quy chuẩn tái sử dụng component, `GridList` (`list`/`grid`), Dropdown Actions & Mobile Context Menu.
+1.  [01-TM-ADMIN-MIGRATION.md](./01-TM-ADMIN-MIGRATION.md) --- must be completed first.
+2.  [02-TM-SITE-MIGRATION.md](./02-TM-SITE-MIGRATION.md) --- implement only after TM-Admin API contracts stabilize.
+3.  [app-managed-providers.md](../integration/app-managed-providers.md) --- App-Managed Providers architecture (19 AI + 9 Infra) aligned with `tm-hub` & `tm-platform`.
+4.  [UI_ARCHITECTURE_GUIDE.md](../architecture/UI_ARCHITECTURE_GUIDE.md) & [AGENTS.md](../../AGENTS.md) --- component reuse standards, `GridList` (`list`/`grid`), Dropdown Actions & Mobile Context Menu.

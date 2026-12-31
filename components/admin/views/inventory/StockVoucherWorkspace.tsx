@@ -805,7 +805,7 @@ export function StockVoucherWorkspace({
                     >
                       {products.map((p) => (
                         <option key={p.id} value={p.id}>
-                          {p.sku} · {resolveLocalized(p.name, locale, defaultContentLocale)} (Tồn: {p.stock})
+                          {p.sku} · {resolveLocalized(p.name, locale, defaultContentLocale)} ({locale === 'vi' ? 'Tồn' : 'Stock'}: {p.stock})
                         </option>
                       ))}
                     </AppSelect>

@@ -1,24 +1,24 @@
 # TM Admin / TM Site / TM Platform — Upgrade Briefs
 
-**Ngày lập:** 2026-12-08  
-**Mục đích:** Bộ tài liệu giao cho AI coding agent triển khai nâng cấp đồng bộ ba repository, theo kiến trúc MongoDB dùng chung nhưng mỗi ứng dụng tự chủ.
+**Date:** 2026-12-08  
+**Purpose:** Instruction set for AI coding agents upgrading all three repositories under a shared-MongoDB, independently operated application architecture.
 
-## Các tài liệu
+## Documents
 
-1. [`TM-PLATFORM-UPGRADE-BRIEF.md`](./TM-PLATFORM-UPGRADE-BRIEF.md) — chuẩn hóa schema/contract của collections và thư viện dùng chung.
-2. [`TM-ADMIN-UPGRADE-BRIEF.md`](./TM-ADMIN-UPGRADE-BRIEF.md) — chuẩn hóa vai trò quản trị, model, quyền ghi, menu và dữ liệu nghiệp vụ.
-3. [`TM-SITE-UPGRADE-BRIEF.md`](./TM-SITE-UPGRADE-BRIEF.md) — hoàn thiện storefront với kết nối MongoDB độc lập, repository/service/API riêng.
+1. [`TM-PLATFORM-UPGRADE-BRIEF.md`](./TM-PLATFORM-UPGRADE-BRIEF.md) — standardize collection schemas/contracts and shared libraries.
+2. [`TM-ADMIN-UPGRADE-BRIEF.md`](./TM-ADMIN-UPGRADE-BRIEF.md) — standardize admin roles, models, write permissions, menus, and business data.
+3. [`TM-SITE-UPGRADE-BRIEF.md`](./TM-SITE-UPGRADE-BRIEF.md) — complete the storefront with an independent MongoDB connection, repositories, services, and APIs.
 
-## Kiến trúc đã thống nhất
+## Agreed Architecture
 
-- `tm-admin` và `tm-site` là hai ứng dụng độc lập, có thể build/deploy/vận hành riêng.
-- Cả hai có thể kết nối trực tiếp đến MongoDB dùng chung thông qua `@tuanmjnh/tm-mongo` và `mongoose` (theo đúng API/package hiện có trong workspace), với connection lifecycle riêng của từng runtime.
-- `tm-admin` là ứng dụng quản trị dữ liệu gốc: quản lý sản phẩm, danh mục, menu, nội dung, cấu hình và nghiệp vụ quản trị.
-- `tm-site` tự xây dựng repository, service, loader và API phù hợp với storefront; không bắt buộc gọi API HTTP của `tm-admin` để đọc dữ liệu.
-- `tm-platform` cung cấp định nghĩa schema/contract dữ liệu dùng chung, constants, types, validation, domain helpers và các thư viện nền. Nó không phải một service runtime bắt buộc và không giữ connection MongoDB dùng chung giữa hai app.
-- Mỗi ứng dụng giữ Mongoose models, repositories, API handlers và UI riêng. Shared contracts mô tả cấu trúc dữ liệu chuẩn; không ép hai ứng dụng dùng chung một Mongoose connection hoặc chia sẻ trực tiếp model runtime.
+- `tm-admin` and `tm-site` are two independent apps that build, deploy, and operate separately.
+- Both can connect directly to the shared MongoDB via `@tuanmjnh/tm-mongo` and `mongoose` (matching installed workspace package APIs), each managing its own connection lifecycle.
+- `tm-admin` is the system of record: it manages products, categories, menus, content, configuration, and back-office operations.
+- `tm-site` maintains its own repositories, services, loaders, and APIs tailored for the storefront; it is not required to call `tm-admin` HTTP APIs to read data.
+- `tm-platform` provides canonical data schema/contract definitions, constants, types, validation, domain helpers, and foundational libraries. It is not a required runtime service and does not share a MongoDB connection across apps.
+- Each app keeps its own Mongoose models, repositories, API handlers, and UI. Shared contracts define canonical data shapes without forcing apps to share a runtime Mongoose connection or model instances.
 
-## Sơ đồ phụ thuộc
+## Dependency Diagram
 
 ```text
                          tm-platform
@@ -48,54 +48,54 @@
                    └─────────────────┘
 ```
 
-## Quy tắc không được phá vỡ
+## Non-Negotiable Rules
 
-1. **Không tự suy đoán schema.** AI phải đọc models, migrations, repositories, validators, API handlers, fixtures và tài liệu đang có trong cả ba repo trước khi định nghĩa collection contract.
-2. **Không tự ý đổi tên collection/field hoặc thay đổi dữ liệu cũ.** Mọi thay đổi phá vỡ tương thích cần migration, compatibility plan và owner approval.
-3. **Không chia sẻ Mongoose runtime model/connection giữa app.** Chia sẻ schema/contract trung lập và kiểm thử tính tương thích; mỗi app tự compile model trên connection riêng.
-4. **Quyền đọc và quyền ghi phải được quy định theo collection.** `tm-site` được đọc dữ liệu storefront cần dùng; các nghiệp vụ ghi như đơn hàng/tồn kho/thanh toán phải theo contract và quyền ghi được phê duyệt.
-5. **Không tạo thành công giả.** API checkout không được trả về order thành công nếu chưa ghi nhận đơn hợp lệ vào nguồn dữ liệu được Admin quản trị.
-6. **Không đưa secrets vào client.** Mongo URI, API secrets, signing keys và credential chỉ tồn tại ở server runtime.
-7. **Không đưa fixture/mock vào production path.** Fixture phải được bật rõ ràng cho development/test; production thiếu cấu hình phải báo lỗi rõ ràng.
-8. **Không thêm shared UI package chỉ vì hai app cùng dùng React.** Tuân thủ ADR hiện tại của `tm-platform`; ưu tiên schema/contracts/domain utilities. UI/theme vẫn do từng app tự quản lý trừ khi có quyết định kiến trúc mới.
+1. **Never guess schemas.** Read existing models, migrations, repositories, validators, API handlers, fixtures, and docs across all three repos before defining collection contracts.
+2. **Never rename collections/fields or mutate legacy data unilaterally.** Breaking changes require a migration, compatibility plan, and owner approval.
+3. **Never share runtime Mongoose models/connections across apps.** Share neutral schema contracts and test compatibility; each app compiles models on its own connection.
+4. **Enforce read/write ownership per collection.** `tm-site` reads storefront data; write operations such as orders, inventory, and payments must follow approved contracts and write permissions.
+5. **Never return synthetic success.** Checkout APIs must not return a succeeded order unless a valid record is persisted to the Admin-managed data source.
+6. **Never expose secrets to the client.** Mongo URIs, API secrets, signing keys, and credentials stay strictly server-side.
+7. **Never leak fixtures/mocks into production paths.** Fixtures must be explicitly gated for dev/test; missing production config must fail loudly.
+8. **Do not add a shared UI package merely because both apps use React.** Follow current `tm-platform` ADRs; prioritize schemas/contracts/domain utilities while each app owns its UI/theme.
 
-## Thứ tự triển khai khuyến nghị
+## Recommended Rollout Order
 
-| Thứ tự | Repository | Kết quả bắt buộc |
+| Order | Repository | Required Outcome |
 |---|---|---|
-| 1 | `tm-platform` | Có canonical collection contracts và domain helpers dựa trên schema thực tế; release version có thể cài từ hai app. |
-| 2 | `tm-admin` | Models/validators/API tương thích contracts; cập nhật ownership, quyền ghi và tài liệu kiến trúc; CI chạy được. |
-| 3 | `tm-site` | Kết nối Mongo độc lập; models/repos/services/API riêng; menu đầy đủ; catalog/search/SEO/checkout không dùng dữ liệu giả. |
-| 4 | Cả ba | Integration/contract tests trên database test; xác minh Admin và Site đọc đúng cùng một document shape; CI xanh. |
+| 1 | `tm-platform` | Canonical collection contracts and domain helpers derived from real schemas; published version installable by both apps. |
+| 2 | `tm-admin` | Models/validators/APIs aligned with contracts; updated ownership, write permissions, and architecture docs; green CI. |
+| 3 | `tm-site` | Independent Mongo connection; own models/repos/services/APIs; full menus; catalog/search/SEO/checkout free of fake data. |
+| 4 | All three | Integration/contract tests against a test DB; confirm Admin and Site read the exact same document shape; green CI. |
 
-Không bắt buộc phải dừng toàn bộ công việc theo đúng thứ tự nếu có thể làm song song, nhưng không release phần phụ thuộc khi contract chưa được chốt.
+Work may proceed in parallel where independent, but dependent packages should not release until contracts are frozen.
 
-## Quy trình dành cho AI coding agent
+## AI Coding Agent Workflow
 
-- Đọc file này và file brief tương ứng của repository trước khi sửa code.
-- Bắt đầu bằng audit read-only, ghi lại commit SHA, package versions, current scripts, env variables (chỉ tên biến, không in secret), models, collection names, indexes và test coverage.
-- So sánh code thực tế với docs; đánh dấu `CONFIRMED`, `DRIFT`, `UNKNOWN`. Không biến giả định thành fact.
-- Viết implementation plan theo phase và nêu file sẽ sửa trước khi thực hiện các thay đổi lớn.
-- Thực hiện thay đổi nhỏ, có kiểm thử sau mỗi phase; không xóa đường dẫn cũ trước khi chứng minh không còn consumer.
-- Không push thẳng `main`, không merge, không deploy, không chạy migration dữ liệu production và không đổi secrets nếu chưa có phê duyệt rõ ràng.
-- Cuối cùng cập nhật docs, báo cáo file thay đổi, lệnh đã chạy, kết quả test, phần chưa làm và quyết định còn cần owner.
+- Read this file and the corresponding repository brief before editing code.
+- Start with a read-only audit capturing commit SHA, package versions, scripts, env var names only (never values), models, collection names, indexes, and test coverage.
+- Compare actual code against docs; label findings `CONFIRMED`, `DRIFT`, or `UNKNOWN`. Never present assumptions as facts.
+- Write a phased implementation plan naming files to modify before large changes.
+- Make small, tested changes per phase; do not remove legacy paths until proven unused.
+- Never push directly to `main`, merge, deploy, run production migrations, or rotate secrets without explicit approval.
+- Update docs and report modified files, executed commands, test results, remaining work, and open owner decisions.
 
-## Baseline repository được dùng khi soạn brief
+## Baseline Repository Commits
 
-Đây là snapshot từ lần audit trước; agent phải kiểm tra lại `main` mới nhất trước khi thực thi vì commit có thể đã thay đổi.
+Snapshot captured when authoring these briefs; verify latest `main` before executing because commits may have advanced.
 
 - `tm-admin`: `a53960ecfd9c2df56bcec2b8c25311bfbc2e0f22` — <https://github.com/tuanmjnh/tm-admin/commit/a53960ecfd9c2df56bcec2b8c25311bfbc2e0f22>
 - `tm-site`: `8e08be0e719136970fef1e3146831857db10e78e` — <https://github.com/tuanmjnh/tm-site/commit/8e08be0e719136970fef1e3146831857db10e78e>
 - `tm-platform`: `c7589fa3b315c16e284cc57e1fb24cce0fdeaf7b` — <https://github.com/tuanmjnh/tm-platform/commit/c7589fa3b315c16e284cc57e1fb24cce0fdeaf7b>
 
-## Tiêu chí hoàn thành toàn bộ
+## Completion Criteria
 
-- Hai app cài đặt và chạy độc lập, không cần app kia đang online.
-- Mỗi app tự mở/đóng Mongo connection đúng lifecycle, chịu được concurrent requests và không tạo connection/model trùng lặp ngoài ý muốn.
-- Cả hai tuân thủ cùng collection/data contracts đã phát hành từ `tm-platform`.
-- Menu do Admin quản trị được Site đọc đầy đủ, giữ nhóm, vị trí, thứ tự, trạng thái, parent-child và metadata của link.
-- Product/category/content queries hoạt động trên toàn bộ dữ liệu, không chỉ 50 records đầu tiên.
-- Các thao tác tạo đơn và cập nhật nghiệp vụ có quyền ghi, validation, idempotency và xử lý cạnh tranh phù hợp; không có synthetic success.
-- Không rò rỉ field nội bộ hoặc dữ liệu nhạy cảm qua public APIs.
-- CI có lockfile/package-manager nhất quán, typecheck, lint, tests và build cho cả ba repo.
-- Docs mô tả đúng code đang chạy và có hướng dẫn cài đặt, cấu hình, local development, test và release.
+- Both apps install and run independently without requiring the other app online.
+- Each app opens/closes its Mongo connection properly, handles concurrent requests safely, and avoids duplicate connections/models.
+- Both comply with the same published collection/data contracts from `tm-platform`.
+- Admin-managed menus render completely on Site with groups, locations, ordering, status, parent-child nesting, and link metadata preserved.
+- Product/category/content queries work across the full dataset, not only the first 50 records.
+- Order creation and operational mutations enforce write permissions, validation, idempotency, and concurrency safety; zero synthetic success.
+- Public APIs leak no internal fields or sensitive data.
+- CI has consistent lockfile/package manager, typecheck, lint, tests, and build across all three repos.
+- Docs accurately reflect running code with setup, config, local dev, test, and release instructions.

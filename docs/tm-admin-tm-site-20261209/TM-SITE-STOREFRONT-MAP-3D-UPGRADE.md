@@ -7,28 +7,28 @@
 
 ## 1. Mission
 
-Hoàn thiện TM-Site thành một storefront độc lập, tự chủ API và data access:
+Complete TM-Site as an independent storefront with autonomous API and data access layers:
 
-- Kết nối trực tiếp MongoDB bằng `@tuanmjnh/tm-mongo` + `mongoose`.
-- Có Mongoose models, repositories, services, loaders và API routes do TM-Site sở hữu.
-- Dùng `@tuanmjnh/tm-data-contracts` để đọc/validate persisted collection shape dùng chung.
-- Hiển thị nhiều địa chỉ công ty/chi nhánh có Google Maps pin.
-- Hiển thị model GLB/GLTF bằng Three.js, poster fallback và USDZ Quick Look tùy thiết bị.
-- Chuyển raw Mongo documents thành public DTO an toàn, không đưa private/internal fields ra client.
+- Connect directly to MongoDB using `@tuanmjnh/tm-mongo` + `mongoose`.
+- Maintain Site-owned Mongoose models, repositories, services, loaders, and API routes.
+- Use `@tuanmjnh/tm-data-contracts` to read/validate shared persisted collection shapes.
+- Display multiple company/branch addresses with Google Maps pins.
+- Render GLB/GLTF models with Three.js, poster fallback, and device-appropriate USDZ Quick Look.
+- Convert raw Mongo documents into safe public DTOs without exposing private/internal fields to the client.
 
-**TM-Site không cần gọi HTTP API của TM-Admin để đọc catalog/menu/company/content nếu hai app đang dùng shared MongoDB collections được cấp quyền đọc.** TM-Site vẫn tự sở hữu API routes và read models phù hợp với storefront.
+**TM-Site does not need to call TM-Admin HTTP APIs to read catalog/menu/company/content when both apps share read-authorized MongoDB collections.** TM-Site still owns its own API routes and storefront-tailored read models.
 
 ## 2. Existing source baseline
 
-Đã kiểm tra:
+Verified:
 
-- `package.json` đã có `mongoose`, `@tuanmjnh/tm-mongo`, `@tuanmjnh/tm-core`, `@tuanmjnh/tm-admin-contracts`; tại baseline chưa thấy `@tuanmjnh/tm-data-contracts` dependency.
-- `server/db/mongo.ts` đã tạo Mongoose connection qua `createMongoConnectionManager` từ `tm-mongo` và cung cấp native DB handle.
-- `server/db/tm-admin-repository.ts` đang đọc collections trực tiếp thông qua native `Db` handle.
-- `server/loaders/storefront.ts` là storefront loader lớn, xử lý data modes và adapt dữ liệu cho UI.
-- Site chưa có `server/models` folder trong cây thư mục được rà soát; hiện tại chưa có lớp Mongoose models rõ ràng như Admin.
+- `package.json` already includes `mongoose`, `@tuanmjnh/tm-mongo`, `@tuanmjnh/tm-core`, and `@tuanmjnh/tm-admin-contracts`; at baseline, `@tuanmjnh/tm-data-contracts` was not yet listed.
+- `server/db/mongo.ts` already creates a Mongoose connection via `createMongoConnectionManager` from `tm-mongo` and exposes a native DB handle.
+- `server/db/tm-admin-repository.ts` currently reads collections directly through the native `Db` handle.
+- `server/loaders/storefront.ts` is a large storefront loader handling data modes and adapting data for the UI.
+- Site did not yet have a `server/models` folder in the reviewed tree; it does not yet have a clear Mongoose model layer like Admin.
 
-Nguồn: [package.json](https://github.com/tuanmjnh/tm-site/blob/main/package.json), [mongo.ts](https://github.com/tuanmjnh/tm-site/blob/main/server/db/mongo.ts), [tm-admin-repository.ts](https://github.com/tuanmjnh/tm-site/blob/main/server/db/tm-admin-repository.ts), [storefront.ts](https://github.com/tuanmjnh/tm-site/blob/main/server/loaders/storefront.ts).
+Sources: [package.json](https://github.com/tuanmjnh/tm-site/blob/main/package.json), [mongo.ts](https://github.com/tuanmjnh/tm-site/blob/main/server/db/mongo.ts), [tm-admin-repository.ts](https://github.com/tuanmjnh/tm-site/blob/main/server/db/tm-admin-repository.ts), [storefront.ts](https://github.com/tuanmjnh/tm-site/blob/main/server/loaders/storefront.ts).
 
 ## 3. Phase 0 — Confirm independent data architecture
 
@@ -158,7 +158,7 @@ Create a small tested helper in Site, e.g. `lib/maps/validate-embed-url.ts`:
 ### 6.2 UI and fallback
 
 - Add reusable `CompanyLocationCard`/`CompanyLocations` component in Site.
-- Show label, localized full address, phone/email if public, default indicator and “Mở Google Maps” action.
+- Show label, localized full address, phone/email if public, default indicator and “Open in Google Maps” action.
 - Lazy load iframe (`loading="lazy"`) and reserve aspect-ratio/height to prevent layout shift.
 - If no map key/descriptor exists, show address plus external map link; page still works.
 - Use an appropriate iframe title, `allowFullScreen`, and `referrerPolicy="strict-origin-when-cross-origin"` as recommended by Google.
@@ -171,7 +171,7 @@ Create a small tested helper in Site, e.g. `lib/maps/validate-embed-url.ts`:
 - Add `three` and its typings if required by the installed Three.js release; lock the version after confirming Next/React compatibility.
 - Viewer must be a client-only component imported dynamically from a Server Component with SSR disabled at that boundary.
 - Keep `GLTFLoader`/renderer code inside a small feature folder, e.g. `components/product-3d/`.
-- Do not load Three.js on every product listing/card. Product detail page may show a “Xem 3D” action and load renderer on demand or when the viewer enters viewport.
+- Do not load Three.js on every product listing/card. Product detail page may show a “View in 3D” action and load renderer on demand or when the viewer enters viewport.
 
 ### 7.2 Model source
 

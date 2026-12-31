@@ -7,28 +7,28 @@
 
 ## 1. Mission
 
-Nâng cấp TM-Admin thành nơi quản trị chính cho:
+Upgrade TM-Admin to serve as the primary management hub for:
 
-- Thông tin công ty và nhiều địa điểm/chi nhánh, có tọa độ/Google Maps pin.
-- Catalog sản phẩm có model 3D GLB/GLTF, poster và USDZ tùy chọn.
-- Media Center quản lý tập trung mọi asset, kể cả 3D models và file do AI tạo.
-- AI Media Assistant hỗ trợ tạo/biến thể/chỉnh sửa tài nguyên, sinh metadata và quản lý job có bước duyệt.
+- Company profile and multiple locations/branches with coordinates/Google Maps pins.
+- Product catalog with GLB/GLTF 3D models, posters, and optional USDZ files.
+- Media Center for centralized management of all assets, including 3D models and AI-generated files.
+- AI Media Assistant supporting asset generation/variants/editing, metadata generation, and approval-gated jobs.
 
-Không tạo một file manager thứ hai. Mở rộng Media Center hiện tại và kết nối nó với Product editor, Company settings, Posts/Pages.
+Do not build a second file manager. Extend the existing Media Center and connect it with the Product editor, Company settings, and Posts/Pages.
 
 ## 2. Existing source state to preserve
 
-Đã đối chiếu ở baseline:
+Verified at baseline:
 
-- `server/models/Company.ts` định nghĩa `address: string` trong collection `companies`; chưa có `addresses[]`.
-- `server/models/Product.ts` có thumbnail/gallery/variants/SEO; chưa có model3d.
-- `server/models/MediaAsset.ts` đã quản lý `media_assets`, provider (`local`, `link`, `cloudinary`, `s3`, `external`), folder, type, mime, size, dimensions, checksum, storage key, tags, alt, favorites và usage count.
-- `components/admin/views/MediaView.tsx` đã có upload/link history, tìm kiếm, filter, pagination, favorite, edit metadata, sync Cloudinary/catalog.
-- `server/media/storage.ts` có local, Cloudinary, S3/R2; allowlist hiện chủ yếu là image/PDF/video/audio. Giới hạn hiện tại trong file là 10MB cho image và 25MB cho media khác; đây không phải giới hạn phù hợp cho GLB/USDZ lớn.
-- `server/ai/client.ts` đã dùng configured provider runtime và `@tuanmjnh/tm-ai-client` cho chat/model discovery. Không được giả định mọi AI provider hiện tại đã hỗ trợ image generation, image editing hoặc 3D generation.
-- `package.json` đã phụ thuộc `@tuanmjnh/tm-data-contracts@0.1.1`, `tm-mongo`, `tm-storage`, `mongoose` và AI client.
+- `server/models/Company.ts` defines `address: string` in the `companies` collection; `addresses[]` does not exist yet.
+- `server/models/Product.ts` has thumbnail/gallery/variants/SEO; `model3d` does not exist yet.
+- `server/models/MediaAsset.ts` already manages `media_assets`, provider (`local`, `link`, `cloudinary`, `s3`, `external`), folder, type, mime, size, dimensions, checksum, storage key, tags, alt, favorites, and usage count.
+- `components/admin/views/MediaView.tsx` already has upload/link history, search, filters, pagination, favorites, metadata editing, and Cloudinary/catalog sync.
+- `server/media/storage.ts` supports local, Cloudinary, and S3/R2; the current allowlist is primarily image/PDF/video/audio. The current limits in the file are 10MB for images and 25MB for other media, which is not suitable for large GLB/USDZ files.
+- `server/ai/client.ts` already uses configured provider runtime and `@tuanmjnh/tm-ai-client` for chat/model discovery. Do not assume all current AI providers already support image generation, image editing, or 3D generation.
+- `package.json` already depends on `@tuanmjnh/tm-data-contracts@0.1.1`, `tm-mongo`, `tm-storage`, `mongoose`, and AI client.
 
-Nguồn: [Company.ts](https://github.com/tuanmjnh/tm-admin/blob/main/server/models/Company.ts), [Product.ts](https://github.com/tuanmjnh/tm-admin/blob/main/server/models/Product.ts), [MediaAsset.ts](https://github.com/tuanmjnh/tm-admin/blob/main/server/models/MediaAsset.ts), [storage.ts](https://github.com/tuanmjnh/tm-admin/blob/main/server/media/storage.ts), [MediaView.tsx](https://github.com/tuanmjnh/tm-admin/blob/main/components/admin/views/MediaView.tsx), [AI client](https://github.com/tuanmjnh/tm-admin/blob/main/server/ai/client.ts), [ProductsView.tsx](https://github.com/tuanmjnh/tm-admin/blob/main/components/admin/views/ProductsView.tsx).
+Sources: [Company.ts](https://github.com/tuanmjnh/tm-admin/blob/main/server/models/Company.ts), [Product.ts](https://github.com/tuanmjnh/tm-admin/blob/main/server/models/Product.ts), [MediaAsset.ts](https://github.com/tuanmjnh/tm-admin/blob/main/server/models/MediaAsset.ts), [storage.ts](https://github.com/tuanmjnh/tm-admin/blob/main/server/media/storage.ts), [MediaView.tsx](https://github.com/tuanmjnh/tm-admin/blob/main/components/admin/views/MediaView.tsx), [AI client](https://github.com/tuanmjnh/tm-admin/blob/main/server/ai/client.ts), [ProductsView.tsx](https://github.com/tuanmjnh/tm-admin/blob/main/components/admin/views/ProductsView.tsx).
 
 ## 3. Phase 0 — Re-audit & dependency sync
 

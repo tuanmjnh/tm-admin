@@ -1173,7 +1173,9 @@ export function SeedStudioPanel({
             {isVi ? scaleDef.labelVi : scaleDef.labelEn}
           </p>
           <p className="mt-0.5 truncate font-mono text-[10px] tabular-nums text-slate-500 dark:text-slate-400">
-            {scaleDef.counts.products} SKU · {scaleDef.counts.customers} KH · {scaleDef.counts.orders} ĐH · {scaleDef.counts.posts} BV
+            {isVi
+              ? `${scaleDef.counts.products} SKU · ${scaleDef.counts.customers} KH · ${scaleDef.counts.orders} ĐH · ${scaleDef.counts.posts} BV`
+              : `${scaleDef.counts.products} SKUs · ${scaleDef.counts.customers} Cust · ${scaleDef.counts.orders} Ord · ${scaleDef.counts.posts} Posts`}
           </p>
         </BentoCard>
       </div>

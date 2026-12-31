@@ -1117,7 +1117,11 @@ export function ShippingView({ orders, staff = [], showToast }: ShippingViewProp
                 {carriers.length > 0 ? (
                   <>
                     {!carriers.some((c) => c.code === 'internal') && (
-                      <option value="internal">Tự giao hàng / Đội xe nội bộ (INTERNAL)</option>
+                      <option value="internal">
+                        {locale === 'vi'
+                          ? 'Tự giao hàng / Đội xe nội bộ (INTERNAL)'
+                          : 'Self-delivery / Internal Fleet (INTERNAL)'}
+                      </option>
                     )}
                     {carriers.map((c) => (
                       <option key={c.code} value={c.code}>

@@ -1,123 +1,123 @@
 # TM-Admin
 
-Hệ thống quản trị doanh nghiệp, thương mại đa kênh, nội dung đa ngôn ngữ (CMS), cấu hình nhà cung cấp AI/Hạ tầng và nhận diện thương hiệu tập trung — xây dựng độc lập 100% trên **Next.js 15 (App Router)**, **React 19**, **TypeScript**, **Tailwind CSS v4 + shadcn/ui** và **MongoDB (Mongoose + `@tuanmjnh/tm-*`)**.
+A self-contained business operations, omnichannel commerce, multilingual CMS, AI/infrastructure provider hub, and centralized brand management platform — built 100% on **Next.js 16 (App Router)**, **React 19**, **TypeScript**, **Tailwind CSS v4 + shadcn/ui**, and **MongoDB (Mongoose + `@tuanmjnh/tm-*`)**.
 
 ---
 
-## Mục lục
+## Table of Contents
 
-- [Tổng quan kiến trúc](#tổng-quan-kiến-trúc)
-- [Công nghệ sử dụng](#công-nghệ-sử-dụng)
-- [Các phân hệ & Tính năng chính](#các-phân-hệ--tính-năng-chính)
-- [Cài đặt, Khởi tạo dữ liệu (Seed) & Chạy dự án](#cài-đặt-khởi-tạo-dữ-liệu-seed--chạy-dự-án)
-- [Biến môi trường](#biến-môi-trường)
-- [Kiểm thử & Kiểm tra chất lượng](#kiểm-thử--kiểm-tra-chất-lượng)
-- [Hệ thống API](#hệ-thống-api)
-- [Bảo mật & Phân quyền (Root vs Admin)](#bảo-mật--phân-quyền-root-vs-admin)
-- [Tài liệu kỹ thuật & Kiến trúc](#tài-liệu-kỹ-thuật--kiến-trúc)
-- [Giấy phép (License)](#giấy-phép-license)
-
----
-
-## Tổng quan kiến trúc
-
-- **Độc lập hoàn toàn (Standalone MongoDB)**: Toàn bộ tài khoản, phiên đăng nhập, phân quyền RBAC, cấu hình AI/Storage/Email Providers (mã hóa AES-256-GCM) và dữ liệu nghiệp vụ được quản lý trực tiếp trong MongoDB — không phụ thuộc hệ thống xác thực bên ngoài và không mở trang tự đăng ký công khai.
-- **Đa môi trường (Local & Cloud)**: Chạy mượt mà với `pnpm` trên máy local, `bun` / `npm` trên AI Studio, và triển khai ổn định trên **Vercel**, **Netlify** và **Cloudflare Workers (OpenNext)**.
-- **Đa ngôn ngữ & Multi-tenant**: Hỗ trợ dữ liệu đa ngôn ngữ (`Record<string, string>`), đa tiền tệ, và nhận diện thương hiệu theo tenant (`TM_TENANT_CODE`, tài nguyên tĩnh tại `public/tenants/<code/>`).
-- **API hệ sinh thái**:
-  - **Public API v1** (`/api/v1/public/*`): Phục vụ storefront/website, bật/tắt tức thời qua cờ `SystemConfig.publishToWebsite`.
-  - **Portal API v1** (`/api/v1/portal/*`): Dành cho khách hàng (`/portal`) và nhà cung cấp (`/supplier`).
-  - **Service API v1** (`/api/v1/service/*`): Đồng bộ ERP/SSR qua `X-Service-Key` hoặc Admin/Root Bearer token.
+- [Architecture Overview](#architecture-overview)
+- [Tech Stack](#tech-stack)
+- [Core Modules & Features](#core-modules--features)
+- [Setup, Seeding & Running Locally](#setup-seeding--running-locally)
+- [Environment Variables](#environment-variables)
+- [Testing & Quality Checks](#testing--quality-checks)
+- [API Surface](#api-surface)
+- [Security & Access Control (Root vs Admin)](#security--access-control-root-vs-admin)
+- [Technical & Architecture Docs](#technical--architecture-docs)
+- [License](#license)
 
 ---
 
-## Công nghệ sử dụng
+## Architecture Overview
 
-| Nhóm | Công nghệ |
+- **Fully Standalone (MongoDB)**: All user accounts, sessions, RBAC permissions, AI/Storage/Email provider configs (encrypted with AES-256-GCM), and business data live directly in MongoDB — no external auth dependency and no public self-registration.
+- **Multi-Environment (Local & Cloud)**: Runs smoothly with `pnpm` locally, `npm` on AI Studio, and deploys cleanly to **Vercel**, **Netlify**, and **Cloudflare Workers (OpenNext)**.
+- **Multilingual & Multi-Tenant**: Supports localized content (`Record<string, string>`), multi-currency operations, and per-tenant branding (`TM_TENANT_CODE`, static assets under `public/tenants/<code>/`).
+- **Ecosystem APIs**:
+  - **Public API v1** (`/api/v1/public/*`): Powers storefronts/websites, toggled dynamically via `SystemConfig.publishToWebsite`.
+  - **Portal API v1** (`/api/v1/portal/*`): Serves Customer (`/portal`) and Supplier (`/supplier`) portals.
+  - **Service API v1** (`/api/v1/service/*`): ERP/SSR synchronization via `X-Service-Key` or Admin/Root Bearer token.
+
+---
+
+## Tech Stack
+
+| Category | Technology |
 | --- | --- |
-| **Framework** | Next.js `15.4.9` (App Router, Node.js Runtime), React `19.2.1`, TypeScript `5.9` |
+| **Framework** | Next.js `16.x` (App Router, Node.js Runtime), React `19.x`, TypeScript `5.9` |
 | **Styling & UI** | Tailwind CSS v4, shadcn/ui (Radix UI Portals), `lucide-react`, `motion`, `sonner` |
-| **Database & Platform SDK** | MongoDB, Mongoose `^9.13.1`, `@tuanmjnh/tm-core`, `@tuanmjnh/tm-auth`, `@tuanmjnh/tm-mongo`, `@tuanmjnh/tm-ai-client`, `@tuanmjnh/tm-storage`, `@tuanmjnh/tm-utils`, `@tuanmjnh/tm-types` |
+| **Database & Platform SDK** | MongoDB, Mongoose `^9.13.6`, `@tuanmjnh/tm-core`, `@tuanmjnh/tm-auth`, `@tuanmjnh/tm-mongo`, `@tuanmjnh/tm-ai-client`, `@tuanmjnh/tm-storage`, `@tuanmjnh/tm-utils`, `@tuanmjnh/tm-types` |
 | **Validation & Security** | Zod `^4.6.7`, `scrypt` + `timingSafeEqual`, AES-256-GCM encrypted provider secrets |
-| **Kiểm thử** | ESLint `9`, TypeScript strict check, Client/Server boundary check, Node Test Runner (`node --test`) |
+| **Testing** | ESLint `9`, TypeScript strict check, Client/Server boundary check, Node Test Runner (`node --test`) |
 
 ---
 
-## Các phân hệ & Tính năng chính
+## Core Modules & Features
 
-### Giao diện & Đường dẫn chính
+### Primary Routes
 
-| Route | Mô tả |
+| Route | Description |
 | --- | --- |
-| `/` | **Admin Workspace** — Không gian quản trị tập trung (Dashboard Analytics, Command Palette, i18n `vi`/`en`, Dark/Light mode, PWA, hộp thoại xác nhận chuẩn hóa có biểu tượng theo từng loại hành động). |
-| `/login` | **Đăng nhập nội bộ** — Đăng nhập bằng Email hoặc Username (không có trang tự đăng ký công khai). |
-| `/portal` | **Customer Portal** — Cổng tự phục vụ cho khách hàng theo dõi đơn hàng & báo giá. |
-| `/supplier` | **Supplier Portal** — Cổng nhà cung cấp theo dõi đơn nhập hàng và công nợ. |
-| `/privacy` | **Chính sách bảo mật** — Trang pháp lý công khai song ngữ (`vi`/`en`), không yêu cầu đăng nhập. |
-| `/terms` | **Điều khoản sử dụng** — Trang pháp lý công khai song ngữ (`vi`/`en`), không yêu cầu đăng nhập. |
+| `/` | **Admin Workspace** — Unified operations console (Dashboard Analytics, Command Palette, `vi`/`en` i18n, Dark/Light mode, PWA, standardized confirmation dialogs with action-specific icons). |
+| `/login` | **Internal Sign-In** — Sign in with Email or Username (no public self-registration). |
+| `/portal` | **Customer Portal** — Self-service portal for customers to track orders and quotations. |
+| `/supplier` | **Supplier Portal** — Portal for suppliers to track purchase orders and payables. |
+| `/privacy` | **Privacy Policy** — Public bilingual (`vi`/`en`) legal page, no sign-in required. |
+| `/terms` | **Terms of Service** — Public bilingual (`vi`/`en`) legal page, no sign-in required. |
 
-### Các module quản trị (`components/admin/views/`)
+### Admin Modules (`components/admin/views/`)
 
-- **Bán hàng & CSKH**: Đơn hàng (`OrdersView`), Báo giá (`QuotationsView`), Điểm bán hàng POS (`PosView`), Khách hàng & Phân nhóm (`CustomersView`), Khuyến mãi (`PromotionsView`), Vận chuyển (`ShippingView`).
-- **Sản phẩm & Kho vận**: Sản phẩm (`ProductsView`), Danh mục (`CategoriesView`), Kho & Nhật ký xuất nhập (`InventoryView`), Mua hàng & Nhà cung cấp (`PurchasingView`).
-- **Tài chính & Báo cáo**: Sổ quỹ / Thu chi (`FinanceView`), Báo cáo tổng hợp (`ReportsView`).
-- **Nội dung & Website (CMS)**: Bài viết, Trang tĩnh & SEO (`PagesView`), Menu điều hướng (`MenusView`), Thư viện Media (`MediaView`), Hộp thư yêu cầu (`InquiriesView`).
-- **Nhân sự, Provider & Hệ thống**: Nhân sự & Bảng lương (`StaffView`), Vai trò & Phân quyền (`RolesView`), Tài khoản hệ thống (`AccountsPanel`), Nhà cung cấp AI & Hạ tầng (`ProvidersView`), Thông báo (`NotificationsView`), Nhật ký kiểm toán (`AuditLogView`), Cài đặt hệ thống (`SettingsView`), Bảo trì dữ liệu (`SystemMaintenancePanel`), **Seed Studio** (`SeedStudioPanel` — chỉ dành cho `root`).
+- **Sales & CRM**: Orders (`OrdersView`), Quotations (`QuotationsView`), Point of Sale (`PosView`), Customers & Segments (`CustomersView`), Promotions (`PromotionsView`), Shipping (`ShippingView`).
+- **Products & Supply Chain**: Products (`ProductsView`), Categories (`CategoriesView`), Inventory & Stock Movements (`InventoryView`), Purchasing & Suppliers (`PurchasingView`).
+- **Finance & Analytics**: Cashbook / Transactions (`FinanceView`), Reports (`ReportsView`).
+- **Content & Website (CMS)**: Posts, Static Pages & SEO (`PagesView`), Navigation Menus (`MenusView`), Media Library (`MediaView`), Inquiry Inbox (`InquiriesView`).
+- **HR, Providers & System**: Staff & Payroll (`StaffView`), Roles & Permissions (`RolesView`), System Accounts (`AccountsPanel`), AI & Infrastructure Providers (`ProvidersView`), Notifications (`NotificationsView`), Audit Log (`AuditLogView`), System Settings (`SettingsView`), Data Maintenance (`SystemMaintenancePanel`), **Seed Studio** (`SeedStudioPanel` — `root` only).
 
 ---
 
-## Cài đặt, Khởi tạo dữ liệu (Seed) & Chạy dự án
+## Setup, Seeding & Running Locally
 
-### 1. Yêu cầu môi trường
+### 1. Prerequisites
 
-- **Node.js** `>= 20.9` (khuyến nghị Node.js `22 LTS`)
-- **pnpm** (local dev), **bun** hoặc **npm**
-- **MongoDB** (local `mongodb://127.0.0.1:27017` hoặc MongoDB Atlas `mongodb+srv://...`)
+- **Node.js** `>= 24.0.0`
+- **pnpm** (recommended; single committed lockfile is `pnpm-lock.yaml`)
+- **MongoDB** (local `mongodb://127.0.0.1:27017` or MongoDB Atlas `mongodb+srv://...`)
 
-### 2. Cài đặt & Cấu hình biến môi trường
+### 2. Install & Configure Environment
 
 ```bash
 pnpm install
 cp .env.example .env.local
 ```
 
-Điền `MONGODB_URI`, `MONGODB_DB_NAME`, và thông tin hai bộ tài khoản khởi tạo trong `.env.local`:
-- `SEED_ROOT_EMAIL`, `SEED_ROOT_USERNAME`, `SEED_ROOT_PASSWORD` -> tạo tài khoản **Root** (`role: 'root'`, toàn quyền Seed Studio & xóa vĩnh viễn dữ liệu).
-- `SEED_ADMIN_EMAIL`, `SEED_ADMIN_USERNAME`, `SEED_ADMIN_PASSWORD` -> tạo tài khoản **Admin** (`role: 'admin'`, chỉ có quyền quản trị vận hành, không xóa vĩnh viễn và không vào Seed Studio).
+Populate `MONGODB_URI`, `MONGODB_DB_NAME`, and the two bootstrap account sets in `.env.local`:
+- `SEED_ROOT_EMAIL`, `SEED_ROOT_USERNAME`, `SEED_ROOT_PASSWORD` → creates the **Root** account (`role: 'root'`, full access to Seed Studio and permanent deletion).
+- `SEED_ADMIN_EMAIL`, `SEED_ADMIN_USERNAME`, `SEED_ADMIN_PASSWORD` → creates the **Admin** account (`role: 'admin'`, operational admin without permanent delete or Seed Studio access).
 
-### 3. Khởi tạo dữ liệu (CLI Seed & Seed Studio)
+### 3. Seeding Data (CLI & Seed Studio)
 
 ```bash
-# Khởi tạo lõi hệ thống + tài khoản Root & Admin + dữ liệu mẫu mặc định
+# Seed core system + Root & Admin accounts + default sample data
 pnpm seed
 
-# Chỉ khởi tạo phần lõi hệ thống (ngôn ngữ, công ty, cấu hình, phân quyền, tài khoản Root & Admin)
+# Seed core system only (languages, company, config, roles, Root & Admin accounts)
 pnpm seed:core
 
-# Chạy thử không ghi vào database
+# Dry run without writing to MongoDB
 pnpm seed:dry
 
-# Tùy biến sâu theo ngành hàng, quy mô, phân hệ hoặc file seed.config.json xuất từ Seed Studio
+# Customize by industry, scale, modules, or a seed.config.json exported from Seed Studio
 node scripts/seed.mjs --industry=fashion_retail --scale=large --brand="Sora Fashion"
 node scripts/seed.mjs --modules=core,catalog,sales,finance --days=30 --seed=2026
 node scripts/seed.mjs --config=seed.config.json
 
-# Dọn sạch an toàn CHỈ các bản ghi mẫu có gắn thẻ seed (luôn giữ nguyên dữ liệu thật & bảng lõi)
+# Safely remove ONLY seed-tagged sample records (preserves real data & core collections)
 pnpm seed:purge
 
-# Xem đầy đủ danh sách tham số CLI
+# Show all CLI flags
 node scripts/seed.mjs --help
 ```
 
-### 4. Chạy phát triển & Triển khai
+### 4. Development & Deployment
 
 ```bash
 pnpm dev             # http://localhost:3000
-pnpm run dev:local   # http://localhost:5003
+pnpm run dev:local   # http://localhost:5005
 ```
 
-- **Vercel**: Kết nối Git repository với `vercel.json` mặc định.
-- **Netlify**: Sử dụng `netlify.toml` (Node 22 + `@netlify/plugin-nextjs`).
+- **Vercel**: Connect the Git repository using the default `vercel.json`.
+- **Netlify**: Uses `netlify.toml` (Node 22 + `@netlify/plugin-nextjs`).
 - **Cloudflare Workers (OpenNext)**:
   ```bash
   pnpm run cf-build
@@ -132,77 +132,77 @@ pnpm run dev:local   # http://localhost:5003
 
 ---
 
-## Biến môi trường
+## Environment Variables
 
-Toàn bộ khóa bí mật chỉ được đọc ở phía server; **không** dùng tiền tố `NEXT_PUBLIC_` cho bất kỳ secret nào.
+All secret keys are read server-side only; **never** prefix secrets with `NEXT_PUBLIC_`.
 
-| Biến | Bắt buộc | Mô tả |
+| Variable | Required | Description |
 | --- | --- | --- |
-| `APP_URL` | Khuyến nghị | URL gốc của ứng dụng. |
-| `TM_TENANT_CODE` | Tùy chọn | Mã tenant hiện tại (mặc định: `default`). |
-| `TM_SITE_ALLOWED_ORIGINS` | Tùy chọn | Danh sách origin được phép gọi CORS (phân cách bằng dấu phẩy). |
-| `MONGODB_URI` | Có | Connection string MongoDB / MongoDB Atlas. |
-| `MONGODB_DB_NAME` | Tùy chọn | Tên database MongoDB (nếu bỏ trống sẽ lấy từ `MONGODB_URI`). |
-| `MONGODB_AUTH_SOURCE` | Tùy chọn | Database xác thực MongoDB (mặc định: `admin`). |
-| `AUTH_SESSION_SECRET` | **Bắt buộc trên production** | Khóa ký phiên đăng nhập (>= 32 ký tự trên production; fail-closed nếu thiếu). |
-| `TM_PROVIDER_SECRET_KEY` | Khuyến nghị | Khóa mã hóa AES-256-GCM cho API Key nhà cung cấp lưu trong MongoDB. |
-| `TM_ADMIN_SERVICE_KEY` | Tùy chọn | Khóa xác thực header `X-Service-Key` cho `/api/v1/service/*`. |
-| `SEED_ROOT_EMAIL`, `SEED_ROOT_USERNAME`, `SEED_ROOT_NAME`, `SEED_ROOT_PASSWORD` | Khi chạy Seed | Thông tin tài khoản `root` khởi tạo qua CLI (để trống mật khẩu sẽ tự sinh mật khẩu mạnh). |
-| `SEED_ADMIN_EMAIL`, `SEED_ADMIN_USERNAME`, `SEED_ADMIN_NAME`, `SEED_ADMIN_PASSWORD` | Khi chạy Seed | Thông tin tài khoản `admin` (chỉ có vai trò `admin`) khởi tạo qua CLI. |
-| `GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY` | Tùy chọn | Dự phòng AI Provider (ưu tiên cấu hình mã hóa trong MongoDB). |
-| `CLOUDINARY_*`, `SMTP_*`, `VAPID_*` | Tùy chọn | Dự phòng lưu trữ media, gửi email SMTP và Web Push. |
+| `APP_URL` | Recommended | Base URL of the application. |
+| `TM_TENANT_CODE` | Optional | Active tenant code (default: `default`). |
+| `TM_SITE_ALLOWED_ORIGINS` | Optional | Comma-separated list of CORS-allowed origins. |
+| `MONGODB_URI` | Yes | MongoDB / MongoDB Atlas connection string. |
+| `MONGODB_DB_NAME` | Optional | Target MongoDB database name (defaults to URI DB name). |
+| `MONGODB_AUTH_SOURCE` | Optional | MongoDB authentication database (default: `admin`). |
+| `AUTH_SESSION_SECRET` | **Required in production** | Session signing secret (>= 32 chars in production; fail-closed if missing). |
+| `TM_PROVIDER_SECRET_KEY` | Recommended | AES-256-GCM encryption key for provider API keys stored in MongoDB. |
+| `TM_ADMIN_SERVICE_KEY` | Optional | `X-Service-Key` auth header secret for `/api/v1/service/*`. |
+| `SEED_ROOT_EMAIL`, `SEED_ROOT_USERNAME`, `SEED_ROOT_NAME`, `SEED_ROOT_PASSWORD` | When seeding | CLI-provisioned `root` account (auto-generates a strong password if omitted). |
+| `SEED_ADMIN_EMAIL`, `SEED_ADMIN_USERNAME`, `SEED_ADMIN_NAME`, `SEED_ADMIN_PASSWORD` | When seeding | CLI-provisioned `admin` account (`admin` role only). |
+| `GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY` | Optional | AI provider fallbacks (encrypted MongoDB configs take precedence). |
+| `CLOUDINARY_*`, `SMTP_*`, `VAPID_*` | Optional | Media storage, SMTP email, and Web Push fallbacks. |
 
 ---
 
-## Kiểm thử & Kiểm tra chất lượng
+## Testing & Quality Checks
 
-| Lệnh | Mục đích |
+| Command | Purpose |
 | --- | --- |
-| `pnpm run check:all` | Chạy đồng thời `tsc --noEmit`, `eslint .` và kiểm tra ranh giới Client/Server (`check-client-boundary.mjs`). |
-| `pnpm test` | Chạy bộ kiểm thử tích hợp `scripts/verify-core.mjs` kiểm tra bảo mật, RBAC, fail-closed API, OpenAPI 3.1 và SSR routes (cần server chạy tại `TEST_BASE_URL`, mặc định `http://localhost:3000`). |
-| `pnpm run clean` | Dọn thư mục build `.next`. |
+| `pnpm run check:all` | Runs `next typegen`, `tsc --noEmit`, `eslint .`, `check-client-boundary.mjs`, and `scripts/test-unit.mjs`. |
+| `pnpm test` | Runs the standalone unit & security test suite (`scripts/test-unit.mjs`). |
+| `pnpm run test:live` | Runs live integration smoke tests (`scripts/verify-core.mjs`) against `TEST_BASE_URL` (default `http://localhost:3000`). |
+| `pnpm run clean` | Removes the `.next` build output directory. |
 
 ---
 
-## Hệ thống API
+## API Surface
 
 - **Health & OpenAPI**: `GET /api/health`, `GET /api/ready`, `GET /api/v1/openapi`.
 - **Public API v1 (`/api/v1/public/*`)**: `bootstrap`, `branding`, `posts`, `products`, `pages`, `inquiries`, `orders/lookup`, `supplier/orders`, `push-config`.
 - **Portal API v1 (`/api/v1/portal/*`)**: `my-orders`, `my-quotations`, `my-purchase-orders`.
 - **Service API v1 (`/api/v1/service/*`)**: `summary`, `catalog`, `orders`.
-- **Admin & System APIs (`/api/*`)**: `auth/*`, `accounts`, `roles`, `settings`, `languages`, `providers`, `categories`, `products`, `warehouses`, `inventory/movements`, `orders`, `quotations`, `customers`, `customer-segments`, `suppliers`, `purchasing`, `shipping/*`, `finance`, `promotions`, `staff`, `hr/*`, `posts`, `pages`, `menus`, `media`, `inquiries`, `notifications`, `audit`, `analytics/dashboard`, `system/maintenance`, `system/seed` (chỉ `root`).
+- **Admin & System APIs (`/api/*`)**: `auth/*`, `accounts`, `roles`, `settings`, `languages`, `providers`, `categories`, `products`, `warehouses`, `inventory/movements`, `orders`, `quotations`, `customers`, `customer-segments`, `suppliers`, `purchasing`, `shipping/*`, `finance`, `promotions`, `staff`, `hr/*`, `posts`, `pages`, `menus`, `media`, `inquiries`, `notifications`, `audit`, `analytics/dashboard`, `system/maintenance`, `system/seed` (`root` only).
 
 ---
 
-## Bảo mật & Phân quyền (Root vs Admin)
+## Security & Access Control (Root vs Admin)
 
-- **Phân quyền 5 cấp (`server/policies/permissions.ts`)**:
-  - `root`: Quyền tối cao duy nhất được **xóa vĩnh viễn dữ liệu** (`DELETE`), vận hành **Seed Studio** (`/api/system/seed`) và quản trị tài khoản/vai trò `root`.
-  - `admin`: Điều hành toàn bộ phân hệ, phân quyền nhân sự, cấu hình nhà cung cấp và bảo trì dữ liệu — **không** có quyền xóa vĩnh viễn dữ liệu và **không** truy cập được Seed Studio.
-  - `staff`: Hoạt động theo ma trận quyền tùy biến theo từng nhóm vai trò RBAC (`manager`, `staff`, `warehouse`, `accountant`, ...).
-  - `customer`: Truy cập `/portal`.
-  - `supplier`: Truy cập `/supplier`.
-- **Chống leo thang & rò rỉ dữ liệu**:
-  - `server-only` bảo vệ toàn bộ tầng DB/Auth/Secrets.
-  - Mật khẩu băm bằng `crypto.scryptSync` và đối chiếu thời gian hằng số (`crypto.timingSafeEqual`).
-  - Nội dung Rich Text được lọc sạch qua `lib/sanitizeHtml.ts`.
-  - Tài khoản `root` hoạt động cuối cùng luôn được bảo vệ khỏi việc vô hiệu hóa hoặc xóa.
-
----
-
-## Tài liệu kỹ thuật & Kiến trúc
-
-Điểm vào duy nhất cho toàn bộ tài liệu dự án là [`docs/README.md`](docs/README.md) (bộ tài liệu tự khép kín, không cần checkout ngoài):
-
-- **Quy chuẩn & điểm vào AI/Dev**: [`AGENTS.md`](AGENTS.md), [`docs/audit/MASTER.md`](docs/audit/MASTER.md), [`docs/audit/AI_IMPLEMENTATION_RULES.md`](docs/audit/AI_IMPLEMENTATION_RULES.md).
-- **Quyết định & Lộ trình**: [`docs/audit/OWNER_DECISIONS.md`](docs/audit/OWNER_DECISIONS.md) (`D0 = B` Next-first, `D1 = A`, `D2 = B`, `D6 = A`, `D7 = A`), [`docs/audit/ARCHITECTURE_DECISIONS.md`](docs/audit/ARCHITECTURE_DECISIONS.md) (9 ADRs), [`docs/audit/UPGRADE_ROADMAP.md`](docs/audit/UPGRADE_ROADMAP.md).
-- **Kiểm toán & Hợp đồng kiến trúc**: [`docs/audit/DATABASE_AUDIT.md`](docs/audit/DATABASE_AUDIT.md), [`docs/audit/API_SECURITY_AUDIT.md`](docs/audit/API_SECURITY_AUDIT.md), [`docs/audit/API_INVENTORY.md`](docs/audit/API_INVENTORY.md), [`docs/architecture/AUTH_AND_RBAC.md`](docs/architecture/AUTH_AND_RBAC.md), [`docs/architecture/MODULE_SPECS.md`](docs/architecture/MODULE_SPECS.md), [`docs/architecture/UI_ARCHITECTURE_GUIDE.md`](docs/architecture/UI_ARCHITECTURE_GUIDE.md).
-- **Môi trường, Kiểm thử & Vận hành**: [`docs/ENVIRONMENT.md`](docs/ENVIRONMENT.md), [`docs/TESTING.md`](docs/TESTING.md), [`docs/deployment/RUNBOOK.md`](docs/deployment/RUNBOOK.md).
-- **Tài liệu tham chiếu `nuxt4-cms` (chỉ đọc)**: [`docs/reference/README.md`](docs/reference/README.md) và `docs/reference/nuxt4-cms/`.
+- **5-Tier Role Model (`server/policies/permissions.ts`)**:
+  - `root`: Highest privilege; exclusively allowed to **permanently delete data** (`DELETE`), operate **Seed Studio** (`/api/system/seed`), and manage `root` accounts/roles.
+  - `admin`: Manages operations, staff permissions, provider configs, and data maintenance — **cannot** permanently delete records or access Seed Studio.
+  - `staff`: Operates according to customizable RBAC role matrices (`manager`, `staff`, `warehouse`, `accountant`, etc.).
+  - `customer`: Accesses `/portal`.
+  - `supplier`: Accesses `/supplier`.
+- **Privilege Escalation & Data Leak Protection**:
+  - `server-only` protects the entire DB/Auth/Secrets layer.
+  - Passwords are hashed with `crypto.scryptSync` and verified in constant time via `crypto.timingSafeEqual`.
+  - Rich text content is sanitized through `lib/sanitizeHtml.ts`.
+  - The last active `root` account is protected against deactivation or deletion.
 
 ---
 
-## Giấy phép (License)
+## Technical & Architecture Docs
 
-Dự án này được phát hành theo giấy phép **Apache License 2.0**. Xem chi tiết tại tệp [`LICENSE`](./LICENSE) và thông báo bản quyền/thương hiệu tại [`NOTICE`](./NOTICE).
+The single entry point for all project documentation is [`docs/README.md`](docs/README.md) (self-contained, no external checkouts required):
 
+- **AI/Dev Entry Points & Standards**: [`AGENTS.md`](AGENTS.md), [`docs/audit/MASTER.md`](docs/audit/MASTER.md), [`docs/audit/AI_IMPLEMENTATION_RULES.md`](docs/audit/AI_IMPLEMENTATION_RULES.md).
+- **Decisions & Roadmap**: [`docs/audit/OWNER_DECISIONS.md`](docs/audit/OWNER_DECISIONS.md) (`D0 = B` Next-first, `D1 = A`, `D2 = B`, `D6 = A`, `D7 = A`), [`docs/audit/ARCHITECTURE_DECISIONS.md`](docs/audit/ARCHITECTURE_DECISIONS.md) (9 ADRs), [`docs/audit/UPGRADE_ROADMAP.md`](docs/audit/UPGRADE_ROADMAP.md).
+- **Audits & Architecture Contracts**: [`docs/audit/DATABASE_AUDIT.md`](docs/audit/DATABASE_AUDIT.md), [`docs/audit/API_SECURITY_AUDIT.md`](docs/audit/API_SECURITY_AUDIT.md), [`docs/audit/API_INVENTORY.md`](docs/audit/API_INVENTORY.md), [`docs/architecture/AUTH_AND_RBAC.md`](docs/architecture/AUTH_AND_RBAC.md), [`docs/architecture/MODULE_SPECS.md`](docs/architecture/MODULE_SPECS.md), [`docs/architecture/UI_ARCHITECTURE_GUIDE.md`](docs/architecture/UI_ARCHITECTURE_GUIDE.md).
+- **Environment, Testing & Operations**: [`docs/ENVIRONMENT.md`](docs/ENVIRONMENT.md), [`docs/TESTING.md`](docs/TESTING.md), [`docs/deployment/RUNBOOK.md`](docs/deployment/RUNBOOK.md).
+- **`nuxt4-cms` Reference Docs (Read-Only)**: [`docs/reference/README.md`](docs/reference/README.md) and `docs/reference/nuxt4-cms/`.
+
+---
+
+## License
+
+This project is released under the **Apache License 2.0**. See [`LICENSE`](./LICENSE) for details and [`NOTICE`](./NOTICE) for copyright and trademark notices.

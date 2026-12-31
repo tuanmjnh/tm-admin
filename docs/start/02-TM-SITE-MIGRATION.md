@@ -1,78 +1,52 @@
 # TM-Site --- Next.js Website Platform & Multi-Customer Deployment Specification
 
-> **Tài liệu lịch sử (Historical, `MASTER.md` §8).** Việc triển khai TM-Site bị khóa bởi các quyết định `D3`, `D5` trong [`../audit/OWNER_DECISIONS.md`](../audit/OWNER_DECISIONS.md) và Phase `A3`–`A4` trong [`../audit/UPGRADE_ROADMAP.md`](../audit/UPGRADE_ROADMAP.md).
+> **Historical document (`MASTER.md` §8).** TM-Site implementation is gated by decisions `D3` and `D5` in [`../audit/OWNER_DECISIONS.md`](../audit/OWNER_DECISIONS.md) and Phases `A3`–`A4` in [`../audit/UPGRADE_ROADMAP.md`](../audit/UPGRADE_ROADMAP.md).
 >
-> **Tài liệu triển khai ưu tiên số 2 --- chỉ bắt đầu sau khi TM-Admin hoàn thiện các API contracts cần thiết**
+> **Priority #2 implementation document --- begin only after TM-Admin stabilizes required API contracts**
 >
-> Phiên bản: 1.0\
-> Ngày: 2026-11-24\
+> Version: 1.0\
+> Date: 2026-11-24\
 > Source repository: https://github.com/tuanmjnh/nuxt4-website\
-> CMS/API consumer: https://github.com/tuanmjnh/nuxt4-cms (sau chuyển
-> đổi là TM-Admin)\
+> CMS/API consumer: https://github.com/tuanmjnh/nuxt4-cms (migrating to TM-Admin)\
 > Shared packages: https://github.com/tuanmjnh/tm-platform
 
 ------------------------------------------------------------------------
 
-## 1. Mục tiêu sản phẩm
+## 1. Product goals
 
-TM-Site là nền tảng website độc lập cho nhiều khách hàng, được xây dựng
-bằng Next.js/React.
+TM-Site is an independent multi-customer website platform built with Next.js/React.
 
-Mỗi khách hàng có thể có: - Một bản build/deploy TM-Site riêng. -
-API/backend server riêng. - Cấu hình API endpoint riêng. - Mã khách hàng
-chọn bộ branding assets. - Nội dung text/company/SEO lấy từ
-database/API. - Google sign-in cho người dùng cuối. - Database website
-riêng cho customer accounts, OAuth identities, sessions và dữ liệu đặc
-thù.
+Each customer may have: - Its own TM-Site build/deployment. - Its own API/backend server. - Its own API endpoint configuration. - A customer code selecting its branding assets. - Text/company/SEO content fetched from database/API. - Google sign-in for end users. - Its own website database for customer accounts, OAuth identities, sessions, and site-specific data.
 
-TM-Site không bắt buộc phải dùng TM-Admin. Khi có TM-Admin, Website ưu
-tiên lấy dữ liệu public qua TM-Admin API. Nếu không có CMS, Website có
-thể dùng API hoặc data source tương thích khác.
+TM-Site is not strictly coupled to TM-Admin. When TM-Admin is present, the Website prefers fetching public data through TM-Admin APIs. Without the CMS, the Website can use another compatible API or data source.
 
-## 2. Source audit bắt buộc
+## 2. Mandatory source audit
 
-Repository nguồn: `https://github.com/tuanmjnh/nuxt4-website`
+Source repository: `https://github.com/tuanmjnh/nuxt4-website`
 
-README hiện tại chỉ mô tả Nuxt UI starter template. `package.json` có
-Nuxt 4, Vue 3, Nuxt UI 4, Tailwind 4, Mongoose, SQLite dependency, i18n,
-sitemap/robots, PWA và các packages liên quan.
+The current README only describes the Nuxt UI starter template. `package.json` includes Nuxt 4, Vue 3, Nuxt UI 4, Tailwind 4, Mongoose, SQLite dependency, i18n, sitemap/robots, PWA, and related packages.
 
-Không được kết luận đây chỉ là starter hoặc đã có một website hoàn chỉnh
-khi chưa đọc toàn bộ source. Audit: - Git status, branches, latest
-commit. - `package.json`, lockfile, `nuxt.config.ts`, app config. -
-`app/`, `pages/`, `components/`, `layouts/`, `composables/`,
-`stores/`. - `server/`, API handlers, middleware, models, services. -
-`content/`, `i18n/`, `public/`, `assets/`, `images/`. - SEO metadata,
-sitemap, robots, PWA/service worker. - Tests, CI, deploy config,
-environment files. - Các docs và TODO hiện có.
+Do not conclude it is only a starter or already a finished website before reading all source code. Audit: - Git status, branches, latest commit. - `package.json`, lockfile, `nuxt.config.ts`, app config. - `app/`, `pages/`, `components/`, `layouts/`, `composables/`, `stores/`. - `server/`, API handlers, middleware, models, services. - `content/`, `i18n/`, `public/`, `assets/`, `images/`. - SEO metadata, sitemap, robots, PWA/service worker. - Tests, CI, deploy config, environment files. - Existing docs and TODOs.
 
-Tạo: - `docs/migration/00-source-audit.md` -
-`docs/migration/01-route-and-page-inventory.md` -
-`docs/migration/02-api-and-data-source-inventory.md` -
-`docs/migration/03-seo-i18n-pwa-audit.md` -
-`docs/migration/04-tenant-branding-design.md` -
-`docs/migration/05-auth-account-design.md` -
-`docs/migration/06-migration-decisions.md`
+Create: - `docs/migration/00-source-audit.md` - `docs/migration/01-route-and-page-inventory.md` - `docs/migration/02-api-and-data-source-inventory.md` - `docs/migration/03-seo-i18n-pwa-audit.md` - `docs/migration/04-tenant-branding-design.md` - `docs/migration/05-auth-account-design.md` - `docs/migration/06-migration-decisions.md`
 
-Ghi đường dẫn file cụ thể, không đoán chức năng.
+Cite exact file paths; do not guess functionality.
 
-## 3. Kiến trúc Next.js đích
+## 3. Target Next.js architecture
 
 ### 3.1 Baseline
 
 -   Next.js App Router.
 -   React + TypeScript strict.
--   Server Components mặc định cho trang public.
--   Client Components cho tương tác.
--   Node.js runtime cho SSR, Website API, OAuth callback và Mongoose.
--   Không static export.
--   Có thể dùng `output: "standalone"` khi deploy Node server phù hợp.
--   SEO qua Metadata API, dynamic metadata, sitemap, robots, canonical
-    URLs.
--   i18n theo audit và yêu cầu sản phẩm.
--   Cache/revalidation theo từng nhóm dữ liệu; không cache private
-    customer data.
--   Tách Website API/backend khỏi page rendering theo boundary rõ ràng.
+-   Server Components by default for public pages.
+-   Client Components for interactivity.
+-   Node.js runtime for SSR, Website APIs, OAuth callbacks, and Mongoose.
+-   No static export.
+-   `output: "standalone"` may be used when deploying a suitable Node server.
+-   SEO via Metadata API, dynamic metadata, sitemap, robots, and canonical URLs.
+-   i18n per audit and product requirements.
+-   Per-data-group cache/revalidation; never cache private customer data.
+-   Clean boundary between Website API/backend and page rendering.
 
 ### 3.2 Logical components
 
@@ -100,22 +74,19 @@ TM-Site
         └── Default fallback
 ```
 
-Server và API có thể cùng repository, nhưng cần có deployment
-boundaries, env config, health checks, auth boundaries và scaling
-strategy riêng. Không cần tạo repository mới.
+Server and API may share a repository while maintaining separate deployment boundaries, env config, health checks, auth boundaries, and scaling strategies. No new repository is needed.
 
-## 4. Tenant code và per-customer branding assets
+## 4. Tenant code and per-customer branding assets
 
 ### 4.1 Deployment parameter
 
-Ví dụ:
+Example:
 
 ``` env
 TM_TENANT_CODE=sen-tuan
 ```
 
-Đây là mã khách hàng được dùng để chọn folder assets tương ứng. Với mô
-hình triển khai ban đầu, một build/deploy phục vụ một tenant.
+This customer code selects the corresponding asset folder. In the initial deployment model, one build/deploy serves one tenant.
 
 ### 4.2 Folder layout
 
@@ -148,58 +119,40 @@ public/
       og-image.png
 ```
 
-Có thể mở rộng các asset slots theo nhu cầu: - Brand logo light/dark. -
-Header/footer logo. - Favicon sizes. - PWA icons. - Apple touch icon. -
-Open Graph/social share image. - Login illustration/background. -
-Brand-specific static illustrations.
+Asset slots can be extended as needed: - Light/dark brand logos. - Header/footer logos. - Favicon sizes. - PWA icons. - Apple touch icon. - Open Graph/social share image. - Login illustration/background. - Brand-specific static illustrations.
 
-Không lưu text nội dung công ty, slogan hoặc SEO description cố định
-trong folder assets; những dữ liệu này thuộc database/API.
+Do not store static company copy, slogans, or SEO descriptions inside the asset folder; those belong in the database/API.
 
 ### 4.3 Fallback algorithm
 
-Fallback độc lập cho từng asset:
+Independent fallback per asset:
 
-1.  Resolve tenant code đã validate.
-2.  Kiểm tra asset tồn tại trong `tenants/{tenantCode}/`.
-3.  Nếu không có, kiểm tra `tenants/default/`.
-4.  Nếu default cũng không có, dùng built-in fallback hoặc omit theo
-    loại asset.
-5.  Log warning cho thiếu asset tenant; không log secret.
-6.  Trả URL ổn định mà Next.js có thể render trong
-    SSR/metadata/manifest.
+1.  Resolve the validated tenant code.
+2.  Check if the asset exists in `tenants/{tenantCode}/`.
+3.  If missing, check `tenants/default/`.
+4.  If default is also missing, use a built-in fallback or omit depending on asset type.
+5.  Log a warning for missing tenant assets; never log secrets.
+6.  Return a stable URL that Next.js can render in SSR/metadata/manifest.
 
-Không fallback cả folder theo kiểu chỉ cần thiếu một file là bỏ toàn bộ
-tenant assets. Mỗi file phải fallback độc lập.
+Do not fall back the entire folder simply because one file is missing. Each file must fall back independently.
 
 ### 4.4 Safety
 
--   Validate mã theo `^[a-z0-9]+(?:-[a-z0-9]+)*$`.
--   Chặn `..`, slash, backslash, null bytes và path traversal.
--   Không cho request query param tùy ý đổi tenant nếu deployment là
-    single-tenant.
--   Không sử dụng `TM_TENANT_CODE` như auth/permission proof.
--   Không expose absolute filesystem paths.
--   Kiểm tra file allowlist/manifest; tránh đọc arbitrary path.
--   Asset URLs không được chứa secrets.
+-   Validate code against `^[a-z0-9]+(?:-[a-z0-9]+)*$`.
+-   Block `..`, slashes, backslashes, null bytes, and path traversal.
+-   Do not let arbitrary request query params switch tenants on a single-tenant deployment.
+-   Do not use `TM_TENANT_CODE` as authentication/permission proof.
+-   Never expose absolute filesystem paths.
+-   Check file allowlists/manifests; avoid reading arbitrary paths.
+-   Asset URLs must never contain secrets.
 
 ### 4.5 Build-time vs runtime
 
-MVP: một tenant cho một deployment. - ENV có thể được cung cấp trong
-build pipeline hoặc runtime tùy cách resolver được triển khai. - Phải
-quyết định rõ asset selection xảy ra lúc build hay lúc server start. -
-Nếu assets nằm trong `public/` và được copy theo build, cần xác minh
-Next build/deploy artifact chứa đúng file. - Nếu runtime env đổi sau
-build, không giả định folder assets tự thay đổi; cần thiết kế runtime
-asset resolution hoặc build lại. - Không tạo một bản build đa tenant
-theo domain ở MVP. - Multi-tenant runtime theo domain là phase tương lai
-riêng, cần tenant resolver, domain mapping, cache isolation và asset
-hosting strategy.
+MVP: one tenant per deployment. - ENV may be supplied in the build pipeline or at runtime depending on how the resolver is implemented. - Explicitly decide whether asset selection happens at build time or server startup. - If assets live in `public/` and are copied during build, verify the Next build/deploy artifact includes the right files. - If runtime env changes after build, do not assume folder assets update automatically; design runtime resolution or rebuild. - Do not build a domain-based multi-tenant bundle in the MVP. - Runtime domain-based multi-tenant is a separate future phase requiring a tenant resolver, domain mapping, cache isolation, and asset hosting strategy.
 
-## 5. Config và Company data
+## 5. Config and Company data
 
-TM-Admin quản lý các domain Company và Config trong database. TM-Site
-đọc các dữ liệu public qua API.
+TM-Admin manages the Company and Config domains in the database. TM-Site reads public data via API.
 
 ### 5.1 Company data
 
@@ -209,7 +162,7 @@ TM-Admin quản lý các domain Company và Config trong database. TM-Site
 -   Address/location.
 -   Phone/email/contact.
 -   Social links.
--   Business information được phép public.
+-   Publicly allowed business information.
 -   Company/brand metadata.
 
 ### 5.2 Website config
@@ -232,37 +185,22 @@ TM-Admin quản lý các domain Company và Config trong database. TM-Site
 -   Canonical URL.
 -   Open Graph metadata.
 -   Robots directives.
--   Sitemap inclusion/priority/frequency nếu cần.
+-   Sitemap inclusion/priority/frequency as needed.
 -   Structured data.
 
-### 5.4 Nguồn dữ liệu
+### 5.4 Data sources
 
-Ưu tiên: 1. TM-Site server đọc public API của TM-Admin. 2. Có thể dùng
-API/data provider khác thông qua adapter. 3. Direct MongoDB mode chỉ là
-tùy chọn triển khai đặc biệt; server-only, schema compatibility phải
-được quản lý và không phải mặc định.
+Priority: 1. TM-Site server reads TM-Admin public APIs. 2. May use another API/data provider through an adapter. 3. Direct MongoDB mode is a special deployment option only: server-only, schema compatibility managed, and not the default.
 
-TM-Site không được phụ thuộc trực tiếp vào TM-Admin MongoDB schema trong
-mode mặc định.
+TM-Site must not depend directly on TM-Admin's MongoDB schema in default mode.
 
 ## 6. TM-Admin API integration
 
-Trước khi code, đọc các contracts bàn giao từ TM-Admin: - Public API
-contract. - Company/brand data contract. - Content/page/category
-contracts. - Product/catalog contract nếu website có catalog. - Media
-URL/asset contract. - Error/pagination/cache behavior. - Tenant
-identification and authorization.
+Before coding, read the handover contracts from TM-Admin: - Public API contract. - Company/brand data contract. - Content/page/category contracts. - Product/catalog contract if the website has a catalog. - Media URL/asset contract. - Error/pagination/cache behavior. - Tenant identification and authorization.
 
-Yêu cầu: - API base URL cấu hình qua server env. - Không hardcode domain
-CMS. - Dùng API client package từ TM-Platform nếu có. - Server-side API
-credentials nếu cần; không expose private token. - Public read APIs
-không được cấp quyền ghi. - Timeout/retry/backoff hợp lý. - Cache theo
-tag/path và revalidation webhook khi CMS publish/update. - Không cache
-lỗi auth hoặc private data như public. - Fallback/error page khi CMS API
-unavailable; không giả lập nội dung như thể đã load thành công. - Nếu
-website dùng source khác, triển khai adapter có cùng domain contract.
+Requirements: - API base URL configured via server env. - Do not hardcode CMS domains. - Use an API client package from TM-Platform if available. - Server-side API credentials if needed; never expose private tokens. - Public read APIs must never grant write permissions. - Reasonable timeout/retry/backoff. - Cache by tag/path with revalidation webhook when CMS publishes/updates. - Do not cache auth errors or private data as public. - Show fallback/error page when CMS API is unavailable; do not synthesize fake content as if loaded successfully. - If the website uses another source, implement an adapter adhering to the same domain contract.
 
-ENV đề xuất (tên cuối cùng cần thống nhất trong implementation):
+Proposed ENV (final names to be agreed during implementation):
 
 ``` env
 TM_TENANT_CODE=sen-tuan
@@ -272,127 +210,102 @@ TM_SITE_DATABASE_URI=
 TM_SITE_DATABASE_NAME=
 ```
 
-Không bắt buộc dùng cả hai API base URL nếu API topology khác. Secrets
-chỉ ở server.
+Both API base URLs are not required if the API topology differs. Secrets stay server-side only.
 
-## 7. Google OAuth/OIDC và customer accounts
+## 7. Google OAuth/OIDC and customer accounts
 
-TM-Site là public-facing website. Đăng nhập Google dành cho khách
-hàng/người dùng cuối, không dùng TM-Hub admin login.
+TM-Site is a public-facing website. Google login is for customers/end users, not TM-Hub admin login.
 
 ### 7.1 OAuth flow
 
 -   Authorization Code Flow + OIDC.
--   `state`, `nonce`, PKCE theo thư viện và flow.
--   Redirect URI chính xác theo domain.
--   Validate issuer, audience, signature, expiry, nonce.
--   Lưu Google `sub` làm provider subject ổn định.
--   Scope tối thiểu: `openid email profile`.
--   Không xin Gmail mailbox access nếu chỉ cần login.
--   Credentials và token exchange chỉ ở server.
+-   `state`, `nonce`, and PKCE per library and flow.
+-   Exact redirect URI matching the domain.
+-   Validate issuer, audience, signature, expiry, and nonce.
+-   Store Google `sub` as the stable provider subject.
+-   Minimum scope: `openid email profile`.
+-   Do not request Gmail mailbox access when only login is needed.
+-   Credentials and token exchange stay server-side only.
 
 ### 7.2 Account database
 
-Tối thiểu cần domain: - `users` --- local website user profile/status. -
-`user_identities` --- provider, providerSubject, userId, email snapshot,
-verified status. - `user_sessions` --- session
-lifecycle/revocation/expiry. - `user_consents` --- consent/legal
-acceptance nếu cần. - `user_activity` hoặc audit records --- chỉ lưu dữ
-liệu cần thiết.
+Minimum domains: - `users` --- local website user profile/status. - `user_identities` --- provider, providerSubject, userId, email snapshot, verified status. - `user_sessions` --- session lifecycle/revocation/expiry. - `user_consents` --- consent/legal acceptance if needed. - `user_activity` or audit records --- store only necessary data.
 
-Tên collection và schema phải được đối chiếu với TM-Platform/current
-source trước khi tạo. Không tạo duplicate model package nếu đã có
-package tương đương.
+Verify collection names and schemas against TM-Platform/current source before creating. Do not create a duplicate model package if an equivalent already exists.
 
 ### 7.3 Identity rules
 
--   Unique key: `(tenantId, provider, providerSubject)` hoặc
-    `(provider, providerSubject)` nếu database được cô lập theo tenant.
--   Không định danh user chỉ bằng email.
--   Không tự động merge Google identity với local account chỉ vì email
-    trùng.
--   Xác minh `email_verified` khi cần email trust.
--   Có account linking flow rõ ràng.
--   Account disabled/blocked không được tạo session.
--   Tenant isolation trong login, session lookup và account APIs.
+-   Unique key: `(tenantId, provider, providerSubject)` or `(provider, providerSubject)` when the database is isolated per tenant.
+-   Do not identify users solely by email.
+-   Do not auto-merge a Google identity with a local account solely because emails match.
+-   Verify `email_verified` when email trust is required.
+-   Maintain an explicit account linking flow.
+-   Disabled/blocked accounts must not create sessions.
+-   Enforce tenant isolation across login, session lookup, and account APIs.
 
 ### 7.4 Session security
 
--   Cookie `HttpOnly`, `Secure` production, `SameSite` phù hợp.
--   CSRF protection cho state-changing requests.
--   Rotate session ID sau login/privilege change.
--   Logout revoke session.
+-   Cookie `HttpOnly`, `Secure` in production, appropriate `SameSite`.
+-   CSRF protection for state-changing requests.
+-   Rotate session ID after login/privilege change.
+-   Logout revokes session.
 -   Expiry/cleanup.
 -   Rate limit login/callback/account endpoints.
--   Không trả access/refresh tokens cho browser nếu không cần.
--   Không lưu Google client secret trong client config.
+-   Do not return access/refresh tokens to the browser unless required.
+-   Do not store Google client secret in client config.
 
 ## 8. TM-Site database
 
-MongoDB/Mongoose server-side chỉ dùng cho website-specific data: -
-Customer accounts/identities/sessions. - Consent/preferences. -
-Website-specific interactions (nếu có). - Local
-configuration/cache/projection khi cần.
+MongoDB/Mongoose server-side is used only for website-specific data: - Customer accounts/identities/sessions. - Consent/preferences. - Website-specific interactions (if any). - Local configuration/cache/projections when needed.
 
-Không mặc định lưu toàn bộ CMS content trong TM-Site database. Nếu cần
-local cache/read model, định nghĩa ownership, TTL/revalidation và
-source-of-truth rõ ràng.
+Do not store all CMS content in TM-Site's database by default. If a local cache/read model is needed, define explicit ownership, TTL/revalidation, and source of truth.
 
-Mỗi deployment có thể cấu hình database riêng:
+Each deployment may configure its own database:
 
 ``` env
 TM_SITE_DATABASE_URI=
 TM_SITE_DATABASE_NAME=
 ```
 
-Không truy cập database từ React client.
+Never access the database from the React client.
 
-## 9. PWA, favicon và metadata
+## 9. PWA, favicon, and metadata
 
--   PWA manifest phải dùng tenant-aware name/short_name/theme colors và
-    icon URLs.
--   Icon URLs resolve qua tenant asset resolver.
--   Favicon/Apple icon theo tenant.
--   Metadata API lấy company/site config từ server data layer.
--   Không để static metadata import nhầm tenant.
--   Service worker cache phải phân biệt versioned assets và tenant data.
--   Không cache private account APIs trong service worker.
--   Cần test install/update/uninstall và icon trên browser/mobile thực
-    tế.
+-   PWA manifest must use tenant-aware name/short_name/theme colors and icon URLs.
+-   Icon URLs resolve via the tenant asset resolver.
+-   Favicon/Apple icon per tenant.
+-   Metadata API reads company/site config from the server data layer.
+-   Prevent static metadata from importing the wrong tenant.
+-   Service worker cache must distinguish versioned assets from tenant data.
+-   Do not cache private account APIs in the service worker.
+-   Test install/update/uninstall and icons on real browsers/mobile devices.
 
 ## 10. SEO, SSR, performance
 
--   Server Components mặc định cho public content.
--   Dynamic metadata từ Company/Config và page records.
--   Canonical URL theo domain triển khai.
--   Sitemap chỉ chứa published public pages.
--   Robots config theo môi trường; staging không index.
--   Structured data đúng loại nội dung.
--   Locale/hreflang theo cấu hình thực tế.
--   Image optimization và dimensions.
--   Cache/revalidation theo tag hoặc path.
--   Không cache tenant A data sang tenant B.
--   Tối ưu TTFB, LCP, CLS; tránh client-side fetching cho dữ liệu cần
-    SEO.
--   API timeout và graceful degradation.
+-   Server Components by default for public content.
+-   Dynamic metadata from Company/Config and page records.
+-   Canonical URL per deployment domain.
+-   Sitemap contains published public pages only.
+-   Robots config per environment; staging must not be indexed.
+-   Structured data matching content type.
+-   Locale/hreflang per actual configuration.
+-   Image optimization and dimensions.
+-   Cache/revalidation by tag or path.
+-   Never cache tenant A data for tenant B.
+-   Optimize TTFB, LCP, CLS; avoid client-side fetching for SEO-critical data.
+-   API timeout and graceful degradation.
 
 ## 11. TM-Platform packages
 
-Audit package hiện có trước khi dùng: - `tm-types` - `tm-validators` -
-`tm-utils` - `tm-api-client` (nếu đã có hoặc được bổ sung) -
-`tm-mongo` - `tm-hub-client` (không dùng cho public Google customer auth
-trừ khi có use case cụ thể) - `tm-ai-client` nếu website có AI features.
+Audit existing packages first before using: - `tm-types` - `tm-validators` - `tm-utils` - `tm-api-client` (if present or added) - `tm-mongo` - `tm-hub-client` (not for public Google customer auth unless a specific use case exists) - `tm-ai-client` if the website has AI features.
 
-Có thể bổ sung CMS public API client hoặc generic content API client
-trong TM-Platform khi có nhiều consumer. Không tạo `tm-site-client` nếu
-chỉ TM-Site dùng và không có lý do reuse. Không dùng `tm-ui` Vue package
-trong React.
+Add a CMS public API client or generic content API client in TM-Platform when multiple consumers exist. Do not create `tm-site-client` if only TM-Site uses it without reuse justification. Do not use the `tm-ui` Vue package in React.
 
-## 12. Build/deploy cho nhiều khách hàng
+## 12. Build/deploy for multiple customers
 
-### 12.1 Mỗi khách hàng một deployment
+### 12.1 Each customer gets one deployment
 
-Ví dụ:
+Example:
 
 ``` text
 Deployment: sen-tuan
@@ -408,9 +321,7 @@ Deployment: customer-b
   Branding folder: public/tenants/customer-b/
 ```
 
-Một số khách hàng có thể dùng default branding folder nếu chưa có folder
-riêng, nhưng database/API tenant identity vẫn phải là mã khách hàng
-thật.
+Some customers may use the default branding folder if they do not have a dedicated one yet, but database/API tenant identity must still use the real customer code.
 
 ### 12.2 Build pipeline
 
@@ -422,8 +333,7 @@ thật.
 -   Run typecheck/tests.
 -   Package correct runtime assets.
 -   Deploy API and SSR service with matching tenant env.
--   Verify health, domain, OAuth redirect URI, CMS API connectivity,
-    branding assets and PWA manifest.
+-   Verify health, domain, OAuth redirect URI, CMS API connectivity, branding assets, and PWA manifest.
 
 ### 12.3 Example scripts (illustrative)
 
@@ -431,17 +341,15 @@ thật.
 TM_TENANT_CODE=sen-tuan pnpm build
 ```
 
-Không được thêm script chỉ đổi ENV nếu resolver thực tế không sử dụng
-ENV tại thời điểm đó. Xác định build-time/runtime semantics bằng test.
+Do not add scripts that merely change ENV if the resolver does not actually read ENV at that point. Verify build-time/runtime semantics with tests.
 
 ### 12.4 Runtime config vs build config
 
 -   `TM_TENANT_CODE`: tenant deployment identity.
 -   `TM_CMS_API_BASE_URL`: server-only upstream.
 -   `TM_SITE_DATABASE_URI`: server-only secret.
--   Google OAuth client ID/secret: server-side config; public client ID
-    chỉ expose khi implementation thực sự cần.
--   Branding text: database/API, không hardcode build env.
+-   Google OAuth client ID/secret: server-side config; expose public client ID only when the implementation actually needs it.
+-   Branding text: database/API, never hardcoded in build env.
 -   Static assets: tenant folder + default fallback.
 
 ## 13. Testing strategy
@@ -464,7 +372,7 @@ ENV tại thời điểm đó. Xác định build-time/runtime semantics bằng 
 -   No secret/Mongoose in browser bundle.
 -   E2E critical public pages and login.
 
-## 14. Phases và acceptance criteria
+## 14. Phases and acceptance criteria
 
 ### S0 --- Audit
 
@@ -531,18 +439,16 @@ ENV tại thời điểm đó. Xác định build-time/runtime semantics bằng 
 
 ## 15. TM-Site Definition of Done
 
--   [ ] Website chạy độc lập trên Node server, có SSR.
--   [ ] API/backend riêng và có thể deploy/scale riêng.
--   [ ] Không cần TM-Admin để build hoặc boot; nếu không có CMS thì dùng
-    configured data adapter khác.
--   [ ] CMS integration dùng API contract, không phụ thuộc trực tiếp
-    Mongo schema.
--   [ ] `TM_TENANT_CODE` chọn đúng assets.
--   [ ] Thiếu từng file tenant sẽ fallback đúng file default.
--   [ ] Company/brand text lấy từ DB/API.
--   [ ] Google sign-in hoạt động an toàn.
--   [ ] Customer accounts được quản lý trong database.
--   [ ] Tenant isolation được test.
--   [ ] SEO, sitemap, robots, PWA và metadata đúng theo tenant.
--   [ ] Không có secrets/Mongoose trong browser bundle.
--   [ ] Có tài liệu build/deploy riêng cho từng khách hàng.
+-   [ ] Website runs independently on Node server, with SSR.
+-   [ ] API/backend is separate and can deploy/scale independently.
+-   [ ] Does not require TM-Admin to build or boot; if no CMS is available, it uses a configured data adapter instead.
+-   [ ] CMS integration uses API contracts, not direct Mongo schema coupling.
+-   [ ] `TM_TENANT_CODE` selects the right assets.
+-   [ ] Missing individual tenant files fall back to default.
+-   [ ] Company/brand text comes from DB/API.
+-   [ ] Google sign-in works safely.
+-   [ ] Customer accounts are managed in the database.
+-   [ ] Tenant isolation is tested.
+-   [ ] SEO, sitemap, robots, PWA, and metadata match the tenant.
+-   [ ] No secrets or Mongoose appear in browser bundles.
+-   [ ] Per-customer build/deploy documentation exists.
