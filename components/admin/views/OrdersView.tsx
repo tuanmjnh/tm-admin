@@ -876,16 +876,28 @@ export function OrdersView({
           renderCard={(item, actionsMenu) => (
             <article className="glass-panel flex h-full flex-col justify-between p-4">
               <div className="flex items-start justify-between gap-2">
-                <button
-                  type="button"
+                <div
+                  role="button"
+                  tabIndex={0}
                   onClick={() => setDetailOrder(item)}
-                  className="min-w-0 flex-1 text-left"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setDetailOrder(item);
+                    }
+                  }}
+                  className="min-w-0 flex-1 cursor-pointer text-left"
                 >
                   <div className="flex items-center gap-1.5">
                     <span className="font-mono text-xs font-semibold text-indigo-600 dark:text-indigo-400">
                       {item.orderCode}
                     </span>
-                    <CopyButton value={item.orderCode} label={t('colOrderCode')} />
+                    <span
+                      onClick={(e) => e.stopPropagation()}
+                      onKeyDown={(e) => e.stopPropagation()}
+                    >
+                      <CopyButton value={item.orderCode} label={t('colOrderCode')} />
+                    </span>
                     {item.orderType === 'project_tender' && (
                       <span className="rounded bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-medium text-indigo-600 dark:text-indigo-300">
                         {item.packageCode || t('orderTypeProjectTender')}
@@ -899,7 +911,7 @@ export function OrdersView({
                     {channelLabel[item.channel]} · {item.createdAt}
                     {item.dueDate ? ` · ${item.dueDate}` : ''}
                   </p>
-                </button>
+                </div>
                 <div className="shrink-0">{actionsMenu}</div>
               </div>
 

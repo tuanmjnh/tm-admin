@@ -21,6 +21,7 @@ const nextConfig: NextConfig = {
   typescript: {
     ignoreBuildErrors: false,
   },
+  turbopack: {},
   experimental: {
     optimizePackageImports: [
       "lucide-react",

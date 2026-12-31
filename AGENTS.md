@@ -96,3 +96,21 @@ Mọi AI coding agent và lập trình viên khi làm việc trên `tm-admin` **
 4. **Kiểm tra bắt buộc sau mỗi lần sửa**:
    - Chạy `pnpm exec tsc --noEmit && pnpm run lint && pnpm run check:boundary` và đảm bảo thoát với code `0`, 0 lỗi, 0 vi phạm boundary (khôi phục `tsconfig.tsbuildinfo` nếu `tsc` làm thay đổi ngoài ý muốn).
    - Cập nhật [docs/audit/AUDIT_EXECUTION_LOG.md](docs/audit/AUDIT_EXECUTION_LOG.md) và các bảng trạng thái liên quan theo quy định trong [docs/audit/AI_IMPLEMENTATION_RULES.md](docs/audit/AI_IMPLEMENTATION_RULES.md).
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->

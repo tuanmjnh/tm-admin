@@ -98,12 +98,14 @@ export default function Model3DPreview({
 
     const boot = async () => {
       try {
-        const [THREE, { GLTFLoader }, { OrbitControls }, { RoomEnvironment }] = await Promise.all([
-          import('three'),
-          import('three/examples/jsm/loaders/GLTFLoader.js'),
-          import('three/examples/jsm/controls/OrbitControls.js'),
-          import('three/examples/jsm/environments/RoomEnvironment.js'),
-        ]);
+        const [THREE, { GLTFLoader }, { DRACOLoader }, { OrbitControls }, { RoomEnvironment }] =
+          await Promise.all([
+            import('three'),
+            import('three/examples/jsm/loaders/GLTFLoader.js'),
+            import('three/examples/jsm/loaders/DRACOLoader.js'),
+            import('three/examples/jsm/controls/OrbitControls.js'),
+            import('three/examples/jsm/environments/RoomEnvironment.js'),
+          ]);
 
         if (disposed || !containerRef.current) return;
 
@@ -231,8 +233,13 @@ export default function Model3DPreview({
         });
         ro.observe(host);
 
+        const dracoLoader = new DRACOLoader();
+        dracoLoader.setDecoderPath(
+          'https://www.gstatic.com/draco/versioned/decoders/1.5.7/'
+        );
         const loader = new GLTFLoader();
         loader.setCrossOrigin('anonymous');
+        loader.setDRACOLoader(dracoLoader);
 
         loader.load(
           url,
@@ -328,6 +335,7 @@ export default function Model3DPreview({
               }
             });
           }
+          dracoLoader.dispose();
           envTexture.dispose();
           pmrem.dispose();
           renderer.dispose();

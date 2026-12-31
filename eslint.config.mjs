@@ -1,18 +1,9 @@
-import { FlatCompat } from "@eslint/eslintrc";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { defineConfig } from "eslint/config";
+import nextCoreWebVitals from "eslint-config-next/core-web-vitals";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-const compat = new FlatCompat({
-  baseDirectory: __dirname,
-});
-
-const eslintConfig = [
+export default defineConfig([
   {
     ignores: [
-      "nuxt4-cms-main/**",
       ".next/**",
       ".next-tenants/**",
       ".open-next/**",
@@ -24,7 +15,16 @@ const eslintConfig = [
       "open-next.config.ts",
     ],
   },
-  ...compat.extends("next/core-web-vitals"),
-];
-
-export default eslintConfig;
+  {
+    extends: [...nextCoreWebVitals],
+    rules: {
+      // React Compiler rules introduced as errors in eslint-config-next@16.
+      // Downgraded to warn for the Next 15 -> 16 upgrade so existing components can be refactored incrementally.
+      "react-hooks/set-state-in-effect": "warn",
+      "react-hooks/purity": "warn",
+      "react-hooks/refs": "warn",
+      "react-hooks/static-components": "warn",
+      "react-hooks/preserve-manual-memoization": "warn",
+    },
+  },
+]);
