@@ -7,3 +7,8 @@ minimumReleaseAgeExclude:
   - '@tuanmjnh/tm-chrome-ai@0.3.0'
   - '@tuanmjnh/tm-data-contracts@0.3.0 || 0.3.1'
   - '@tuanmjnh/tm-ai-client@1.0.0'
+  - '@tuanmjnh/tm-admin-contracts@0.2.2'
+  - '@tuanmjnh/tm-core@0.6.2'
+  - '@tuanmjnh/tm-mongo@0.1.3'
+  - '@tuanmjnh/tm-utils@0.2.1'
+  - '@tuanmjnh/tm-validators@0.4.2'
